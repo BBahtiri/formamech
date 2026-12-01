@@ -9,15 +9,26 @@ authors:
 license: MIT
 repository-code: "https://github.com/BBahtiri/formamech"
 abstract: >-
-  Physics-informed neural operators for 2D finite-strain plane-stress
-  elasticity, with fixed-profile STEP/DXF import, per-geometry training,
-  FEM comparison and reusable model bundles. Prediction claim levels
-  remain bounded by the recorded verification evidence.
+  FormaMech is an open-source, pure-MIT, fail-closed Physics-AI and nonlinear
+  mechanics platform combining variational neural operators, dual 2D/3D nonlinear
+  finite element solvers, live DWR adjoint error certification, AS6983
+  conservative uncertainty bounds, ASME V&V 10 experimental grounding,
+  watertight B-Rep STEP synthesis, real-time robotics control, and a sandboxed
+  Model Context Protocol (MCP) agent harness. Numerical verification claim
+  levels and physical experimental validation tiers remain strictly orthogonal
+  and bounded by recorded evidence.
 keywords:
+  - physics-ai
   - neural operator
   - physics-informed machine learning
-  - finite-strain elasticity
-  - verification
+  - nonlinear finite element method
+  - finite-strain mechanics
+  - fail-closed verification
+  - ASME V&V 10
+  - uncertainty quantification
+  - multiphysics
+  - soft robotics
+  - model context protocol
 references:
   - type: software
     title: "PI-GINOT"

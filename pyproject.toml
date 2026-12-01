@@ -5,19 +5,34 @@ build-backend = "hatchling.build"
 [project]
 name = "formamech"
 version = "0.2.0.dev0"
-description = "Physics-informed models and FEM workflows for user-owned 2D CAD geometry"
+description = "Pure-MIT, fail-closed Physics-AI, nonlinear 2D/3D FEM, verified neural operators, watertight CAD synthesis, real-time robotics control, and autonomous AI-agent harness"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Betim Bahtiri" }]
+keywords = [
+  "physics-ai",
+  "neural-operators",
+  "finite-element-method",
+  "cad",
+  "verification",
+  "uncertainty-quantification",
+  "multiphysics",
+  "robotics",
+  "mcp",
+]
 classifiers = [
-  "Development Status :: 2 - Pre-Alpha",
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = ["rfc8785>=0.1.4,<0.2"]
 

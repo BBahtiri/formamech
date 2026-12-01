@@ -1043,6 +1043,7 @@ WORKFLOW_MODES: tuple[str, ...] = (
     "Parametric Explore & Optimize",
     "Stateful Cyclic",
     "CAE Ingest & V&V 10",
+    "Showcase & Credibility Explorer",
 )
 
 
@@ -1260,6 +1261,11 @@ def run_streamlit_app(
         from piginot.ui.workbench_3d import render_cae_vv10_mode
 
         render_cae_vv10_mode(st, workspace.root)
+        return
+    if workflow_mode == "Showcase & Credibility Explorer":
+        from piginot.ui.workbench_3d import render_showcase_explorer_mode
+
+        render_showcase_explorer_mode(st, workspace.root)
         return
 
     active_stage = render_navigation(st, workspace, wf_snapshot)

@@ -1,56 +1,115 @@
 # FormaMech
 
-**An open-source, physics-informed engineering simulation platform combining neural-speed predictions with transparent numerical verification and FEM-backed reliability — across 2D & 3D CAD.**
+**An open-source, pure-MIT, fail-closed Physics-AI and nonlinear mechanics platform—combining variational neural operators, mathematical error certification, exact FEM fallback, watertight CAD synthesis, real-time robotics control, and an autonomous AI-agent harness.**
 
 [![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![MIT License](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE) [![Development](https://img.shields.io/badge/status-development-orange)](CHANGELOG.md)
 
-[Get started](#installation) · [Plots](#examples-with-plots) · [Viscoelastic Showcase](#end-to-end-viscoelastic-cad-showcase) · [Own CAD](#train-on-your-own-cad) · [Specialized workflows](#specialized-engineering-workflows) · [Advanced workflows](#advanced-workflows-p1p6) · [Materials](#material-models) · [Cite](#how-to-cite) · [Limitations](docs/limitations.md)
+[Core Pillars](#core-pillars) · [Real-World Validation](#real-world-validation--reproducible-studies) · [Installation](#installation) · [Quick Start](#quick-start) · [Showcase Demos](docs/showcase-demos.md) · [Viscoelastic Showcase](#end-to-end-viscoelastic-cad-showcase) · [AI-Agent & MCP Harness](#autonomous-ai-agent--mcp-harness) · [Train & Qualify](#train-and-qualify-on-your-own-cad) · [Capabilities & Guides](#complete-capability--documentation-map) · [Limitations](docs/limitations.md) · [Cite](#how-to-cite)
 
-Import a planar STEP or DXF profile, define its material and boundary conditions,
-and train a model over the loads and material ranges you choose. Compare its
-predictions with finite element solutions, then save a bundle to reuse the
-model for displacement and stress prediction within its input envelope.
-
-The CAD workflow trains **one model per fixed geometry**. DogBone and notched-plate
-models are included so you can try prediction before training your own model.
+FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-strain hyperelasticity, viscoelasticity, elastoplasticity, fracture, contact, coupled electro-thermal-mechanical multiphysics, and soft/continuum robotics. Every prediction, adapter, optimized CAD part, and agent action runs inside a deterministic, CPU-accessible, cryptographically auditable verification architecture governed by **ASME V&V 10** epistemic discipline and **SAE AS6983** conservative bounds.
 
 ```mermaid
 flowchart LR
-    A["STEP / DXF"] --> B["Mesh + physics"]
-    B --> C["Train"]
-    C --> D["Compare with FEM"]
-    D --> E["Bundle + predict"]
+    A["CAD / SimOps / Lab Data<br/>2D/3D STEP · DXF · .inp/.cdb/.bdf/.k · DIC/FOS"] --> B["Physics & Dual Nonlinear FEM<br/>TET10 · ETM · Visco · J2 · Contact · Cosserat"]
+    B --> C["Variational Neural Operators<br/>PI-GINOT · Multi-Topology · PANN · 3D LoRA"]
+    C --> D["Fail-Closed Verification Funnel<br/>OOD Gate · DWR Adjoint · AS6983 · SNAP · Exact FEM"]
+    D --> E["Certified Outputs<br/>RFC 8785 Receipts · Watertight STEP · kHz Control · MCP / FMU / ROS 2"]
 ```
 
-## Choose your workflow
+![FormaMech Robotics Physics AI 5-in-1 Showcase: real-data studies spanning tactile fingertip contact, continuum surgical robots, safe soft-arm MPC/CBF control, human brain tissue palpation, and NIST robotic assembly co-design](docs/assets/studies_robotics/linkedin/linkedin_hero_5in1.gif)
 
-| I want to… | Start here |
-| --- | --- |
-| Predict with an existing model | [Quick start](#quick-start-predict-with-an-existing-model) |
-| See displacement, stress and load-response plots | [Runnable plotting examples](#examples-with-plots) |
-| See all FormaMech features working together on a CAD viscoelastic part | [End-to-end viscoelastic CAD showcase](#end-to-end-viscoelastic-cad-showcase) |
-| Train for my own CAD profile | [CAD walkthrough](#train-on-your-own-cad) |
-| Inspect a plan before running numerical work | [Prepare a complete example](docs/campaigns/s29-custom-material.md#prepare-and-inspect-a-plan) |
-| Define a custom strain-energy formula | [Custom-material tutorial](docs/campaigns/s29-custom-material.md) |
-| Refine a mesh around holes or other features | [Meshing and convergence guide](docs/campaigns/own-cad-meshing.md) |
-| Resume training or move a model to another machine | [Compiler guide](docs/campaigns/s28-compiler-guide.md) · [Bundle reuse](#save-and-reuse-your-model) |
-| Use hierarchical CAD training, LoRA adaptation, active FEM, live DWR trust reports, design optimization or viscoelastic rollouts | [Advanced workflows (P1–P6)](#advanced-workflows-p1p6) · [Guide](docs/advanced-workflows.md) |
-| Run continuous model qualification, split-conformal calibration & fail-closed deployment gates | [Model qualification guide](docs/qualification.md) |
-| Use the interactive browser GUI instead of hand-editing JSON/CLI | [Interactive 2D workbench](docs/workbench.md) |
-| Simulate cyclic J2 elastoplasticity (linear & Voce hardening) with guarded neural rollouts | [J2 elastoplasticity guide](docs/plasticity.md) |
-| Train one reusable surrogate across a parametric CAD family & run FEM-guarded optimization | [Parametric CAD exploration guide](docs/parametric_cad.md) |
-| Import 3D STEP solids, solve dual nonlinear 3D `TET10` FEM & train 3D PI-GINOT operators | [3D CAD & nonlinear FEM guide](docs/workflow_3d.md) |
-| Reproduce 4 open-source 3D PI-GINOT studies (CHT multiphysics, cross-geometry CAD, real FOS digital twin & 3D phase-field warm-start) | [Open-source 3D PI-GINOT studies (Studies 1–4)](docs/open-source-3d-studies.md) |
-| Run v0.6 Robotics Physics AI (3D SDF contact, Cosserat tendons, follower pressure, Port-Hamiltonian QP-MPC + Conformal CBF) | [Robotics Physics AI (v0.6)](docs/v6-robotics.md) |
-| Run v0.7 Adaptive Hysteresis, ACP-CQR CBF, Operator CLIK, 2-Probe PANO Tissue ID, Live Two-Way Coupling & 1M-Node Scaling (`R1`–`R10`) | [Robotics Physics AI (v0.7)](docs/v7-robotics.md) · [Robotics Validation Studies (R1–R10)](docs/robotics-studies.md) |
+### Live 3D Simulations at a Glance
+
+Every animation below is driven live on CPU by **FormaMech's 3D Neural Operator (`Surface3DEnergyOperator` + exact ADF clamp lifting) and pure-MIT 3D FEM / multiphysics solvers** (exact curved quadratic `TET10` surface meshes, OpenCASCADE B-Rep CAD, and Three.js WebGL PBR rendering — see [Showcase Demos](docs/showcase-demos.md) to reproduce):
+
+![FormaMech 3D Neural Operator (1.7 ms, 3,348x faster) vs. Exact 3D TET10 FEM (5,724 ms) on Blind Unseen 3D Multi-Axis Bend and Twist Loads with 0.000 mm Exact ADF Clamp Error](docs/assets/showcase_demos/sim3d_neural_operator_live.gif)
+
+| **3D Structural Bending & Stress** *(9,654-DOF `TET10`, 1:1 Scale)* | **AI 3D Lightweighting → Watertight CAD** *(-52% Mass, `0` Open Edges)* |
+| :---: | :---: |
+| ![Real 3D Structural Bending and von Mises Stress on OpenCASCADE L-Bracket](docs/assets/showcase_demos/sim3d_lbracket_bending.gif) | ![Live 3D AI SIMP Topology Carving to Watertight OpenCASCADE B-Rep STEP and 3D FEM Proof](docs/assets/showcase_demos/sim3d_topology_carving.gif) |
+| **3D Coupled Heat Wave & Thermal Warpage** *(`20 → 450 °C`, `F = F_m · F_th`)* | **3D Structural Vibration & Resonance Modes** *(14,928-DOF `TET10` Lug)* |
+| ![Real 3D Transient Heat Conduction Wave and Finite-Strain Thermal Warpage Around Bore](docs/assets/showcase_demos/sim3d_thermo_warp.gif) | ![Real 3D Aerospace Mounting Lug Natural Vibration Eigenmodes 1, 2, and 3](docs/assets/showcase_demos/sim3d_modal_lug.gif) |
+
+---
+
+## Core Pillars
+
+### 1. Fail-Closed Verification, OOD Refusal & Exact FEM Fallback
+- **4-tier serving funnel:** **Tier 0** (`~11.6 ms` zero-FEM admissibility: `det F > 0`, exact Dirichlet compliance, `TET4` incompressibility locking refusal at $\nu \ge 0.45$), **Tier 1** (AS6983 conservative split-conformal bounds and live **P4 DWR adjoint** QoI error attribution via one linear adjoint solve), **Tier 1.5** (label-free Test-Time Physics LoRA), and **Tier 2** (**Spectral Warm-Start Repair** rescuing folded `det F < 0` states, **SNAP** safeguarded neural preconditioning, and exact dual-backend FEM fallback with `1.77e-15` cross-backend parity).
+- **Topology & geometry OOD refusal:** `GeometryOODDetector` and `MultiTopologyOODDetector3D` enforce Mahalanobis and topological (`genus` / Euler characteristic) gates, deterministically refusing out-of-distribution geometries before serving.
+- **Cryptographic provenance & governance:** RFC 8785 canonical SHA-256 Trust Receipts, hash-chained `SignedAuditLedger`, tamper-checked `safetensors`, `HITL_SIGNOFF_MACHINE`, fail-closed `--require-qualified` deployment gates, and JSON-LD / ReqIF 1.2 / **EU AI Act Annex IV** exports.
+
+### 2. ASME V&V 10 Epistemic Honesty & Physical Lab-Test Reduction
+- **Strict epistemic separation:** Numerical verification (`ClaimLevel`, capped at `HOLDOUT_VERIFIED` in the byte-frozen verification status module) is tracked strictly orthogonally to physical experimental validation (`ExperimentalValidationTier`). Newly compiled candidates default to `NOT_VERIFIED` until formally qualified.
+- **Hybrid simulation + experimental grounding:** Aligns 2D/3D DIC, strain-gauge, load-cell, thermocouple, and synchrotron coordinates onto canonical meshes via KD-tree registration, fits Kennedy–O'Hagan discrepancy models on blind physical holdouts (`u_val = sqrt(u_num^2 + u_input^2 + u_exp^2)`), and emits fail-closed `REJECTED` verdicts whenever batch drift or unmodeled physics breaks the budget.
+- **Active physical test planning & honest `N*` economics:** Ranks candidate lab experiments by information gain per unit test cost—cutting physical tests by **44–81%** on fast-charging batteries, **47–72%** on synchrotron X-ray scans, and **39.7%** on CNC tactile probes—while reporting the exact amortized break-even query count `N*` including upfront training and calibration cost.
+
+### 3. Physics-First Variational Learning & Hard Invariants
+- **Label-free & multi-fidelity energy operators:** Trains `Surface3DEnergyOperator`, `MultiTopologyOperator3D`, `Multiphysics3DOperator`, and stateful viscoelastic/plasticity operators directly from continuum strain energy and variational potentials, with exact **ADF Dirichlet lifting** (`0.0 mm` clamp error), nonnegative discrete dissipation ($\dot{\mathcal{D}} \ge 0$), and budgeted `<= 10%`-parameter 3D LoRA transfer.
+- **Polyconvex Neural Materials (PANN) & Hyperreduced FEMU:** Clean-room finite-strain ICNN constitutive laws guaranteeing $W(I) = 0$, $P(I) = 0$ to machine precision, objectivity, volumetric coercivity, and strong ellipticity for all weights, paired with adaptive POD + ESCW hyperreduced FEMU and exact reduced adjoints.
+- **Zero-approximation solver acceleration:** Uses neural operators as safeguarded warm-start initializers (`SNAP`, spectral repair, and linear Krylov coarse-space deflation) inside exact converged nonlinear FEM and staggered phase-field fracture solvers.
+
+### 4. End-to-End 2D/3D CAD, Multiphysics, SimOps & Watertight STEP
+- **Full nonlinear structural & multiphysics stack:** 2D/3D OpenCASCADE STEP & DXF import, `M0/M1/M2` mesh hierarchies, quadratic `TET10` hyperelasticity, 2D/3D Prony + Ogden–Roxburgh Mullins viscoelasticity, 2D/3D J2 elastoplasticity (linear, Voce, combined kinematic hardening, finite-strain Hencky), DKT-CST shells & Timoshenko beams, eigen-buckling & Crisfield Riks arc-length continuation, implicit/explicit transient dynamics, ASTM E1049-85 fatigue & AT2 Miehe phase-field fracture, and coupled multi-material 3D electro-thermal-mechanical (ETM/CHT) FEM verified against published NAFEMS standards (`LE10`, `LE11`, `T1`, `T3`, `T4`).
+- **Solver-agnostic SimOps fabric:** Native pure-MIT readers for Abaqus/CalculiX (`.inp` + `.sta`/`.msg`), Ansys ASCII (`.cdb`), LS-DYNA (`.k`), Nastran (`.bdf`), SimJEB/DeepJEB (`.npz`), and VTU/XDMF, quarantining solver defects separately from valid physical failures into leak-free `ShardedMeshDataset3D` corpora.
+- **FEM-certified generative design → editable STEP:** 3D SIMP topology optimization and Bernstein FFD shape optimization with DfM constraints (keep-out datums, AM overhang, pull-direction draft, worst-case GD&T corner checks) certified by exact 3D FEM and synthesized into **watertight ISO-10303-21 B-Rep STEP** solids (`0` open edges, exact cylindrical bolt bores preserved).
+
+### 5. Real-Time Certified Robotics & Surgical Physics AI (`v0.6`–`v0.7`)
+- **Soft, tactile & continuum mechanics:** 3D `TET10` SDF contact (`SPHERE`, `FLAT_PUNCH`, `BOX`, `WEDGE_EDGE`) with Coulomb friction & DiffMJX straight-through gradients, exact finite-rotation `SE(3)` Cosserat & solid Capstan tendon solvers, and 3D Nanson follower-pressure bellows FEM.
+- **kHz CPU certified control & online ID:** Strictly passive `PortHamiltonianSurrogate`, `< 1 ms` `CondensedQpMpcController`, online Adaptive Conformal Quantile CBF (`ACP-CQR`), `1,015 Hz` infinite-dimensional `OperatorClikController`, `0.46 ms` 2-probe `PanoConstitutiveIdentifier` for patient-specific tissue moduli, and Port-Hamiltonian power-residual jamming/slip estimators.
+- **Live coupling & 1M-node CPU scaling:** Zero-copy `ctypes` C-ABI two-way simulator coupling (`LiveSimulatorCoupler` with `stop_grad_residual`), MuJoCo MJCF & ROS 2 exports, and `Surface3DEnergyOperator` scaling to **`1,000,000` surface nodes in `831.4 ms` (`454.6 MB` Peak RSS)** on CPU with `0.0` TorchScript export parity.
+
+### 6. Autonomous AI-Agent Harness, WebGL Workbench & Open Interop
+- **Native MCP 2024-11-05 server & agent harness:** 18 tools, 6 read-only resources, 5 engineering prompts, progressive discovery (`discover` → `describe` → `dry_run` → `invoke`), workspace sandboxing, hard DOF/FEM budgets, FSM-enforced lifecycle gates, hash-chained `ledger.jsonl`, and OpenAI / Anthropic / Gemini JSON Schema tool exporters.
+- **Interactive 2D/3D Workbench & production exports:** Guided browser GUI (`formamech ui`) with React 19 + Three.js offline 3D WebGL B-Rep face picking and Trust Inspector, zero-dependency HTTP serving microservice (`formamech serve-api`), plus FMI 3.0 FMU, ONNX, TorchScript, ParaView VTU/PVD, and glTF 2.0 exports.
+
+---
+
+## Real-World Validation & Reproducible Studies
+
+All validation runners are pure-MIT scripts that fetch and SHA-256-verify public datasets on demand into gitignored `.formamech-runs/datasets/`—raw third-party datasets and derived checkpoints are never committed to Git.
+
+### A. Experimental ASME V&V 10 & Physical Lab-Test Reduction ([Full Report](docs/real-world-validation.md))
+
+| Benchmark | Physical Dataset & License | Physics Prior | Blind Physical Holdout Result | Physical Tests Saved *(Active vs. 10-Seed Random)* | Epistemic Gate Highlight |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Battery Fast-Charging** *(Attia et al., Nature 2020)* | **230 real A123 18650 LFP cells** (`185` cycler + `45` run-to-failure), `CC-BY-4.0` | Frozen 1D electro-thermal Joule ODE + Arrhenius SEI law | **97.2–99.4%** bias cut (`3,730 → 106 cyc`; 45 RTF cells: **`30.0 cyc`, `R² = 0.949`**; 224-policy: **`22.5 cyc`, `R² = 0.968`**) | **+44% to +81%** saved (`6–7` active vs. `11–36` random tests) | Fail-closed `REJECTED` on real calendar-aged batch drift; restored `VALIDATED` with 5 calibration protocols |
+| **3D-Printed IN718 Bridge** *(NIST AM-Bench 2022)* | **75 mm aerospace bridge** (`2,248` Cornell CHESS synchrotron X-ray voxels + `6` CMM EDM ridges), Public Domain | FormaMech `V5-5` 3D STEP + finite-strain thermo-mechanical FEM (`F = F_m F_th`) | **EDM warpage:** **`20.1 µm`** blind RMSE (**93.4%** bias cut, **`R² = 0.9978`**); **X-ray strains:** `e_xx` **`459 µε` (`R² = 0.856`)**, `e_zz` **`766 µε` (`R² = 0.784`)** | **+47% to +72%** synchrotron scans saved (`50–51` active vs. `111–>130` random) | Surfaces explicit `max_u_val` engineering cap insight on `Anchor → Thin Legs` extrapolation |
+
+![Real-World Validation on NIST AM-Bench 2022: 3D STEP thermo-mechanical FEM, wire-EDM bridge warpage, Cornell CHESS synchrotron X-ray strains, and active beamline scan reduction](docs/assets/validation/nist_ambench_2022_vv10_results.png)
+
+### B. Open-Source 3D PI-GINOT Engineering Studies (`Studies 1–4`, [Full Report](docs/open-source-3d-studies.md))
+
+| Study | Open-Source Dataset (`CC0-1.0` / `CC-BY-4.0`) | 3D Physics & Scale | Key Verified Result | Epistemic Scope |
+| :--- | :--- | :--- | :--- | :--- |
+| **Study 1 — 3D Multiphysics CHT** | `UARK-NED3/ColdPlate-CFD-2000sims` | `55,242`-node 3D dual-chip liquid-cooled cold plate | **`4.81 K`** 3D RMSE (**`R² = 0.9829`**), **`0.014 Pa`** $\Delta p$ MAE, **`0.13%`** 1st-Law residual, **`277 ms`** CPU, **AS6983 `5/5` PASS** | Numerical verification vs. blind 3D CFD (`experimental_validation = False`) |
+| **Study 2 — Cross-Geometry 3D Mechanics** | `AgentFEM-Bracket-Elasticity` & `Pipe-Components` | Unified `832K`-param `MultiTopologyOperator3D` across **3 CAD families** *(zero family IDs)* | Unseen brackets **`5.24%`**, elbows **`2.09%`**, pipes **`1.84%`**; **`0.0 mm`** clamp err; **`100%` OOD refusal (`7/7`)**; **`5.2 s`** 3D LoRA on `3.2 m` elbows | Numerical verification vs. blind 3D FEM (`experimental_validation = False`) |
+| **Study 3 — 3D Structural Digital Twin** | `SUM4Re` FOS Steel Beam (`Zenodo 22686007`) | `4,551`-node (`13,653`-DOF) `TET10` reclaimed `IPE 200` crane beam, trained on **0 lab labels** | **`1.44 ms` (`694 Hz`, `3,287×` speedup)**; blind on **`21,327` real FOS samples**: **`10.71 µε` RMSE (`R² = 0.9750`)**, `0.92 kN` inverse loads, uncovers `97.5 → 264.2 MPa` hidden pin surge | Dual separation: numerical `HOLDOUT_VERIFIED` + strictly blind physical FOS validation |
+| **Study 4 — 3D Phase-Field Fracture Warm-Start** | `CARPIUC` Mortar Fracture (`Zenodo 3233491`) | 3D AT2 Miehe spectral-split fracture vs. 6 RILEM physical coupons | Unseen Bažant $G_{f0}$: **`-22.3%`** Miehe Newton solves, **`-67.2%`** at snap-through, **`1.33×` exact wall speedup** with zero-approximation parity; **`901×`** 50-sample MC UQ | Zero-approximation `SINGLE_POINT_VERIFIED` parity + transparent physical coupon comparison |
+
+![Study 3 Live Replay: 694 Hz 3D PI-GINOT digital twin tracking real fiber-optic strains, inverse loads, and hidden 3D von Mises stress redistribution on a reclaimed crane beam](docs/assets/studies_3d/study3_digital_twin_3d_live.gif)
+
+### C. Real-Data Robotics & Surgical Physics AI Studies (`R1–R10`, `26/26` v0.7 Gates, [Full Report](docs/robotics-studies.md))
+
+| Study | Real Hardware Dataset(s) | Core FormaMech Capabilities | Key Verified Result | Speed & Certification |
+| :--- | :--- | :--- | :--- | :--- |
+| **R1 — Tactile Elastomer** | `feats-gelsight-mini` STEP + `glowtact` (`3,997` CNC probes) | 3D `TET10` SDF contact FEM, DiffMJX CFD, V&V 10 hybrid, active test planner | Blind RMSE **`0.687 N`** (**70%** cut vs. raw FEM), **`39.7%` fewer CNC probes** (`14` vs. `23.2`) | **`1.26 ms` (`796 Hz`)** · V&V 10 `VALIDATED` · AS6983 CERTIFIED |
+| **R2 — Continuum Robot** | `crl-ctcr-pose` (`100k` EM `SE(3)` poses) + Gotelli 9-disk | Leak-free episode split, finite-rotation `SE(3)` Cosserat & solid Capstan tendons, FBG inverse | Blind (`5,000` poses): **`0.710 mm`** 3D tip RMSE; FBG inverse **`0.0003 N`** under `4 µε` noise | **`0.53 ms` (`1,898 Hz`)** · AS6983 CERTIFIED (`0.986 mm`) |
+| **R3 → R3-v2 — Soft Pneumatic & ACP-CQR** | Pneumatic Hysteresis (`240k` samples) + Joshi & Paik + `SPONGE` *(Tier B)* | 3D `TET10` Prony+Mullins follower-pressure FEM ($\dot{\mathcal{D}} \ge 0$), passive PHNN, QP-MPC + online `ACP-CQR` CBF | Blind Cycle-4 RMSE cut **`51.7%`** (`0.512 → 0.247 mm`); Joshi upgraded **`REJECTED → VALIDATED`**; **`0` CBF violations** (vs. `63` unfiltered) & `-33.5%` braking gap | **`0.47 ms` (`2,118 Hz` CPU)** · `5/5` PASS · V&V 10 `VALIDATED` |
+| **R4 → R8 — Surgical Brain Tissue** | Human Brain 1–7 (`182` specimens, 7 donors, `85.9–434 Pa`) + liver phantom | Ultra-soft kPa 3D `TET10` FEM, `V7-R3` 2-probe online `PanoConstitutiveIdentifier`, tumor localization | Unseen donors: RMSE slashed **`90.45%` (`210.5 → 20.11 Pa`**, hybrid **`13.73 Pa`**), upgraded **`REJECTED → VALIDATED`**, **`100%` AS6983**; tumor localized to **`0.09 mm`** | **`0.46 ms`** 2-probe ID · `4/4` PASS |
+| **R5 → R5-v2 — NIST Assembly Co-Design** | `REASSEMBLE` NIST Task Board #1 (`428,683` 30 Hz Franka frames, 45 episodes) | `V7-R4` 36D Port-Hamiltonian power-residual jamming guard + FEM-certified 3D SIMP + watertight STEP | Blind episode jamming **AUROC `0.619 → 0.908`**, Recall **`80.0%`**, FPR **`9.96%`**; **FEM-certified** 3D finger + **watertight STEP** (`0` open edges) + MJCF / ROS 2 | **`0.019 ms` / seg** · `3/3` PASS · `CERTIFIED` |
+| **R6 — Dynamic Tactile Slip** | Meta Sparsh TacBench (`102,628` frames, *Tier C eval-only*) | Coupled 3D `TET10` normal+shear contact FEM + Coulomb friction-cone slip estimator | Blind (`19,727` frames): 3-axis force RMSE **`0.0451 N`**, slip **AUROC `0.9998`**, AS6983 **`95.18%`** | **`0.42 ms` (`2,376 Hz` CPU)** · `4/4` PASS |
+| **R7 — Real-to-Sim Two-Way Coupling** | `PhysCoRe` & `PhysTwin` (8 real RGB-D deformable episodes) | 3D `TET10` Prony+Mullins calibration + `LiveSimulatorCoupler` zero-copy C-ABI | Blind 3D Chamfer **`3.635 mm`** (`-34.1%` vs. elastic); C-ABI parity **`0.0` exact**, `stop_grad` verified | **`4.79 ms` / step** · `3/3` PASS |
+| **R9 — Closed-Loop Continuum CLIK** | Gotelli 9-disk 2-section 5-DOF Nitinol + `CRL-CTCR` | `OperatorClikController` + nullspace obstacle repulsion + `ACP-CQR` CBF | Closed-loop 3D figure-8 RMSE **`0.231 mm`**, **`0` collisions** (`15.02 mm` min clearance) | **`0.99 ms` (`1,015 Hz` CPU)** · `3/3` PASS |
+| **R10 — Adversarial Stress & 1M Scaling** | Injected `det F <= 0`, `96%` crush, `100×` bursts, cross-domain OOD, `10k → 1M` meshes | `V7-R6` `Surface3DEnergyOperator` (AB-UPT + Transolver++ + LRQ) + fail-closed guards | **`5/5` (`100%`)** adversarial FEM refusal; **`20/20` (`100%`)** severe OOD refusal (`0%` false); **`1M` nodes in `831.4 ms` (`454.6 MB` RSS)**, TorchScript diff **`0.0`** | **Chunk drift `2.79e-9`** · `4/4` PASS |
+
+---
 
 ## Installation
 
-Use **Python 3.11, 3.12 or 3.13** and Git. These instructions install the current
-`0.2.0.dev0` development version from the repository, including its CAD/compiler
-workflows. The checkout also supplies the example inputs and shipped bundles.
+Use **Python 3.11, 3.12, or 3.13** and Git. FormaMech is currently installed from source (`0.2.0.dev0`) until a package-index release is published; the repository checkout also provides shipped bundles and runnable examples.
 
-```text
+```bash
 git clone https://github.com/BBahtiri/formamech.git
 cd formamech
 python -m venv .venv
@@ -68,45 +127,45 @@ source .venv/bin/activate
 .\.venv\Scripts\Activate.ps1
 ```
 
-Install CAD import, training and FEM comparison:
+Install the extras matching your workflow:
 
-```text
-python -m pip install -e ".[cad,verify]"
+```bash
+# Full CAD import, nonlinear FEM, training, verification & plotting (recommended)
+python -m pip install -e ".[cad,verify,plot]"
 formamech --version
 ```
 
-**FormaMech is installed from source until a package-index release is published.**
-If you used the earlier `piginot` distribution, use a fresh virtual environment
-for FormaMech to avoid overlapping installed files.
+| Extra | Purpose |
+| :--- | :--- |
+| `.` (base) | Contracts, metadata-only planning, RFC 8785 receipts |
+| `.[runtime]` | Lightweight bundle prediction (`numpy`, `torch`, `safetensors`) — no CAD/FEM stack required |
+| `.[cad,verify,plot]` | OpenCASCADE STEP/DXF import (`gmsh`, `ezdxf`), dual FEM (`torch-fem`, `scikit-fem`), training, qualification & plots |
+| `.[ui]` | Interactive 2D & 3D WebGL Workbench (`streamlit`, `plotly`) |
+| `.[mcp]` | Model Context Protocol (MCP 2024-11-05) server for autonomous AI agents |
+| `.[export,scale]` | ONNX Runtime export (`onnx`, `onnxruntime`) and AMG iterative solver scaling (`pyamg`) |
 
-For prediction only, use `python -m pip install -e ".[runtime]"` instead.
-For metadata-only planning, the base install `python -m pip install -e "."`
-is sufficient. On Linux, the Gmsh CAD backend may also need the OS GLU library
-(`libglu1-mesa` on Ubuntu/Debian); see the [CAD setup guide](docs/campaigns/own-cad-workflow.md#import-and-inspect).
+*On Linux, the Gmsh CAD backend may require the system GLU library (`libglu1-mesa` on Ubuntu/Debian); see the [CAD setup guide](docs/campaigns/own-cad-workflow.md#import-and-inspect). If you previously installed the older `piginot` distribution, use a fresh virtual environment.*
 
-## Quick start: predict with an existing model
+---
 
-From the repository root, verify a shipped bundle and predict a notched-plate
-field using its supplied request:
+## Quick Start
 
-```text
+### 1. Verify and Predict with a Shipped Bundle (30 seconds)
+
+```bash
 python -c "from pathlib import Path; Path('.formamech-runs/demo').mkdir(parents=True, exist_ok=True)"
 formamech bundle verify bundles/notched-v1-cp-freeze
 formamech inspect bundles/notched-v1-cp-freeze
-formamech predict bundles/notched-v1-cp-freeze --request bundles/requests/notched-in-domain.json --mode fast --no-confidence --output .formamech-runs/demo/prediction.json
+formamech predict bundles/notched-v1-cp-freeze \
+  --request bundles/requests/notched-in-domain.json \
+  --mode certified --trust-report \
+  --output .formamech-runs/demo/prediction.json
 ```
 
-The JSON contains displacement and stress fields, mesh connectivity, quantities
-of interest, units, the envelope verdict and the model's claim level. The
-[DogBone demo](docs/campaigns/s29-fast-demo.md) provides a second model and shows
-how an out-of-range request is refused. The [user guide](docs/user-guide.md)
-explains the output fields and plotting.
-
-### Use the same model from Python
+Use the same bundle directly from Python:
 
 ```python
 import json
-
 from formamech.bundle import load_bundle, predict
 from formamech.cli import parse_request
 
@@ -118,364 +177,205 @@ result = predict(bundle, inputs, queries, confidence=False).document()
 print(result["verdict"], result["claim_level"])
 ```
 
-## Examples with plots
+Generate displacement, first-Piola stress, and load-response figures for the shipped DogBone and notched-plate bundles (no training or FEM solves; see [plot gallery](docs/examples.md#prediction-plots) and [DogBone out-of-range refusal demo](docs/campaigns/s29-fast-demo.md)):
 
-Generate DogBone and notched-plate field plots, plus a load-response figure,
-using the shipped models:
-
-```text
-python -m pip install -e ".[runtime,plot]"
+```bash
 python -m examples.prediction_plots --output .formamech-runs/prediction-plots
 ```
 
 ![Notched-plate model: displacement magnitude in mm and in-plane first-Piola stress norm in MPa](docs/assets/examples/notched-fields.png)
 
-These are model predictions on the original quarter-specimen mesh. The demo
-holds geometry/material fixed and samples five strains per model. It performs
-no training or FEM solves. Choose a new output directory when rerunning it.
+### 2. Launch the Interactive 2D & 3D WebGL Workbench or Serving API
 
-The [plot gallery](docs/examples.md#prediction-plots) shows all three figures.
-The [plotting guide](examples/prediction_plots/README.md#plot-your-own-prediction)
-also shows how to turn a saved prediction from your own CAD model into PNG,
-SVG or PDF. New CAD candidates retain their own `NOT_VERIFIED` claim.
+```bash
+# Interactive Streamlit + Three.js 3D WebGL workbench (CAD import, face/edge BC picker, compile, qualify & Trust Inspector)
+python -m pip install -e ".[cad,verify,ui]"
+formamech ui --workspace .formamech-runs/workbench
 
-## End-to-end viscoelastic CAD showcase
-
-If you are new to FormaMech and want to see **how every subsystem fits together
-on one realistic engineering part** — from STEP CAD generation through
-viscoelastic physics, multi-CAD neural operators, mathematical verification
-gates, active learning, CAD lightweighting, contact/3D mechanics, and
-production deployment — start with the runnable showcase in
-[examples/viscoelastic_cad_showcase/](examples/viscoelastic_cad_showcase/README.md).
-
-```mermaid
-flowchart LR
-    S1["1. OpenCASCADE STEP\nMeshPolicy & M0/M1/M2"] --> S2["2. P6 Viscoelasticity\nFEM, Operator & Guard"]
-    S2 --> S3["3. P1 Energy & P2\nMulti-CAD OOD / LoRA"]
-    S3 --> S4["4. Dual-Backend DWR\nTier 0/1/1.5/2 & N*"]
-    S4 --> S5["5. P3 Active Learning\n& P5 CAD Design Opt"]
-    S5 --> S6["6. Follower, Contact,\n3D TET10 & MCP/FMU"]
+# Zero-dependency verified HTTP/JSON serving microservice (/health, /metrics, /v1/predict, /v1/verify-receipt, /v1/harness/invoke)
+formamech serve-api --workspace .formamech-runs/serving
 ```
 
-### Run it locally in one command (~2.5 min on CPU, no GPU required)
+See the [Interactive Workbench Guide](docs/workbench.md) and [v0.3 3D WebGL Viewer](docs/v3-capabilities.md).
 
-```text
+### 3. Run the 14-Second CPU Showcase Demo Suite (4 Flagship Demos)
+
+Exercise FormaMech's fail-closed verification funnel, autonomous MCP agent → watertight STEP pipeline, zero-approximation SNAP 3D FEM, and ASME V&V 10 / 7-axis credibility scorecard in one command (~14 s on CPU, zero external downloads; see [Showcase Demo Suite](docs/showcase-demos.md), [code guide](examples/showcase_demos/README.md), and [Colab/Jupyter notebook](examples/showcase_demos/formamech_showcase.ipynb)):
+
+```bash
+python -m pip install -e ".[cad,verify,plot,mcp]"
+python -m examples.showcase_demos --demo all --output .formamech-runs/showcase-demos
+```
+
+---
+
+## End-to-End Viscoelastic CAD Showcase
+
+Run all six core CAD, physics, multi-geometry, verification, active-learning, design-optimization, 3D `TET10`, and deployment subsystems together on one OpenCASCADE elastomer mount bracket (`nominal-bracket.step`, 40 × 20 mm genus-2 bracket with top relief notch and two asymmetric mounting holes) in **one command (~2.5 min on CPU, no GPU required)**:
+
+```bash
 python -m pip install -e ".[cad,verify,plot]"
 python -m examples.viscoelastic_cad_showcase --output .formamech-runs/showcase
 ```
 
-Running this command writes every artifact locally under `.formamech-runs/showcase/`
-(gitignored): the generated STEP CAD files (`cad/`), all six multi-panel plots
-(`plots/01..06.png`), full numerical metrics (`showcase_summary.json`), a
-tamper-checked `safetensors` viscoelastic model & trajectory checkpoint, an
-RFC 8785 SHA-256 Trust Receipt (`showcase-trust-receipt.json`), a `TRAIN`-only
-Tier 2 fallback ledger (`tier2-fallback-ledger.json`), a Verification Inspector
-dossier (`inspector-trust-dossier.md`), and an FMI 3.0 Co-Simulation FMU
-(`notched-plate.fmu`). See the [detailed showcase walkthrough and code guide](examples/viscoelastic_cad_showcase/README.md)
-for API snippets and instructions on swapping in your own STEP file or material.
+```mermaid
+flowchart LR
+    S1["1. OpenCASCADE STEP<br/>MeshPolicy & M0/M1/M2"] --> S2["2. P6 Viscoelasticity<br/>FEM, Operator & Guard"]
+    S2 --> S3["3. P1 Energy & P2<br/>Multi-CAD OOD / LoRA"]
+    S3 --> S4["4. Dual-Backend DWR<br/>Tier 0/1/1.5/2 & N*"]
+    S4 --> S5["5. P3 Active Learning<br/>& P5 CAD Design Opt"]
+    S5 --> S6["6. Follower, Contact,<br/>3D TET10 & MCP/FMU"]
+```
 
-### The engineering problem used throughout the showcase
+| Stage | Subsystem Exercised | Measured Live-Run Highlight *(1 CPU thread, `float64`, `147.2 s` total)* |
+| :---: | :--- | :--- |
+| **1** | STEP import, `MeshPolicy` & `M0/M1/M2` | Maps 8 STEP edges to 7 semantic groups; `M0 = 369 → M1 = 1,476 → M2 = 5,904` tris; area error `1.56% → 0.51%`, chord error `0.348 → 0.161 mm` |
+| **2** | P6 2-branch Generalized Maxwell viscoelasticity | Tangent FD error **`7.57e-11`**; **`27.3%`** hold stress relaxation; **`12.3×`** online speedup; `GuardedStatefulStepper` zeros peak residuals with $\dot{\mathcal{D}} \ge 0$ |
+| **3** | P1 hierarchical energy & P2 multi-CAD OOD / LoRA | `M0 → M1` cuts displacement error **`-28.5%`**; OOD gate separates ID (`0.97`) from extreme CAD (**`24.97`**, refused); `1,256`-param LoRA (`0.35 s`) reaches **`2.38%`** (`9.6×` faster than from-scratch) |
+| **4** | Dual-backend parity, Tier 0/1/1.5/2 funnel, Spectral Repair & `N*` | `TorchFem` vs. `ScikitFem` parity **`1.77e-15`**; Tier 0 **`11.6 ms`**; Reaction DWR `0.437` vs. True `0.435`; Spectral Repair rescues `det F: -1.00 → +0.66` to `7` Newton iters; honest break-even **`N* = 34.2`** |
+| **5** | P3 DWR active learning & P5 FEM-guarded lightweighting | `physics_dwr_diversity` finds **`1.81×`** higher true FEM error & **`1.93×`** broader shape spread; P5 certifies **`-9.1%`** P2-FEM-verified area reduction (`749.1 → 681.3 mm²`) |
+| **6** | Follower pressure, 2.5D contact, 3D `TET10` & 7 deployment gates | Follower unsymmetric tangent FD **`1.47e-10`**; contact penetration **`5.74e-6 mm`**; `TET4` locking refused at `nu = 0.49`; 3D operator grad FD **`5.35e-13`**; **7/7 gates PASS** (Trust Receipt, `safetensors`, Inspector dossier, sandboxed MCP, FMI 3.0 FMU) |
 
-Instead of disconnected toy squares, all six stages operate on the same
-parametric elastomer part generated via OpenCASCADE (`gmsh.model.occ`):
+![Stage 4 of the Viscoelastic CAD Showcase: live P4 DWR adjoint QoI error attribution, Tier 1.5 test-time physics LoRA, Tier 2 spectrally safe warm-start repair, and honest amortized break-even curve N*](docs/assets/examples/viscoelastic_showcase/04_verification_funnel_and_receipts.png)
 
-| Aspect | Showcase specification |
-| --- | --- |
-| **CAD part (`nominal-bracket.step`)** | **40 × 20 mm genus-2 elastomer mount bracket** with a top semi-circular relief notch (`R = 4.0 mm` at `(20, 20) mm`) and two asymmetric internal mounting holes (`R_L = 3.2 mm` at `(11, 10) mm`, `R_R = 2.6 mm` at `(29, 10) mm`); exact analytical area `721.46 mm²` |
-| **Boundary conditions** | Left vertical edge (`left_clamp`) fixed in `x, y`; right vertical edge (`right_load`) displaced axially (`u_x`); top, bottom, notch, and both internal hole boundaries traction-free (or pressurized/contacted in Stage 6) |
-| **Material model** | **2-branch Generalized Maxwell finite-strain viscoelasticity**: equilibrium modulus `E_inf = 8.0 MPa`, Poisson's ratio `nu = 0.38`, branch stiffness weights `gamma = (0.65, 0.35)`, relaxation times `tau = (0.4, 2.0) s` |
-| **Cyclic load history (Stage 2)** | **Ramp (`0 -> 0.5 s`) → Constant-strain Hold (`0.5 -> 1.5 s`) → Unload (`1.5 -> 2.0 s`)** evaluated at an unseen peak displacement `u_max = 3.6 mm` (9% nominal strain) |
-| **Epistemic scope (ASME V&V 10)** | Newly trained showcase artifacts carry `claim_level = "NOT_VERIFIED"` and `experimental_validation = False` — all accuracy and error metrics represent **numerical verification against converged P2 FEM** (`147.2 s` total wall time in `float64` on 1 CPU thread) |
-
-### Feature-contribution summary
-
-| Stage | Time | FormaMech feature | What problem it solves | Measured contribution (live run) |
-| --- | :---: | --- | --- | --- |
-| **1** | `4.8 s` | STEP import, `MeshPolicy` & `M0/M1/M2` hierarchy | Prevents coarse hole approximation or silent CAD defeaturing | Maps 8 STEP edges to 7 semantic boundaries; builds `M0 = 369 -> M1 = 1,476 -> M2 = 5,904` tris; distinct-remesh area error drops **`1.56% -> 0.51%`** & chord error drops **`0.348 -> 0.161 mm`** |
-| **2** | `77.1 s` | P6 viscoelastic FEM, energy operator & `GuardedStatefulStepper` | Captures rate-dependent hysteresis/relaxation & prevents neural rollout drift | Algorithmic tangent FD error **`7.57e-11`**; **`27.3%`** hold stress relaxation; **`12.3x`** online speedup (`0.231 s` vs `2.84 s` FEM); guarded hybrid (`3` operator + `5` FEM fallback) zeros peak residuals & cuts max reaction error **`8.44% -> 7.46%`** |
-| **3** | `31.9 s` | P1 hierarchical energy & P2 multi-CAD tokens / OOD / LoRA | Generalizes across CAD variants, refuses extrapolation, adapts cheaply | `M0 -> M1` energy cuts displacement error **`2.35% -> 1.68%` (`-28.5%`)**; 12-ch tokens cover all 3 loops; OOD gate separates ID (`0.97`) from extreme CAD (**`24.97`**, refused); `1,256`-param LoRA (`0.35 s`) reaches **`2.38%`** error vs Zero-Shot **`3.07%`** & From-Scratch **`3.51%`** (`9.6x` faster) |
-| **4** | `3.5 s` | Dual-backend DWR, Tier 0/1/1.5/2 funnel, spectral repair & `N*` | Certifies errors, repairs bad starts & proves when surrogates pay off | `TorchFem` vs `ScikitFem` parity **`1.77e-15`**; Tier 0 gate **`11.6 ms`**; live DWR tracks true error across 4 QoIs (Reaction DWR `0.437` vs True `0.435`); Tier 1.5 TTA cuts energy **`3.41%`** & residual **`3.82 -> 3.12`**; Warm Newton cuts Cold FEM **`14 -> 4` iters (`3.5x`)** while **Spectral Repair** rescues a folded start (`det F: -1.00 -> +0.66`) to **`7` iters**; RFC 8785 receipt verified; break-even **`N* = 34.2` queries** |
-| **5** | `22.0 s` | P3 DWR active learning & P5 FEM-guarded CAD lightweighting | Targets FEM budget to hard cases & prevents unsafe AI design optimization | `physics_dwr_diversity` selects **`8.02%`** mean true FEM error (**`1.81x`** vs Random `4.42%`) & **`0.589`** geometry spread (**`1.93x`** vs `0.306`) + `TRAIN`-only fallback ledger; P5 certifies **`-9.1%` P2-FEM-verified area reduction** (`749.1 -> 681.3 mm²`, Hole `R: 2.60 -> 4.26 mm`, Notch `R: 3.20 -> 4.00 mm`) |
-| **6** | `3.8 s` | Follower pressure, 2.5D contact, 3D `TET10` & deployment gates | Handles nonlinear loads/contact/3D locking & safe production serving | Follower unsymmetric tangent FD err **`1.47e-10`**; 2.5D contact penetration **`5.74e-6 mm`** (`F_y = -3.54 N/mm`); `TET4` locking refused at `nu = 0.49`; 3D `O(N*S)` operator grad FD err **`5.35e-13`**; **7/7 deployment gates PASS** (Trust Receipt, `safetensors` checkpoint, Inspector dossier, sandboxed MCP server, FMI 3.0 FMU) |
+See the [full 6-stage walkthrough, plots, and API guide](examples/viscoelastic_cad_showcase/README.md) for instructions on swapping in your own STEP geometry or material law.
 
 ---
 
-### Stage 1 — OpenCASCADE STEP import, local `MeshPolicy` & `M0/M1/M2` hierarchy
+## Autonomous AI-Agent & MCP Harness
 
-![Stage 1: OpenCASCADE STEP import, local MeshPolicy refinement, and distinct-remesh geometric convergence](docs/assets/examples/viscoelastic_showcase/01_cad_import_and_hierarchy.png)
+FormaMech exposes its full capability catalog through a sandboxed, budget-guarded, hash-chained harness designed for direct autonomous AI-agent operation ([AGENTS.md](AGENTS.md), [v0.4 Agent Harness Guide](docs/v4-agent-harness.md)).
 
-- **What is done:** FormaMech generates `nominal-bracket.step` via OpenCASCADE using exact analytical `Circle` curves (never coarse polygonal approximations), validates curve qualification and sagitta chord tolerances via `MeshPolicy`, labels all 8 CAD edges into 7 semantic boundary groups, builds a nested `M0 -> M1 -> M2` `MeshHierarchy`, and runs three independent STEP remeshes (`h = 4.5, 2.8, 1.8 mm`) to measure true CAD-to-mesh discretization error.
-- **How to read the plot:**
-  - **Panel A** shows the imported CAD geometry colored by semantic boundary group (`left_clamp` red, `right_load` orange, `notch_free` purple, `left_hole` teal, `right_hole` emerald, `top/bottom_free` dark slate) over the `M0` mesh (`369` triangles).
-  - **Panel B** shows the `M1` mesh (`1,476` triangles) with visibly denser local `PointSize` refinement clustered around the relief notch and both holes where stress gradients concentrate (`M2` further refines to `5,904` triangles).
-  - **Panel C** plots area error vs. the exact analytical CAD area (navy solid curve, left axis) and maximum curve chord error (amber dashed curve, right axis) as mesh size `h` gets finer from left to right.
-- **What it contributes:** Before a single neural weight is trained, users get quantitative proof of geometric fidelity — area error drops from **`1.56% -> 1.05% -> 0.51%`** and maximum curved-edge chord error drops from **`0.348 -> 0.161 mm`**.
+### Option A — Model Context Protocol (`MCP 2024-11-05` over stdio)
 
----
+```bash
+python -m pip install -e ".[cad,verify,mcp]"
+formamech mcp serve --workspace .formamech-runs/agent-study --max-dofs 150000
+```
 
-### Stage 2 — P6 finite-strain viscoelasticity & guarded hybrid rollout
+- **18 Tools:** progressive discovery (`discover_capabilities`, `describe_capability`, `invoke_capability`, `session_status`, `describe_state_machines`) plus direct CAD, FEM, optimization, and verification tools.
+- **6 Resources:** `formamech://capabilities`, `formamech://state-machines`, `formamech://session/status`, `formamech://session/ledger`, `formamech://workspace/tree`, `formamech://artifact/{relpath}`.
+- **5 Prompts:** `cad-to-verified-surrogate`, `multiphysics-3d-audit`, `experimental-vv10-calibration`, `generative-lightweighting`, `diagnose-refusal-or-ood`.
 
-![Stage 2: P6 cyclic viscoelastic hysteresis, hold stress relaxation, guarded FEM fallback, and deformed peak stress field](docs/assets/examples/viscoelastic_showcase/02_viscoelastic_p6_rollout.png)
+### Option B — Machine-Readable Agent CLI & LLM Tool Schema Exporters
 
-- **What is done:** Assigns a **2-branch Generalized Maxwell** viscoelastic model to the bracket, verifies its closed-form algorithmic tangent against central finite differences (`7.57e-11`), runs a P2 incremental FEM reference over a cyclic **Ramp → Hold → Unload** history at an unseen 9% strain amplitude (`u_max = 3.6 mm`, checking both exact CPU state-hash replay and `dt`-halving sensitivity), trains `HistoryAwareViscoelasticOperator` **purely via incremental variational potential energy (zero FEM displacement labels)** over three training amplitudes (`2.0, 3.2, 4.4 mm`), saves/reloads a tamper-checked `safetensors` artifact, and compares pure neural rollout against `GuardedStatefulStepper`.
-- **How to read the plot:**
-  - **Panel A (Hysteresis Loop):** Axial reaction force vs. applied displacement `u_x`. The dash-dot grey baseline shows the equilibrium elastic limit (`E_inf`, zero memory, no hysteresis loop). The navy curve (P2 FEM reference) opens a wide hysteresis loop and drops vertically during the hold at `u_x = 3.6 mm`; orange dashes are the pure neural operator (`12.3x` faster) and green triangles are `GuardedStatefulStepper`.
-  - **Panel B (Stress Relaxation in Time):** Reaction force vs. time `t`. Inside the shaded yellow constant-strain hold (`0.5–1.5 s`), force relaxes by **`27.3%`** as the two Maxwell branches dissipate internal viscous energy. **Red circles** mark the exact steps where `GuardedStatefulStepper` detected elevated residual and triggered exact P2 FEM fallback.
-  - **Panel C (Residual & Dissipation):** Compares per-step discrete equilibrium residuals of the pure operator (orange bars) vs. the guarded stepper (green bars) against the guard threshold (red dashed line, `2.83 N/mm`). Whenever an orange bar crosses the red line (`t = 0.50–1.50 s`), the guarded stepper falls back to FEM and collapses the green residual bar to `~0`. The purple curve (right axis) verifies thermodynamically nonnegative viscous dissipation (`D >= 0`) at every step.
-  - **Panel D (Deformed Stress Field):** Actual 1×-scale deformed bracket at peak load (`t = 0.5 s`) shaded by first Piola-Kirchhoff stress norm `||P||` over the faint grey undeformed outline, highlighting stress concentrations at the top notch root and mounting-hole ligaments (`min det F = 0.975 > 0`).
-- **What it contributes:** Combines **`12.3x` online neural rollout speed** (`0.231 s` vs. `2.84 s` FEM) with an automatic physics guard that prevents unbounded rollout drift (`8.44% -> 7.46%` worst-step reaction error, zero peak residuals, verified state-bound checkpointing).
+```bash
+formamech agent capabilities --domain optimize
+formamech agent describe optimize.topology_simp_3d
+formamech agent invoke cad.generate_sample_3d --workspace .formamech-runs/study --args-json '{"template":"box"}'
+formamech agent invoke fem.solve_3d_solid --workspace .formamech-runs/study --dry-run --args-json '{"youngs_modulus_mpa":100.0}'
+formamech agent verify-ledger --workspace .formamech-runs/study
+formamech agent export-tools --provider openai --mode progressive
+```
 
----
+### Option C — Python SDK (`FormaMechAgentHarness`)
 
-### Stage 3 — P1 hierarchical energy & P2 multi-CAD tokenization, OOD gate & LoRA
+```python
+from piginot.harness import FormaMechAgentHarness, HarnessBudget
 
-![Stage 3: P1 hierarchical M0-to-M1 energy gain, P2 12-channel boundary/load tokens, OOD separation, and budgeted LoRA adaptation](docs/assets/examples/viscoelastic_showcase/03_p1_p2_hierarchical_and_lora.png)
+harness = FormaMechAgentHarness(
+    ".formamech-runs/study",
+    budget=HarnessBudget(max_fem_solves=16),
+)
+caps = harness.invoke("discover.capabilities", {"domain": "cad"})
+env = harness.invoke("cad.generate_sample_3d", {"template": "box", "mesh_size_mm": 7.0})
+assert env.ok
+```
 
-- **What is done:** Evaluates two core modeling upgrades on the bracket family: (1) **P1 hierarchical `M0 -> M1` energy training** compared head-to-head against single-level training at the same 80-step budget; and (2) **P2 multi-CAD generalization** — encoding arbitrary genus-2 CAD brackets with 12-channel boundary/load tokens, fitting a `GeometryOODDetector` across 4 training bracket variants, testing an unseen in-distribution variant plus an extreme out-of-distribution bracket, and adapting a pretrained operator with a **`<= 10%`-budget Low-Rank Adapter (LoRA)** vs. zero-shot and from-scratch training.
-- **How to read the plot:**
-  - **Panel A (P1 Hierarchical Energy):** Compares Baseline (slate) vs. P1 Hierarchical `M0 -> M1` (teal) across displacement error (`u Rel L2`), first-Piola stress error (`P Rel L2`), and total energy gap.
-  - **Panel B (12-Channel Boundary/Load Tokens):** Shows the `45` area-weighted boundary tokens distributed around all 3 closed loops (outer perimeter + notch + 2 holes), colored by physical boundary role with arrows depicting unit outward normals.
-  - **Panel C (OOD Gate):** Horizontal bars show each CAD part's Mahalanobis distance from the training geometry manifold vs. the red dashed refusal threshold (`3.50`). Green bars pass; red bars are rejected before serving.
-  - **Panel D (LoRA Adaptation):** Compares displacement error and wall time on an unseen CAD bracket for Zero-Shot (orange, `0` steps), P2 LoRA (green, `1,256` adapter parameters, `0.35 s`), and From-Scratch training (navy, 100% step budget, `3.35 s`).
-- **What it contributes:** P1 cuts displacement error by **`-28.5%`** (`2.35% -> 1.68%`; stress error `27.8%` vs `24.0%` at this short 80-step budget is reported transparently rather than hidden). P2 cleanly blocks extrapolated CAD (`24.97 > 3.50` vs. `0.97` in-distribution) and adapts to unseen CAD parts **`9.6x` faster** than training from scratch while achieving **lower error** (`2.38%` vs. `3.07%` zero-shot and `3.51%` from-scratch).
-
----
-
-### Stage 4 — Dual-backend parity, three-tier verification funnel & break-even `N*`
-
-![Stage 4: P4 live DWR adjoint QoI error attribution, Tier 1.5 test-time physics LoRA, Tier 2 spectrally safe warm-start repair, and amortized break-even curve](docs/assets/examples/viscoelastic_showcase/04_verification_funnel_and_receipts.png)
-
-- **What is done:** Runs FormaMech's complete verification and certification stack on the bracket: (1) cross-checks `TorchFemBackend` against `ScikitFemBackend`; (2) times the **Tier 0** zero-FEM admissibility gate on both clean and deliberately inverted fields; (3) runs **Tier 1** conformal bands and **P4 live DWR adjoint error attribution** across four engineering QoIs; (4) pushes the operator to an unseen **12% strain** and applies label-free **Tier 1.5 Test-Time Physics LoRA**; (5) benchmarks **Tier 2** cold FEM vs. warm Newton vs. a severely corrupted folded prediction (`det F = -1.00`) with and without **Spectrally Safe Warm-Start Repair**; and (6) emits an **RFC 8785 SHA-256 Trust Receipt** alongside the honest **amortized break-even query count `N*`**.
-- **How to read the plot:**
-  - **Panel A (P4 Live DWR Attribution):** Log-scale comparison of true surrogate-vs-FEM absolute error (navy) vs. the live P4 DWR adjoint estimate (teal) across Reaction Force, Avg `P11` Stress, Total Strain Energy, and Smoothed Peak von Mises stress (computed purely via one linear adjoint solve per QoI — no nonlinear FEM solve).
-  - **Panel B (Tier 1.5 TTA):** Label-free nondimensional potential energy decreasing monotonically across Test-Time Physics LoRA steps at unseen 12% strain.
-  - **Panel C (Tier 2 Spectral Repair):** Converged Newton iterations required for exact FEM solution from four starting guesses: Cold Zero Start (`14` iters), Surrogate Warm Start (`4` iters), Raw Folded Start (red **`FAILED (det F < 0)`**), and Spectrally Repaired Warm Start (`7` iters).
-  - **Panel D (Break-Even `N*`):** Cumulative wall-clock cost of Pure FEM (slate line) vs. FormaMech including full upfront training + calibration + serving (teal line). The orange dot marks `N*` — the exact query count where the surrogate becomes strictly faster end-to-end than running FEM directly.
-- **What it contributes:** Independent backends agree to machine precision (**`1.77e-15`**); Tier 0 filters bad fields in **`11.6 ms`**; P4 DWR closely predicts true QoI error (Reaction Force `0.437` vs. `0.435`); Tier 1.5 drops unseen-strain energy by **`3.41%`** and residual **`3.82 -> 3.12`**; Spectral Repair rescues an unsolvable folded prediction (`det F: -1.00 -> +0.66`) and still halves Cold FEM iterations; and `N* = 34.2` queries (`10.9` calibration-only) tells users honestly when amortization pays off.
+Every invocation returns a fail-closed `HarnessEnvelope` (`ok`, `error_code`, `recovery_hint`, `allowed_next_actions`, `receipt_sha256`) logged to a tamper-evident SHA-256 hash-chained `ledger.jsonl`.
 
 ---
 
-### Stage 5 — P3 DWR active learning + fallback loop & P5 FEM-guarded CAD design
+## Train and Qualify on Your Own CAD
 
-![Stage 5: P3 DWR active learning vs random DOE, P5 FEM-guarded lightweighting trajectory, and initial vs optimized CAD geometry](docs/assets/examples/viscoelastic_showcase/05_p3_active_learning_and_p5_design_opt.png)
+Work inside a separate folder outside the source checkout or under gitignored `.formamech-runs/`, keeping the source checkout clean and committed for numerical execution.
 
-- **What is done:** Demonstrates two closed-loop workflows connecting neural surrogates back to authoritative FEM: (1) **P3 Active Learning** evaluates an 8-design `TRAIN`-only CAD candidate pool under a 3-solve FEM budget, comparing `random_doe`, `physics_indicator`, and `physics_dwr_diversity`, while logging Tier 2 escalations in a `TRAIN`-only `FallbackFeedbackLedger` (with explicit non-label-free disclosure for multi-fidelity loss); and (2) **P5 FEM-Guarded CAD Lightweighting** minimizes bracket material area by enlarging the mounting holes and top relief notch while enforcing a hard P2-FEM-verified axial stiffness floor (`>= 8.22 N/mm`, 80% of initial `10.28 N/mm`).
-- **How to read the plot:**
-  - **Panel A (P3 Active Learning):** For each selection strategy, the navy bar (left axis) shows the mean true FEM error of the 3 chosen designs (higher = better error discovery), and the teal bar (right axis) shows their geometric diversity spread (higher = broader shape coverage).
-  - **Panel B (P5 Lightweighting Trajectory):** Tracks bracket area (navy solid, left axis — lower is lighter) and surrogate reaction force (green dashed, right axis) across trust-region iterations relative to the red dotted minimum stiffness limit (`8.22 N/mm`). The **orange star** marks the final **P2-FEM-verified** feasible optimum (`8.21 N/mm`, within `0.05 N/mm` constraint tolerance). Notice how the surrogate explored further down to `659 mm²`, but P2 FEM rejected those overly flexible candidates and certified the safe `681.3 mm²` optimum instead.
-  - **Panel C (Shape Overlay):** Directly overlays the Initial CAD Bracket contour (grey) with the P5 Optimized P2-FEM-Verified contour (emerald green), visually showing the enlarged left/right mounting holes and deeper relief notch.
-- **What it contributes:** P3 discovers **`1.81x` higher true error** (`8.02%` vs. `4.42%`) and **`1.93x` broader geometry coverage** (`0.589` vs. `0.306`) than random sampling; P5 delivers a **`-9.1%` P2-FEM-verified mass/area reduction** (`749.1 -> 681.3 mm²`, Hole `R: 2.60 -> 4.26 mm`, Notch `R: 3.20 -> 4.00 mm`) while guaranteeing **zero unverified surrogate designs are ever accepted**.
+### 2D Fixed-Profile STEP / DXF Workflow
 
----
-
-### Stage 6 — Extended nonlinear physics & production deployment gates
-
-![Stage 6: Non-conservative follower pressure, 2.5D rigid-indenter contact, 3D TET10 operator, and 7-gate production deployment verification](docs/assets/examples/viscoelastic_showcase/06_extended_physics_3d_and_deployment.png)
-
-- **What is done:** Exercises FormaMech's extended nonlinear mechanics and production deployment interfaces: (1) **non-conservative follower pressure** (`0.06 MPa` remaining normal to the deformed top and notch edges, verifying the exact unsymmetric load-stiffness tangent against finite differences); (2) **2.5D plane-strain frictionless rigid-indenter contact** (pressing a rigid `R = 6.5 mm` circular punch into the elastomer shoulder using Armijo energy-backtracking Augmented Lagrangian Newton); (3) **3D volumetric `TET10` mechanics** (confirming linear `TET4` locking refusal at `nu = 0.49` and finite-difference accuracy of the `O(N*S)` `Surface3DEnergyOperator` 3D autograd gradients); and (4) **7 automated production & epistemic deployment checks** (RFC 8785 Trust Receipt, tamper-checked viscoelastic `safetensors` checkpoint, Verification & Trust Inspector Markdown dossier, sandboxed 5-tool MCP Server with path-escape refusal, and FMI 3.0 Co-Simulation FMU export + in-/out-of-envelope evaluation).
-- **How to read the plot:**
-  - **Panel A (Follower Pressure):** Deformed bracket under live normal pressure colored by displacement magnitude `||u||` (`max = 5.59 mm`) over the faint undeformed mesh; unsymmetric tangent FD error = **`1.47e-10`**.
-  - **Panel B (2.5D Rigid-Indenter Contact):** Rigid red circular punch indenting the top-left shoulder (`-u_y` up to `0.95 mm`), converging in `2` Augmented Lagrangian iterations to **`5.74e-6 mm`** maximum penetration and **`F_y = -3.54 N/mm`** contact reaction (`admissible = True`).
-  - **Panel C (3D `TET10` & Surface Operator):** 3D volumetric bracket block (`36` quadratic `TET10` elements); linear `TET4` is refused at `nu = 0.49` to prevent volumetric locking, and 3D `Surface3DEnergyOperator` displacement gradients match finite differences to **`5.35e-13`**.
-  - **Panel D (Deployment Scoreboard):** Live pass/fail summary of all 7 production, provenance, security-sandbox, and epistemic verification gates (**7/7 PASS**).
-- **What it contributes:** Proves the same codebase scales beyond static 2D displacement pulls into follower loads, large-deformation elastomer contact, locking-safe 3D mechanics, interactive trust dossiers, sandboxed LLM/agent tooling (MCP), and standard FMI 3.0 co-simulation digital twins.
-
-## Train on your own CAD
-
-Use a separate working folder containing your CAD file: outside the source
-checkout, or under its ignored `.formamech-runs/` directory. Run the commands in
-this section from that folder, with the installed virtual environment active.
-Keep the source checkout clean and committed for numerical execution.
-
-### 1. Import and inspect the profile
-
-```text
+```bash
+# 1. Import and inspect boundary identifiers (see docs/campaigns/own-cad-meshing.md for MeshPolicy)
 formamech cad import profile.step --unit mm --mesh-size-mm 1 --output geometry
 formamech cad inspect geometry
-```
 
-Use a supported `.step`, `.stp` or `.dxf` profile. Inspection lists boundary
-identifiers and coordinates; use those identifiers to choose your clamps,
-prescribed displacements and free edges. A [mesh policy](docs/campaigns/own-cad-meshing.md)
-adds curvature and local feature sizing. Choose and inspect the mesh before
-training.
-
-### 2. Describe the physics and training budget
-
-Create `physics.json` using the [CAD settings guide and boundary example](docs/campaigns/own-cad-workflow.md#define-material-boundaries-and-ranges).
-You provide:
-
-- **Material:** the constitutive model, parameters and their units/ranges.
-- **Boundary conditions:** straight clamped/displaced edges, valid symmetry
-  conditions, and every traction-free boundary, including holes.
-- **Loads:** displacement parameters and the ranges the model should learn.
-- **Training and comparison:** optimizer budget, seeds, sampling counts, FEM
-  settings, quantities of interest and accuracy targets.
-
-Boundary labels are explicit entries in JSON, selected from `cad inspect`;
-there is currently no graphical edge selector. Every boundary group must be
-assigned a condition.
-
-### 3. Prepare inputs and review the plan
-
-```text
+# 2. Bind material, boundary conditions & load ranges, then inspect the execution plan before running
 formamech cad prepare --project geometry --settings physics.json --output inputs --execution-profile
 formamech compile --spec inputs/problem.json --config inputs/config.json --output preview --plan-only
-```
 
-Preparation captures the installed execution environment and binds the inputs
-to the geometry. `--plan-only` writes `preview/plan.json` without training or
-FEM solves. Review it before starting the run.
-
-### 4. Train and compare with FEM
-
-```text
+# 3. Train, compare with FEM, and export a hash-bound candidate bundle (supports --resume)
 formamech compile --spec inputs/problem.json --config inputs/config.json --output run
+
+# 4. Run policy-driven 7-family numerical qualification, split-conformal calibration & deployment gates
+formamech qualify run run/candidate-bundle --preset dev --sample-dev 9 --backend torch-fem --output qual
+formamech qualify verify run/candidate-bundle --manifest qual/qualification-manifest.json --min-claim DEVELOPMENT_VERIFIED
 ```
 
-The compiler checks the material and boundary lifting, trains the energy-form
-operator, compares it with FEM, and exports a candidate when export succeeds.
-Read `run/report.md` and `run/report.json` for the stage outcomes and per-case
-comparisons. An execution finishing does not by itself establish accuracy;
-exit code `3` indicates scientific refusal or incomplete evidence.
+- See [own-CAD workflow](docs/campaigns/own-cad-workflow.md), [meshing & convergence](docs/campaigns/own-cad-meshing.md), [compiler guide](docs/campaigns/s28-compiler-guide.md), [custom materials](docs/campaigns/s29-custom-material.md), and [model qualification](docs/qualification.md).
+- To **save and reuse** a bundle on another machine, copy the entire `candidate-bundle/` directory, install `formamech[runtime]`, run `formamech bundle verify`, and predict—runtime prediction requires neither the CAD file nor the mesher/FEM stack ([bundle guide](docs/bundle.md)).
 
-To continue an interrupted run, repeat this command with `--resume`, keeping
-the same inputs, budget and execution profile. Changing the geometry, material
-ranges or budget requires a new run. See the [full workflow](docs/campaigns/own-cad-workflow.md)
-for format limits, settings and reference-convergence checks.
+### 3D STEP Solids, Parametric Families & Legacy CAE Archives
 
-## Save and reuse your model
+```bash
+# 3D STEP solid generation, TET10 meshing & inspection (docs/workflow_3d.md)
+formamech cad sample-3d --template mounting-lug --output .formamech-runs/lug.step
+formamech cad import-3d .formamech-runs/lug.step --unit mm --mesh-size-mm 6.2 --element tet10 --output .formamech-runs/geom3d
+formamech cad inspect-3d .formamech-runs/geom3d
 
-When export succeeds, `run/candidate-bundle/` contains the trained weights,
-fixed mesh, material/problem specification, input envelope and supporting
-records. Its manifest binds the files by their hashes.
+# Parametric 2D/3D CAD families & FEM-guarded optimization (docs/parametric_cad.md, docs/v3-capabilities.md)
+formamech cad parametric init --help
+formamech cad parametric-3d --help
 
-```text
-formamech bundle verify run/candidate-bundle
-formamech inspect run/candidate-bundle
-formamech predict run/candidate-bundle --request request.json --mode fast --no-confidence --output prediction.json
+# Solver-agnostic CAE archive ingestion & screening (.inp, .cdb, .bdf, .k, VTU/XDMF — docs/v3-capabilities.md, docs/v5-production-gap.md)
+formamech ingest --help
 ```
-
-Create `request.json` with the names, units and values declared by **your
-candidate's envelope**, following the [request format](docs/bundle.md#request).
-The specimen demo requests belong to their own models.
-
-Copy or archive the **entire bundle directory**, preserving its files and
-relative paths. On the destination machine, install a compatible FormaMech
-version with the `runtime` extra, verify the bundle, and predict again. Runtime
-prediction needs neither the original CAD file nor the mesher/FEM stack. Keep
-the CAD, inputs, checkpoints and comparison reports separately to reproduce
-or resume training.
-
-## Advanced workflows (P1–P6)
-
-Beyond fixed-geometry hyperelastic compilation, FormaMech includes six
-integrated physics-informed and FEM-guarded workflows exposed through both the
-`formamech` CLI and Python APIs. All newly generated candidates, adapters,
-optimization reports and trajectory rollouts carry explicit
-`claim_level = "NOT_VERIFIED"` provenance until formally qualified.
-
-| Track | Capability | CLI / Entry Point |
-| --- | --- | --- |
-| **P1** | Hierarchical `M0/M1/M2` CAD mesh convergence & multi-level energy training | `formamech cad import --hierarchy`, `formamech cad hierarchy`, `formamech cad convergence` |
-| **P2** | Multi-CAD geometry tokens, OOD gate & budgeted (`<= 10%`) low-rank adapters (`safetensors`) | `formamech cad adapt` |
-| **P3** | Certificate-driven `TRAIN`-only active FEM acquisition (`FEMCostLedger`, multi-fidelity disclosure) | `formamech active select`, `formamech.active.run_active_fem_campaign` |
-| **P4** | CAD-level numerical trust reports (`CADTrustReport`) with live DWR adjoints in certified/exact serving | `formamech predict --mode certified --trust-report` |
-| **P5** | FEM-guarded differentiable design optimization with periodic FEM FD gradient checks & final FEM verification | `formamech optimize` |
-| **P6** | Stateful finite-strain generalized-Maxwell viscoelasticity, history-aware operator & guarded checkpoints | `formamech stateful rollout` |
-| **Q1** | Continuous numerical model qualification, split-conformal calibration, CI regression diffs & deployment gates | `formamech qualify run\|verify\|diff`, `--require-qualified` |
-| **W1** | Interactive 2D Engineering Workbench (CAD import, clickable boundary picker, material/plan forms, background train/qualify, trust inspector) | `formamech ui --workspace ...` |
-| **J2** | Small-strain J2 elastoplasticity (linear & Voce hardening; 3D, plane strain, Schur-condensed plane stress; Ortiz–Steinmann operator + guarded FEM rollout) | `formamech stateful verify-tangent`, `formamech.stateful` |
-| **PCAD** | Parametric 2D CAD families with `TopologyStabilityGuard`, `GeometryOODDetector`, `cad-parametric-v1` bundles & FEM-guarded lightweighting | `formamech cad parametric init\|sample\|train\|predict\|qualify` |
-| **3D** | End-to-end 3D solid STEP import, `TET10` meshing (`TET4` locking guard), dual nonlinear FEM (`torch-fem-3d` & `scikit-fem-3d`) & $O(N\cdot S)$ `Surface3DEnergyOperator` | `formamech cad sample-3d\|import-3d\|inspect-3d`, `piginot.training.energy_engine_3d` |
-
-## Specialized engineering workflows
-
-Beyond fixed-geometry 2D hyperelastic compilation, FormaMech ships five
-documented, end-to-end specialized workflows covering qualification, visual
-onboarding, elastoplasticity, parametric CAD exploration, and 3D solid
-mechanics:
-
-| Specialized workflow | Guide | Key capability & verified highlight |
-| --- | --- | --- |
-| **Continuous model qualification & deployment gates** | [docs/qualification.md](docs/qualification.md) | Policy-driven 7-family verification (`reduce_families`), `DEV`-fitted split-conformal calibration, CI regression diffs (`qualify diff`), and fail-closed `--require-qualified` gates on `predict`, `export`, and `mcp`. |
-| **Interactive 2D Engineering Workbench** | [docs/workbench.md](docs/workbench.md) | Guided 5-stage Streamlit + Plotly browser GUI (`formamech ui`) with clickable boundary assignment, live lifting validation, background compile/qualify jobs, and Trust Inspector writing 100% CLI-reproducible projects (plus `docker/Dockerfile.ui`). |
-| **Small-strain J2 elastoplasticity** | [docs/plasticity.md](docs/plasticity.md) | Unified radial-return kernel (3D, plane strain, Schur-condensed plane stress; tangent FD errors `4.7e-11–1.6e-9`), P2 cyclic hysteresis matching analytical to `<= 2.2e-12`, Ortiz–Steinmann variational operator, and `GuardedStatefulStepper` fallback capturing permanent 45° shear bands. |
-| **Parametric CAD & geometry-aware exploration** | [docs/parametric_cad.md](docs/parametric_cad.md) | Reusable `BoundaryEnergyOperator` + `GeometryOODDetector` across a parametric CAD family: **`1.72%`** mean displacement rel-$L^2$ across 12 unseen notched brackets (`HOLDOUT_VERIFIED`), **`100%`** OOD/genus-change refusal, and **`-25.29%`** P2-FEM-verified area reduction. |
-| **End-to-end 3D CAD, nonlinear FEM & 3D PI-GINOT** | [docs/workflow_3d.md](docs/workflow_3d.md) | OpenCASCADE 3D STEP $\to$ `TET10` (`TET4` locking refused at $\nu \ge 0.45$), dual 3D FEM (`0.0066%` L-bracket parity at 45% arm bending; `< 1.8e-15 mm` 25%-stretch patch parity), and a `316,851`-param `Surface3DEnergyOperator` on a `9,498`-DOF 3D mounting lug (`5.20%` mean unseen u rel-$L^2$, `4.19%` peak $\sigma_{vM}$ error, **`165.4×`** speedup, `-46%` warm-start Newton iters, $N^* = 59$). |
-| **Open-source 3D PI-GINOT studies (Studies 1–4)** | [docs/open-source-3d-studies.md](docs/open-source-3d-studies.md) | Four reproducible 3D studies on public `CC0-1.0`/`CC-BY-4.0` datasets (fetched on demand): `55k`-node 3D CHT cold plate (`4.81 K` RMSE, AS6983 `5/5`), unified multi-topology 3D operator across 3 CAD families (`1.84%–5.24%`, `100%` OOD refusal, `5.2 s` 3D LoRA), blind `694 Hz` 3D structural digital twin on `21,327` real FOS crane-beam samples (`10.71 µε` RMSE, `R² = 0.975`), and zero-approximation 3D phase-field fracture warm-start (`-22.3%` Miehe Newton solves, `-67.2%` at snap-through, `1.33×` exact wall speedup). |
-| **Robotics Physics AI & real-data studies (v0.6, Studies R1–R5)** | [docs/v6-robotics.md](docs/v6-robotics.md) · [docs/robotics-studies.md](docs/robotics-studies.md) | Pure-MIT robotics suite (`V6-R1`–`V6-R6`: 3D follower pressure, Cosserat & solid Capstan tendons, $C^\infty$ 3D SDF contact + DiffMJX CFD, implicit 3D nonlinear dynamics, Port-Hamiltonian dynamics, `< 1 ms` QP-MPC + Conformal CBF, AB-UPT/Transolver++ scaling, MuJoCo/ROS 2 bridges) validated across 5 real hardware datasets: GelSight Mini touch (`796 Hz`, `0.69 N` hybrid V&V 10 `VALIDATED`, `-39.7%` probes), 100k CRL-CTCR continuum poses (`0.71 mm` @ `1,898 Hz`), 5-DoF SPONGE soft arm (`0` vs. `24` safety breaches @ `2,142 Hz`), 182 human brain specimens (`346×` speedup, `100%` AS6983), and 148k Franka NIST assembly frames (`CERTIFIED` 3D SIMP finger + watertight STEP). |
-
-![FormaMech v0.6 Robotics Physics AI Showcase: 5 real-data studies spanning tactile fingertip contact, continuum surgical robots, safe soft-arm MPC/CBF control, human brain tissue palpation, and NIST robotic assembly co-design](docs/assets/studies_robotics/linkedin/linkedin_hero_5in1.gif)
 
 ![3D CAD and nonlinear FEM: 316,851-parameter Surface3DEnergyOperator on a 3,166-node TET10 industrial mounting lug showing unseen multi-axial holdout errors, honest break-even N*, and 3D FEM vs. neural stress fields](docs/assets/workflows/workflow_3d_mounting_lug_operator.png)
 
-![Parametric CAD exploration: FEM-guarded trust-region lightweighting achieving -25.29% P2-FEM-verified area reduction while enforcing stress and stiffness constraints](docs/assets/workflows/parametric_cad_fem_optimization.png)
+---
 
-![Small-strain J2 elastoplasticity: cyclic load-unload-reload bracket hysteresis, GuardedStatefulStepper escalation, peak von Mises stress, and unloaded 45-degree permanent plastic shear bands](docs/assets/workflows/plasticity_bracket_guarded_rollout.png)
+## Complete Capability & Documentation Map
 
-Try live certified DWR trust reporting, FEM-guarded design optimization on a
-shipped bundle, and deterministic `TRAIN`-only active selection using the
-supplied configs in [examples/advanced_workflows/](examples/advanced_workflows/README.md):
+### Workflows, Solvers & Production Modules
 
-```text
-formamech predict bundles/notched-v1-cp-freeze --request bundles/requests/notched-in-domain.json --mode certified --trust-report --output .formamech-runs/certified-trust.json
-formamech optimize bundles/notched-v1-cp-freeze --problem examples/advanced_workflows/notched_design_problem.json --output .formamech-runs/opt-report.json
-formamech active select --plan examples/advanced_workflows/active_plan.json --pool examples/advanced_workflows/active_train_pool.json --output .formamech-runs/selected-batch.json
-```
+| Domain | Track / Release | Key Capabilities | Guide |
+| :--- | :---: | :--- | :--- |
+| **Core Workflows** | `P1`–`P6` | Hierarchical `M0/M1/M2` energy training, multi-CAD tokens/OOD/LoRA, DWR active FEM, live `CADTrustReport` DWR adjoints, FEM-guarded design opt, viscoelastic rollouts | [Advanced Workflows](docs/advanced-workflows.md) · [Examples](examples/advanced_workflows/README.md) |
+| **Qualification & Gates** | `Q1` | 7-family `reduce_families` verification, `DEV` split-conformal calibration, CI regression diffs (`qualify diff`), `--require-qualified` gates | [Qualification Guide](docs/qualification.md) |
+| **Interactive Workbench** | `W1` / `v0.3` | Guided 2D & offline React 19 + Three.js 3D WebGL browser GUI (`formamech ui`) with raycasted face/edge picking & Trust Inspector | [Workbench Guide](docs/workbench.md) |
+| **Elastoplasticity** | `J2` / `v0.3` | Small-strain J2 (linear/Voce, 3D, plane strain, Schur plane stress), Armstrong–Frederick kinematic + thermal softening, finite-strain Hencky `F = F_e F_p`, Ortiz–Steinmann operator & guarded rollouts | [Plasticity Guide](docs/plasticity.md) · [v0.3 Capabilities](docs/v3-capabilities.md) |
+| **Parametric CAD & 3D** | `PCAD` / `3D` | `TopologyStabilityGuard`, `GeometryOODDetector`, OpenCASCADE 3D `TET10` FEM, $O(N \cdot S)$ `Surface3DEnergyOperator` (`165.4×` lug speedup, `N* = 59`) | [Parametric CAD](docs/parametric_cad.md) · [3D Workflow](docs/workflow_3d.md) |
+| **3D Scaling & Interop** | `v0.3` | `pcg-amg`/`gmres-ilu` sparse solvers, neural coarse-space deflation, GPU compute governance, 3D assemblies/contact, modal & thermo-mechanics, VTU/PVD/glTF export | [v0.3 Capabilities](docs/v3-capabilities.md) |
+| **Agent Harness & 3D Prod** | `v0.4` | 18-tool MCP server, `formamech agent`, external solver oracles (`ccx`, Abaqus, MAPDL, DOLFINx), shipped 3D foundation checkpoint, shells/beams, eigen/Riks buckling, dynamics, fatigue & AT2 fracture, 3D SIMP/FFD, fleet & continual qualification | [v0.4 Agent Harness](docs/v4-agent-harness.md) |
+| **Production Trust & ETM** | `v0.5` | `< 1%`-overhead 3D AS6983 UQ, element-bound hotspots (NAFEMS `LE10`), physics-regime guards, ASME V&V 10 hybrid grounding & active test planner, SimOps fabric, DfM + watertight B-Rep STEP + GD&T, EU AI Act Annex IV & HITL signoff, 3D ETM multiphysics (NAFEMS `T1/T3/T4/LE11`) | [v0.5 Production Gap](docs/v5-production-gap.md) |
+| **Robotics & Control** | `v0.6`–`v0.7` | 3D SDF contact + DiffMJX CFD, `SE(3)` Cosserat & solid Capstan tendons, 3D Prony+Mullins follower-pressure FEM, passive PHNN QP-MPC + online `ACP-CQR` CBF, operator CLIK, 2-probe `PANO` tissue ID, C-ABI live two-way coupling, `1M`-node CPU scaling | [v0.6 Robotics](docs/v6-robotics.md) · [v0.7 Robotics](docs/v7-robotics.md) · [Studies R1–R10](docs/robotics-studies.md) |
+| **Safeguarded Preconditioning** | `SNAP` | Multilevel nonlinear neural preconditioning with exact Dirichlet compliance, `det F > 0`, Armijo/residual merit safeguards & adaptive Newton cooldown | [SNAP Guide](docs/snap_preconditioning.md) |
+| **Neural Materials & FEMU** | `PANN` | Finite-strain Polyconvex Augmented Neural Networks (`W(I)=0`, `P(I)=0`, elliptic everywhere) + adaptive POD + ESCW hyperreduced FEMU with exact reduced adjoints | [Neural FEMU Guide](docs/neural_femu.md) |
 
-To run the reproducible CPU-sized diagnostic pilot suite across all six tracks
-(writes strictly to `.formamech-runs/pilots/`):
+### Material Models
 
-```text
-python scripts/run_cpu_pilots.py
-```
+| Family | Available Models |
+| :--- | :--- |
+| **Isotropic hyperelasticity** | Compressible Neo-Hookean, Mooney–Rivlin, Yeoh, Gent |
+| **Anisotropic fibre reinforcement** | HGO, single-family HGO, GOH (with tension-only ramp & material-symmetry admission) |
+| **Custom strain-energy formulas** | Declared isotropic or fibre strain-energy formulas with unit checks, symmetry checks & 8-check admission gate ([example](examples/custom_material/README.md)) |
+| **Polyconvex Neural Materials (`PANN`)** | Finite-strain ICNN strain-energy laws (`piginot.materials.neural_polyconvex`) discovered from DIC/force data via POD+ESCW hyperreduced FEMU |
+| **Stateful viscoelasticity (`P6` / `V7-R1`)** | 2D & 3D finite-strain Generalized Maxwell (Prony series) + Ogden–Roxburgh Mullins damage with exact algorithmic tangents and nonnegative dissipation ($\dot{\mathcal{D}} \ge 0$) |
+| **Elastoplasticity (`J2` / `V3-4`)** | Small-strain J2 (linear & Voce isotropic hardening in 3D, plane strain, Schur-condensed plane stress), Armstrong–Frederick combined kinematic hardening with thermal softening, and multiplicative finite-strain Hencky J2 (`F = F_e F_p`) |
 
-See the [advanced workflows guide](docs/advanced-workflows.md) for all flags,
-artifact schemas, and claim boundaries.
+---
 
-## Material models
+## Scope, Epistemic Discipline & Limitations
 
-| Family | Available models |
-| --- | --- |
-| Isotropic hyperelasticity | Compressible Neo-Hookean, Mooney–Rivlin, Yeoh, Gent |
-| In-plane fibre reinforcement | HGO, single-family HGO, GOH |
-| Custom energy functions | Declared isotropic or fibre strain-energy formulas with units, symmetry and small-strain moduli |
-| Stateful viscoelasticity (P6 / F1) | Finite-strain generalized-Maxwell incremental variational potential with closed-form algorithmic tangent and nonnegative discrete dissipation |
-| Small-strain J2 elastoplasticity (M3 / F2) | Linear & Voce isotropic hardening in 3D, 2D plane strain, and Schur-condensed 2D plane stress with consistent algorithmic tangent, Ortiz–Steinmann variational potential, and guarded rollouts |
+FormaMech is engineered around explicit trust boundaries—read [docs/limitations.md](docs/limitations.md) before relying on numerical outputs for engineering decisions:
 
-Training uses the declared strain-energy model; stresses come from displacement
-gradients and the constitutive law. Custom materials must pass admission checks
-before fitting. See [material definitions](docs/problem-spec.md#materials) and
-the [runnable custom-material example](examples/custom_material/README.md).
+- **ASME V&V 10 orthogonality:** Numerical verification (`ClaimLevel`, capped at `HOLDOUT_VERIFIED` in `src/piginot/verification/status.py`) measures discrete agreement with a declared FEM model inside its input envelope only. It never establishes physical experimental validation unless `validate.experimental_vv10` passes blind physical holdouts (`ExperimentalValidationTier`).
+- **Fail-closed provenance:** Newly compiled CAD candidates, low-rank adapters, active-FEM multi-fidelity runs (explicitly disclosed as `multi-fidelity-label-efficient`, never `label-free`), design optimization reports, and stateful rollouts retain `NOT_VERIFIED` until formally qualified. Shipped specimen bundles carry their own recorded claim levels ([benchmarks](docs/benchmarks.md)), which do not transfer to newly trained geometries.
+- **Current modeling boundaries:** Rate-independent crystal plasticity, coupled ductile damage plasticity, and general multi-body deformable-to-deformable 3D self-contact remain outside the current verified interface. For the fixed-profile 2D compiler, essential boundaries use straight line groups; see [docs/limitations.md](docs/limitations.md) and [docs/architecture.md](docs/architecture.md) for exact per-subsystem limits.
 
-## Scope and interpretation
+---
 
-FormaMech covers **2D planar STEP/DXF profiles** (finite-strain plane-stress
-hyperelasticity, generalized-Maxwell viscoelasticity, small-strain J2
-elastoplasticity in plane stress/plane strain, and parametric CAD families) as
-well as **single-solid 3D STEP components** (quadratic `TET10` finite-strain
-hyperelasticity with dead surface tractions, dual pure-MIT 3D FEM backends,
-and $O(N \cdot S)$ surface-conditioned 3D neural operators). Rate-independent
-finite-strain crystal/damage plasticity, 3D non-conservative follower loads,
-and 3D multi-body contact remain outside the current interface.
+## How to Cite
 
-New CAD/compiler candidates, low-rank geometry adapters, active-FEM
-multi-fidelity runs (explicitly disclosed as `multi-fidelity-label-efficient`,
-never `label-free`), design optimization reports and viscoelastic rollouts
-retain **`NOT_VERIFIED`** until formally qualified. Assess each output against
-its own FEM comparisons, `CADTrustReport` error components and mesh/reference
-checks. The shipped specimen bundles have separate, recorded claim levels;
-their calibration and FEM-backed serving modes do not transfer to a newly
-trained geometry. Numerical verification compares with the declared FEM model
-and does not establish experimental validation. Read the
-[limitations](docs/limitations.md) when deciding whether results suit your use.
-
-## How to cite
-
-If FormaMech contributes to your research, cite the software and record the
-version and commit you used. [CITATION.cff](CITATION.cff) supplies the metadata
-for GitHub's **Cite this repository** button.
+If FormaMech contributes to your research, cite the software and record the exact version and commit used. [CITATION.cff](CITATION.cff) supplies the metadata for GitHub's **Cite this repository** button.
 
 ```bibtex
 @misc{bahtiri_formamech,
@@ -487,16 +387,13 @@ for GitHub's **Cite this repository** button.
 }
 ```
 
-Replace the version with the one used in your work. For a source checkout,
-record the outputs of `formamech --version` and `git rev-parse HEAD` alongside
-your configuration and results.
+For a source checkout, record `formamech --version` and `git rev-parse HEAD` alongside your configuration and receipts.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
-For a development environment and the common checks:
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). To set up a development environment and run the standard verification checks:
 
-```text
+```bash
 python -m pip install -e ".[dev,geometry,cad,physics,fem,ml,verify,plot]"
 python -m ruff check .
 python -m ruff format --check .
@@ -505,20 +402,14 @@ python -m mkdocs build --strict -f mkdocs.yml
 python -m pytest --cov=src/formamech --cov=src/piginot --cov-fail-under=90
 ```
 
-## License and attribution
+## License and Attribution
 
-FormaMech is licensed under the [MIT License](LICENSE). Adapted components and
-optional dependencies retain their own licences; see [upstream sources](docs/adr/upstream-sources.md).
+FormaMech is licensed under the [MIT License](LICENSE). Adapted components and optional dependencies retain their own licences; see [upstream sources](docs/adr/upstream-sources.md).
 
-FormaMech does not claim a faithful reproduction of GNOT or GINO, nor
-of GINOT. The shipped DogBone and notched bundles use this project's energy-form
-operator:
+FormaMech does not claim a faithful reproduction of GNOT or GINO, nor of GINOT. The shipped DogBone and notched bundles use this project's energy-form operator:
 
 ```text
 architecture_id: pi-ginot-energy-parametric-film-v1
 ```
 
-The Python package and command are now `formamech`. The `piginot` command
-and imports remain compatibility aliases. Existing bundle schemas, architecture
-identifiers and recorded limitation text retain their original names so stored
-models and provenance records remain readable.
+The Python package and CLI command are `formamech`. The `piginot` command and imports remain compatibility aliases so existing bundle schemas, architecture identifiers, and recorded provenance records remain readable.

@@ -1,5 +1,5 @@
 site_name: FormaMech
-site_description: Documentation for the FormaMech project
+site_description: Pure-MIT, fail-closed Physics-AI, nonlinear 2D/3D FEM, verified neural operators, watertight CAD synthesis, real-time robotics control, and autonomous AI-agent harness
 docs_dir: .
 site_dir: ../site
 strict: true
@@ -23,6 +23,7 @@ nav:
   - User guide: user-guide.md
   - Limitations: limitations.md
   - Examples: examples.md
+  - Showcase demo suite: showcase-demos.md
   - Benchmarks: benchmarks.md
   - Bundles: bundle.md
   - Problem specification: problem-spec.md
