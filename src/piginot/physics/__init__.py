@@ -30,17 +30,19 @@ from piginot.physics.errors import (
 )
 
 if TYPE_CHECKING:
-    from piginot.materials import FormulaMaterial
+    from piginot.materials import FormulaMaterial, PolyconvexNeuralMaterial
 
 
-def _formula(material: object) -> FormulaMaterial | None:
+def _formula(
+    material: object,
+) -> FormulaMaterial | PolyconvexNeuralMaterial | None:
     """The registry material of ``material``; ``None`` for the closed form."""
 
     if not isinstance(material, MaterialSpec):
         return None
-    from piginot.materials import is_formula_model, resolve
+    from piginot.materials import is_registered_model, resolve
 
-    return resolve(material) if is_formula_model(material.model) else None
+    return resolve(material) if is_registered_model(material.model) else None
 
 
 def reference_modulus(material: MaterialSpec) -> float:

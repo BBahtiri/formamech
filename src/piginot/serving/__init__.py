@@ -23,6 +23,66 @@ from piginot.serving.hybrid import (
 )
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "SNAP_SOLVER_MACHINE": (
+        "piginot.serving.snap",
+        "SNAP_SOLVER_MACHINE",
+    ),
+    "SNAP_SOLVER_SCHEMA": (
+        "piginot.serving.snap",
+        "SNAP_SOLVER_SCHEMA",
+    ),
+    "DiscreteLinearizationSnapAdapter": (
+        "piginot.serving.snap",
+        "DiscreteLinearizationSnapAdapter",
+    ),
+    "OperatorTargetProposer": (
+        "piginot.serving.snap",
+        "OperatorTargetProposer",
+    ),
+    "ResidualAffineProposer": (
+        "piginot.serving.snap",
+        "ResidualAffineProposer",
+    ),
+    "SnapCycleRecord": (
+        "piginot.serving.snap",
+        "SnapCycleRecord",
+    ),
+    "SnapDirectionProposer": (
+        "piginot.serving.snap",
+        "SnapDirectionProposer",
+    ),
+    "SnapEvalState": (
+        "piginot.serving.snap",
+        "SnapEvalState",
+    ),
+    "SnapMeritMode": (
+        "piginot.serving.snap",
+        "SnapMeritMode",
+    ),
+    "SnapProblemAdapter": (
+        "piginot.serving.snap",
+        "SnapProblemAdapter",
+    ),
+    "SnapSolveReport": (
+        "piginot.serving.snap",
+        "SnapSolveReport",
+    ),
+    "SnapSolverConfig": (
+        "piginot.serving.snap",
+        "SnapSolverConfig",
+    ),
+    "SnapSolverState": (
+        "piginot.serving.snap",
+        "SnapSolverState",
+    ),
+    "run_snap_solver": (
+        "piginot.serving.snap",
+        "run_snap_solver",
+    ),
+    "snap_solve_2d": (
+        "piginot.serving.snap",
+        "snap_solve_2d",
+    ),
     "SPECTRAL_REPAIR_MACHINE": (
         "piginot.serving.spectral_repair",
         "SPECTRAL_REPAIR_MACHINE",
@@ -79,12 +139,25 @@ def __getattr__(name: str) -> Any:
 
 __all__ = (
     "SERVING_FUNNEL_MACHINE",
+    "SNAP_SOLVER_MACHINE",
+    "SNAP_SOLVER_SCHEMA",
     "SPECTRAL_REPAIR_MACHINE",
     "TTA_LORA_MACHINE",
+    "DiscreteLinearizationSnapAdapter",
     "MissingExtraError",
+    "OperatorTargetProposer",
+    "ResidualAffineProposer",
     "ServingMode",
     "ServingPath",
     "ServingStage",
+    "SnapCycleRecord",
+    "SnapDirectionProposer",
+    "SnapEvalState",
+    "SnapMeritMode",
+    "SnapProblemAdapter",
+    "SnapSolveReport",
+    "SnapSolverConfig",
+    "SnapSolverState",
     "SolveAttempt",
     "SpectralRepairConfig",
     "SpectralRepairReport",
@@ -98,7 +171,9 @@ __all__ = (
     "load_recipe",
     "operator_displacement",
     "recipe_path",
+    "run_snap_solver",
     "serve",
+    "snap_solve_2d",
     "solve_ladder",
     "spectrally_safe_repair",
 )

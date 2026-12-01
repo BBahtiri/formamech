@@ -24,12 +24,24 @@ import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 import torch
 from numpy.typing import NDArray
-from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
+from scipy.sparse import (  # type: ignore[import-untyped]
+    coo_matrix,
+    csr_matrix,
+)
+from scipy.sparse import (
+    eye as sparse_eye,
+)
+
+if TYPE_CHECKING:
+    from piginot.serving.snap import (
+        SnapDirectionProposer,
+        SnapSolverConfig,
+    )
 from skfem import (  # type: ignore[import-untyped]
     BilinearForm,
     CellBasis,
@@ -209,6 +221,7 @@ class FemResult3D:
     wall_time_s: float
     reason: str = "converged"
     linear_solver_stats: Mapping[str, Any] | None = None
+    snap_stats: Mapping[str, Any] | None = None
     element_peak_von_mises_mpa: FloatArray | None = None  # (E,) unsmoothed Gauss peak
     quadrature_peak_von_mises_mpa: float | None = None  # global unsmoothed Gauss peak
     element_max_principal_strain: FloatArray | None = None  # (E,) Green-Lagrange peak
@@ -286,6 +299,11 @@ class FemResult3D:
             "wall_time_s": self.wall_time_s,
             "reason": self.reason,
             "result_hash": self.result_hash,
+            **(
+                {"snap_stats": dict(self.snap_stats)}
+                if self.snap_stats is not None
+                else {}
+            ),
         }
 
 
@@ -479,6 +497,150 @@ def _tet_shape_grads_ref(cell_type: CellType3D, xi_pts: FloatArray) -> FloatArra
     return out
 
 
+class _Fem3DSnapAdapter:
+    """Top-level 3D nonlinear FEM problem adapter for SNAP (avoids loop closures)."""
+
+    def __init__(
+        self,
+        *,
+        backend: TorchFemBackend3D,
+        cells: NDArray[np.int64],
+        d_phys: FloatArray,
+        w_vol: FloatArray,
+        rows: NDArray[np.int64],
+        cols: NDArray[np.int64],
+        material: MaterialSpec,
+        n_dofs: int,
+        free_idx: NDArray[np.intp],
+        step_dof_idx: NDArray[np.intp],
+        step_vals: FloatArray,
+        f_ext: FloatArray,
+        lin_cfg: LinearSolverConfig,
+        neural_preconditioner: NeuralCoarsePreconditioner | None,
+        lin_reports: list[LinearSolveReport],
+    ) -> None:
+        self._backend = backend
+        self._cells = cells
+        self._d_phys = d_phys
+        self._w_vol = w_vol
+        self._rows = rows
+        self._cols = cols
+        self._material = material
+        self._n_dofs = n_dofs
+        self._free_idx = free_idx
+        self._step_dof_idx = step_dof_idx
+        self._step_vals = step_vals
+        self._f_ext = f_ext
+        self._lin_cfg = lin_cfg
+        self._neural_precond = neural_preconditioner
+        self._lin_reports = lin_reports
+
+    @property
+    def dof_count(self) -> int:
+        return self._n_dofs
+
+    @property
+    def free_dofs(self) -> NDArray[np.intp]:
+        return self._free_idx
+
+    @property
+    def is_conservative(self) -> bool:
+        return True
+
+    def enforce_dirichlet(self, vector: FloatArray) -> FloatArray:
+        out = np.array(vector, dtype=np.float64, copy=True)
+        if self._step_dof_idx.size > 0:
+            out[self._step_dof_idx] = self._step_vals
+        return out
+
+    def dirichlet_deviation(self, vector: FloatArray) -> float:
+        if self._step_dof_idx.size == 0:
+            return 0.0
+        return float(np.max(np.abs(vector[self._step_dof_idx] - self._step_vals)))
+
+    def evaluate(self, vector: FloatArray) -> Any:
+        from piginot.serving.snap import SnapEvalState
+
+        f_int_s, k_mat_s, p_s, f_s, energy_s, min_det_s = self._backend._assemble(
+            vector,
+            self._cells,
+            self._d_phys,
+            self._w_vol,
+            self._rows,
+            self._cols,
+            self._material,
+            self._n_dofs,
+        )
+        if min_det_s <= 1.0e-8 or not math.isfinite(energy_s):
+            return None
+        res_s = f_int_s - self._f_ext
+        res_free_s = res_s[self._free_idx]
+        pi_s = energy_s - float(np.dot(self._f_ext, vector))
+        return SnapEvalState(
+            displacement=vector,
+            residual_free=res_free_s,
+            residual_norm=float(np.linalg.norm(res_free_s)),
+            potential_energy=pi_s,
+            min_det_f=min_det_s,
+            payload=(f_int_s, k_mat_s, p_s, f_s, energy_s, min_det_s),
+        )
+
+    def classical_direction(
+        self,
+        state: Any,
+        *,
+        enable_lm_fallback: bool,
+    ) -> tuple[FloatArray | None, bool, str]:
+        _, k_mat_s, _, _, _, _ = state.payload
+        k_free = k_mat_s[self._free_idx][:, self._free_idx]
+        du_f, lrep = solve_linear_system(
+            k_free,
+            -state.residual_free,
+            config=self._lin_cfg,
+            is_symmetric=True,
+            neural_preconditioner=self._neural_precond,
+        )
+        self._lin_reports.append(lrep)
+        if (
+            lrep.converged
+            and bool(np.all(np.isfinite(du_f)))
+            and float(np.dot(state.residual_free, du_f)) < 0.0
+        ):
+            full = np.zeros(self._n_dofs, dtype=np.float64)
+            full[self._free_idx] = du_f
+            return full, False, "newton"
+        if not enable_lm_fallback:
+            return (
+                None,
+                False,
+                f"3D Newton linear solve failed or non-descent ({lrep.reason})",
+            )
+        k_sym = 0.5 * (k_free + k_free.T)
+        diag_scale = max(float(np.max(np.abs(k_sym.diagonal()))), 1.0)
+        ident = sparse_eye(int(self._free_idx.size), format="csr", dtype=np.float64)
+        mu = 1.0e-2 * diag_scale
+        while mu <= 1.0e8 * diag_scale:
+            shifted = (k_sym + mu * ident).tocsr()
+            du_lm, lm_rep = solve_linear_system(
+                shifted,
+                -state.residual_free,
+                config=self._lin_cfg,
+                is_symmetric=True,
+                neural_preconditioner=None,
+            )
+            self._lin_reports.append(lm_rep)
+            if (
+                lm_rep.converged
+                and bool(np.all(np.isfinite(du_lm)))
+                and float(np.dot(state.residual_free, du_lm)) < 0.0
+            ):
+                full = np.zeros(self._n_dofs, dtype=np.float64)
+                full[self._free_idx] = du_lm
+                return full, True, "lm-spd-fallback"
+            mu *= 4.0
+        return None, True, "lm-fallback-exhausted"
+
+
 class TorchFemBackend3D:
     """Independent vectorized 3D finite-strain ``TET4``/``TET10`` nonlinear FEM backend."""
 
@@ -595,8 +757,10 @@ class TorchFemBackend3D:
         *,
         initial_displacement: FloatArray | None = None,
         neural_preconditioner: NeuralCoarsePreconditioner | None = None,
+        snap_proposer: SnapDirectionProposer | None = None,
+        snap_config: SnapSolverConfig | None = None,
     ) -> FemResult3D:
-        """Solve a 3D finite-strain request with load stepping and damped Newton."""
+        """Solve a 3D finite-strain request with load stepping and damped Newton or SNAP."""
         t0 = time.perf_counter()
         mesh = request.mesh
         n_nodes = len(mesh.nodes)
@@ -633,6 +797,7 @@ class TorchFemBackend3D:
             constrained_mask[dof] = True
         free_dofs = np.nonzero(~constrained_mask)[0]
 
+        u: FloatArray
         if initial_displacement is not None:
             u = (
                 np.asarray(initial_displacement, dtype=np.float64)
@@ -656,10 +821,82 @@ class TorchFemBackend3D:
             (cells.shape[0], d_phys.shape[1], 3, 3), dtype=np.float64
         )
         last_f: FloatArray = np.zeros_like(last_p)
+        use_snap = snap_proposer is not None or snap_config is not None
+        snap_step_reports: list[dict[str, Any]] = []
 
         for factor in factors:
             f_ext = factor * f_ext_full
             step_target = {dof: factor * val for dof, val in target_dirichlet.items()}
+
+            if use_snap:
+                from piginot.serving.snap import (
+                    SnapSolverConfig,
+                    run_snap_solver,
+                )
+
+                snap_cfg = (
+                    SnapSolverConfig(
+                        max_cycles=request.max_newton_iterations,
+                        solver_tolerance=request.solver_tolerance,
+                    )
+                    if snap_config is None
+                    else snap_config
+                )
+                step_dofs = tuple(step_target.keys())
+                step_vals = np.array(
+                    [step_target[d] for d in step_dofs], dtype=np.float64
+                )
+                step_dof_idx = np.array(step_dofs, dtype=np.intp)
+                free_idx = np.asarray(free_dofs, dtype=np.intp)
+
+                adapter_3d = _Fem3DSnapAdapter(
+                    backend=self,
+                    cells=cells,
+                    d_phys=d_phys,
+                    w_vol=w_vol,
+                    rows=rows,
+                    cols=cols,
+                    material=request.material,
+                    n_dofs=n_dofs,
+                    free_idx=free_idx,
+                    step_dof_idx=step_dof_idx,
+                    step_vals=step_vals,
+                    f_ext=f_ext,
+                    lin_cfg=lin_cfg,
+                    neural_preconditioner=neural_preconditioner,
+                    lin_reports=lin_reports,
+                )
+                u_snap, snap_st, snap_rep = run_snap_solver(
+                    adapter_3d,
+                    u,
+                    proposer=snap_proposer,
+                    config=snap_cfg,
+                    load_factor=factor,
+                )
+                total_iters += snap_rep.classical_steps
+                snap_step_reports.append(
+                    {
+                        "load_factor": float(factor),
+                        "report_sha256": snap_rep.report_sha256,
+                        **snap_rep.document(),
+                    }
+                )
+                if not snap_rep.converged or snap_st is None:
+                    return self._failed_result(
+                        request,
+                        f"3D SNAP did not converge at load factor {factor:.3f}: {snap_rep.reason}",
+                        total_iters,
+                        time.perf_counter() - t0,
+                    )
+                u = u_snap
+                f_int_s, _, p_s, f_s, energy_s, min_det_s = snap_st.payload
+                last_res = snap_st.residual_norm
+                last_energy = energy_s
+                last_min_det = min_det_s
+                last_f_int = f_int_s
+                last_p = p_s
+                last_f = f_s
+                continue
 
             # Linearized tangent predictor for smooth Dirichlet continuation
             du_d = np.zeros(n_dofs, dtype=np.float64)
@@ -823,6 +1060,40 @@ class TorchFemBackend3D:
                 ),
                 "max_relative_residual": max(r.relative_residual for r in lin_reports),
             }
+        snap_stats: dict[str, Any] | None = None
+        if snap_step_reports:
+            snap_stats = {
+                "converged": True,
+                "steps": len(snap_step_reports),
+                "total_cycles": sum(
+                    int(r["cycles_completed"]) for r in snap_step_reports
+                ),
+                "total_classical_steps": sum(
+                    int(r["classical_steps"]) for r in snap_step_reports
+                ),
+                "neural_proposals_attempted": sum(
+                    int(r["neural_proposals_attempted"]) for r in snap_step_reports
+                ),
+                "neural_proposals_accepted": sum(
+                    int(r["neural_proposals_accepted"]) for r in snap_step_reports
+                ),
+                "neural_proposals_rejected": sum(
+                    int(r["neural_proposals_rejected"]) for r in snap_step_reports
+                ),
+                "lm_fallback_steps": sum(
+                    int(r["lm_fallback_steps"]) for r in snap_step_reports
+                ),
+                "cooldown_triggered": any(
+                    bool(r["cooldown_triggered"]) for r in snap_step_reports
+                ),
+                "proposer_id": snap_step_reports[-1]["proposer_id"],
+                "merit_mode_used": snap_step_reports[-1]["merit_mode_used"],
+                "neural_proposal_seconds": sum(
+                    float(r["neural_proposal_seconds"]) for r in snap_step_reports
+                ),
+                "final_report_sha256": snap_step_reports[-1]["report_sha256"],
+                "step_reports": snap_step_reports,
+            }
         return FemResult3D(
             request_id=request.request_id,
             backend_name=self.backend_name,
@@ -841,6 +1112,7 @@ class TorchFemBackend3D:
             wall_time_s=time.perf_counter() - t0,
             reason="converged",
             linear_solver_stats=lin_stats,
+            snap_stats=snap_stats,
             element_peak_von_mises_mpa=elem_peak_vm,
             quadrature_peak_von_mises_mpa=quad_peak_vm,
             element_max_principal_strain=elem_max_strain,

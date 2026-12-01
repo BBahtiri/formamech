@@ -907,6 +907,7 @@ def predict_3d_bundle(
     mode: PredictMode3D = "fast",
     backend: TorchFemBackend3D | None = None,
     cached_encoding: Surface3DEncoding | None = None,
+    snap_config: Any | None = None,
 ) -> Prediction3DReport:
     """Predict 3D displacement & von Mises stress (``fast`` / ``certified`` / ``exact``)."""
     t0 = time.perf_counter()
@@ -1005,7 +1006,21 @@ def predict_3d_bundle(
         load_steps=3,
     )
     if mode == "exact":
-        fem_res = solver.solve(req, initial_displacement=u_pred_np)
+        if snap_config is not None:
+            from piginot.serving.snap import OperatorTargetProposer
+
+            proposer = OperatorTargetProposer(
+                target=lambda factor: float(factor) * u_pred_np.reshape(-1),
+                proposer_id="surface-3d-operator-target",
+            )
+            fem_res = solver.solve(
+                req,
+                initial_displacement=u_pred_np,
+                snap_proposer=proposer,
+                snap_config=snap_config,
+            )
+        else:
+            fem_res = solver.solve(req, initial_displacement=u_pred_np)
         if not fem_res.converged:
             fem_res = solver.solve(req)
     else:

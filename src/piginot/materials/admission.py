@@ -91,11 +91,11 @@ class MaterialKernel:
     def stress_where_defined(self, deformation: torch.Tensor) -> torch.Tensor:
         """``P`` where ``J`` is admitted and the energy finite, NaN elsewhere."""
 
-        from piginot.materials.registry import is_formula_model, resolve
+        from piginot.materials.registry import is_registered_model, resolve
 
         determinant = torch.linalg.det(deformation)
         defined = torch.isfinite(determinant) & (determinant > 1e-12)
-        if is_formula_model(self.material.model):
+        if is_registered_model(self.material.model):
             safe = torch.where(
                 defined[..., None, None],
                 deformation,
@@ -113,9 +113,9 @@ class MaterialKernel:
 def declared_moduli(material: MaterialSpec) -> tuple[float, float]:
     """The declared small-strain shear and bulk moduli of a material."""
 
-    from piginot.materials.registry import formula_for, resolve
+    from piginot.materials.registry import is_registered_model, resolve
 
-    if formula_for(material.model) is not None:
+    if is_registered_model(material.model):
         return resolve(material).moduli
     young = float(material.properties["elastic_modulus"].value)
     poisson = float(material.properties["poisson_ratio"].value)

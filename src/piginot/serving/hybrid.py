@@ -52,6 +52,10 @@ if TYPE_CHECKING:
     )
     from piginot.fem.models import FemRequest, FemResult
     from piginot.serving.recipe import FemRecipe
+    from piginot.serving.snap import (
+        SnapDirectionProposer,
+        SnapSolverConfig,
+    )
     from piginot.serving.spectral_repair import SpectralRepairConfig
     from piginot.serving.test_time_lora import TestTimeLoraConfig
 
@@ -67,6 +71,7 @@ class ServingPath(enum.StrEnum):
     OPERATOR_CERTIFICATE = "operator+certificate"
     WARM_NEWTON = "warm_newton"
     REPAIRED_WARM_NEWTON = "repaired_warm_newton"
+    SNAP_NEWTON = "snap_newton"
     CONTINUATION = "continuation"
     COLD_FEM = "cold_fem"
     SOLVE_FAILED = "solve_failed"
@@ -143,7 +148,7 @@ SERVING_FUNNEL_MACHINE: Final[StateMachineSpec[ServingStage]] = register_state_m
                 ServingStage.TIER2_ESCALATED,
                 ServingStage.EXACT_SOLVED,
                 "ladder_converged",
-                "Solve ladder converged via warm Newton, repaired warm Newton, continuation, or cold FEM.",
+                "Solve ladder converged via warm Newton, repaired warm Newton, SNAP Newton, continuation, or cold FEM.",
             ),
             TransitionSpec(
                 ServingStage.TIER2_ESCALATED,
@@ -205,6 +210,7 @@ class VerifiedPrediction:
     trust_report_sha256: str | None = None
     tier0_admissibility: Mapping[str, Any] | None = None
     spectral_repair: Mapping[str, Any] | None = None
+    snap_preconditioning: Mapping[str, Any] | None = None
     test_time_adaptation: Mapping[str, Any] | None = None
     trust_receipt: Mapping[str, Any] | None = None
     trust_receipt_sha256: str | None = None
@@ -222,6 +228,7 @@ class VerifiedPrediction:
             in (
                 ServingPath.WARM_NEWTON,
                 ServingPath.REPAIRED_WARM_NEWTON,
+                ServingPath.SNAP_NEWTON,
                 ServingPath.CONTINUATION,
                 ServingPath.COLD_FEM,
             )
@@ -296,6 +303,8 @@ class VerifiedPrediction:
             document["tier0_admissibility"] = dict(self.tier0_admissibility)
         if self.spectral_repair is not None:
             document["spectral_repair"] = dict(self.spectral_repair)
+        if self.snap_preconditioning is not None:
+            document["snap_preconditioning"] = dict(self.snap_preconditioning)
         if self.test_time_adaptation is not None:
             document["test_time_adaptation"] = dict(self.test_time_adaptation)
         if self.trust_report is not None:
@@ -472,6 +481,7 @@ def _build_trust_receipt(
     attempts: tuple[SolveAttempt, ...],
     exact_converged: bool,
     spectral_repair_doc: Mapping[str, Any] | None,
+    snap_doc: Mapping[str, Any] | None = None,
     tta_doc: Mapping[str, Any] | None = None,
     reason: str,
 ) -> tuple[dict[str, Any], str]:
@@ -544,6 +554,8 @@ def _build_trust_receipt(
                 None if spectral_repair_doc is None else dict(spectral_repair_doc)
             ),
         }
+        if snap_doc is not None:
+            tier2_evidence["snap_preconditioning"] = dict(snap_doc)
 
     conformal_accepted = bool(
         isinstance(conformal_doc, Mapping) and conformal_doc.get("refused") is False
@@ -588,12 +600,15 @@ def solve_ladder(
     linearization: Any | None = None,
     spectral_repair: bool = False,
     spectral_repair_config: SpectralRepairConfig | None = None,
+    snap_config: SnapSolverConfig | None = None,
+    snap_proposer: SnapDirectionProposer | None = None,
     first_path: ServingPath | None = None,
 ) -> tuple[Any | None, tuple[SolveAttempt, ...]]:
-    """Warm Newton (optionally spectrally repaired), continuation, cold solve."""
+    """Warm Newton (optionally spectrally repaired or SNAP), continuation, cold solve."""
 
     start_vec = initial
     resolved_first_path = ServingPath.WARM_NEWTON if first_path is None else first_path
+    attempts: list[SolveAttempt] = []
     if spectral_repair and linearization is not None:
         from piginot.serving.spectral_repair import (
             SpectralRepairConfig as RepairCfg,
@@ -613,6 +628,58 @@ def solve_ladder(
             start_vec = repaired
             resolved_first_path = ServingPath.REPAIRED_WARM_NEWTON
 
+    if snap_config is not None and linearization is not None:
+        from piginot.serving.snap import (
+            OperatorTargetProposer,
+            snap_solve_2d,
+        )
+
+        proposer_eff = (
+            OperatorTargetProposer(target=start_vec, proposer_id="warm-start-target")
+            if snap_proposer is None
+            else snap_proposer
+        )
+        u_snap, _, snap_report = snap_solve_2d(
+            linearization,
+            start_vec,
+            proposer=proposer_eff,
+            config=snap_config,
+        )
+        if snap_report.converged:
+            attempt_snap = backend.solve_from(request, u_snap, (1.0,))
+            if attempt_snap.success:
+                attempts.append(
+                    SolveAttempt(
+                        ServingPath.SNAP_NEWTON,
+                        True,
+                        snap_report.classical_steps,
+                        None,
+                        snap_report.reason,
+                    )
+                )
+                return attempt_snap, tuple(attempts)
+            attempts.append(
+                SolveAttempt(
+                    ServingPath.SNAP_NEWTON,
+                    False,
+                    snap_report.classical_steps,
+                    None
+                    if attempt_snap.failure_code is None
+                    else str(attempt_snap.failure_code),
+                    str(attempt_snap.message),
+                )
+            )
+        else:
+            attempts.append(
+                SolveAttempt(
+                    ServingPath.SNAP_NEWTON,
+                    False,
+                    snap_report.classical_steps,
+                    "snap_not_converged",
+                    snap_report.reason,
+                )
+            )
+
     ladder: Sequence[
         tuple[ServingPath, np.ndarray[Any, Any] | None, tuple[float, ...]]
     ] = (
@@ -620,7 +687,6 @@ def solve_ladder(
         (ServingPath.CONTINUATION, 0.5 * start_vec, (0.5, 0.75, 1.0)),
         (ServingPath.COLD_FEM, None, ()),
     )
-    attempts: list[SolveAttempt] = []
     for path, start, factors in ladder:
         attempt = (
             backend.solve_many((request,))[0]
@@ -742,6 +808,8 @@ def serve(
     tier0_thresholds: AdmissibilityThresholds | None = None,
     spectral_repair: bool = False,
     spectral_repair_config: SpectralRepairConfig | None = None,
+    snap_config: SnapSolverConfig | None = None,
+    snap_proposer: SnapDirectionProposer | None = None,
     tta_config: TestTimeLoraConfig | None = None,
     emit_receipt: bool = False,
 ) -> VerifiedPrediction:
@@ -1047,6 +1115,7 @@ def serve(
 
     start = linearization.with_exact_dirichlet(linearization.vector(surrogate))
     repair_doc: dict[str, Any] | None = None
+    snap_doc: dict[str, Any] | None = None
     first_ladder_path = ServingPath.WARM_NEWTON
     if spectral_repair:
         from piginot.serving.spectral_repair import (
@@ -1067,14 +1136,75 @@ def serve(
         if repair_report.needed_repair and repair_report.succeeded:
             start = repaired_vec
             first_ladder_path = ServingPath.REPAIRED_WARM_NEWTON
-    attempt, attempts = solve_ladder(
-        solver,
-        request,
-        start,
-        linearization=None,
-        spectral_repair=False,
-        first_path=first_ladder_path,
-    )
+
+    attempt: Any | None = None
+    attempts_list: list[SolveAttempt] = []
+    if snap_config is not None:
+        from piginot.serving.snap import (
+            OperatorTargetProposer,
+            snap_solve_2d,
+        )
+
+        proposer_eff = (
+            OperatorTargetProposer(target=start, proposer_id="bundle-operator-target")
+            if snap_proposer is None
+            else snap_proposer
+        )
+        u_snap, _, snap_report = snap_solve_2d(
+            linearization,
+            start,
+            proposer=proposer_eff,
+            config=snap_config,
+        )
+        snap_doc = snap_report.document()
+        if snap_report.converged:
+            attempt_snap = solver.solve_from(request, u_snap, (1.0,))
+            if attempt_snap.success:
+                attempt = attempt_snap
+                attempts_list.append(
+                    SolveAttempt(
+                        ServingPath.SNAP_NEWTON,
+                        True,
+                        snap_report.classical_steps,
+                        None,
+                        snap_report.reason,
+                    )
+                )
+            else:
+                attempts_list.append(
+                    SolveAttempt(
+                        ServingPath.SNAP_NEWTON,
+                        False,
+                        snap_report.classical_steps,
+                        None
+                        if attempt_snap.failure_code is None
+                        else str(attempt_snap.failure_code),
+                        str(attempt_snap.message),
+                    )
+                )
+        else:
+            attempts_list.append(
+                SolveAttempt(
+                    ServingPath.SNAP_NEWTON,
+                    False,
+                    snap_report.classical_steps,
+                    "snap_not_converged",
+                    snap_report.reason,
+                )
+            )
+
+    if attempt is None:
+        ladder_attempt, ladder_attempts = solve_ladder(
+            solver,
+            request,
+            start,
+            linearization=None,
+            spectral_repair=False,
+            first_path=first_ladder_path,
+        )
+        attempt = ladder_attempt
+        attempts_list.extend(ladder_attempts)
+    attempts = tuple(attempts_list)
     final_path = attempts[-1].path if attempt is not None else ServingPath.SOLVE_FAILED
     tr_doc_ex: dict[str, Any] | None = None
     tr_sha_ex: str | None = None
@@ -1106,6 +1236,7 @@ def serve(
             attempts=attempts,
             exact_converged=attempt is not None,
             spectral_repair_doc=repair_doc,
+            snap_doc=snap_doc,
             tta_doc=tta_doc,
             reason=reason_ex,
         )
@@ -1126,6 +1257,7 @@ def serve(
         trust_report_sha256=tr_sha_ex,
         tier0_admissibility=tier0_v_doc,
         spectral_repair=repair_doc,
+        snap_preconditioning=snap_doc,
         test_time_adaptation=tta_doc,
         trust_receipt=rc_doc_ex,
         trust_receipt_sha256=rc_sha_ex,
