@@ -758,6 +758,26 @@ def save_surface_3d_bundle(
             for k, v in bundle.material.properties.items()
         },
     }
+    neural_mat_file: str | None = None
+    neural_mat_sha256: str | None = None
+    from piginot.materials import (
+        NEURAL_PANN_PREFIX,
+        neural_material_for,
+        serialize_neural_material_bytes,
+    )
+
+    if bundle.material.model.startswith(NEURAL_PANN_PREFIX):
+        neural_mat = neural_material_for(bundle.material.model)
+        if neural_mat is None:
+            raise ValueError(
+                f"neural material {bundle.material.model!r} is not registered in memory; "
+                "cannot save self-contained 3D bundle"
+            )
+        nm_bytes = serialize_neural_material_bytes(neural_mat)
+        neural_mat_file = "neural_material.safetensors"
+        neural_mat_sha256 = _sha256_bytes(nm_bytes)
+        (out / neural_mat_file).write_bytes(nm_bytes)
+
     manifest: dict[str, Any] = {
         "schema": SURFACE_3D_BUNDLE_SCHEMA,
         "version": __version__,
@@ -776,6 +796,9 @@ def save_surface_3d_bundle(
         "lifting": bundle.lifting.document(),
         "training_summary": bundle.training_summary.document(),
     }
+    if neural_mat_file is not None and neural_mat_sha256 is not None:
+        manifest["neural_material_file"] = neural_mat_file
+        manifest["neural_material_sha256"] = neural_mat_sha256
     (out / "bundle3d.json").write_bytes(canonical_json_bytes(manifest) + b"\n")
     return manifest
 
@@ -814,9 +837,42 @@ def load_surface_3d_bundle(bundle_dir: Path | str) -> Surface3DBundle:
     )
 
     mat_raw = manifest["material"]
+    mat_model = str(mat_raw["model"])
+    from piginot.materials import (
+        NEURAL_PANN_PREFIX,
+        deserialize_neural_material_bytes,
+        register_neural_material,
+    )
+
+    nm_file = manifest.get("neural_material_file")
+    if nm_file is not None or mat_model.startswith(NEURAL_PANN_PREFIX):
+        if not isinstance(nm_file, str) or not nm_file:
+            raise ValueError(
+                f"3D bundle declares neural material {mat_model!r} without neural_material_file"
+            )
+        nm_path = root / nm_file
+        if not nm_path.is_file():
+            raise FileNotFoundError(
+                f"3D bundle neural material file missing: {nm_path}"
+            )
+        nm_bytes = nm_path.read_bytes()
+        expected_nm_sha = manifest.get("neural_material_sha256")
+        if (
+            not isinstance(expected_nm_sha, str)
+            or _sha256_bytes(nm_bytes) != expected_nm_sha
+        ):
+            raise ValueError("3D bundle neural_material.safetensors SHA-256 mismatch")
+        loaded_nm = deserialize_neural_material_bytes(nm_bytes)
+        if loaded_nm.model_name != mat_model:
+            raise ValueError(
+                f"3D bundle neural material model mismatch: manifest={mat_model!r}, "
+                f"weights={loaded_nm.model_name!r}"
+            )
+        register_neural_material(loaded_nm)
+
     material = MaterialSpec(
         name=str(mat_raw["name"]),
-        model=str(mat_raw["model"]),
+        model=mat_model,
         properties={
             str(k): Quantity(float(v["value"]), Unit(str(v["unit"]))).to_canonical()
             for k, v in mat_raw["properties"].items()
@@ -897,6 +953,9 @@ class Prediction3DReport:
             "fem_wall_time_s": None
             if self.fem_result is None
             else self.fem_result.wall_time_s,
+            "snap_stats": None
+            if self.fem_result is None or self.fem_result.snap_stats is None
+            else dict(self.fem_result.snap_stats),
         }
 
 
@@ -907,6 +966,7 @@ def predict_3d_bundle(
     mode: PredictMode3D = "fast",
     backend: TorchFemBackend3D | None = None,
     cached_encoding: Surface3DEncoding | None = None,
+    snap_mode: str = "auto",
     snap_config: Any | None = None,
 ) -> Prediction3DReport:
     """Predict 3D displacement & von Mises stress (``fast`` / ``certified`` / ``exact``)."""
@@ -1006,7 +1066,12 @@ def predict_3d_bundle(
         load_steps=3,
     )
     if mode == "exact":
-        if snap_config is not None:
+        effective_snap = snap_config
+        if effective_snap is None and str(snap_mode).lower() != "off":
+            from piginot.serving.snap import resolve_snap_config
+
+            effective_snap = resolve_snap_config(snap_mode, has_proposer=True)
+        if effective_snap is not None:
             from piginot.serving.snap import OperatorTargetProposer
 
             proposer = OperatorTargetProposer(
@@ -1017,7 +1082,7 @@ def predict_3d_bundle(
                 req,
                 initial_displacement=u_pred_np,
                 snap_proposer=proposer,
-                snap_config=snap_config,
+                snap_config=effective_snap,
             )
         else:
             fem_res = solver.solve(req, initial_displacement=u_pred_np)

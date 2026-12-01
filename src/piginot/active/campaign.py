@@ -174,9 +174,66 @@ def run_active_fem_campaign(
     return result
 
 
+def make_snap_active_oracle(
+    *,
+    build_request_and_initial: Callable[[AcquisitionCandidate], tuple[Any, Any]],
+    backend: Any,
+    snap_mode: str = "auto",
+) -> Callable[[AcquisitionCandidate], ActiveFemSolveOutcome]:
+    """Build a SNAP-accelerated active-FEM TRAIN oracle recording SNAP telemetry."""
+    import time
+
+    from piginot.serving.snap import OperatorTargetProposer, resolve_snap_config
+
+    def _solve(cand: AcquisitionCandidate) -> ActiveFemSolveOutcome:
+        t0 = time.perf_counter()
+        req, u_init = build_request_and_initial(cand)
+        proposer = None
+        snap_cfg = None
+        if u_init is not None and str(snap_mode).lower() != "off":
+            import numpy as np
+
+            u_flat = np.asarray(u_init, dtype=np.float64).reshape(-1)
+
+            def _target(lf: float) -> Any:
+                return float(lf) * u_flat
+
+            proposer = OperatorTargetProposer(
+                target=_target,
+                proposer_id=f"active-surrogate-{cand.case_id}",
+            )
+            snap_cfg = resolve_snap_config(snap_mode, has_proposer=True)
+        res = backend.solve(
+            req,
+            initial_displacement=u_init,
+            snap_proposer=proposer,
+            snap_config=snap_cfg,
+        )
+        dt = time.perf_counter() - t0
+        dof_count = int(len(req.mesh.nodes) * 3)
+        return ActiveFemSolveOutcome(
+            succeeded=bool(res.converged),
+            wall_seconds=dt,
+            dof_count=dof_count,
+            result_hash=getattr(res, "result_hash", None),
+            failure_reason="" if res.converged else str(getattr(res, "reason", "")),
+            payload={
+                "result": res,
+                "snap_stats": (
+                    None
+                    if getattr(res, "snap_stats", None) is None
+                    else dict(res.snap_stats)
+                ),
+            },
+        )
+
+    return _solve
+
+
 __all__ = (
     "ACTIVE_CAMPAIGN_SUMMARY_SCHEMA",
     "ActiveFemCampaignResult",
     "ActiveFemSolveOutcome",
+    "make_snap_active_oracle",
     "run_active_fem_campaign",
 )

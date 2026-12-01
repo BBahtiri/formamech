@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from piginot.cad.parametric_3d import (
     ParametricTopology3DError,
@@ -86,12 +87,15 @@ class Parametric3DDesignBridge:
         *,
         backend: TorchFemBackend3D | None = None,
         linear_solver: LinearSolverConfig | None = None,
+        snap_mode: str = "auto",
     ) -> None:
         self.bundle = bundle
         self.design_spec = design_spec
         self.backend = TorchFemBackend3D() if backend is None else backend
         self.linear_solver = linear_solver
+        self.snap_mode = str(snap_mode).lower()
         self._guard = TopologyStabilityGuard3D(bundle.spec)
+        self.last_snap_stats: dict[str, object] | None = None
 
     def _metrics_from_surrogate(
         self, params: Mapping[str, float]
@@ -130,7 +134,43 @@ class Parametric3DDesignBridge:
         req = _build_fem_request(
             inst, self.bundle.physics, linear_solver=self.linear_solver
         )
-        res = self.backend.solve(req)
+        proposer = None
+        snap_cfg = None
+        init_u = None
+        if self.snap_mode != "off":
+            rep_fast = predict_parametric_3d(
+                self.bundle,
+                params,
+                mode="fast",
+                backend=self.backend,
+                emit_receipt=False,
+            )
+            if rep_fast.accepted and rep_fast.nodal_displacement is not None:
+                from piginot.serving.snap import (
+                    OperatorTargetProposer,
+                    resolve_snap_config,
+                )
+
+                u_fast = rep_fast.nodal_displacement
+                if u_fast.shape == (len(inst.imported.mesh.nodes), 3):
+                    init_u = u_fast
+                    u_flat = u_fast.reshape(-1)
+
+                    def _bridge_target(lf: float) -> Any:
+                        return float(lf) * u_flat
+
+                    proposer = OperatorTargetProposer(
+                        target=_bridge_target,
+                        proposer_id="parametric-3d-bridge-surrogate",
+                    )
+                    snap_cfg = resolve_snap_config(self.snap_mode, has_proposer=True)
+        res = self.backend.solve(
+            req,
+            initial_displacement=init_u,
+            snap_proposer=proposer,
+            snap_config=snap_cfg,
+        )
+        self.last_snap_stats = None if res.snap_stats is None else dict(res.snap_stats)
         if not res.converged:
             return False, {}, res.reason
         return (

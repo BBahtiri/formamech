@@ -37,10 +37,13 @@ class FormaMechApiApplication:
         budget: HarnessBudget | None = None,
         auth_token: str | None = None,
         enable_harness_endpoint: bool = True,
+        default_snap_mode: str = "auto",
         max_body_bytes: int = 4 * 1024 * 1024,
     ) -> None:
         if type(max_body_bytes) is not int or max_body_bytes < 1024:
             raise ValueError("max_body_bytes must be an integer >= 1024")
+        if str(default_snap_mode).lower() not in ("auto", "on", "off"):
+            raise ValueError("default_snap_mode must be 'auto', 'on', or 'off'")
         self.workspace_root = Path(workspace_root).resolve()
         self.workspace_root.mkdir(parents=True, exist_ok=True)
         self.bundle_path = None if bundle_path is None else Path(bundle_path).resolve()
@@ -56,10 +59,12 @@ class FormaMechApiApplication:
         )
         self.auth_token = auth_token
         self.enable_harness_endpoint = bool(enable_harness_endpoint)
+        self.default_snap_mode = str(default_snap_mode).lower()
         self.max_body_bytes = max_body_bytes
         self._bundle_lock = threading.RLock()
         self._harness_lock = threading.RLock()
         self._loaded_bundle_pair: tuple[Any, Any] | None = None
+        self._snap_accelerated_total = 0
 
     def _load_configured_bundle(self) -> tuple[Any, Any]:
         if self.bundle_path is None:
@@ -94,6 +99,9 @@ class FormaMechApiApplication:
                 "# HELP formamech_fem_fallbacks_total Total FEM fallback escalations.",
                 "# TYPE formamech_fem_fallbacks_total counter",
                 f"formamech_fem_fallbacks_total {m['fem_fallbacks']}",
+                "# HELP formamech_snap_accelerated_total Total SNAP-accelerated Tier-2 FEM solves.",
+                "# TYPE formamech_snap_accelerated_total counter",
+                f"formamech_snap_accelerated_total {self._snap_accelerated_total}",
                 "# HELP formamech_latency_seconds_sum Cumulative serving latency in seconds.",
                 "# TYPE formamech_latency_seconds_sum counter",
                 f"formamech_latency_seconds_sum {m['latency_seconds_sum']}",
@@ -246,6 +254,11 @@ class FormaMechApiApplication:
                 if not isinstance(escalate_raw, bool):
                     raise ValueError("'escalate' must be a boolean")
                 mode = ServingMode(str(req.get("mode", "certified")))
+                snap_mode_req = str(
+                    req.get("snap_mode", self.default_snap_mode)
+                ).lower()
+                if snap_mode_req not in ("auto", "on", "off"):
+                    raise ValueError("'snap_mode' must be 'auto', 'on', or 'off'")
                 bundle, recipe = self._load_configured_bundle()
                 parse_payload: dict[str, Any] = {"inputs": dict(raw_inputs)}
                 if "queries" in req and req["queries"] is not None:
@@ -259,18 +272,23 @@ class FormaMechApiApplication:
                     recipe=recipe if mode is not ServingMode.FAST else None,
                     corrected=mode is not ServingMode.FAST,
                     escalate=escalate_raw,
+                    snap_mode=snap_mode_req,
                     emit_receipt=True,
                 )
                 doc = served.document()
                 verdict = str(doc["prediction"]["verdict"])
                 serving_path = str(doc["path"])
                 fem_paths = {
+                    ServingPath.SNAP_NEWTON.value,
                     ServingPath.WARM_NEWTON.value,
                     ServingPath.REPAIRED_WARM_NEWTON.value,
                     ServingPath.CONTINUATION.value,
                     ServingPath.COLD_FEM.value,
                     ServingPath.SOLVE_FAILED.value,
                 }
+                used_snap = serving_path == ServingPath.SNAP_NEWTON.value
+                if used_snap:
+                    self._snap_accelerated_total += 1
                 if verdict == "REFUSED" or serving_path == ServingPath.REFUSED.value:
                     ev_kind = AuditEventKind.OOD_REFUSED
                 elif serving_path in fem_paths or mode is ServingMode.EXACT:
@@ -286,7 +304,11 @@ class FormaMechApiApplication:
                     inputs=raw_inputs,
                     trust_receipt_sha256=doc.get("trust_receipt_sha256"),
                     latency_s=dt,
-                    metadata={"serving_path": serving_path},
+                    metadata={
+                        "serving_path": serving_path,
+                        "snap_mode": snap_mode_req,
+                        "snap_accelerated": used_snap,
+                    },
                 )
                 return _json(
                     200,

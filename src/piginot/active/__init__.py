@@ -23,6 +23,7 @@ from piginot.active.campaign import (
     ACTIVE_CAMPAIGN_SUMMARY_SCHEMA,
     ActiveFemCampaignResult,
     ActiveFemSolveOutcome,
+    make_snap_active_oracle,
     run_active_fem_campaign,
 )
 from piginot.active.feedback import (
@@ -163,6 +164,7 @@ __all__ = (
     "SelectionEvidence",
     "SelectionScoreBreakdown",
     "TestAcquisitionBackend",
+    "make_snap_active_oracle",
     "multifidelity_energy_loss",
     "recommend_next_physical_tests",
     "resolve_test_acquisition_backend",

@@ -59,6 +59,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "piginot.serving.snap",
         "SnapMeritMode",
     ),
+    "SnapMode": (
+        "piginot.serving.snap",
+        "SnapMode",
+    ),
     "SnapProblemAdapter": (
         "piginot.serving.snap",
         "SnapProblemAdapter",
@@ -74,6 +78,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "SnapSolverState": (
         "piginot.serving.snap",
         "SnapSolverState",
+    ),
+    "SolverAccelerationPolicy": (
+        "piginot.serving.snap",
+        "SolverAccelerationPolicy",
+    ),
+    "resolve_snap_config": (
+        "piginot.serving.snap",
+        "resolve_snap_config",
     ),
     "run_snap_solver": (
         "piginot.serving.snap",
@@ -154,11 +166,13 @@ __all__ = (
     "SnapDirectionProposer",
     "SnapEvalState",
     "SnapMeritMode",
+    "SnapMode",
     "SnapProblemAdapter",
     "SnapSolveReport",
     "SnapSolverConfig",
     "SnapSolverState",
     "SolveAttempt",
+    "SolverAccelerationPolicy",
     "SpectralRepairConfig",
     "SpectralRepairReport",
     "SpectralRepairStatus",
@@ -171,6 +185,7 @@ __all__ = (
     "load_recipe",
     "operator_displacement",
     "recipe_path",
+    "resolve_snap_config",
     "run_snap_solver",
     "serve",
     "snap_solve_2d",

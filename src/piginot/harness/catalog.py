@@ -498,11 +498,35 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
         ls_cfg = LinearSolverConfig(
             method=LinearSolverMethod(str(args.get("linear_solver", "auto")))
         )
+        mat_art_raw = args.get("material_artifact")
+        use_active_mat = bool(args.get("use_active_material", True))
+        mat_art_path = (
+            ctx.resolve_path(str(mat_art_raw))
+            if isinstance(mat_art_raw, str) and mat_art_raw.strip()
+            else (
+                ctx.resolve_path(str(ctx.state_kv["active_material_artifact"]))
+                if (
+                    use_active_mat
+                    and isinstance(ctx.state_kv.get("active_material_artifact"), str)
+                    and not ws.active_material_path.is_file()
+                )
+                else None
+            )
+        )
+        snap_mode = str(args.get("snap_mode", "auto"))
+        resolved_mat, _ = ws.resolve_material(
+            material_artifact=mat_art_path,
+            use_active_material=use_active_mat,
+            youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 100.0)),
+            poisson_ratio=float(args.get("poisson_ratio", 0.30)),
+        )
         res = ws.solve_preview_fem(
             youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 100.0)),
             poisson_ratio=float(args.get("poisson_ratio", 0.30)),
             load_steps=int(args.get("load_steps", 2)),
             linear_solver=ls_cfg,
+            material=resolved_mat,
+            snap_mode=snap_mode,
         )
         # Save nodal fields for downstream export capabilities
         res_dir = ws.results_dir
@@ -517,6 +541,8 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
         ctx.set_receipt(res.result_hash)
         return {
             **res.summary_document(),
+            "material_model": resolved_mat.model,
+            "snap_mode": snap_mode,
             "fields_npz": ctx.relative_path(npz_path),
         }
 
@@ -527,12 +553,20 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
             summary="Solve 3D nonlinear finite-strain hyperelastic FEM on an imported 3D workspace.",
             description=(
                 "Runs TorchFemBackend3D with exact consistent tangents, det(F)>0 checks, "
+                "automatic active PANN material resolution, optional SNAP preconditioning, "
                 "and saves nodal displacement and von Mises fields for VTU/GLB export."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "workspace_dir": {"type": "string"},
+                    "material_artifact": {"type": "string"},
+                    "use_active_material": {"type": "boolean", "default": True},
+                    "snap_mode": {
+                        "type": "string",
+                        "enum": ["auto", "on", "off"],
+                        "default": "auto",
+                    },
                     "youngs_modulus_mpa": {
                         "type": "number",
                         "minimum": 1.0,
@@ -562,7 +596,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
             },
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
-            tags=("fem", "3d", "hyperelastic"),
+            tags=("fem", "3d", "hyperelastic", "snap", "pann"),
         ),
         _solve_3d_solid,
     )
@@ -865,6 +899,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             if (mode is not ServingMode.FAST and not is_portable)
             else None
         )
+        snap_mode = str(args.get("snap_mode", "auto"))
         served = serve(
             bundle,
             parsed_inputs,
@@ -872,6 +907,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             mode=mode,
             recipe=recipe,
             corrected=mode is not ServingMode.FAST,
+            snap_mode=snap_mode,
             emit_receipt=True,
         )
         doc = served.document()
@@ -880,6 +916,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         return {
             "mode": doc["mode"],
             "serving_path": doc["path"],
+            "snap_mode": snap_mode,
             "verdict": doc["prediction"]["verdict"],
             "qois": doc["prediction"].get("qois", []),
             "trust_receipt": doc.get("trust_receipt"),
@@ -891,7 +928,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             name="surrogate.predict_verified",
             domain=CapabilityDomain.SURROGATE,
             summary="Serve a 3-tier verified prediction (fast/certified/exact) with RFC 8785 Trust Receipt.",
-            description="Enforces envelope bounds, Tier 0 det(F)>0 admissibility, and Trust Receipt signing.",
+            description="Enforces envelope bounds, Tier 0 det(F)>0 admissibility, optional SNAP preconditioning, and Trust Receipt signing.",
             input_schema={
                 "type": "object",
                 "required": ["bundle_path", "inputs"],
@@ -903,11 +940,16 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                         "enum": ["fast", "certified", "exact"],
                         "default": "certified",
                     },
+                    "snap_mode": {
+                        "type": "string",
+                        "enum": ["auto", "on", "off"],
+                        "default": "auto",
+                    },
                 },
                 "additionalProperties": False,
             },
             cost_class=CostClass.SURROGATE,
-            tags=("serve", "predict", "receipt"),
+            tags=("serve", "predict", "receipt", "snap"),
         ),
         _predict_verified,
     )
@@ -919,6 +961,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             default_holed_block_3d_spec,
             sample_parametric_cad_3d_doe,
         )
+        from piginot.materials import load_material_artifact
         from piginot.operators.geometry_3d import SURFACE_3D_GALE_FEATURE_DIM
         from piginot.operators.surface_operator_3d import Surface3DConfig
         from piginot.training.parametric_3d_engine import (
@@ -938,12 +981,32 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             mesh_size_mm=float(args.get("mesh_size_mm", 8.5))
         )
         doe = sample_parametric_cad_3d_doe(spec, count=count, seed_offset=1)
-        physics = Parametric3DPhysicsConfig(
-            youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 15.0)),
-            poisson_ratio=float(args.get("poisson_ratio", 0.35)),
-            traction_mpa=(float(args.get("traction_x_mpa", 0.35)), 0.0, 0.0),
-            load_steps=1,
-        )
+
+        traction_vec = (float(args.get("traction_x_mpa", 0.35)), 0.0, 0.0)
+        mat_art_raw = args.get("material_artifact")
+        use_active_mat = bool(args.get("use_active_material", True))
+        if (
+            not (isinstance(mat_art_raw, str) and mat_art_raw.strip())
+            and use_active_mat
+        ):
+            active_art = ctx.state_kv.get("active_material_artifact")
+            if isinstance(active_art, str) and active_art.strip():
+                mat_art_raw = active_art
+
+        if isinstance(mat_art_raw, str) and mat_art_raw.strip():
+            mat_spec, _ = load_material_artifact(ctx.resolve_path(mat_art_raw))
+            physics = Parametric3DPhysicsConfig.from_material_spec(
+                mat_spec,
+                traction_mpa=traction_vec,
+                load_steps=1,
+            )
+        else:
+            physics = Parametric3DPhysicsConfig(
+                youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 15.0)),
+                poisson_ratio=float(args.get("poisson_ratio", 0.35)),
+                traction_mpa=traction_vec,
+                load_steps=1,
+            )
         bundle = train_parametric_3d_operator(
             spec,
             physics,
@@ -965,13 +1028,19 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             dtype=torch.float32,
         )
         out_dir = ctx.resolve_path(str(args.get("output_dir", "parametric_3d_bundle")))
-        save_parametric_3d_bundle(bundle, out_dir)
+        manifest = save_parametric_3d_bundle(bundle, out_dir)
         ctx.record_artifact(out_dir / "bundle.json")
         ctx.record_artifact(out_dir / "weights.safetensors")
+        if (out_dir / "neural_material.safetensors").is_file():
+            ctx.record_artifact(out_dir / "neural_material.safetensors")
+        rel_out = ctx.relative_path(out_dir)
+        ctx.state_kv["active_parametric_bundle_3d"] = rel_out
         ctx.set_receipt(bundle.bundle_hash)
         return {
-            "bundle_dir": ctx.relative_path(out_dir),
+            "bundle_dir": rel_out,
             "bundle_hash": bundle.bundle_hash,
+            "material_model": bundle.physics.material_model,
+            "embedded_neural_material": "neural_material_file" in manifest,
             "train_count": bundle.train_count,
             "final_loss": bundle.loss_history[-1] if bundle.loss_history else None,
             "claim_level": bundle.claim_level,
@@ -982,11 +1051,16 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             name="surrogate.train_parametric_3d",
             domain=CapabilityDomain.SURROGATE,
             summary="Train and persist a geometry-generalizing 3D parametric Surface3DEnergyOperator.",
-            description="Trains a 16-channel GALE 3D operator + GeometryOODDetector3D across a 3D DOE.",
+            description=(
+                "Trains a 16-channel GALE 3D operator + GeometryOODDetector3D across a 3D DOE, "
+                "automatically inheriting and embedding any active admitted PANN material."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
                     "output_dir": {"type": "string", "default": "parametric_3d_bundle"},
+                    "material_artifact": {"type": "string"},
+                    "use_active_material": {"type": "boolean", "default": True},
                     "train_count": {"type": "integer", "minimum": 2, "maximum": 32},
                     "epochs": {"type": "integer", "minimum": 1, "maximum": 200},
                     "mesh_size_mm": {"type": "number", "minimum": 2.0, "maximum": 30.0},
@@ -1007,7 +1081,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 "additionalProperties": False,
             },
             cost_class=CostClass.TRAINING_JOB,
-            tags=("surrogate", "3d", "parametric", "train"),
+            tags=("surrogate", "3d", "parametric", "train", "pann"),
         ),
         _train_p3d,
     )
@@ -1018,25 +1092,52 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             predict_parametric_3d,
         )
 
-        bdir = ctx.resolve_path(str(args["bundle_dir"]))
+        raw_bdir = args.get(
+            "bundle_dir", ctx.state_kv.get("active_parametric_bundle_3d")
+        )
+        if not isinstance(raw_bdir, str) or not raw_bdir.strip():
+            raise FileNotFoundError(
+                "no bundle_dir provided and no active_parametric_bundle_3d in session"
+            )
+        bdir = ctx.resolve_path(raw_bdir)
         mode = str(args.get("mode", "fast"))
+        snap_mode = str(args.get("snap_mode", "auto"))
         if mode in ("certified", "exact"):
             ctx.consume_fem_solves(1)
         bundle = load_parametric_3d_bundle(bdir)
         params = {str(k): float(v) for k, v in dict(args["parameters"]).items()}
-        rep = predict_parametric_3d(bundle, params, mode=cast(Any, mode))
+        rep = predict_parametric_3d(
+            bundle,
+            params,
+            mode=cast(Any, mode),
+            snap_mode=snap_mode,
+        )
         ctx.set_receipt(rep.report_hash)
-        return {**rep.document(), "report_hash": rep.report_hash}
+        snap_stats = (
+            None
+            if rep.fem_result is None or rep.fem_result.snap_stats is None
+            else dict(rep.fem_result.snap_stats)
+        )
+        return {
+            **rep.document(),
+            "material_model": bundle.physics.material_model,
+            "snap_mode": snap_mode,
+            "snap_stats": snap_stats,
+            "report_hash": rep.report_hash,
+        }
 
     reg.register(
         CapabilitySpec(
             name="surrogate.predict_parametric_3d",
             domain=CapabilityDomain.SURROGATE,
             summary="Predict (or OOD-refuse) an unseen 3D parametric CAD variant.",
-            description="Supports fast, certified, and warm-start exact TET10 FEM verification.",
+            description=(
+                "Supports fast, certified, and SNAP-accelerated exact TET10 FEM verification "
+                "with automatic cross-process PANN material reload."
+            ),
             input_schema={
                 "type": "object",
-                "required": ["bundle_dir", "parameters"],
+                "required": ["parameters"],
                 "properties": {
                     "bundle_dir": {"type": "string"},
                     "parameters": {"type": "object"},
@@ -1045,11 +1146,16 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                         "enum": ["fast", "certified", "exact"],
                         "default": "fast",
                     },
+                    "snap_mode": {
+                        "type": "string",
+                        "enum": ["auto", "on", "off"],
+                        "default": "auto",
+                    },
                 },
                 "additionalProperties": False,
             },
             cost_class=CostClass.SURROGATE,
-            tags=("surrogate", "3d", "parametric", "ood"),
+            tags=("surrogate", "3d", "parametric", "ood", "snap"),
         ),
         _predict_p3d,
     )
@@ -3175,44 +3281,84 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
             TractionBC3D,
         )
         from piginot.geometry import make_brick_tet4_mesh, make_brick_tet10_mesh
+        from piginot.materials import load_material_artifact
         from piginot.serving.snap import (
             OperatorTargetProposer,
             SnapSolverConfig,
         )
+        from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
-        lx = float(args.get("lx_mm", 16.0))
-        ly = float(args.get("ly_mm", 4.0))
-        lz = float(args.get("lz_mm", 4.0))
-        nx = int(args.get("nx", 2))
-        ny = int(args.get("ny", 1))
-        nz = int(args.get("nz", 1))
-        order = int(args.get("element_order", 2))
-        mesh = (
-            make_brick_tet10_mesh(lx, ly, lz, nx=nx, ny=ny, nz=nz)
-            if order == 2
-            else make_brick_tet4_mesh(lx, ly, lz, nx=nx, ny=ny, nz=nz)
-        )
+        ws_arg = args.get("workspace_dir")
+        mat_art_raw = args.get("material_artifact")
+        use_active_mat = bool(args.get("use_active_material", False))
         e_mpa = float(args.get("youngs_modulus_mpa", 10.0))
         nu = float(args.get("poisson_ratio", 0.35))
         tx = float(args.get("traction_x_mpa", 0.3))
         ty = float(args.get("traction_y_mpa", -0.2))
         tz = float(args.get("traction_z_mpa", 0.0))
-        mat = MaterialSpec(
-            name="snap-3d-nh",
-            model="compressible_neo_hookean",
-            properties={
-                "elastic_modulus": CanonicalQuantity(e_mpa, Unit.MPA),
-                "poisson_ratio": CanonicalQuantity(nu, Unit.ONE),
-            },
-        )
+
+        if isinstance(ws_arg, str) and ws_arg.strip():
+            ws = Workbench3DWorkspace(ctx.resolve_path(ws_arg))
+            mesh = ws.load_mesh()
+            preview = ws.load_preview()
+            if mesh is None or preview is None:
+                raise FileNotFoundError(f"no 3D mesh in workspace {ws.root}")
+            bbox = preview["bbox_classification"]
+            clamp_tags = tuple(bbox["x_min"])
+            load_tags = tuple(bbox["x_max"])
+            mat, _ = ws.resolve_material(
+                material_artifact=(
+                    ctx.resolve_path(str(mat_art_raw))
+                    if isinstance(mat_art_raw, str) and mat_art_raw.strip()
+                    else None
+                ),
+                use_active_material=True,
+                youngs_modulus_mpa=e_mpa,
+                poisson_ratio=nu,
+            )
+        else:
+            lx = float(args.get("lx_mm", 16.0))
+            ly = float(args.get("ly_mm", 4.0))
+            lz = float(args.get("lz_mm", 4.0))
+            nx = int(args.get("nx", 2))
+            ny = int(args.get("ny", 1))
+            nz = int(args.get("nz", 1))
+            order = int(args.get("element_order", 2))
+            mesh = (
+                make_brick_tet10_mesh(lx, ly, lz, nx=nx, ny=ny, nz=nz)
+                if order == 2
+                else make_brick_tet4_mesh(lx, ly, lz, nx=nx, ny=ny, nz=nz)
+            )
+            clamp_tags = ("x_min",)
+            load_tags = ("x_max",)
+            if (
+                not (isinstance(mat_art_raw, str) and mat_art_raw.strip())
+                and use_active_mat
+                and isinstance(ctx.state_kv.get("active_material_artifact"), str)
+            ):
+                mat_art_raw = str(ctx.state_kv["active_material_artifact"])
+            if isinstance(mat_art_raw, str) and mat_art_raw.strip():
+                mat, _ = load_material_artifact(ctx.resolve_path(mat_art_raw))
+            else:
+                mat = MaterialSpec(
+                    name="snap-3d-nh",
+                    model="compressible_neo_hookean",
+                    properties={
+                        "elastic_modulus": CanonicalQuantity(e_mpa, Unit.MPA),
+                        "poisson_ratio": CanonicalQuantity(nu, Unit.ONE),
+                    },
+                )
+
+        ctx.check_dofs(len(mesh.nodes) * 3)
+        ctx.consume_fem_solves(1)
         req = FemRequest3D(
             request_id=str(args.get("request_id", "harness-snap-3d")),
             mesh=mesh,
             material=mat,
             dirichlet_bcs=(
-                DirichletBC3D("clamp", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
+                DirichletBC3D("clamp", clamp_tags, ("x", "y", "z"), (0.0, 0.0, 0.0)),
             ),
-            traction_bcs=(TractionBC3D("tip", ("x_max",), (tx, ty, tz)),),
+            traction_bcs=(TractionBC3D("tip", load_tags, (tx, ty, tz)),),
             load_steps=int(args.get("load_steps", 2)),
             solver_tolerance=float(args.get("solver_tolerance", 1.0e-9)),
         )
@@ -3234,14 +3380,18 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
             )
         res = backend.solve(req, snap_proposer=proposer, snap_config=snap_cfg)
         doc = res.summary_document()
+        doc["material_model"] = mat.model
         if cold_iters is not None:
             doc["cold_newton_iterations"] = cold_iters
         out_rel = str(args.get("output_relpath", "snap_3d_report.json"))
         out_path = ctx.resolve_path(out_rel)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        ctx.record_artifact(out_path)
+        ctx.set_receipt(res.result_hash)
         return {
             "converged": res.converged,
+            "material_model": mat.model,
             "total_newton_iterations": res.total_newton_iterations,
             "cold_newton_iterations": cold_iters,
             "max_displacement_mm": res.max_displacement_mm,
@@ -3257,11 +3407,15 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
             summary="Solve 3D nonlinear finite-strain FEM using SNAP safeguarded neural preconditioning.",
             description=(
                 "Executes Safeguarded Neurally-Accelerated Preconditioning (SNAP, arXiv:2610.38790) "
-                "on a 3D TET4/TET10 solid with Armijo/det(F) guards and adaptive classical cooldown."
+                "on either a workspace CAD mesh or brick TET4/TET10 solid with active PANN support, "
+                "Armijo/det(F) guards, and adaptive classical cooldown."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
+                    "workspace_dir": {"type": "string"},
+                    "material_artifact": {"type": "string"},
+                    "use_active_material": {"type": "boolean"},
                     "request_id": {"type": "string"},
                     "lx_mm": {"type": "number", "exclusiveMinimum": 0},
                     "ly_mm": {"type": "number", "exclusiveMinimum": 0},
@@ -3297,20 +3451,33 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
     def _admit_neural_pann(
         ctx: HarnessContext, args: Mapping[str, Any]
     ) -> Mapping[str, Any]:
+        from piginot.contracts import canonical_json_bytes
         from piginot.materials import (
             PolyconvexNeuralConfig,
             PolyconvexNeuralMaterial,
-            load_neural_material,
+            export_material_artifact,
+            load_material_artifact,
+            neural_material_for,
             register_neural_material,
-            save_neural_material,
         )
         from piginot.materials.admission import admit
         from piginot.materials.fem_admission import check_fem
+        from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
         artifact_rel = args.get("artifact_path")
+        if not (isinstance(artifact_rel, str) and artifact_rel.strip()):
+            active_art = ctx.state_kv.get("active_material_artifact")
+            if isinstance(active_art, str) and active_art.strip():
+                artifact_rel = active_art
+
         saved_rel: str | None = None
         if isinstance(artifact_rel, str) and artifact_rel.strip():
-            mat = load_neural_material(ctx.resolve_path(artifact_rel))
+            art_path = ctx.resolve_path(artifact_rel)
+            spec, _ = load_material_artifact(art_path, material_name="harness-pann")
+            mat_opt = neural_material_for(spec.model)
+            assert mat_opt is not None
+            mat = mat_opt
+            saved_rel = ctx.relative_path(art_path)
         else:
             hidden = tuple(int(v) for v in args.get("hidden_dims", [8, 8]))
             cfg = PolyconvexNeuralConfig(
@@ -3321,10 +3488,15 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
             )
             mat = PolyconvexNeuralMaterial(cfg)
             saved_rel = str(args.get("save_relpath", "neural_pann.safetensors"))
-            save_neural_material(mat, ctx.resolve_path(saved_rel))
+            export_material_artifact(
+                mat,
+                ctx.resolve_path(saved_rel),
+                base_dir=ctx.workspace_root,
+                material_name="harness-pann",
+            )
+            spec = mat.to_material_spec("harness-pann")
 
         register_neural_material(mat)
-        spec = mat.to_material_spec("harness-pann")
         lo = float(args.get("stretch_min", 0.7))
         hi = float(args.get("stretch_max", 1.45))
         rep = admit(
@@ -3339,15 +3511,42 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
             mms = check_fem(spec)
             doc["check8_mms"] = mms.document()
             doc["passed"] = bool(doc["passed"] and mms.passed)
+        admission_sha = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+        doc["admission_sha256"] = admission_sha
+
         out_rel = str(args.get("output_relpath", "pann_admission_report.json"))
         out_path = ctx.resolve_path(out_rel)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        ctx.record_artifact(out_path)
+
+        ws_rel = args.get("workspace_dir", ctx.state_kv.get("last_3d_workspace"))
+        active_rel = saved_rel
+        if isinstance(ws_rel, str) and ws_rel.strip():
+            ws = Workbench3DWorkspace(ctx.resolve_path(ws_rel))
+            if ws.root.is_dir():
+                ws.save_active_material(
+                    mat,
+                    material_name=mat.model_name,
+                    admission_passed=bool(doc["passed"]),
+                    admission_sha256=admission_sha,
+                )
+                active_rel = ctx.relative_path(ws.active_material_path)
+                ctx.record_artifact(ws.active_material_path)
+
+        if active_rel is not None:
+            ctx.state_kv["active_material_artifact"] = active_rel
+            ctx.state_kv["active_material_model"] = mat.model_name
+            ctx.state_kv["active_material_admitted"] = bool(doc["passed"])
+        ctx.set_receipt(admission_sha)
+
         artifacts = [out_rel] if saved_rel is None else [saved_rel, out_rel]
         return {
             "model_name": mat.model_name,
             "content_hash": mat.content_hash,
             "passed": doc["passed"],
+            "admission_sha256": admission_sha,
+            "active_material_artifact": active_rel,
             "admission": doc,
             "artifact_paths": artifacts,
         }
@@ -3358,13 +3557,14 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
             domain=CapabilityDomain.INGEST_VALIDATE,
             summary="Verify a finite-strain Polyconvex Neural Material (PANN) through FormaMech's Material Admission Gate.",
             description=(
-                "Authenticates a tamper-checked safetensors PANN (or initializes one) and runs "
-                "Checks 1-7 (reference, objectivity, symmetry, consistency, moduli, closure, "
-                "ellipticity) plus optional Check 8 P2 FEM MMS convergence."
+                "Authenticates a tamper-checked safetensors/manifest PANN (or active session material) "
+                "and runs Checks 1-7 plus optional Check 8 P2 FEM MMS convergence, activating the "
+                "admitted material for downstream FEM, operator training, and serving."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
+                    "workspace_dir": {"type": "string"},
                     "artifact_path": {"type": "string"},
                     "save_relpath": {"type": "string"},
                     "output_relpath": {"type": "string"},
@@ -3400,7 +3600,12 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
         from piginot.contracts import CanonicalQuantity, MaterialSpec, Unit
         from piginot.fem.backend_3d import DirichletBC3D
         from piginot.geometry import make_brick_tet4_mesh
-        from piginot.materials import PolyconvexNeuralConfig, save_neural_material
+        from piginot.materials import (
+            PolyconvexNeuralConfig,
+            export_material_artifact,
+            register_neural_material,
+        )
+        from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
         from piginot.validation.contracts import CouponRole
         from piginot.validation.femu_hyperreduced import (
             FemuHyperreducedConfig,
@@ -3410,73 +3615,138 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
             solve_fom_structural,
         )
 
-        nx = int(args.get("nx", 3))
-        ny = int(args.get("ny", 2))
-        nz = int(args.get("nz", 2))
-        mesh = make_brick_tet4_mesh(12.0, 4.0, 4.0, nx=nx, ny=ny, nz=nz)
+        ws_rel = args.get("workspace_dir", ctx.state_kv.get("last_3d_workspace"))
+        ws_opt: Workbench3DWorkspace | None = None
+        if isinstance(ws_rel, str) and ws_rel.strip():
+            ws_cand = Workbench3DWorkspace(ctx.resolve_path(ws_rel))
+            if ws_cand.root.is_dir():
+                ws_opt = ws_cand
+
+        use_ws_mesh = bool(args.get("use_workspace_mesh", False))
+        if use_ws_mesh and ws_opt is not None:
+            ws_mesh = ws_opt.load_mesh()
+            ws_prev = ws_opt.load_preview()
+            if ws_mesh is None or ws_prev is None:
+                raise FileNotFoundError(
+                    f"use_workspace_mesh=True requested but no 3D mesh in {ws_opt.root}"
+                )
+            bbox = ws_prev["bbox_classification"]
+            mesh = ws_mesh
+            clamp_tags = tuple(bbox["x_min"])
+            pull_tags = tuple(bbox["x_max"])
+        else:
+            nx = int(args.get("nx", 3))
+            ny = int(args.get("ny", 2))
+            nz = int(args.get("nz", 2))
+            mesh = make_brick_tet4_mesh(12.0, 4.0, 4.0, nx=nx, ny=ny, nz=nz)
+            clamp_tags = ("x_min",)
+            pull_tags = ("x_max",)
+
         disc = build_discretization_3d(
             mesh,
             (
-                DirichletBC3D("clamp", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
-                DirichletBC3D("pull", ("x_max",), ("x", "y"), (2.0, -0.5)),
+                DirichletBC3D("clamp", clamp_tags, ("x", "y", "z"), (0.0, 0.0, 0.0)),
+                DirichletBC3D("pull", pull_tags, ("x", "y"), (2.0, -0.5)),
             ),
         )
-        target_model = str(args.get("synthetic_target_model", "mooney_rivlin"))
-        if target_model == "yeoh":
-            gt_spec = MaterialSpec(
-                name="synthetic-yeoh",
-                model="yeoh",
-                properties={
-                    "c10": CanonicalQuantity(1.4, Unit.MPA),
-                    "c20": CanonicalQuantity(0.2, Unit.MPA),
-                    "c30": CanonicalQuantity(0.05, Unit.MPA),
-                    "bulk_modulus": CanonicalQuantity(12.0, Unit.MPA),
-                },
+
+        obs_path_raw = args.get("observations_path")
+        if isinstance(obs_path_raw, str) and obs_path_raw.strip():
+            obs_payload = json.loads(
+                ctx.resolve_path(obs_path_raw).read_text(encoding="utf-8")
+            )
+            obs_items = (
+                obs_payload.get("observations", obs_payload)
+                if isinstance(obs_payload, dict)
+                else obs_payload
+            )
+            observations = tuple(
+                StructuralObservation(
+                    specimen_id=str(o["specimen_id"]),
+                    role=CouponRole(str(o["role"])),
+                    load_factors=tuple(float(v) for v in o["load_factors"]),
+                    observed_node_indices=tuple(
+                        int(i) for i in o["observed_node_indices"]
+                    ),
+                    observed_displacements_mm=np.asarray(
+                        o["observed_displacements_mm"], dtype=np.float64
+                    ),
+                    displacement_std_mm=float(o.get("displacement_std_mm", 0.05)),
+                    reaction_bc_names=tuple(
+                        str(n) for n in o.get("reaction_bc_names", ())
+                    ),
+                    observed_reactions_n=(
+                        None
+                        if o.get("observed_reactions_n") is None
+                        else np.asarray(o["observed_reactions_n"], dtype=np.float64)
+                    ),
+                    reaction_std_n=float(o.get("reaction_std_n", 0.5)),
+                    is_physical_experiment=bool(o.get("is_physical_experiment", False)),
+                )
+                for o in obs_items
             )
         else:
-            gt_spec = MaterialSpec(
-                name="synthetic-mooney-rivlin",
-                model="mooney_rivlin",
-                properties={
-                    "c10": CanonicalQuantity(1.2, Unit.MPA),
-                    "c01": CanonicalQuantity(0.45, Unit.MPA),
-                    "bulk_modulus": CanonicalQuantity(12.0, Unit.MPA),
-                },
+            target_model = str(args.get("synthetic_target_model", "mooney_rivlin"))
+            if target_model == "yeoh":
+                gt_spec = MaterialSpec(
+                    name="synthetic-yeoh",
+                    model="yeoh",
+                    properties={
+                        "c10": CanonicalQuantity(1.4, Unit.MPA),
+                        "c20": CanonicalQuantity(0.2, Unit.MPA),
+                        "c30": CanonicalQuantity(0.05, Unit.MPA),
+                        "bulk_modulus": CanonicalQuantity(12.0, Unit.MPA),
+                    },
+                )
+            else:
+                gt_spec = MaterialSpec(
+                    name="synthetic-mooney-rivlin",
+                    model="mooney_rivlin",
+                    properties={
+                        "c10": CanonicalQuantity(1.2, Unit.MPA),
+                        "c01": CanonicalQuantity(0.45, Unit.MPA),
+                        "bulk_modulus": CanonicalQuantity(12.0, Unit.MPA),
+                    },
+                )
+
+            cal_lf = (0.4, 0.75, 1.0)
+            hold_lf = (0.6, 1.15)
+            u_cal, r_cal = solve_fom_structural(disc, gt_spec, cal_lf)
+            u_hold, r_hold = solve_fom_structural(disc, gt_spec, hold_lf)
+            obs_nodes = tuple(range(disc.n_nodes))
+            observations = (
+                StructuralObservation(
+                    specimen_id="synthetic-3d-cal",
+                    role=CouponRole.CALIBRATION,
+                    load_factors=cal_lf,
+                    observed_node_indices=obs_nodes,
+                    observed_displacements_mm=np.stack(
+                        [u.reshape(disc.n_nodes, 3) for u in u_cal], axis=0
+                    ),
+                    displacement_std_mm=0.05,
+                    reaction_bc_names=("pull",),
+                    observed_reactions_n=np.stack([[r["pull"]] for r in r_cal], axis=0),
+                    reaction_std_n=0.5,
+                    is_physical_experiment=False,
+                ),
+                StructuralObservation(
+                    specimen_id="synthetic-3d-hold",
+                    role=CouponRole.VALIDATION_HOLDOUT,
+                    load_factors=hold_lf,
+                    observed_node_indices=obs_nodes,
+                    observed_displacements_mm=np.stack(
+                        [u.reshape(disc.n_nodes, 3) for u in u_hold], axis=0
+                    ),
+                    displacement_std_mm=0.05,
+                    reaction_bc_names=("pull",),
+                    observed_reactions_n=np.stack(
+                        [[r["pull"]] for r in r_hold], axis=0
+                    ),
+                    reaction_std_n=0.5,
+                    is_physical_experiment=False,
+                ),
             )
 
-        cal_lf = (0.4, 0.75, 1.0)
-        hold_lf = (0.6, 1.15)
-        u_cal, r_cal = solve_fom_structural(disc, gt_spec, cal_lf)
-        u_hold, r_hold = solve_fom_structural(disc, gt_spec, hold_lf)
-        obs_nodes = tuple(range(disc.n_nodes))
-        cal_obs = StructuralObservation(
-            specimen_id="synthetic-3d-cal",
-            role=CouponRole.CALIBRATION,
-            load_factors=cal_lf,
-            observed_node_indices=obs_nodes,
-            observed_displacements_mm=np.stack(
-                [u.reshape(disc.n_nodes, 3) for u in u_cal], axis=0
-            ),
-            displacement_std_mm=0.05,
-            reaction_bc_names=("pull",),
-            observed_reactions_n=np.stack([[r["pull"]] for r in r_cal], axis=0),
-            reaction_std_n=0.5,
-            is_physical_experiment=False,
-        )
-        hold_obs = StructuralObservation(
-            specimen_id="synthetic-3d-hold",
-            role=CouponRole.VALIDATION_HOLDOUT,
-            load_factors=hold_lf,
-            observed_node_indices=obs_nodes,
-            observed_displacements_mm=np.stack(
-                [u.reshape(disc.n_nodes, 3) for u in u_hold], axis=0
-            ),
-            displacement_std_mm=0.05,
-            reaction_bc_names=("pull",),
-            observed_reactions_n=np.stack([[r["pull"]] for r in r_hold], axis=0),
-            reaction_std_n=0.5,
-            is_physical_experiment=False,
-        )
         cfg = FemuHyperreducedConfig(
             pann_config=PolyconvexNeuralConfig(
                 hidden_dims=(8, 8),
@@ -3491,15 +3761,51 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
             enrichment_interval=int(args.get("enrichment_interval", 12)),
             run_admission_check=bool(args.get("run_admission_check", True)),
         )
-        res = discover_neural_material_femu(disc, (cal_obs, hold_obs), config=cfg)
+        res = discover_neural_material_femu(disc, observations, config=cfg)
+        register_neural_material(res.material)
 
+        adm_passed = (
+            None if res.admission_report is None else bool(res.admission_report.passed)
+        )
         mat_rel = str(args.get("material_relpath", "discovered_pann.safetensors"))
-        save_neural_material(res.material, ctx.resolve_path(mat_rel))
+        mat_path = ctx.resolve_path(mat_rel)
+        export_material_artifact(
+            res.material,
+            mat_path,
+            base_dir=ctx.workspace_root,
+            material_name=res.material.model_name,
+            admission_passed=adm_passed,
+        )
+        ctx.record_artifact(mat_path)
+
+        active_art_rel = mat_rel
+        if ws_opt is not None:
+            ws_opt.save_active_material(
+                res.material,
+                material_name=res.material.model_name,
+                weights_filename="discovered_pann.safetensors",
+                admission_passed=adm_passed,
+                metadata={"femu_result_sha256": res.result_sha256},
+            )
+            active_art_rel = ctx.relative_path(ws_opt.active_material_path)
+            ctx.record_artifact(ws_opt.active_material_path)
+
+        ctx.state_kv["active_material_artifact"] = active_art_rel
+        ctx.state_kv["active_material_model"] = res.material.model_name
+        ctx.state_kv["active_material_admitted"] = bool(adm_passed)
+
         dossier_rel = str(args.get("dossier_relpath", "femu_discovery_dossier.json"))
-        dossier_doc = {**res.document(), "result_sha256": res.result_sha256}
+        dossier_doc = {
+            **res.document(),
+            "material_model": res.material.model_name,
+            "result_sha256": res.result_sha256,
+            "active_material_artifact": active_art_rel,
+        }
         d_path = ctx.resolve_path(dossier_rel)
         d_path.parent.mkdir(parents=True, exist_ok=True)
         d_path.write_text(json.dumps(dossier_doc, indent=2), encoding="utf-8")
+        ctx.record_artifact(d_path)
+        ctx.set_receipt(res.result_sha256)
         return {
             **dossier_doc,
             "artifact_paths": [mat_rel, dossier_rel],
@@ -3513,12 +3819,15 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
             description=(
                 "Runs intrusive POD + positive-weight ESCW hyperreduction with exact reduced "
                 "adjoint sensitivities (arXiv:2610.31322), verifies full-order FEM holdout "
-                "accuracy, executes the Material Admission Gate, and enforces ASME V&V 10 "
-                "epistemic tier caps."
+                "accuracy, executes the Material Admission Gate, activates the discovered PANN "
+                "in the session/workspace, and enforces ASME V&V 10 epistemic tier caps."
             ),
             input_schema={
                 "type": "object",
                 "properties": {
+                    "workspace_dir": {"type": "string"},
+                    "use_workspace_mesh": {"type": "boolean"},
+                    "observations_path": {"type": "string"},
                     "synthetic_target_model": {
                         "type": "string",
                         "enum": ["mooney_rivlin", "yeoh"],

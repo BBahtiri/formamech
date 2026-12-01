@@ -1712,10 +1712,18 @@ class FormaMechMcpServer:
         return [
             {
                 "name": "cad-to-verified-surrogate",
-                "description": "End-to-end 3D CAD import, FEM solve, parametric operator training, qualification, and VTU/GLB export.",
+                "description": "End-to-end 3D CAD import, FEM solve, parametric operator training, SNAP-accelerated verification, and VTU/GLB export.",
                 "arguments": [
                     {"name": "workspace_dir", "required": False},
                     {"name": "template", "required": False},
+                ],
+            },
+            {
+                "name": "discover-material-to-verified-twin",
+                "description": "Closed-loop neural constitutive discovery (FEMU PANN), Material Admission Gate, 3D FEM, operator training, SNAP-accelerated serving, and ASME V&V 10 validation.",
+                "arguments": [
+                    {"name": "workspace_dir", "required": False},
+                    {"name": "dataset_path", "required": False},
                 ],
             },
             {
@@ -1750,8 +1758,22 @@ class FormaMechMcpServer:
                 "Guide a verified 3D CAD-to-surrogate workflow.",
                 f"Use FormaMech harness tools in workspace '{ws}': "
                 "1) call discover_capabilities, 2) invoke cad.generate_sample_3d or cad.import_3d, "
-                "3) solve reference FEM via fem.solve_3d_solid, 4) export VTU/GLB via export.vtu_or_glb_3d, "
-                "5) verify session ledger via governance.verify_session_ledger.",
+                "3) solve reference FEM via fem.solve_3d_solid (auto-inheriting active admitted PANN and snap_mode='auto'), "
+                "4) train & serve 3D surrogate via surrogate.train_parametric_3d and surrogate.predict_parametric_3d, "
+                "5) export VTU/GLB via export.vtu_or_glb_3d, "
+                "6) verify session ledger via governance.verify_session_ledger.",
+            ),
+            "discover-material-to-verified-twin": (
+                "Execute the full interoperable Material-Discovery-to-Verified-Twin closed loop.",
+                f"In workspace '{ws}', run: "
+                "1) cad.generate_sample_3d or cad.import_3d, "
+                "2) validate.discover_neural_femu (persists and activates the discovered PANN), "
+                "3) materials.admit_neural_pann (verifies continuum Checks 1-7 + optional Check 8 MMS), "
+                "4) fem.solve_3d_solid (auto-uses active admitted PANN with snap_mode='auto'), "
+                "5) surrogate.train_parametric_3d (embeds the admitted PANN into the saved 3D bundle), "
+                "6) surrogate.predict_parametric_3d with mode='exact' and snap_mode='auto', "
+                f"7) validate.experimental_vv10 on '{args.get('dataset_path', 'coupons.json')}' for orthogonal physical validation, "
+                "8) governance.verify_session_ledger.",
             ),
             "multiphysics-3d-audit": (
                 "Run a 3D multiphysics verification audit.",

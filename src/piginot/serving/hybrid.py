@@ -600,6 +600,7 @@ def solve_ladder(
     linearization: Any | None = None,
     spectral_repair: bool = False,
     spectral_repair_config: SpectralRepairConfig | None = None,
+    snap_mode: str = "off",
     snap_config: SnapSolverConfig | None = None,
     snap_proposer: SnapDirectionProposer | None = None,
     first_path: ServingPath | None = None,
@@ -628,7 +629,16 @@ def solve_ladder(
             start_vec = repaired
             resolved_first_path = ServingPath.REPAIRED_WARM_NEWTON
 
-    if snap_config is not None and linearization is not None:
+    effective_snap_cfg = snap_config
+    if effective_snap_cfg is None and str(snap_mode).lower() != "off":
+        from piginot.serving.snap import resolve_snap_config
+
+        effective_snap_cfg = resolve_snap_config(
+            snap_mode,
+            has_proposer=True,
+        )
+
+    if effective_snap_cfg is not None and linearization is not None:
         from piginot.serving.snap import (
             OperatorTargetProposer,
             snap_solve_2d,
@@ -643,7 +653,7 @@ def solve_ladder(
             linearization,
             start_vec,
             proposer=proposer_eff,
-            config=snap_config,
+            config=effective_snap_cfg,
         )
         if snap_report.converged:
             attempt_snap = backend.solve_from(request, u_snap, (1.0,))
@@ -808,6 +818,7 @@ def serve(
     tier0_thresholds: AdmissibilityThresholds | None = None,
     spectral_repair: bool = False,
     spectral_repair_config: SpectralRepairConfig | None = None,
+    snap_mode: str = "off",
     snap_config: SnapSolverConfig | None = None,
     snap_proposer: SnapDirectionProposer | None = None,
     tta_config: TestTimeLoraConfig | None = None,
@@ -1137,9 +1148,18 @@ def serve(
             start = repaired_vec
             first_ladder_path = ServingPath.REPAIRED_WARM_NEWTON
 
+    effective_snap_cfg = snap_config
+    if effective_snap_cfg is None and str(snap_mode).lower() != "off":
+        from piginot.serving.snap import resolve_snap_config
+
+        effective_snap_cfg = resolve_snap_config(
+            snap_mode,
+            has_proposer=True,
+        )
+
     attempt: Any | None = None
     attempts_list: list[SolveAttempt] = []
-    if snap_config is not None:
+    if effective_snap_cfg is not None:
         from piginot.serving.snap import (
             OperatorTargetProposer,
             snap_solve_2d,
@@ -1154,7 +1174,7 @@ def serve(
             linearization,
             start,
             proposer=proposer_eff,
-            config=snap_config,
+            config=effective_snap_cfg,
         )
         snap_doc = snap_report.document()
         if snap_report.converged:

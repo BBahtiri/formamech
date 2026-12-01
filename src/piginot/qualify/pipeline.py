@@ -274,6 +274,7 @@ def _evaluate_case(
     solver: Any,
     policy: QualificationPolicy,
     warm_start_fem: bool = True,
+    snap_mode: str = "auto",
 ) -> _EvaluatedCase:
     import numpy as np
 
@@ -368,6 +369,7 @@ def _evaluate_case(
             start_vec,
             linearization=linearization,
             spectral_repair=True,
+            snap_mode=snap_mode,
         )
     else:
         attempt = solver.solve_many((fem_req,))[0]
@@ -696,6 +698,7 @@ def qualify_bundle(
     recipe_path: Path | str | None = None,
     backend: Any = "scikit-fem",
     warm_start_fem: bool = True,
+    snap_mode: str = "auto",
     output_dir: Path | str | None = None,
     emit_qualified_bundle: Path | str | None = None,
     created_utc: str | None = None,
@@ -804,6 +807,7 @@ def qualify_bundle(
             solver=solver,
             policy=policy,
             warm_start_fem=warm_start_fem,
+            snap_mode=snap_mode,
         )
         for c in dev_cases
     )
@@ -815,6 +819,7 @@ def qualify_bundle(
             solver=solver,
             policy=policy,
             warm_start_fem=warm_start_fem,
+            snap_mode=snap_mode,
         )
         for c in holdout_cases
     )

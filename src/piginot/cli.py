@@ -483,6 +483,7 @@ def _serve_verified(
             trust_sidecar=sidecar,
             tier0_check=bool(getattr(args, "tier0", False)),
             spectral_repair=bool(getattr(args, "spectral_repair", False)),
+            snap_mode=str(getattr(args, "snap", "auto")),
             tta_config=tta_cfg,
             emit_receipt=bool(getattr(args, "receipt", False)),
         )
@@ -1070,6 +1071,7 @@ def _qualify(args: argparse.Namespace) -> int:
             train_fingerprints=frozenset(train_fps),
             recipe_path=args.recipe,
             backend=args.backend,
+            snap_mode=str(getattr(args, "snap", "auto")),
             output_dir=args.output,
             emit_qualified_bundle=args.emit_qualified_bundle,
         )
@@ -1215,6 +1217,7 @@ def _serve_api(args: argparse.Namespace) -> int:
                 max_fem_solves=int(args.max_fem_solves),
                 max_dofs=int(args.max_dofs),
             ),
+            default_snap_mode=str(getattr(args, "default_snap", "auto")),
         )
         srv = FormaMechHttpServer(app, host=str(args.host), port=int(args.port))
         print(
@@ -1235,6 +1238,65 @@ def _serve_api(args: argparse.Namespace) -> int:
         return EXIT_OK
     except Exception as exc:
         print(f"{_program(args)} serve-api: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _materials(args: argparse.Namespace) -> int:
+    """Constitutive MaterialArtifact admission & hyperreduced FEMU discovery CLI."""
+    cmd = str(args.materials_command)
+    try:
+        if cmd == "admit":
+            import hashlib
+
+            from piginot.contracts import canonical_json_bytes
+            from piginot.materials import load_material_artifact
+            from piginot.materials.admission import admit
+            from piginot.materials.fem_admission import check_fem
+
+            spec, ref = load_material_artifact(Path(args.artifact))
+            rep = admit(
+                spec,
+                stretch_range=(float(args.stretch_min), float(args.stretch_max)),
+                samples=int(args.samples),
+                grid=int(args.grid),
+                seed=0,
+            )
+            doc = rep.document()
+            if bool(args.check8_mms):
+                mms = check_fem(spec)
+                doc["check8_mms"] = mms.document()
+                doc["passed"] = bool(doc["passed"] and mms.passed)
+            adm_sha = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+            out_doc = {
+                "artifact": ref.to_manifest_document(),
+                "model_name": spec.model,
+                "passed": bool(doc["passed"]),
+                "admission_sha256": adm_sha,
+                "admission": doc,
+            }
+            _emit(out_doc, args.output)
+            return EXIT_OK if out_doc["passed"] else EXIT_REFUSED
+
+        if cmd == "discover-femu":
+            from piginot.harness import FormaMechAgentHarness
+
+            ws_root = Path(args.workspace).resolve()
+            harness = FormaMechAgentHarness(ws_root)
+            invoke_args: dict[str, Any] = {
+                "synthetic_target_model": str(args.target),
+                "adam_steps": int(args.adam_steps),
+                "lbfgs_steps": int(args.lbfgs_steps),
+                "run_admission_check": not bool(args.skip_admission),
+            }
+            if args.observations is not None:
+                invoke_args["observations_path"] = str(args.observations)
+            env = harness.invoke("validate.discover_neural_femu", invoke_args)
+            doc = env.document()
+            _emit(doc, args.output)
+            return EXIT_OK if env.ok else EXIT_ERROR
+        raise ValueError(f"unknown materials command: {cmd}")
+    except Exception as exc:
+        print(f"{_program(args)} materials {cmd}: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
 
@@ -1747,6 +1809,12 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     p3d_train.add_argument("--count", type=int, default=4)
     p3d_train.add_argument("--epochs", type=int, default=30)
     p3d_train.add_argument("--supervise", action="store_true")
+    p3d_train.add_argument(
+        "--material-artifact",
+        type=Path,
+        default=None,
+        help="optional neural PANN .safetensors or material-artifact.json to train on and embed",
+    )
     p3d_train.add_argument("--output", type=Path, required=True)
     p3d_train.set_defaults(handler=_cad)
 
@@ -1757,6 +1825,12 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     p3d_pred.add_argument("--cad-params", type=Path, required=True)
     p3d_pred.add_argument(
         "--mode", choices=("fast", "certified", "exact"), default="fast"
+    )
+    p3d_pred.add_argument(
+        "--snap",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="SNAP safeguarded neural preconditioning policy for exact/escalated 3D FEM",
     )
     p3d_pred.add_argument("--output", type=Path, default=None)
     p3d_pred.set_defaults(handler=_cad)
@@ -1927,6 +2001,12 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
         "when initial predictions are inadmissible or indefinite",
     )
     predict.add_argument(
+        "--snap",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="exact/escalated: SNAP safeguarded neural preconditioning policy",
+    )
+    predict.add_argument(
         "--cad-calibration",
         type=Path,
         default=None,
@@ -1987,6 +2067,12 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     qual_run.add_argument("--seed", type=int, default=0)
     qual_run.add_argument("--recipe", type=Path, default=None)
     qual_run.add_argument("--backend", type=str, default="scikit-fem")
+    qual_run.add_argument(
+        "--snap",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="SNAP safeguarded neural preconditioning policy during warm-start FEM solves",
+    )
     qual_run.add_argument("--output", type=Path, required=True)
     qual_run.add_argument(
         "--emit-qualified-bundle",
@@ -2152,7 +2238,46 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     sapi.add_argument("--port", type=int, default=8080)
     sapi.add_argument("--max-fem-solves", type=int, default=32)
     sapi.add_argument("--max-dofs", type=int, default=150_000)
+    sapi.add_argument(
+        "--default-snap",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="default SNAP safeguarded neural preconditioning policy on /v1/predict",
+    )
     sapi.set_defaults(handler=_serve_api)
+
+    mats = subparsers.add_parser(
+        "materials",
+        help="admit and discover tamper-checked neural constitutive MaterialArtifacts (PANN / FEMU)",
+    )
+    mats_cmds = mats.add_subparsers(dest="materials_command", required=True)
+    m_admit = mats_cmds.add_parser(
+        "admit",
+        help="verify a PANN .safetensors or material-artifact.json through the Material Admission Gate",
+    )
+    m_admit.add_argument("artifact", type=Path)
+    m_admit.add_argument("--stretch-min", type=float, default=0.7)
+    m_admit.add_argument("--stretch-max", type=float, default=1.45)
+    m_admit.add_argument("--samples", type=int, default=200)
+    m_admit.add_argument("--grid", type=int, default=8)
+    m_admit.add_argument("--check8-mms", action="store_true")
+    m_admit.add_argument("--output", type=Path, default=None)
+    m_admit.set_defaults(handler=_materials)
+
+    m_femu = mats_cmds.add_parser(
+        "discover-femu",
+        help="discover a finite-strain PANN via adaptive POD + ESCW hyperreduced FEMU",
+    )
+    m_femu.add_argument("--workspace", type=Path, required=True)
+    m_femu.add_argument(
+        "--target", choices=("mooney_rivlin", "yeoh"), default="mooney_rivlin"
+    )
+    m_femu.add_argument("--observations", type=Path, default=None)
+    m_femu.add_argument("--adam-steps", type=int, default=25)
+    m_femu.add_argument("--lbfgs-steps", type=int, default=12)
+    m_femu.add_argument("--skip-admission", action="store_true")
+    m_femu.add_argument("--output", type=Path, default=None)
+    m_femu.set_defaults(handler=_materials)
 
     bench = subparsers.add_parser(
         "bench",

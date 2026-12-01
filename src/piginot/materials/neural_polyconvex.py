@@ -41,6 +41,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import struct
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,8 +49,8 @@ from typing import Any, Final
 
 import torch
 import torch.nn.functional as F_nn
-from safetensors.torch import load_file as load_safetensors_file
-from safetensors.torch import save_file as save_safetensors_file
+from safetensors.torch import load as load_safetensors_bytes
+from safetensors.torch import save as save_safetensors_bytes
 from torch import nn
 
 from piginot.contracts import CanonicalQuantity, MaterialSpec, Unit
@@ -262,6 +263,8 @@ class PolyconvexNeuralMaterial(nn.Module):
 
     def _positive_weights(
         self,
+        *,
+        device: torch.device | None = None,
     ) -> tuple[
         torch.Tensor,
         list[torch.Tensor],
@@ -271,13 +274,18 @@ class PolyconvexNeuralMaterial(nn.Module):
         torch.Tensor,
         torch.Tensor,
     ]:
-        w0 = F_nn.softplus(self.raw_w0)
-        wz = [F_nn.softplus(p) for p in self.raw_wz]
-        wx = [F_nn.softplus(p) for p in self.raw_wx]
-        w_out = F_nn.softplus(self.raw_w_out)
-        wx_out = F_nn.softplus(self.raw_wx_out)
-        mu_base = self.config.min_shear_mpa + F_nn.softplus(self.raw_mu_excess)
-        kappa_base = self.config.min_bulk_mpa + F_nn.softplus(self.raw_kappa_excess)
+        dev = self.raw_w0.device if device is None else device
+        w0 = F_nn.softplus(self.raw_w0).to(device=dev)
+        wz = [F_nn.softplus(p).to(device=dev) for p in self.raw_wz]
+        wx = [F_nn.softplus(p).to(device=dev) for p in self.raw_wx]
+        w_out = F_nn.softplus(self.raw_w_out).to(device=dev)
+        wx_out = F_nn.softplus(self.raw_wx_out).to(device=dev)
+        mu_base = (self.config.min_shear_mpa + F_nn.softplus(self.raw_mu_excess)).to(
+            device=dev
+        )
+        kappa_base = (
+            self.config.min_bulk_mpa + F_nn.softplus(self.raw_kappa_excess)
+        ).to(device=dev)
         return w0, wz, wx, w_out, wx_out, mu_base, kappa_base
 
     def _icnn_eval(
@@ -291,10 +299,11 @@ class PolyconvexNeuralMaterial(nn.Module):
     ) -> torch.Tensor:
         """Evaluate convex non-decreasing ICNN ``N(x)`` for ``x`` of shape ``(..., 3)``."""
         beta = self.config.softplus_beta
-        z = _shifted_softplus(F_nn.linear(x, w0, self.b0), beta)
+        dev = w0.device
+        z = _shifted_softplus(F_nn.linear(x, w0, self.b0.to(device=dev)), beta)
         for w_z_l, w_x_l, b_l in zip(wz, wx, self.hidden_biases, strict=True):
             z = _shifted_softplus(
-                F_nn.linear(z, w_z_l) + F_nn.linear(x, w_x_l, b_l),
+                F_nn.linear(z, w_z_l) + F_nn.linear(x, w_x_l, b_l.to(device=dev)),
                 beta,
             )
         return torch.einsum("...h,h->...", z, w_out) + torch.einsum(
@@ -315,13 +324,14 @@ class PolyconvexNeuralMaterial(nn.Module):
         nested ``autograd.grad(..., create_graph=True)`` inside ``_energy``.
         """
         beta = self.config.softplus_beta
-        a0 = self.b0  # (H_0,)
+        dev = w0.device
+        a0 = self.b0.to(device=dev)  # (H_0,)
         z = _shifted_softplus(a0, beta)
         sig0 = torch.sigmoid(beta * a0)  # (H_0,)
         jac = sig0.unsqueeze(-1) * w0  # (H_0, 3)
 
         for w_z_l, w_x_l, b_l in zip(wz, wx, self.hidden_biases, strict=True):
-            a_l = F_nn.linear(z, w_z_l, b_l)  # (H_l,)
+            a_l = F_nn.linear(z, w_z_l, b_l.to(device=dev))  # (H_l,)
             z = _shifted_softplus(a_l, beta)
             sig_l = torch.sigmoid(beta * a_l)  # (H_l,)
             jac = sig_l.unsqueeze(-1) * (w_z_l @ jac + w_x_l)  # (H_l, 3)
@@ -332,20 +342,25 @@ class PolyconvexNeuralMaterial(nn.Module):
 
     def icnn_raw(self, x: torch.Tensor) -> torch.Tensor:
         """Expose raw ICNN ``N_theta(x)`` for convexity and structural gate tests."""
-        w0, wz, wx, w_out, wx_out, _, _ = self._positive_weights()
-        return self._icnn_eval(x, w0, wz, wx, w_out, wx_out)
+        w0, wz, wx, w_out, wx_out, _, _ = self._positive_weights(device=x.device)
+        out64 = self._icnn_eval(x.to(dtype=torch.float64), w0, wz, wx, w_out, wx_out)
+        return out64.to(dtype=x.dtype)
 
     # ---------------------------------------------------- constitutive kernel
 
     def _energy(self, deformation: torch.Tensor) -> torch.Tensor:
-        inv = invariants(deformation)
+        orig_dtype = deformation.dtype
+        f64 = deformation.to(dtype=torch.float64)
+        inv = invariants(f64)
         i1 = inv["I1"]
         i2 = inv["I2"]
         j = inv["J"]
         log_j = torch.log(j)
         x = torch.stack((i1 - 3.0, i2 - 3.0, j + (1.0 / j) - 2.0), dim=-1)
 
-        w0, wz, wx, w_out, wx_out, mu_base, kappa_base = self._positive_weights()
+        w0, wz, wx, w_out, wx_out, mu_base, kappa_base = self._positive_weights(
+            device=f64.device
+        )
         y = self._icnn_eval(x, w0, wz, wx, w_out, wx_out)
         y0, grad0 = self._icnn_origin_value_and_grad(w0, wz, wx, w_out, wx_out)
         n0 = 2.0 * grad0[0] + 4.0 * grad0[1]
@@ -354,7 +369,7 @@ class PolyconvexNeuralMaterial(nn.Module):
         w_growth = 0.5 * mu_base * (i1 - 3.0 - 2.0 * log_j) + 0.25 * kappa_base * (
             j * j - 1.0 - 2.0 * log_j
         )
-        return w_icnn + w_growth
+        return (w_icnn + w_growth).to(dtype=orig_dtype)
 
     def energy_density(self, deformation: torch.Tensor) -> torch.Tensor:
         """Strain-energy density in MPa of 3D deformations ``(..., 3, 3)``."""
@@ -629,13 +644,13 @@ class _NeuralClosure(torch.autograd.Function):
         return grad_output[..., None, None] * derivative, None, None, None
 
 
-def save_neural_material(
-    material: PolyconvexNeuralMaterial,
-    path: Path | str,
-) -> dict[str, Any]:
-    """Persist ``material`` to tamper-checked ``safetensors`` with SHA-256 sidecar metadata."""
-    out = Path(path)
-    out.parent.mkdir(parents=True, exist_ok=True)
+_MAX_SAFETENSORS_HEADER_BYTES: Final = 16 * 1024 * 1024
+
+
+def serialize_neural_material_bytes(material: PolyconvexNeuralMaterial) -> bytes:
+    """Serialize ``material`` to tamper-checked ``safetensors`` bytes with SHA-256 metadata."""
+    if not isinstance(material, PolyconvexNeuralMaterial):
+        raise TypeError("material must be a PolyconvexNeuralMaterial")
     tensors = {
         name: tensor.detach().cpu().contiguous().to(torch.float64)
         for name, tensor in material.state_dict().items()
@@ -647,24 +662,26 @@ def save_neural_material(
         "content_hash": digest,
         "config_json": json.dumps(material.config.document(), sort_keys=True),
     }
-    save_safetensors_file(tensors, str(out), metadata=metadata)
-    return {
-        "schema": NEURAL_PANN_SCHEMA,
-        "path": str(out),
-        "model_name": material.model_name,
-        "content_hash": digest,
-    }
+    return bytes(save_safetensors_bytes(tensors, metadata=metadata))
 
 
-def load_neural_material(path: Path | str) -> PolyconvexNeuralMaterial:
-    """Load and cryptographically authenticate a saved ``PolyconvexNeuralMaterial``."""
-    from safetensors import safe_open
-
-    src = Path(path)
-    if not src.is_file():
-        raise FileNotFoundError(f"neural material artifact not found: {src}")
-    with safe_open(str(src), framework="pt", device="cpu") as handle:
-        meta = handle.metadata() or {}
+def deserialize_neural_material_bytes(payload: bytes) -> PolyconvexNeuralMaterial:
+    """Authenticate and load a ``PolyconvexNeuralMaterial`` from ``safetensors`` bytes."""
+    if not isinstance(payload, (bytes, bytearray)) or len(payload) < 8:
+        raise ValueError("neural material payload is too short to be valid safetensors")
+    raw_bytes = bytes(payload)
+    (header_len,) = struct.unpack("<Q", raw_bytes[:8])
+    if header_len > _MAX_SAFETENSORS_HEADER_BYTES or 8 + header_len > len(raw_bytes):
+        raise ValueError("neural material safetensors header is malformed")
+    try:
+        header = json.loads(raw_bytes[8 : 8 + header_len].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            "neural material safetensors header is not valid JSON"
+        ) from exc
+    meta = header.get("__metadata__", {}) if isinstance(header, dict) else {}
+    if not isinstance(meta, dict):
+        raise ValueError("neural material metadata header is malformed")
     if meta.get("schema") != NEURAL_PANN_SCHEMA:
         raise ValueError(
             f"unexpected neural material schema {meta.get('schema')!r}; "
@@ -677,7 +694,10 @@ def load_neural_material(path: Path | str) -> PolyconvexNeuralMaterial:
 
     cfg = PolyconvexNeuralConfig.from_document(json.loads(raw_cfg))
     mat = PolyconvexNeuralMaterial(cfg)
-    tensors = load_safetensors_file(str(src), device="cpu")
+    try:
+        tensors = load_safetensors_bytes(raw_bytes)
+    except Exception as exc:
+        raise ValueError(f"failed to decode neural material tensors: {exc}") from exc
     mat.load_state_dict(
         {k: v.to(dtype=torch.float64) for k, v in tensors.items()},
         strict=True,
@@ -693,11 +713,39 @@ def load_neural_material(path: Path | str) -> PolyconvexNeuralMaterial:
     return mat
 
 
+def save_neural_material(
+    material: PolyconvexNeuralMaterial,
+    path: Path | str,
+) -> dict[str, Any]:
+    """Persist ``material`` to tamper-checked ``safetensors`` with SHA-256 sidecar metadata."""
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    payload = serialize_neural_material_bytes(material)
+    out.write_bytes(payload)
+    return {
+        "schema": NEURAL_PANN_SCHEMA,
+        "path": str(out),
+        "model_name": material.model_name,
+        "content_hash": material.content_hash,
+        "file_sha256": hashlib.sha256(payload).hexdigest(),
+    }
+
+
+def load_neural_material(path: Path | str) -> PolyconvexNeuralMaterial:
+    """Load and cryptographically authenticate a saved ``PolyconvexNeuralMaterial``."""
+    src = Path(path)
+    if not src.is_file():
+        raise FileNotFoundError(f"neural material artifact not found: {src}")
+    return deserialize_neural_material_bytes(src.read_bytes())
+
+
 __all__ = (
     "NEURAL_PANN_PREFIX",
     "NEURAL_PANN_SCHEMA",
     "PolyconvexNeuralConfig",
     "PolyconvexNeuralMaterial",
+    "deserialize_neural_material_bytes",
     "load_neural_material",
     "save_neural_material",
+    "serialize_neural_material_bytes",
 )

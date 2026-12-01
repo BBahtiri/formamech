@@ -287,9 +287,17 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
     if action == "train":
         spec = _spec_for_template(str(args.template), float(args.mesh_size_mm))
         doe = sample_parametric_cad_3d_doe(spec, count=int(args.count), seed_offset=1)
+        mat_art = getattr(args, "material_artifact", None)
+        if mat_art is not None:
+            from piginot.materials import load_material_artifact
+
+            mat_spec, _ = load_material_artifact(Path(mat_art))
+            physics_cfg = Parametric3DPhysicsConfig.from_material_spec(mat_spec)
+        else:
+            physics_cfg = Parametric3DPhysicsConfig()
         bundle = train_parametric_3d_operator(
             spec,
-            Parametric3DPhysicsConfig(),
+            physics_cfg,
             doe.instances,
             training_config=Parametric3DTrainingConfig(
                 epochs=int(args.epochs),
@@ -303,8 +311,22 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
         bundle = load_parametric_3d_bundle(Path(args.bundle))
         raw = json.loads(Path(args.cad_params).read_text(encoding="utf-8"))
         params = {str(k): float(v) for k, v in raw.items()}
-        rep = predict_parametric_3d(bundle, params, mode=args.mode)
-        doc = {**rep.document(), "report_hash": rep.report_hash}
+        rep = predict_parametric_3d(
+            bundle,
+            params,
+            mode=args.mode,
+            snap_mode=str(getattr(args, "snap", "auto")),
+        )
+        doc = {
+            **rep.document(),
+            "material_model": bundle.physics.material_model,
+            "snap_stats": (
+                None
+                if rep.fem_result is None or rep.fem_result.snap_stats is None
+                else dict(rep.fem_result.snap_stats)
+            ),
+            "report_hash": rep.report_hash,
+        }
         if args.output is not None:
             Path(args.output).parent.mkdir(parents=True, exist_ok=True)
             Path(args.output).write_bytes(canonical_json_bytes(doc) + b"\n")

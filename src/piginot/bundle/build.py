@@ -17,6 +17,7 @@ from piginot.bundle.inference import (
     LIMITATIONS_PATH,
     MODEL_PATH,
     MORPH_MAP_PATH,
+    NEURAL_MATERIAL_PATH,
     REFERENCE_MESH_PATH,
     VERIFICATION_PATH,
     WEIGHTS_PATH,
@@ -66,6 +67,19 @@ def build_bundle(
             }
         ),
     }
+    if model.material_model.startswith("pann-"):
+        from piginot.materials import (
+            neural_material_for,
+            serialize_neural_material_bytes,
+        )
+
+        neural_mat = neural_material_for(model.material_model)
+        if neural_mat is None:
+            raise ValueError(
+                f"neural material {model.material_model!r} is not registered; "
+                "cannot assemble self-contained 2D bundle"
+            )
+        files[NEURAL_MATERIAL_PATH] = serialize_neural_material_bytes(neural_mat)
     directory.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{directory.name}-", dir=directory.parent))
     try:

@@ -111,29 +111,94 @@ class Parametric3DPhysicsConfig:
     poisson_ratio: float = 0.35
     traction_mpa: tuple[float, float, float] = (0.40, 0.0, 0.0)
     load_steps: int = 2
+    material_model: str = "compressible_neo_hookean"
+    material_name: str = "parametric-3d-nh"
+    material_properties: tuple[tuple[str, float, str], ...] = ()
+
+    @classmethod
+    def from_material_spec(
+        cls,
+        material: MaterialSpec,
+        *,
+        traction_mpa: tuple[float, float, float] = (0.40, 0.0, 0.0),
+        load_steps: int = 2,
+    ) -> Parametric3DPhysicsConfig:
+        """Build a parametric 3D physics config from any registered ``MaterialSpec``."""
+        props = tuple(
+            (str(k), float(v.value), v.unit.value)
+            for k, v in sorted(material.properties.items())
+        )
+        e_mod = float(reference_modulus(material))
+        nu = (
+            float(material.properties["poisson_ratio"].value)
+            if "poisson_ratio" in material.properties
+            else 0.35
+        )
+        return cls(
+            youngs_modulus_mpa=e_mod,
+            poisson_ratio=nu,
+            traction_mpa=traction_mpa,
+            load_steps=load_steps,
+            material_model=material.model,
+            material_name=material.name,
+            material_properties=props,
+        )
 
     def material_spec(self) -> MaterialSpec:
+        if (
+            self.material_model == "compressible_neo_hookean"
+            and not self.material_properties
+        ):
+            return MaterialSpec(
+                name=self.material_name,
+                model="compressible_neo_hookean",
+                properties={
+                    "elastic_modulus": Quantity(
+                        self.youngs_modulus_mpa, Unit.MPA
+                    ).to_canonical(),
+                    "poisson_ratio": Quantity(
+                        self.poisson_ratio, Unit.ONE
+                    ).to_canonical(),
+                },
+            )
         return MaterialSpec(
-            name="parametric-3d-nh",
-            model="compressible_neo_hookean",
+            name=self.material_name,
+            model=self.material_model,
             properties={
-                "elastic_modulus": Quantity(
-                    self.youngs_modulus_mpa, Unit.MPA
-                ).to_canonical(),
-                "poisson_ratio": Quantity(self.poisson_ratio, Unit.ONE).to_canonical(),
+                str(k): Quantity(float(val), Unit(str(unit_s))).to_canonical()
+                for k, val, unit_s in self.material_properties
             },
         )
 
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "youngs_modulus_mpa": float(self.youngs_modulus_mpa),
             "poisson_ratio": float(self.poisson_ratio),
             "traction_mpa": [float(v) for v in self.traction_mpa],
             "load_steps": int(self.load_steps),
         }
+        if (
+            self.material_model != "compressible_neo_hookean"
+            or self.material_name != "parametric-3d-nh"
+            or self.material_properties
+        ):
+            doc["material_model"] = self.material_model
+            doc["material_name"] = self.material_name
+            doc["material_properties"] = {
+                str(k): {"value": float(val), "unit": str(unit_s)}
+                for k, val, unit_s in self.material_properties
+            }
+        return doc
 
     @classmethod
     def from_document(cls, doc: Mapping[str, Any]) -> Parametric3DPhysicsConfig:
+        raw_props = doc.get("material_properties")
+        props: tuple[tuple[str, float, str], ...] = ()
+        if isinstance(raw_props, Mapping):
+            props = tuple(
+                (str(k), float(v["value"]), str(v["unit"]))
+                for k, v in sorted(raw_props.items())
+            )
         return cls(
             youngs_modulus_mpa=float(doc.get("youngs_modulus_mpa", 12.0)),
             poisson_ratio=float(doc.get("poisson_ratio", 0.35)),
@@ -141,6 +206,9 @@ class Parametric3DPhysicsConfig:
                 float(v) for v in doc.get("traction_mpa", (0.4, 0.0, 0.0))
             ),  # type: ignore[arg-type]
             load_steps=int(doc.get("load_steps", 2)),
+            material_model=str(doc.get("material_model", "compressible_neo_hookean")),
+            material_name=str(doc.get("material_name", "parametric-3d-nh")),
+            material_properties=props,
         )
 
 
@@ -477,7 +545,7 @@ def save_parametric_3d_bundle(
     (out / "weights.safetensors").write_bytes(w_bytes)
     w_sha = hashlib.sha256(w_bytes).hexdigest()
 
-    manifest = {
+    manifest: dict[str, Any] = {
         "schema": PARAMETRIC_3D_BUNDLE_SCHEMA,
         "bundle_hash": bundle.bundle_hash,
         "spec": bundle.spec.document(),
@@ -491,6 +559,24 @@ def save_parametric_3d_bundle(
         "dtype": dtype_str,
         "weights_sha256": w_sha,
     }
+    from piginot.materials import (
+        NEURAL_PANN_PREFIX,
+        neural_material_for,
+        serialize_neural_material_bytes,
+    )
+
+    if bundle.physics.material_model.startswith(NEURAL_PANN_PREFIX):
+        neural_mat = neural_material_for(bundle.physics.material_model)
+        if neural_mat is None:
+            raise ValueError(
+                f"neural material {bundle.physics.material_model!r} is not registered; "
+                "cannot save self-contained parametric 3D bundle"
+            )
+        nm_bytes = serialize_neural_material_bytes(neural_mat)
+        (out / "neural_material.safetensors").write_bytes(nm_bytes)
+        manifest["neural_material_file"] = "neural_material.safetensors"
+        manifest["neural_material_sha256"] = hashlib.sha256(nm_bytes).hexdigest()
+
     manifest["manifest_sha256"] = _sha256_doc(manifest)
     (out / "bundle.json").write_bytes(canonical_json_bytes(manifest) + b"\n")
     return manifest
@@ -514,6 +600,42 @@ def load_parametric_3d_bundle(bundle_dir: Path | str) -> Parametric3DBundle:
 
     spec = ParametricCadSpec3D.from_document(raw["spec"])
     physics = Parametric3DPhysicsConfig.from_document(raw["physics"])
+
+    from piginot.materials import (
+        NEURAL_PANN_PREFIX,
+        deserialize_neural_material_bytes,
+        register_neural_material,
+    )
+
+    nm_file = raw.get("neural_material_file")
+    if nm_file is not None or physics.material_model.startswith(NEURAL_PANN_PREFIX):
+        if not isinstance(nm_file, str) or not nm_file:
+            raise ValueError(
+                f"parametric 3D bundle declares neural material {physics.material_model!r} "
+                "without neural_material_file"
+            )
+        nm_path = root / nm_file
+        if not nm_path.is_file():
+            raise FileNotFoundError(
+                f"parametric 3D bundle neural material file missing: {nm_path}"
+            )
+        nm_bytes = nm_path.read_bytes()
+        expected_nm_sha = raw.get("neural_material_sha256")
+        if (
+            not isinstance(expected_nm_sha, str)
+            or hashlib.sha256(nm_bytes).hexdigest() != expected_nm_sha
+        ):
+            raise ValueError(
+                "parametric 3D bundle neural_material.safetensors SHA-256 mismatch"
+            )
+        loaded_nm = deserialize_neural_material_bytes(nm_bytes)
+        if loaded_nm.model_name != physics.material_model:
+            raise ValueError(
+                f"parametric 3D bundle neural material model mismatch: "
+                f"manifest={physics.material_model!r}, weights={loaded_nm.model_name!r}"
+            )
+        register_neural_material(loaded_nm)
+
     op_cfg = Surface3DConfig(**dict(raw["operator_config"]))
     dtype = torch.float32 if raw.get("dtype") == "float32" else torch.float64
     op = Surface3DEnergyOperator(op_cfg).to(dtype=dtype)
@@ -629,7 +751,7 @@ def _build_3d_trust_receipt(
             "one_step_disp_rel_l2": dwr_3d.one_step_disp_rel_l2,
         }
     )
-    tier2_doc = (
+    tier2_doc: dict[str, Any] | None = (
         None
         if fem_res is None
         else {
@@ -638,6 +760,8 @@ def _build_3d_trust_receipt(
             "newton_iterations": fem_res.total_newton_iterations,
         }
     )
+    if tier2_doc is not None and fem_res is not None and fem_res.snap_stats is not None:
+        tier2_doc["snap_preconditioning"] = dict(fem_res.snap_stats)
     if not accepted:
         tier = VerificationTier.REFUSED
     elif fem_res is not None and fem_res.converged:
@@ -687,6 +811,8 @@ def predict_parametric_3d(
     regime_guard: PhysicsRegimeGuard3D | None = None,
     escalate: bool = False,
     dwr_tolerance: float | None = None,
+    snap_mode: str = "auto",
+    snap_config: Any | None = None,
     emit_receipt: bool = True,
 ) -> Parametric3DPredictionReport:
     """Evaluate (or fail-closed refuse) an unseen 3D CAD variant.
@@ -977,6 +1103,42 @@ def predict_parametric_3d(
     escalated = False
     serving_path = "operator"
 
+    def _solve_exact_with_policy(
+        solver_inst: TorchFemBackend3D,
+        fem_req: FemRequest3D,
+    ) -> tuple[FemResult3D, str]:
+        effective_snap = snap_config
+        if effective_snap is None and str(snap_mode).lower() != "off":
+            from piginot.serving.snap import resolve_snap_config
+
+            effective_snap = resolve_snap_config(snap_mode, has_proposer=True)
+        if effective_snap is not None:
+            from piginot.serving.snap import OperatorTargetProposer
+
+            u_flat = u_pred.reshape(-1)
+
+            def _p3d_target(lf: float) -> FloatArray:
+                return np.asarray(float(lf) * u_flat, dtype=np.float64)
+
+            proposer = OperatorTargetProposer(
+                target=_p3d_target,
+                proposer_id="parametric-3d-operator-target",
+            )
+            res = solver_inst.solve(
+                fem_req,
+                initial_displacement=u_pred,
+                snap_proposer=proposer,
+                snap_config=effective_snap,
+            )
+            path = (
+                "snap_newton_3d"
+                if (res.converged and res.snap_stats is not None)
+                else ("warm_newton_3d" if res.converged else "solve_failed")
+            )
+            return res, path
+        res = solver_inst.solve(fem_req, initial_displacement=u_pred)
+        return res, ("warm_newton_3d" if res.converged else "solve_failed")
+
     if mode == "certified":
         req = _build_fem_request(inst, bundle.physics, linear_solver=linear_solver)
         dwr_3d = estimate_qoi_dwr_3d(
@@ -992,9 +1154,8 @@ def predict_parametric_3d(
         )
         if escalate and need_escalation:
             solver = TorchFemBackend3D() if backend is None else backend
-            fem_res = solver.solve(req, initial_displacement=u_pred)
+            fem_res, serving_path = _solve_exact_with_policy(solver, req)
             escalated = True
-            serving_path = "warm_newton_3d" if fem_res.converged else "solve_failed"
             if fem_res.converged:
                 ref_n = max(float(np.linalg.norm(fem_res.nodal_displacement)), 1.0e-12)
                 disp_err = float(
@@ -1011,8 +1172,7 @@ def predict_parametric_3d(
     elif mode == "exact":
         solver = TorchFemBackend3D() if backend is None else backend
         req = _build_fem_request(inst, bundle.physics, linear_solver=linear_solver)
-        fem_res = solver.solve(req, initial_displacement=u_pred)
-        serving_path = "warm_newton_3d" if fem_res.converged else "solve_failed"
+        fem_res, serving_path = _solve_exact_with_policy(solver, req)
         if fem_res.converged:
             ref_n = max(float(np.linalg.norm(fem_res.nodal_displacement)), 1.0e-12)
             disp_err = float(

@@ -438,11 +438,17 @@ class Material:
             raise ProblemSpecError(
                 "material", f"a user formula is named {self.energy.model_name!r}"
             )
-        if self.energy is None and self.model not in MATERIAL_MODELS:
+        is_pann = (
+            self.energy is None
+            and self.model.startswith("pann-")
+            and len(self.model) == 21
+            and all(ch in "0123456789abcdef" for ch in self.model[5:])
+        )
+        if self.energy is None and not is_pann and self.model not in MATERIAL_MODELS:
             raise ProblemSpecError(
                 "material",
                 f"model {self.model!r} is not supported; "
-                f"available: {', '.join(MATERIAL_MODELS)}, or an energy formula",
+                f"available: {', '.join(MATERIAL_MODELS)}, a registered pann-<16hex>, or an energy formula",
             )
         expected = set(self.dimensions)
         if set(self.parameters) != expected:
@@ -464,6 +470,12 @@ class Material:
             return {
                 name: unit.dimension for name, unit in self.energy.parameters.items()
             }
+        if (
+            self.model.startswith("pann-")
+            and len(self.model) == 21
+            and all(ch in "0123456789abcdef" for ch in self.model[5:])
+        ):
+            return {}
         return MATERIAL_MODELS[self.model]
 
     def document(self, canonical: bool = False) -> dict[str, Any]:

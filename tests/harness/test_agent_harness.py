@@ -177,7 +177,7 @@ def test_harness_budget_exhaustion_provider_exporters_mcp_and_cli(
 
     pr_list = mcp.handle_message({"jsonrpc": "2.0", "id": 4, "method": "prompts/list"})
     assert pr_list is not None
-    assert len(pr_list["result"]["prompts"]) == 5
+    assert len(pr_list["result"]["prompts"]) == 6
 
     pr_get = mcp.handle_message(
         {

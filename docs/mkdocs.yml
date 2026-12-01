@@ -43,6 +43,7 @@ nav:
       - Real-Data Robotics Validation Studies (Studies R1-R10): robotics-studies.md
       - SNAP Nonlinear Preconditioning: snap_preconditioning.md
       - Finite-Strain PANN & Hyperreduced FEMU: neural_femu.md
+      - Unified Architecture & Interoperability: architecture_interoperability.md
   - Train with your own inputs:
       - Own 2D CAD: campaigns/own-cad-workflow.md
       - Meshing and FEM convergence: campaigns/own-cad-meshing.md

@@ -1275,6 +1275,68 @@ class DiscreteLinearizationSnapAdapter:
         return inc, used_lm, "newton"
 
 
+class SnapMode(StrEnum):
+    """Unified workflow policy controlling SNAP safeguarded neural preconditioning."""
+
+    AUTO = "auto"
+    ON = "on"
+    OFF = "off"
+
+
+@dataclass(frozen=True, slots=True)
+class SolverAccelerationPolicy:
+    """Composable nonlinear solver acceleration policy shared across FormaMech workflows."""
+
+    snap_mode: SnapMode = SnapMode.AUTO
+    snap_config: SnapSolverConfig | None = None
+    spectral_repair: bool = True
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.snap_mode, SnapMode):
+            object.__setattr__(self, "snap_mode", SnapMode(str(self.snap_mode)))
+        if self.snap_config is not None and not isinstance(
+            self.snap_config, SnapSolverConfig
+        ):
+            raise TypeError("snap_config must be a SnapSolverConfig or None")
+        if type(self.spectral_repair) is not bool:
+            raise TypeError("spectral_repair must be a boolean")
+
+    def resolve_snap(self, *, has_proposer: bool) -> SnapSolverConfig | None:
+        """Return effective :class:`SnapSolverConfig` or ``None`` if SNAP is disabled."""
+        return resolve_snap_config(
+            self.snap_mode,
+            snap_config=self.snap_config,
+            has_proposer=has_proposer,
+        )
+
+
+def resolve_snap_config(
+    snap_mode: SnapMode | str | SolverAccelerationPolicy = SnapMode.AUTO,
+    *,
+    snap_config: SnapSolverConfig | None = None,
+    has_proposer: bool = True,
+) -> SnapSolverConfig | None:
+    """Resolve ``snap_mode`` + explicit ``snap_config`` into an effective SNAP config."""
+    if isinstance(snap_mode, SolverAccelerationPolicy):
+        cfg_eff = snap_config if snap_config is not None else snap_mode.snap_config
+        mode_eff = snap_mode.snap_mode
+    else:
+        cfg_eff = snap_config
+        mode_eff = (
+            snap_mode
+            if isinstance(snap_mode, SnapMode)
+            else SnapMode(str(snap_mode).strip().lower())
+        )
+    if mode_eff is SnapMode.OFF:
+        return None
+    if mode_eff is SnapMode.ON:
+        return SnapSolverConfig() if cfg_eff is None else cfg_eff
+    # AUTO: engage SNAP whenever a neural operator or warm-start proposer is available
+    if not has_proposer:
+        return None
+    return SnapSolverConfig() if cfg_eff is None else cfg_eff
+
+
 def snap_solve_2d(
     linearization: Any,
     initial_vector: FloatArray,
@@ -1303,10 +1365,13 @@ __all__ = (
     "SnapDirectionProposer",
     "SnapEvalState",
     "SnapMeritMode",
+    "SnapMode",
     "SnapProblemAdapter",
     "SnapSolveReport",
     "SnapSolverConfig",
     "SnapSolverState",
+    "SolverAccelerationPolicy",
+    "resolve_snap_config",
     "run_snap_solver",
     "snap_solve_2d",
 )

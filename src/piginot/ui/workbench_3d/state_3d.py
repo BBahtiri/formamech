@@ -177,7 +177,9 @@ class Workbench3DWorkspace:
         self.root = root.resolve()
         self.geometry_dir = self.root / "geometry_3d"
         self.results_dir = self.root / "results_3d"
+        self.materials_dir = self.root / "materials"
         self.state_path = self.root / "state_3d.json"
+        self.active_material_path = self.root / "active_material.json"
         self.preview_path = self.geometry_dir / "preview_3d.json"
         self.mesh_path = self.geometry_dir / "mesh_3d.json"
 
@@ -188,6 +190,88 @@ class Workbench3DWorkspace:
     def _ensure_dirs(self) -> None:
         self.geometry_dir.mkdir(parents=True, exist_ok=True)
         self.results_dir.mkdir(parents=True, exist_ok=True)
+        self.materials_dir.mkdir(parents=True, exist_ok=True)
+
+    def save_active_material(
+        self,
+        material: Any,
+        *,
+        material_name: str | None = None,
+        weights_filename: str = "active_pann.safetensors",
+        admission_passed: bool | None = None,
+        admission_sha256: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Persist and register a neural PANN as this workspace's active material."""
+        from piginot.materials import export_material_artifact
+
+        self._ensure_dirs()
+        w_path = self.materials_dir / weights_filename
+        ref = export_material_artifact(
+            material,
+            w_path,
+            manifest_path=self.active_material_path,
+            base_dir=self.root,
+            material_name=material_name,
+            admission_passed=admission_passed,
+            admission_sha256=admission_sha256,
+            metadata=metadata,
+        )
+        return ref.to_manifest_document()
+
+    def load_active_material(self) -> tuple[MaterialSpec, dict[str, Any]] | None:
+        """Load, verify, and register the workspace's active material artifact, if present."""
+        if not self.active_material_path.is_file():
+            return None
+        from piginot.materials import load_material_artifact
+
+        spec, ref = load_material_artifact(self.active_material_path)
+        return spec, ref.to_manifest_document()
+
+    def active_material_summary(self) -> dict[str, Any] | None:
+        """Return the manifest summary of the workspace's active material without loading tensors."""
+        if not self.active_material_path.is_file():
+            return None
+        from piginot.materials import MaterialArtifactRef
+
+        doc = json.loads(self.active_material_path.read_text(encoding="utf-8"))
+        ref = MaterialArtifactRef.from_document(doc)
+        return ref.to_manifest_document()
+
+    def resolve_material(
+        self,
+        *,
+        material: MaterialSpec | None = None,
+        material_artifact: Path | str | None = None,
+        use_active_material: bool = True,
+        youngs_modulus_mpa: float = 100.0,
+        poisson_ratio: float = 0.30,
+    ) -> tuple[MaterialSpec, dict[str, Any] | None]:
+        """Resolve an explicit, artifact-backed, workspace-active, or Neo-Hookean material."""
+        if material is not None:
+            return material, None
+        if material_artifact is not None:
+            from piginot.materials import load_material_artifact
+
+            spec, ref = load_material_artifact(material_artifact)
+            return spec, ref.to_manifest_document()
+        if use_active_material:
+            active = self.load_active_material()
+            if active is not None:
+                return active
+        nh = MaterialSpec(
+            name="workbench-3d-nh",
+            model="compressible_neo_hookean",
+            properties={
+                "elastic_modulus": Quantity(
+                    float(youngs_modulus_mpa), Unit.MPA
+                ).to_canonical(),
+                "poisson_ratio": Quantity(
+                    float(poisson_ratio), Unit.ONE
+                ).to_canonical(),
+            },
+        )
+        return nh, None
 
     def import_step_path(
         self,
@@ -310,6 +394,18 @@ class Workbench3DWorkspace:
         if not self.preview_path.is_file():
             return None
         return dict(json.loads(self.preview_path.read_text(encoding="utf-8")))
+
+    def workspace_summary(self) -> dict[str, Any]:
+        """Return a unified workspace status including active material and SNAP cache."""
+        preview = self.load_preview()
+        return {
+            "workspace_id": self.workspace_id,
+            "root": str(self.root),
+            "has_mesh": self.mesh_path.is_file(),
+            "geometry_id": None if preview is None else preview.get("geometry_id"),
+            "active_material": self.active_material_summary(),
+            "has_snap_warm_cache": (self.results_dir / "latest_fem_3d.npz").is_file(),
+        }
 
     def load_mesh(self) -> CanonicalMesh3D | None:
         if not self.mesh_path.is_file():
@@ -516,6 +612,11 @@ class Workbench3DWorkspace:
         poisson_ratio: float = 0.30,
         load_steps: int = 2,
         linear_solver: LinearSolverConfig | None = None,
+        material: MaterialSpec | None = None,
+        material_artifact: Path | str | None = None,
+        use_active_material: bool = True,
+        snap_mode: str = "auto",
+        snap_proposer: Any | None = None,
     ) -> FemResult3D:
         """Run an authoritative 3D ``TorchFemBackend3D`` solve from persisted face BCs."""
         mesh = self.load_mesh()
@@ -567,17 +668,12 @@ class Workbench3DWorkspace:
                     )
                 )
 
-        mat = MaterialSpec(
-            name="workbench-3d-nh",
-            model="compressible_neo_hookean",
-            properties={
-                "elastic_modulus": Quantity(
-                    float(youngs_modulus_mpa), Unit.MPA
-                ).to_canonical(),
-                "poisson_ratio": Quantity(
-                    float(poisson_ratio), Unit.ONE
-                ).to_canonical(),
-            },
+        mat, _ = self.resolve_material(
+            material=material,
+            material_artifact=material_artifact,
+            use_active_material=use_active_material,
+            youngs_modulus_mpa=youngs_modulus_mpa,
+            poisson_ratio=poisson_ratio,
         )
         req = FemRequest3D(
             request_id=f"wb3d-{self.workspace_id}",
@@ -588,7 +684,45 @@ class Workbench3DWorkspace:
             load_steps=load_steps,
             linear_solver=linear_solver,
         )
-        return TorchFemBackend3D().solve(req)
+        proposer = snap_proposer
+        if proposer is None and snap_mode != "off":
+            prev_npz = self.results_dir / "latest_fem_3d.npz"
+            if prev_npz.is_file():
+                try:
+                    prev_data = np.load(prev_npz)
+                    prev_u = np.asarray(
+                        prev_data["nodal_displacement"], dtype=np.float64
+                    )
+                    if prev_u.shape == (len(mesh.nodes), 3) and np.all(
+                        np.isfinite(prev_u)
+                    ):
+                        from piginot.serving.snap import OperatorTargetProposer
+
+                        u_flat = prev_u.reshape(-1)
+
+                        def _warm_target(lf: float) -> Any:
+                            return float(lf) * u_flat
+
+                        proposer = OperatorTargetProposer(
+                            target=_warm_target,
+                            proposer_id="workbench-3d-warm-cache",
+                        )
+                except Exception:
+                    proposer = None
+
+        snap_cfg = None
+        if snap_mode != "off":
+            from piginot.serving.snap import resolve_snap_config
+
+            snap_cfg = resolve_snap_config(
+                snap_mode,
+                has_proposer=proposer is not None,
+            )
+        return TorchFemBackend3D().solve(
+            req,
+            snap_proposer=proposer,
+            snap_config=snap_cfg,
+        )
 
 
 __all__ = (

@@ -81,3 +81,7 @@ Run via `piginot.validation.femu_gate.evaluate_neural_femu_gate()`:
 | **`G-FEMU-1`** | ESCW & reduced adjoint gradient | $\xi_e > 0$, snapshot force error `< 1e-4`, SPD $\tilde{K}_r$, 2D & 3D adjoint vs. central FD `< 1e-5`, zero-adjoint defect caught |
 | **`G-FEMU-2`** | Recovery, HROM parity & compression | Hidden Mooney-Rivlin/Yeoh holdout FOM disp/reac `< 2%`, HROM-vs-FOM `< 1%`, $|\mathcal{E}|/E \le 0.25$, adaptive enrichment triggered |
 | **`G-FEMU-3`** | ASME V&V 10 cap & anti-leakage | Synthetic runs capped at `UNVALIDATED`, specimen overlap refused, physical holdout budget validated |
+
+## Cross-Workflow Persistence & Interoperability
+
+Discovered PANNs are exported as tamper-checked `MaterialArtifact` packages (`piginot.materials.artifact`), persisted in `Workbench3DWorkspace` and `FormaMechAgentHarness` sessions, and embedded directly into 2D/3D surrogate bundles for zero-glue cross-process reload. See [Unified Architecture & Interoperability](architecture_interoperability.md) for full details and `G-INTEROP-1..5` verification.

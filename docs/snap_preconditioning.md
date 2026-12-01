@@ -83,3 +83,7 @@ Run the executable gate suite via `piginot.serving.snap_gate.evaluate_snap_gate(
 | **`G-SNAP-2`** | 2D & 3D exact parity + non-conservative merit | `< 1e-9` rel-$L^2$ displacement and `< 1e-8` rel-energy vs. cold FEM; follower-pressure auto-switches to residual-norm merit |
 | **`G-SNAP-3`** | Matched-tolerance amortization & recovery | Reduces or matches classical iterations on valid proposers; rescues folded initial states (`det F < 0`) via homotopy |
 | **`G-SNAP-4`** | FSM, fail-closed config & Trust Receipt | `formamech.serving.snap_solver` FSM registered; invalid configs rejected; deterministic SHA-256 report & verified RFC 8785 Trust Receipt |
+
+## Cross-Workflow Integration
+
+SNAP is controlled uniformly via `SolverAccelerationPolicy` / `snap_mode="auto" | "on" | "off"` across 3D serving, qualification, FFD/parametric optimization, active learning, REST API, CLI (`--snap auto`), and the 3D Workbench. See [Unified Architecture & Interoperability](architecture_interoperability.md) for the end-to-end closed loop and `G-INTEROP-1..5` gates.

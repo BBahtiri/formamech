@@ -269,6 +269,7 @@ class FfdShapeOptResult:
     optimized_mesh: CanonicalMesh3D
     receipt_sha256: str
     wall_time_s: float
+    snap_accelerated_evals: int = 0
 
     def document(self) -> dict[str, Any]:
         return {
@@ -285,6 +286,7 @@ class FfdShapeOptResult:
             "min_det_j": float(self.min_det_j),
             "fem_evaluations": self.fem_evaluations,
             "rejected_inversions": self.rejected_inversions,
+            "snap_accelerated_evals": self.snap_accelerated_evals,
             "receipt_sha256": self.receipt_sha256,
             "wall_time_s": float(self.wall_time_s),
         }
@@ -300,6 +302,7 @@ def optimize_3d_ffd_shape(
     grid_shape: tuple[int, int, int] = (3, 2, 2),
     max_move_fraction: float = 0.25,
     iterations: int = 8,
+    snap_mode: str = "auto",
 ) -> FfdShapeOptResult:
     """Minimize 3D solid volume via Bernstein FFD subject to FEM displacement bound.
 
@@ -322,22 +325,56 @@ def optimize_3d_ffd_shape(
     nodes0 = np.asarray(mesh.nodes, dtype=np.float64)
     cells = np.asarray(mesh.cells, dtype=np.int64)
     vol0 = _total_mesh_volume(nodes0, cells, mesh.cell_type)
+    snap_evals = 0
 
-    def _eval(m_cur: CanonicalMesh3D, tag: str) -> tuple[bool, float]:
-        res = backend.solve(
-            FemRequest3D(
-                request_id=tag,
-                mesh=m_cur,
-                material=material,
-                dirichlet_bcs=tuple(dirichlet_bcs),
-                traction_bcs=tuple(traction_bcs),
-                load_steps=1,
-            )
+    def _eval(
+        m_cur: CanonicalMesh3D,
+        tag: str,
+        prev_u: FloatArray | None = None,
+    ) -> tuple[bool, float, FloatArray | None]:
+        nonlocal snap_evals
+        req = FemRequest3D(
+            request_id=tag,
+            mesh=m_cur,
+            material=material,
+            dirichlet_bcs=tuple(dirichlet_bcs),
+            traction_bcs=tuple(traction_bcs),
+            load_steps=1,
         )
-        ok = bool(res.converged) and math.isfinite(float(res.max_displacement_mm))
-        return ok, float(res.max_displacement_mm)
+        proposer = None
+        snap_cfg = None
+        if prev_u is not None and str(snap_mode).lower() != "off":
+            from piginot.serving.snap import (
+                OperatorTargetProposer,
+                resolve_snap_config,
+            )
 
-    ok0, u0 = _eval(mesh, "ffd-init")
+            u_flat = np.asarray(prev_u, dtype=np.float64).reshape(-1)
+
+            def _ffd_target(lf: float) -> FloatArray:
+                return np.asarray(float(lf) * u_flat, dtype=np.float64)
+
+            proposer = OperatorTargetProposer(
+                target=_ffd_target,
+                proposer_id="ffd-prev-iterate-target",
+            )
+            snap_cfg = resolve_snap_config(snap_mode, has_proposer=True)
+        res = backend.solve(
+            req,
+            initial_displacement=prev_u if snap_cfg is not None else None,
+            snap_proposer=proposer,
+            snap_config=snap_cfg,
+        )
+        if res.snap_stats is not None:
+            snap_evals += 1
+        ok = bool(res.converged) and math.isfinite(float(res.max_displacement_mm))
+        return (
+            ok,
+            float(res.max_displacement_mm),
+            res.nodal_displacement if ok else None,
+        )
+
+    ok0, u0, best_nodal_u = _eval(mesh, "ffd-init", None)
     if not ok0:
         raise RuntimeError(
             "initial 3D FEM evaluation did not converge for FFD shape optimization"
@@ -397,7 +434,9 @@ def optimize_3d_ffd_shape(
                 )
                 if v_cand >= best_vol - 1.0e-9 and best_u <= max_displacement_limit_mm:
                     continue
-                ok_cand, u_cand = _eval(m_cand, f"ffd-eval-{fem_evals}")
+                ok_cand, u_cand, nodal_cand = _eval(
+                    m_cand, f"ffd-eval-{fem_evals}", best_nodal_u
+                )
                 fem_evals += 1
                 if not ok_cand:
                     rejected_inv += 1
@@ -412,6 +451,7 @@ def optimize_3d_ffd_shape(
                     best_vol = v_cand
                     best_u = u_cand
                     best_det_j = det_j
+                    best_nodal_u = nodal_cand
                     improved = True
                 elif (
                     (not feasible)
@@ -423,6 +463,7 @@ def optimize_3d_ffd_shape(
                     best_vol = v_cand
                     best_u = u_cand
                     best_det_j = det_j
+                    best_nodal_u = nodal_cand
                     improved = True
         if not improved:
             step *= 0.5
@@ -463,6 +504,7 @@ def optimize_3d_ffd_shape(
         optimized_mesh=best_mesh,
         receipt_sha256=receipt,
         wall_time_s=time.perf_counter() - t0,
+        snap_accelerated_evals=snap_evals,
     )
 
 

@@ -46,6 +46,12 @@ from piginot.validation.hybrid_grounding import (
     align_sensor_observations_to_mesh,
     ground_simulation_with_experiments,
 )
+from piginot.validation.interop_gate import (
+    INTEROP_GATE_SCHEMA,
+    InteroperabilityGateReport,
+    InteropGateCheck,
+    evaluate_interoperability_gate,
+)
 from piginot.validation.inverse import (
     CalibrationModelFamily,
     InverseCalibrationConfig,
@@ -60,6 +66,7 @@ __all__ = (
     "FEMU_LIFECYCLE_MACHINE",
     "HYBRID_GROUNDING_DOSSIER_SCHEMA",
     "HYBRID_GROUNDING_MACHINE",
+    "INTEROP_GATE_SCHEMA",
     "VALIDATION_LIFECYCLE_MACHINE",
     "VV10_VALIDATION_DOSSIER_SCHEMA",
     "CalibratedParameterEstimate",
@@ -78,6 +85,8 @@ __all__ = (
     "HybridGroundingDossier",
     "HybridGroundingState",
     "HyperreducedFemuResult",
+    "InteropGateCheck",
+    "InteroperabilityGateReport",
     "InverseCalibrationConfig",
     "PodReducedBasis",
     "SensorMeshAlignmentReport",
@@ -93,6 +102,7 @@ __all__ = (
     "calibrate_material_from_experiments",
     "discover_neural_material_femu",
     "evaluate_hyperreduced_loss_and_adjoint_grad",
+    "evaluate_interoperability_gate",
     "ground_simulation_with_experiments",
     "predict_coupon_stress_torch",
     "solve_fom_structural",

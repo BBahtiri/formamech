@@ -328,6 +328,17 @@ class FormaMechAgentHarness:
                 "capability_count": len(self.registry),
                 "artifact_count": len(self._artifacts),
                 "last_receipt_sha256": self._last_receipt_sha256,
+                "last_3d_workspace": self._state_kv.get("last_3d_workspace"),
+                "active_material_artifact": self._state_kv.get(
+                    "active_material_artifact"
+                ),
+                "active_material_model": self._state_kv.get("active_material_model"),
+                "active_material_admitted": self._state_kv.get(
+                    "active_material_admitted"
+                ),
+                "active_parametric_bundle_3d": self._state_kv.get(
+                    "active_parametric_bundle_3d"
+                ),
                 **self.budget_status(),
             },
         )
@@ -634,15 +645,33 @@ class FormaMechAgentHarness:
     def _suggest_next(spec: CapabilitySpec) -> tuple[str, ...]:
         suggestions = {
             "cad.generate_sample_3d": (
+                "validate.discover_neural_femu",
                 "fem.solve_3d_solid",
                 "multiphysics.solve_modal_3d",
                 "multiphysics.solve_thermo_mechanical_3d",
             ),
             "cad.import_3d": (
+                "validate.discover_neural_femu",
                 "fem.solve_3d_solid",
                 "multiphysics.solve_modal_3d",
             ),
+            "validate.discover_neural_femu": (
+                "materials.admit_neural_pann",
+                "fem.solve_3d_solid",
+                "surrogate.train_parametric_3d",
+                "validate.experimental_vv10",
+            ),
+            "materials.admit_neural_pann": (
+                "fem.solve_3d_solid",
+                "surrogate.train_parametric_3d",
+                "validate.experimental_vv10",
+            ),
             "fem.solve_3d_solid": (
+                "surrogate.train_parametric_3d",
+                "export.vtu_or_glb_3d",
+                "governance.verify_session_ledger",
+            ),
+            "fem.solve_snap_3d": (
                 "export.vtu_or_glb_3d",
                 "governance.verify_session_ledger",
             ),
@@ -651,6 +680,10 @@ class FormaMechAgentHarness:
                 "surrogate.predict_parametric_3d",
                 "optimize.topology_simp_3d",
                 "optimize.ffd_shape_3d",
+            ),
+            "surrogate.predict_parametric_3d": (
+                "validate.experimental_vv10",
+                "governance.verify_session_ledger",
             ),
         }
         return suggestions.get(spec.name, ("discover.capabilities",))

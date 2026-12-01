@@ -72,6 +72,7 @@ MORPH_MAP_PATH = "spec/morph-map.json"
 ENVELOPE_PATH = "spec/envelope.json"
 MODEL_PATH = "spec/model.json"
 WEIGHTS_PATH = "weights/model.safetensors"
+NEURAL_MATERIAL_PATH = "materials/neural-material.safetensors"
 VERIFICATION_PATH = "report/verification.json"
 LIMITATIONS_PATH = "report/limitations.json"
 BUNDLE_FILES = tuple(
@@ -87,6 +88,7 @@ BUNDLE_FILES = tuple(
         )
     )
 )
+NEURAL_BUNDLE_FILES = tuple(sorted((*BUNDLE_FILES, NEURAL_MATERIAL_PATH)))
 OUTSTANDING_STATUSES = ("FAIL", "ERROR", "NOT_RUN", "SKIPPED", "WAIVED")
 FIELD_NAMES = ("u", "F_2D", "F33", "J_3D", "P_served", "sigma")
 _AXES = {"x": 0, "y": 1}
@@ -232,7 +234,9 @@ def load_bundle(path: Path | str) -> Bundle:
 
     directory = Path(path)
     manifest, contents = verify_bundle(directory)
-    if tuple(sorted(manifest.files)) != BUNDLE_FILES:
+    actual_files = tuple(sorted(manifest.files))
+    has_neural_file = NEURAL_MATERIAL_PATH in contents
+    if actual_files not in (BUNDLE_FILES, NEURAL_BUNDLE_FILES):
         raise _refuse(
             BundleReasonCode.FILE_SET_INVALID,
             f"expected exactly {', '.join(BUNDLE_FILES)}",
@@ -244,6 +248,36 @@ def load_bundle(path: Path | str) -> Bundle:
         model = decode_model_spec(contents[MODEL_PATH])
     except (SpecDecodeError, KeyError, TypeError, ValueError) as exc:
         raise _refuse(BundleReasonCode.SPEC_INVALID, str(exc)) from exc
+    expects_neural = model.material_model.startswith("pann-")
+    if has_neural_file != expects_neural:
+        raise _refuse(
+            BundleReasonCode.FILE_SET_INVALID,
+            (
+                f"neural material bundle file {NEURAL_MATERIAL_PATH!r} is required "
+                "if and only if model.material_model starts with 'pann-'"
+            ),
+        )
+    if has_neural_file:
+        from piginot.materials import (
+            deserialize_neural_material_bytes,
+            register_neural_material,
+        )
+
+        try:
+            loaded_nm = deserialize_neural_material_bytes(
+                contents[NEURAL_MATERIAL_PATH]
+            )
+        except ValueError as exc:
+            raise _refuse(BundleReasonCode.WEIGHTS_INVALID, str(exc)) from exc
+        if loaded_nm.model_name != model.material_model:
+            raise _refuse(
+                BundleReasonCode.SPEC_INCONSISTENT,
+                (
+                    f"embedded neural material {loaded_nm.model_name!r} differs from "
+                    f"model.material_model {model.material_model!r}"
+                ),
+            )
+        register_neural_material(loaded_nm)
     _check_consistency(mesh, envelope, model)
     if model.problem is not None:
         try:
@@ -527,9 +561,14 @@ class _Request:
                     for prop, source in spec.material_parameters.items()
                 },
             )
-            self.elastic_modulus = float(
-                self.material.properties["elastic_modulus"].value
-            )
+            if "elastic_modulus" in self.material.properties:
+                self.elastic_modulus = float(
+                    self.material.properties["elastic_modulus"].value
+                )
+            else:
+                from piginot.physics import reference_modulus
+
+                self.elastic_modulus = float(reference_modulus(self.material))
         self.vertices = torch.tensor(mesh.nodes, dtype=dtype)
         self.cells = torch.tensor(mesh.cells, dtype=torch.int64)
 
@@ -544,7 +583,7 @@ def _fields(bundle: Bundle, request: _Request, points: torch.Tensor) -> PointFie
         chunk=bundle.model.query_chunk,
     )
     deformation = torch.eye(2, dtype=points.dtype) + served.gradient
-    if bundle.model.problem is not None:
+    if bundle.model.problem is not None or request.material.model.startswith("pann-"):
         from piginot.physics import first_piola as material_piola
         from piginot.physics import plane_stress_closure as material_closure
     else:
