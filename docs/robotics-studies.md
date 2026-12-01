@@ -220,6 +220,27 @@ and passes **26 / 26** target gates across seven real-data and adversarial studi
 
 ---
 
+## Full-HD 1080p Live Robot X-Ray Showcase Videos (`R1`–`R10`)
+
+Each Full-HD (`1920 × 1080`, H.264 `yuv420p`) showcase video pairs an illustrative or procedural 3D PBR hardware view on the left with an optical X-ray zoom into the **100% real FormaMech FEM, Neural Operator, and open-dataset holdout solver outputs** on the right:
+
+| # | Study | Full-HD `1080p` MP4 Video | Hardware Framing Provenance |
+| :-: | :--- | :--- | :--- |
+| 01 | **Study R1** — Tactile Elastomer | [01_study_r1_tactile_elastomer_xray_1080p.mp4](assets/studies_robotics/xray/01_study_r1_tactile_elastomer_xray_1080p.mp4) | Illustrative studio scene · Real `TET10` FEM & GlowTact CNC data |
+| 02 | **Study R2** — Continuum Tendon | [02_study_r2_continuum_tendon_xray_1080p.mp4](assets/studies_robotics/xray/02_study_r2_continuum_tendon_xray_1080p.mp4) | Illustrative studio scene · Real Cosserat `SE(3)` & CRL-CTCR 100k data |
+| 03 | **Study R3** — Soft Pneumatic MPC+CBF | [03_study_r3_soft_mpc_cbf_xray_1080p.mp4](assets/studies_robotics/xray/03_study_r3_soft_mpc_cbf_xray_1080p.mp4) | Illustrative studio scene · Real Port-Hamiltonian MPC/CBF & Joshi/SPONGE data |
+| 04 | **Study R3-v2** — Hysteresis & ACP-CQR | [04_study_r3_v2_hysteresis_acp_cbf_xray_1080p.mp4](assets/studies_robotics/xray/04_study_r3_v2_hysteresis_acp_cbf_xray_1080p.mp4) | Illustrative studio scene · Real Zenodo 15584329 & SPONGE 0–200 g shift |
+| 05 | **Study R4** — Human Brain Biomechanics | [05_study_r4_brain_tissue_xray_1080p.mp4](assets/studies_robotics/xray/05_study_r4_brain_tissue_xray_1080p.mp4) | Illustrative clinical phantom · Real 182-specimen brain & AB-UPT/Transolver++ |
+| 06 | **Study R5** — NIST SIMP Gripper | [06_study_r5_nist_gripper_codesign_xray_1080p.mp4](assets/studies_robotics/xray/06_study_r5_nist_gripper_codesign_xray_1080p.mp4) | Illustrative studio scene · Real REASSEMBLE F/T & certified 3D SIMP CAD |
+| 07 | **Study R5-v2** — Jamming Guard | [07_study_r5_v2_jamming_guard_xray_1080p.mp4](assets/studies_robotics/xray/07_study_r5_v2_jamming_guard_xray_1080p.mp4) | Illustrative studio scene · Real 45-ep REASSEMBLE Port-Hamiltonian residual |
+| 08 | **Study R6** — Dynamic Tactile Slip | [08_study_r6_tactile_slip_xray_1080p.mp4](assets/studies_robotics/xray/08_study_r6_tactile_slip_xray_1080p.mp4) | Illustrative studio scene · Real Sparsh 302-traj eval & friction-cone slip |
+| 09 | **Study R7** — PhysCoRe Two-Way | [09_study_r7_physcore_twoway_xray_1080p.mp4](assets/studies_robotics/xray/09_study_r7_physcore_twoway_xray_1080p.mp4) | Procedural Three.js 3D PBR · Real PhysCoRe 3D tracking & C-ABI 2-way coupling |
+| 10 | **Study R8** — Online 2-Probe PANO ID | [10_study_r8_online_palpation_xray_1080p.mp4](assets/studies_robotics/xray/10_study_r8_online_palpation_xray_1080p.mp4) | Illustrative clinical phantom · Real blind-donor PANO ID & 3D tumor palpation |
+| 11 | **Study R9** — Continuum CLIK + CBF | [11_study_r9_continuum_clik_xray_1080p.mp4](assets/studies_robotics/xray/11_study_r9_continuum_clik_xray_1080p.mp4) | Illustrative studio scene · Real redundant Operator CLIK & obstacle clearance |
+| 12 | **Study R10** — Adversarial & 1M Scaling | [12_study_r10_stress_1m_scaling_xray_1080p.mp4](assets/studies_robotics/xray/12_study_r10_stress_1m_scaling_xray_1080p.mp4) | Procedural Three.js 3D PBR · Real 5/5 FEM refusal, 20/20 OOD & 1M-node CPU audit |
+
+---
+
 ## Reproducing All v0.6 & v0.7 Studies & D3.js Visuals
 
 ```bash
