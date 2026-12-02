@@ -60,3 +60,21 @@ Reproduced locally on CPU with `python scripts/benchmark_track3_acceleration.py`
 ![FormaMech Track 3 — Pre-PINO, Chunked 100k Streaming & Differentiable PyTorch Sparse Solvers](assets/validation/track3_acceleration_4panel.png)
 
 ![FormaMech Track 3 Unified 3-Act Live Benchmark](assets/validation/track3_acceleration_unified.gif)
+
+---
+
+## Track 4 — Stateful GSM, 3D Deformable IPC Contact & Newton/Warp DLPack
+
+> **Epistemic scope (ASME V&V 10):** All Track 4 benchmarks below verify thermodynamic invariants, numerical contact non-interpenetration, gradient parity, and DLPack throughput on CPU (`verification_tier = "NUMERICAL_VERIFICATION_ONLY"`). They do not constitute physical experimental validation.
+
+Reproduced locally on CPU with `python scripts/benchmark_track4_stateful_ipc_newton.py` (canonical SHA-256 summary: `docs/assets/validation/track4_stateful_ipc_newton_summary.json`):
+
+| Pillar | Benchmark | Result |
+| :--- | :--- | :--- |
+| **4A — `STATEFUL_NEURAL` GSM** | 24-step cyclic simple-shear hysteresis + relaxation hold ($\gamma \in [-0.20, +0.30]$, $\det F = 1$) vs. 2-branch `GeneralizedMaxwellViscoelastic` + 6-step 3D `TET4` creep-unload (`TORCH_PCG_JACOBI`) | **`11.68×`** fit loss drop (`P₁₂` Rel-L2 **`4.82%`**, `25.5 s` CPU); exact admission: `SO(3)` objectivity **`3.83e-15`**, consistent tangent FD **`7.82e-11`**, Second Law $\min\mathcal{D} \ge 0$ (`PASS`), safetensors SHA-256 round-trip `PASS`; 3D bar creep **`0.571 → 0.826 mm`**, unloaded residual **`0.262 mm`** (`6/6` converged, unique BLAKE2b state chain) |
+| **4B — 3D Deformable-Deformable IPC Contact & CCD** | Two-body hyperelastic `AssemblyMesh3D` (`4 MPa` soft lower + `6 MPa` stiff upper, `0.30 mm` gap) pressed `-0.65 mm` (`2.2×` gap) + `+0.16 mm` Coulomb shear ($\mu = 0.25$) via `TORCH_PCG_JACOBI` | Converged (`rel_res = 6.69e-7`), **`zero_interpenetration = True`**, $d_{\min} = \mathbf{0.2036\text{ mm}} > 0$, $\min\det F = \mathbf{0.859} > 0$, lower face compressed `-0.323 mm` & sheared `+0.061 mm`; conservative CCD clips `-1.20 mm` tunneling jump to $\alpha_{\max} = \mathbf{0.1998}$; `ipc_barrier_energy_torch` matches assembled gradient to **`1.12e-14`** |
+| **4C — NVIDIA Newton / Warp Zero-Copy DLPack Bridge** | `BatchedNewtonWarpCoupler` (`B = 1 → 256` CPU, `32`-node surface + `ContactResidualNet`) + `B = 16` PSD-projected Schur two-way rollout | Zero-copy `data_ptr()` verified; exact `B = 1` parity vs. `LiveSimulatorCoupler` (**`3.55e-15`** wrench, **`8.88e-16`** `6×6` $K_t$); `B = 256`: **`6,271 env-steps/s`** (`40.8 ms`) with exact `(B, 6, 6)` tangents and **`46,008 env-steps/s`** (`5.56 ms`) wrench-only; `B = 16` Schur two-way rollout tracks $R = 16\text{ mm}$ compliant dome (`13.81 mm` peak deflection, zero blow-up) |
+
+![FormaMech Track 4 — Stateful GSM, 3D Deformable IPC Contact & Newton/Warp DLPack](assets/validation/track4_stateful_ipc_newton_4panel.png)
+
+![FormaMech Track 4 Unified 3-Act Live Benchmark](assets/validation/track4_stateful_ipc_newton_unified.gif)

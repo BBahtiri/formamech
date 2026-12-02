@@ -1,0 +1,97 @@
+{
+  "schema": "formamech.track4-stateful-ipc-newton-benchmark-v1",
+  "verification_tier": "NUMERICAL_VERIFICATION_ONLY",
+  "epistemic_note": "All Track 4 benchmarks verify thermodynamic invariants, numerical contact non-interpenetration, gradient parity, and DLPack throughput on CPU (ASME V&V 10 Numerical Verification; not physical experimental validation).",
+  "pillar_4a_stateful_neural": {
+    "fit_wall_s": 25.511,
+    "fit_loss_reduction_x": 11.68,
+    "cyclic_p12_rel_l2_pct": 4.82,
+    "so3_objectivity_error": 3.831258784832627e-15,
+    "algorithmic_tangent_rel_error": 7.815714449139689e-11,
+    "min_dissipation_seen": 0.0004551273218445507,
+    "second_law_passed": true,
+    "safetensors_roundtrip_verified": true,
+    "artifact_kind": "stateful_neural",
+    "fem_3d_creep_start_mm": 0.57103,
+    "fem_3d_creep_peak_mm": 0.8257,
+    "fem_3d_unload_residual_mm": 0.26204,
+    "fem_3d_total_dissipation": 1.1572
+  },
+  "pillar_4b_ipc_contact_3d": {
+    "initial_gap_mm": 0.3,
+    "prescribed_compression_mm": 0.65,
+    "prescribed_lateral_shear_mm": 0.16,
+    "friction_mu": 0.25,
+    "converged": true,
+    "zero_interpenetration": true,
+    "min_surface_distance_mm": 0.20358,
+    "min_det_f": 0.8587,
+    "final_residual_norm": 6.688637020893619e-07,
+    "lower_block_compression_mm": 0.3231,
+    "lower_block_friction_shear_mm": 0.0611,
+    "ccd_tunneling_clipped_alpha": 0.1998,
+    "torch_barrier_grad_parity": 1.1196773566741349e-14
+  },
+  "pillar_4c_newton_warp_dlpack": {
+    "live_coupler_b1_wrench_parity": 3.552713678800501e-15,
+    "live_coupler_b1_stiffness_parity": 8.881784197001252e-16,
+    "zero_copy_data_ptr_verified": true,
+    "max_batch_size": 256,
+    "b256_env_steps_per_s_with_6x6_tangents": 6271.4,
+    "b256_env_steps_per_s_wrench_only": 46008.2,
+    "b256_step_ms_with_tangents": 40.82,
+    "rollout_b16_max_twoway_divergence_mm": 13.811,
+    "scaling_sweep": [
+      {
+        "batch_size": 1,
+        "step_ms_with_6x6_tangents": 6.548,
+        "env_steps_per_s_with_tangents": 152.7,
+        "step_ms_wrench_only": 2.037,
+        "env_steps_per_s_wrench_only": 490.9
+      },
+      {
+        "batch_size": 4,
+        "step_ms_with_6x6_tangents": 6.259,
+        "env_steps_per_s_with_tangents": 639.1,
+        "step_ms_wrench_only": 2.573,
+        "env_steps_per_s_wrench_only": 1554.7
+      },
+      {
+        "batch_size": 16,
+        "step_ms_with_6x6_tangents": 9.132,
+        "env_steps_per_s_with_tangents": 1752.1,
+        "step_ms_wrench_only": 2.695,
+        "env_steps_per_s_wrench_only": 5936.2
+      },
+      {
+        "batch_size": 32,
+        "step_ms_with_6x6_tangents": 11.377,
+        "env_steps_per_s_with_tangents": 2812.7,
+        "step_ms_wrench_only": 2.801,
+        "env_steps_per_s_wrench_only": 11425.1
+      },
+      {
+        "batch_size": 64,
+        "step_ms_with_6x6_tangents": 15.405,
+        "env_steps_per_s_with_tangents": 4154.6,
+        "step_ms_wrench_only": 2.857,
+        "env_steps_per_s_wrench_only": 22402.8
+      },
+      {
+        "batch_size": 128,
+        "step_ms_with_6x6_tangents": 23.81,
+        "env_steps_per_s_with_tangents": 5375.8,
+        "step_ms_wrench_only": 4.069,
+        "env_steps_per_s_wrench_only": 31457.7
+      },
+      {
+        "batch_size": 256,
+        "step_ms_with_6x6_tangents": 40.82,
+        "env_steps_per_s_with_tangents": 6271.4,
+        "step_ms_wrench_only": 5.564,
+        "env_steps_per_s_wrench_only": 46008.2
+      }
+    ]
+  },
+  "canonical_sha256": "d40a0a1465bac7df271ae1f6d6b6f252e84e0e07c98672953a90df679171c8df"
+}
