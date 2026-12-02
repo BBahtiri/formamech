@@ -980,6 +980,59 @@ def _qualify(args: argparse.Namespace) -> int:
     from piginot.verification.status import ClaimLevel
 
     cmd = args.qualify_command
+    if cmd == "external":
+        from piginot.contracts.canonical import strict_json_loads
+        from piginot.qualify.external import qualify_external_from_document
+
+        try:
+            raw_doc = strict_json_loads(Path(args.input).read_text(encoding="utf-8"))
+            if not isinstance(raw_doc, Mapping):
+                raise ValueError("external qualification input must be a JSON object")
+            dossier = qualify_external_from_document(raw_doc)
+            emitted_paths: dict[str, str] = {}
+            if args.output is not None:
+                jp, mp = dossier.save(args.output)
+                emitted_paths = {"json_path": str(jp), "markdown_path": str(mp)}
+        except (
+            OSError,
+            json.JSONDecodeError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ) as exc:
+            print(f"{_program(args)} qualify external: {exc}", file=sys.stderr)
+            return EXIT_REFUSED
+        payload_doc = {
+            **dossier.document(),
+            "artifacts": emitted_paths,
+        }
+        _emit(payload_doc, None)
+        return EXIT_OK if dossier.qualified else EXIT_SCIENTIFIC_REFUSED
+
+    if cmd == "verify-external":
+        from piginot.qualify.external import load_external_dossier
+
+        try:
+            verified_doc = load_external_dossier(args.dossier)
+        except (
+            OSError,
+            json.JSONDecodeError,
+            QualificationIntegrityError,
+            ValueError,
+        ) as exc:
+            print(f"{_program(args)} qualify verify-external: {exc}", file=sys.stderr)
+            return EXIT_REFUSED
+        _emit(
+            {
+                "verified": True,
+                "verdict": verified_doc["verdict"],
+                "dossier_sha256": verified_doc["dossier_sha256"],
+                "model_name": verified_doc["metadata"]["model_name"],
+            },
+            args.output,
+        )
+        return EXIT_OK
+
     if cmd == "verify":
         try:
             policy = (
@@ -1540,25 +1593,95 @@ def _fleet(args: argparse.Namespace) -> int:
 
 
 def _continual(args: argparse.Namespace) -> int:
-    """Inspect Continual Qualification Loop & SignedAuditLedger status (V4-5)."""
+    """Inspect or execute Continual Qualification Loop & SignedAuditLedger (V4-5)."""
+    from piginot.contracts.canonical import strict_json_loads
+    from piginot.contracts.state_machine import InvalidTransitionError
     from piginot.serving.audit_ledger import SignedAuditLedger
     from piginot.store.dataset_3d import ShardedMeshDataset3D
+    from piginot.training.continual_clpm import (
+        ContinualQualificationConfig,
+        run_continual_cycle_from_spec,
+    )
 
+    cmd = args.continual_command
     try:
-        ledger = SignedAuditLedger(args.ledger)
-        chain_valid, chain_errors = ledger.verify_chain()
-        ds = ShardedMeshDataset3D(args.dataset)
-        doc = {
-            "ledger_valid": chain_valid,
-            "ledger_errors": list(chain_errors),
-            "ledger_entry_count": len(ledger.read_entries()),
-            "fallback_count": len(ledger.query_fallbacks()),
-            "dataset": ds.summary(),
-        }
-        _emit(doc, args.output)
-        return EXIT_OK if chain_valid else EXIT_REFUSED
-    except (OSError, ValueError) as exc:
-        print(f"{_program(args)} continual: {exc}", file=sys.stderr)
+        if cmd == "status":
+            ledger = SignedAuditLedger(args.ledger)
+            chain_valid, chain_errors = ledger.verify_chain()
+            ds = ShardedMeshDataset3D(args.dataset)
+            doc: dict[str, Any] = {
+                "ledger_valid": chain_valid,
+                "ledger_errors": list(chain_errors),
+                "ledger_entry_count": len(ledger.read_entries()),
+                "fallback_count": len(ledger.query_fallbacks()),
+                "dataset": ds.summary(),
+            }
+            _emit(doc, args.output)
+            return EXIT_OK if chain_valid else EXIT_REFUSED
+
+        if cmd == "query-fallbacks":
+            ledger = SignedAuditLedger(args.ledger)
+            chain_valid, chain_errors = ledger.verify_chain()
+            if not chain_valid:
+                _emit(
+                    {
+                        "ledger_valid": False,
+                        "ledger_errors": list(chain_errors),
+                        "fallback_count": 0,
+                        "fallbacks": [],
+                    },
+                    args.output,
+                )
+                return EXIT_REFUSED
+            fallbacks = ledger.query_fallbacks()
+            limit = int(args.limit)
+            _emit(
+                {
+                    "ledger_valid": True,
+                    "ledger_errors": [],
+                    "fallback_count": len(fallbacks),
+                    "fallbacks": [dict(e) for e in fallbacks[-limit:]],
+                },
+                args.output,
+            )
+            return EXIT_OK
+
+        # cmd == "run-cycle"
+        eval_raw = strict_json_loads(
+            Path(args.shadow_evaluation).read_text(encoding="utf-8")
+        )
+        if not isinstance(eval_raw, Mapping):
+            raise ValueError("shadow-evaluation JSON must be an object")
+        cfg = ContinualQualificationConfig(
+            min_fallbacks_to_trigger=int(args.min_fallbacks),
+            max_holdout_regression_tol=float(args.max_holdout_regression_tol),
+            max_allowed_holdout_error=float(args.max_allowed_holdout_error),
+            require_fallback_improvement=not bool(args.allow_no_fallback_improvement),
+            replay_max_records=int(args.replay_max_records),
+            require_hitl_signoff=bool(args.require_hitl_signoff),
+        )
+        res = run_continual_cycle_from_spec(
+            cycle_id=str(args.cycle_id),
+            active_checkpoint_dir=args.active_checkpoint,
+            ledger_path=args.ledger,
+            dataset_dir=args.dataset,
+            workdir=args.workdir,
+            shadow_evaluation=eval_raw,
+            fallback_dataset_dir=args.fallback_dataset,
+            solved_fallbacks_path=args.solved_fallbacks,
+            shadow_candidate_dir=args.shadow_candidate,
+            hitl_signoff_path=args.hitl_signoff,
+            config=cfg,
+        )
+        out_doc = res.document()
+        out_doc["state_history"] = [s.state.value for s in res.state_history]
+        _emit(out_doc, args.output)
+        return EXIT_OK if res.promoted else EXIT_SCIENTIFIC_REFUSED
+    except (InvalidTransitionError, KeyError, TypeError, ValueError) as exc:
+        print(f"{_program(args)} continual {cmd}: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
+    except OSError as exc:
+        print(f"{_program(args)} continual {cmd}: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
 
@@ -2105,6 +2228,22 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     qual_diff.add_argument("--output", type=Path, default=None)
     qual_diff.set_defaults(handler=_qualify)
 
+    qual_ext = qualify_commands.add_parser(
+        "external",
+        help="qualify any external surrogate via PI-CP and emit a 6-layer ASME V&V 10 / VVUQ-70 dossier",
+    )
+    qual_ext.add_argument("input", type=Path)
+    qual_ext.add_argument("--output", type=Path, default=None)
+    qual_ext.set_defaults(handler=_qualify)
+
+    qual_vext = qualify_commands.add_parser(
+        "verify-external",
+        help="verify RFC 8785 SHA-256 integrity of a persisted external qualification dossier",
+    )
+    qual_vext.add_argument("dossier", type=Path)
+    qual_vext.add_argument("--output", type=Path, default=None)
+    qual_vext.set_defaults(handler=_qualify)
+
     calibrate = subparsers.add_parser(
         "calibrate",
         help="build a per-CAD split-conformal & functional-band calibration sidecar",
@@ -2367,6 +2506,38 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     ct_st.add_argument("--dataset", type=Path, required=True)
     ct_st.add_argument("--output", type=Path, default=None)
     ct_st.set_defaults(handler=_continual)
+
+    ct_qf = cont_cmds.add_parser(
+        "query-fallbacks",
+        help="verify audit ledger chain and list queued FEM_FALLBACK / OOD_REFUSED entries",
+    )
+    ct_qf.add_argument("--ledger", type=Path, required=True)
+    ct_qf.add_argument("--limit", type=int, default=50)
+    ct_qf.add_argument("--output", type=Path, default=None)
+    ct_qf.set_defaults(handler=_continual)
+
+    ct_rc = cont_cmds.add_parser(
+        "run-cycle",
+        help="execute one fail-closed CLPM continual qualification & shadow promotion cycle",
+    )
+    ct_rc.add_argument("--cycle-id", type=str, required=True)
+    ct_rc.add_argument("--active-checkpoint", type=Path, required=True)
+    ct_rc.add_argument("--ledger", type=Path, required=True)
+    ct_rc.add_argument("--dataset", type=Path, required=True)
+    ct_rc.add_argument("--workdir", type=Path, required=True)
+    ct_rc.add_argument("--fallback-dataset", type=Path, default=None)
+    ct_rc.add_argument("--solved-fallbacks", type=Path, default=None)
+    ct_rc.add_argument("--shadow-candidate", type=Path, default=None)
+    ct_rc.add_argument("--shadow-evaluation", type=Path, required=True)
+    ct_rc.add_argument("--hitl-signoff", type=Path, default=None)
+    ct_rc.add_argument("--min-fallbacks", type=int, default=1)
+    ct_rc.add_argument("--max-holdout-regression-tol", type=float, default=1.0e-6)
+    ct_rc.add_argument("--max-allowed-holdout-error", type=float, default=0.25)
+    ct_rc.add_argument("--allow-no-fallback-improvement", action="store_true")
+    ct_rc.add_argument("--replay-max-records", type=int, default=64)
+    ct_rc.add_argument("--require-hitl-signoff", action="store_true")
+    ct_rc.add_argument("--output", type=Path, default=None)
+    ct_rc.set_defaults(handler=_continual)
 
     export = subparsers.add_parser(
         "export",

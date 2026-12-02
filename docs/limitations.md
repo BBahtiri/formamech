@@ -1,4 +1,43 @@
-# Limitations
+# Limitations & Capability Truth Matrix
+
+FormaMech enforces strict **ASME V&V 10** epistemic separation: numerical
+verification against a converged finite element method (FEM) reference proves
+discrete agreement with that solver only and is **never** equivalent to
+physical experimental validation or regulatory certification. See
+[Epistemic Assurance, PI-CP & CLPM Governance](epistemic-assurance.md) for the
+complete six-layer assurance contract.
+
+## Capability Truth Matrix
+
+Every FormaMech subsystem is classified below by its **current verified
+evidence level** so engineers can inspect exact maturity boundaries before
+deployment:
+
+| Subsystem | Verification Tier | Reproducible Evidence & Scope | Known Boundaries / Gaps |
+| :--- | :--- | :--- | :--- |
+| **ASME V&V 10 Hybrid Grounding & Active Lab Reduction** | **Experimentally Validated** *(declared physical datasets)* | [Real-World Validation](real-world-validation.md): Attia 2020 (`230` real LFP cells), NIST AM-Bench 2022 IN718 bridge (`20.1 µm` EDM RMSE + Cornell CHESS X-ray strains), `44–81%` test savings | Validated only on the declared physical datasets and regimes; does not transfer automatically to untested alloys, geometries, or loading histories |
+| **Real-Hardware Robotics & Surgical Physics AI (`R1–R9`)** | **Experimentally Validated** *(declared hardware datasets)* | [Robotics Studies](robotics-studies.md): `9` real-hardware benchmarks (tactile elastomer, CTCR continuum robot, pneumatic hysteresis + `ACP-CQR` CBF, human brain tissue, NIST assembly, Meta Sparsh slip, PhysCoRe/PhysTwin coupling) | Experimental validation covers the evaluated offline/replay hardware datasets; does not substitute for closed-loop physical safety certification on unseen clinical or industrial hardware |
+| **3D Structural Digital Twin (`Study 3` SUM4Re FOS)** | **Experimentally Validated** *(blind FOS holdout)* | [Open-Source 3D Studies](open-source-3d-studies.md): `0` lab training labels, `10.71 µε` RMSE (`R² = 0.9750`) across `21,327` real fiber-optic samples at `694 Hz` | Single reclaimed `IPE 200` beam family; out-of-envelope loads and unmodeled damage modes remain refused/unvalidated |
+| **2D/3D Nonlinear FEM (`TET4`/`TET10`, Viscoelasticity, J2 Plasticity, ETM, Fracture, Modal, Buckling)** | **Numerically Verified** | NAFEMS (`LE10`, `LE11`, `T1`, `T3`, `T4`), dual-backend `TorchFem` vs. `ScikitFem` parity (`1.77e-15`), MMS convergence, `Study 1/2/4` | Sparse linear solves run on **CPU** (`scipy.sparse` / optional `pyamg`); no GPU sparse linear solver or full-order GPU implicit adjoint backend yet |
+| **Variational Neural Operators (`PI-GINOT`, `Surface3DEnergyOperator`, `MultiTopologyOperator3D`, `3D LoRA`)** | **Numerically Verified** | `HOLDOUT_VERIFIED` numerical bundles, exact ADF Dirichlet lifting, `R10` `1M`-node CPU inference (`831.4 ms`, `454.6 MB` RSS), `Study 2` `100%` OOD refusal | Training uses unpreconditioned energy/residual losses (no Pre-PINO operator preconditioning yet); `encode_surface()` uses anchor subsampling rather than chunked full-surface state caching |
+| **SNAP Nonlinear Preconditioning & Spectral Repair** | **Numerically Verified** | [SNAP Preconditioning](snap_preconditioning.md): `G-SNAP-1..4` gates (`< 1e-9` parity vs. cold FEM, adversarial proposer cooldown, follower-pressure non-conservative merit) | Accelerates exact Newton/Krylov solves on CPU backends; runtime break-even depends on mesh DOF count and proposer quality |
+| **Polyconvex Neural Materials (`PANN`) & Hyperreduced FEMU** | **Experimentally Validated** *(declared rubber DIC & polymer datasets)* | [Real-World Validation — Case #3](real-world-validation.md) & [PANN & Hyperreduced FEMU](neural_femu.md): `G-PANN-1..2`, `G-FEMU-1..3`, `G-INTEROP-1..5`; real 6-hole SBR rubber FE-DIC (`0.509 mm` blind shear/67% stretch RMSE, `CC-BY-4.0`) + 18 real polymer coupons (`0.233 MPa`, `R²=0.970`, `CC-BY-4.0`) + ETH EUCLID zero-stress-label hidden stress (`3.39%` vs. `18.17%` NH, `40/2,752` ESCW elems) | Synthetic DIC runs (`EUCLID`) remain strictly capped at `ExperimentalValidationTier.UNVALIDATED`; `ANR 1.2` supplies camera displacements without a global force scale (identifying strain-energy shape up to scalar shear modulus); cross-batch polymer shift (`e1+e2 → e3`) is honestly flagged `UNVALIDATED` |
+| **PI-CP, Split-Conformal & AS6983 UQ + External Dossiers** | **Numerically Verified** | [Epistemic Assurance](epistemic-assurance.md): exact finite-sample marginal coverage, beta-binomial acceptance tests, RFC 8785 tamper-evident dossiers (`formamech qualify external`) | Finite-sample conformal bounds require **exchangeability** and provide marginal statistical coverage—never worst-case deterministic proofs |
+| **Fail-Closed CLPM Continual Loop, MCP Server & Agent Harness** | **Numerically Verified** | `CONTINUAL_LOOP_MACHINE` atomic promotion/rollback, `HITL_SIGNOFF_MACHINE`, sandboxed MCP 2024-11-05 tools (`governance.continual_run_cycle`, `validate.qualify_external_picp`), hash-chained `ledger.jsonl` | Autonomous promotion still requires externally evaluated frozen-holdout metrics and optional human-in-the-loop signoff; never bypasses frozen `HOLDOUT` regression gates |
+| **3D Rigid-Indenter SDF / AL Contact & DiffMJX Gradients** | **Beta / Bounded Scope** | `R1`, `R6`, and Stage 6 contact tests (`TET10` SDF primitives, regularized Coulomb friction, penetration checks) | Covers **rigid-indenter-to-deformable** contact only; general deformable-deformable / self-contact with CCD-filtered IPC barriers (`ipctk`) is not yet integrated |
+| **Live Simulator Coupling (`LiveSimulatorCoupler`, MJCF / ROS 2 / FMU)** | **Beta / Bounded Scope** | `R7` zero-copy `ctypes` C-ABI two-way wrench/stiffness callback with `stop_grad_residual` | CPU C-ABI and static MJCF/ROS 2/FMU exports only; no native CUDA DLPack plugin for NVIDIA Warp / Newton rollouts yet |
+| **Path-Dependent Neural Constitutive Artifact (`STATEFUL_NEURAL`)** | **Planned / Schema-Only** | `G-INTEROP-5` round-trip manifest & SHA-256 tamper rejection for `MaterialArtifactKind.STATEFUL_NEURAL` | Artifact contract reserved; resolution-invariant neural dissipation-potential constitutive laws are not yet implemented |
+| **Regulatory Certification (FDA, EASA, FAA, ISO 26262)** | **Explicitly Out of Scope** | Emits traceable RFC 8785 / EU AI Act Annex IV / ReqIF 1.2 / ASME-aligned evidence bundles | **Non-claim:** FormaMech never grants regulatory certification or authority sign-off |
+
+---
+
+## Historical 0.1.0 & Core S4–S23 Verification Lineage
+
+The detailed scope notes below document the **byte-frozen 0.1.0 baseline and
+S4–S23 2D plane-stress reference verification lineage** (`DogBone` and
+`centre-notched plate` bundles). Capabilities added in the v0.3–v0.7 3D,
+multiphysics, robotics, SNAP, and PANN releases carry their own dedicated
+gate suites and limitations above and in their respective guides.
 
 PI-GINOT performs numerical verification against finite element method (FEM)
 solutions. That is not experimental validation, and it does not show that predictions

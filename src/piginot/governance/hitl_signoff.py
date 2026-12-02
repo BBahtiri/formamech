@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -181,6 +182,38 @@ class HitlSignoffRecord:
                 "reviewer_role": self.reviewer_role.value,
                 "signature_valid": self.verify_signature(),
             },
+        )
+
+    @classmethod
+    def from_document(cls, doc: Mapping[str, Any]) -> HitlSignoffRecord:
+        """Deserialize a persisted HITL signoff JSON mapping without relaxing signature checks."""
+        if doc.get("schema") != HITL_SIGNOFF_SCHEMA:
+            raise ValueError(
+                f"unexpected HITL signoff schema {doc.get('schema')!r}; "
+                f"expected {HITL_SIGNOFF_SCHEMA!r}"
+            )
+        hc_raw = doc.get("hand_calc")
+        hand_calc: HandCalculationSanityCheck | None = None
+        if hc_raw is not None:
+            if not isinstance(hc_raw, Mapping):
+                raise ValueError("hand_calc must be a JSON object when provided")
+            hand_calc = HandCalculationSanityCheck(
+                hand_calc_note=str(hc_raw["hand_calc_note"]),
+                hand_calc_value=float(hc_raw["hand_calc_value"]),
+                model_predicted_value=float(hc_raw["model_predicted_value"]),
+                unit=str(hc_raw["unit"]),
+                max_allowed_ratio=float(hc_raw.get("max_allowed_ratio", 1.50)),
+            )
+        return cls(
+            artifact_id=str(doc["artifact_id"]),
+            artifact_sha256=str(doc["artifact_sha256"]),
+            state=HitlSignoffState(str(doc["state"])),
+            reviewer_id=str(doc["reviewer_id"]),
+            reviewer_role=ReviewerRole(str(doc["reviewer_role"])),
+            decision_note=str(doc["decision_note"]),
+            hand_calc=hand_calc,
+            timestamp_utc=str(doc["timestamp_utc"]),
+            signature_sha256=str(doc["signature_sha256"]),
         )
 
 

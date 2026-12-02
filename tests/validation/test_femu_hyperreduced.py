@@ -6,12 +6,20 @@ import json
 
 import numpy as np
 import pytest
+import torch
 
-from piginot.contracts import CanonicalQuantity, MaterialSpec, Unit
+from piginot.contracts import CanonicalMesh, CanonicalQuantity, MaterialSpec, Unit
 from piginot.contracts.state_machine import registered_state_machines
 from piginot.fem.backend_3d import DirichletBC3D
 from piginot.geometry import make_brick_tet4_mesh
-from piginot.materials import PolyconvexNeuralConfig, PolyconvexNeuralMaterial
+from piginot.materials import (
+    PolyconvexNeuralConfig,
+    PolyconvexNeuralMaterial,
+    deserialize_neural_material_bytes,
+    serialize_neural_material_bytes,
+)
+from piginot.materials.admission import admit
+from piginot.materials.registry import register_neural_material
 from piginot.validation import (
     FEMU_LIFECYCLE_MACHINE,
     CouponRole,
@@ -19,10 +27,13 @@ from piginot.validation import (
     FemuHyperreducedConfig,
     FemuLifecycleState,
     PodReducedBasis,
+    StructuralBoundary2D,
     StructuralObservation,
+    build_discretization_2d,
     build_discretization_3d,
     build_escw_reduction,
     discover_neural_material_femu,
+    evaluate_hyperreduced_loss_and_adjoint_grad,
     solve_fom_structural,
 )
 from piginot.validation.femu_gate import evaluate_neural_femu_gate
@@ -145,3 +156,168 @@ def test_femu_config_and_escw_validation_guards() -> None:
     assert escw.sampled_elements <= disc.n_elements
     assert bool(np.all(escw.weights > 0.0))
     assert escw.snapshot_force_rel_error < 1.0e-5
+
+
+def _make_unit_square_2d_mesh(nx: int = 3, ny: int = 3) -> CanonicalMesh:
+    xs = np.linspace(0.0, 1.0, nx + 1)
+    ys = np.linspace(0.0, 1.0, ny + 1)
+    nodes: list[tuple[float, float]] = []
+    for j in range(ny + 1):
+        for i in range(nx + 1):
+            nodes.append((float(xs[i]), float(ys[j])))
+    cells: list[tuple[int, int, int]] = []
+    for j in range(ny):
+        for i in range(nx):
+            n00 = j * (nx + 1) + i
+            n10 = n00 + 1
+            n01 = n00 + (nx + 1)
+            n11 = n01 + 1
+            cells.append((n00, n10, n11))
+            cells.append((n00, n11, n01))
+    left = [(j * (nx + 1), (j + 1) * (nx + 1)) for j in range(ny)]
+    right = [(j * (nx + 1) + nx, (j + 1) * (nx + 1) + nx) for j in range(ny)]
+    bottom = [(i, i + 1) for i in range(nx)]
+    top = [(ny * (nx + 1) + i, ny * (nx + 1) + i + 1) for i in range(nx)]
+    facets = left + right + bottom + top
+    o1 = len(left)
+    o2 = o1 + len(right)
+    o3 = o2 + len(bottom)
+    return CanonicalMesh(
+        mesh_id="unit-square-2d-test",
+        nodes=tuple(nodes),
+        cells=tuple(cells),
+        cell_type="triangle",
+        boundary_facets=tuple(facets),
+        semantic_tags={
+            "left": tuple(range(0, o1)),
+            "right": tuple(range(o1, o2)),
+            "bottom": tuple(range(o2, o3)),
+            "top": tuple(range(o3, len(facets))),
+        },
+        region_ids=tuple([1] * len(cells)),
+        unit=Unit.MM,
+        orientation="ccw",
+        topology_signature="unit-square-p1",
+        quality_metrics={"min_area": 0.5 / (nx * ny)},
+        source_provenance={"source": "unit-test"},
+    )
+
+
+def test_isochoric_polyconvex_pann_admission_and_safetensors_roundtrip() -> None:
+    coupled_cfg = PolyconvexNeuralConfig(hidden_dims=(6,), seed=0)
+    assert "invariant_basis" not in coupled_cfg.document()
+
+    iso_cfg = PolyconvexNeuralConfig(
+        hidden_dims=(8,),
+        initial_shear_mpa=1.0,
+        initial_bulk_mpa=3.0,
+        initial_icnn_scale=0.15,
+        invariant_basis="isochoric_polyconvex",
+        seed=3,
+    )
+    assert iso_cfg.document()["invariant_basis"] == "isochoric_polyconvex"
+    mat = PolyconvexNeuralMaterial(iso_cfg)
+    eye = torch.eye(3, dtype=torch.float64)[None]
+    assert abs(float(mat.energy_density(eye).item())) < 1.0e-13
+    assert float(torch.linalg.norm(mat.first_piola(eye)).item()) < 1.0e-13
+
+    payload = serialize_neural_material_bytes(mat)
+    loaded = deserialize_neural_material_bytes(payload)
+    assert loaded.config.invariant_basis == "isochoric_polyconvex"
+    assert loaded.content_hash == mat.content_hash
+
+    register_neural_material(mat)
+    rep = admit(
+        mat.to_material_spec("iso-pann-test"),
+        stretch_range=(0.75, 1.5),
+        samples=120,
+        grid=6,
+        seed=0,
+    )
+    assert rep.passed is True
+
+
+def test_femu_plane_strain_adjoint_fd_continuation_and_frozen_params() -> None:
+    mesh = _make_unit_square_2d_mesh(nx=3, ny=3)
+    disc = build_discretization_2d(
+        mesh,
+        (
+            StructuralBoundary2D("left", "left", ("x",), (0.0,)),
+            StructuralBoundary2D("right", "right", ("x",), (0.45,)),
+            StructuralBoundary2D("bottom", "bottom", ("y",), (0.0,)),
+            StructuralBoundary2D("top", "top", ("y",), (0.75,)),
+        ),
+        kinematics_2d="plane_strain",
+    )
+    assert disc.kinematics_2d == "plane_strain"
+
+    mat = PolyconvexNeuralMaterial(
+        PolyconvexNeuralConfig(
+            hidden_dims=(6,),
+            initial_shear_mpa=1.2,
+            initial_bulk_mpa=3.6,
+            initial_icnn_scale=0.12,
+            invariant_basis="isochoric_polyconvex",
+            seed=2,
+        )
+    )
+    # Tangent Dirichlet continuation must handle large 45% x 75% biaxial stretch cleanly
+    u_snaps, r_snaps = solve_fom_structural(disc, mat, (0.5, 1.0))
+    assert len(u_snaps) == 2
+    assert r_snaps[1]["right"][0] > 0.0 and r_snaps[1]["top"][1] > 0.0
+
+    # Target slightly perturbed observation so loss and adjoint gradient are non-zero
+    obs = StructuralObservation(
+        specimen_id="sq-ps-cal",
+        role=CouponRole.CALIBRATION,
+        load_factors=(0.5, 1.0),
+        observed_node_indices=tuple(range(disc.n_nodes)),
+        observed_displacements_mm=np.stack(
+            [1.02 * u.reshape(disc.n_nodes, 2) for u in u_snaps], axis=0
+        ),
+        displacement_std_mm=0.05,
+        reaction_bc_names=("right", "top"),
+        observed_reactions_n=np.stack(
+            [
+                np.array([[1.08 * r["right"][0], 0.0], [0.0, 0.94 * r["top"][1]]])
+                for r in r_snaps
+            ],
+            axis=0,
+        ),
+        reaction_std_n=0.5,
+        is_physical_experiment=False,
+    )
+    basis = PodReducedBasis.from_snapshots(
+        disc, [(0.5, u_snaps[0]), (1.0, u_snaps[1])], max_modes=4
+    )
+    escw = build_escw_reduction(disc, basis, mat, u_snaps)
+
+    # Freeze hidden bias & check frozen-parameter filtering + central FD parity (< 1e-5)
+    mat.b0.requires_grad_(False)
+    trainable = [p for p in mat.parameters() if p.requires_grad]
+    _, grads, _ = evaluate_hyperreduced_loss_and_adjoint_grad(
+        disc, basis, escw, mat, (obs,)
+    )
+    assert len(grads) == len(trainable)
+
+    eps = 1.0e-6
+    checked = 0
+    for param, grad_t in zip(trainable, grads, strict=True):
+        if param.numel() > 2:
+            continue
+        with torch.no_grad():
+            orig = float(param.view(-1)[0].item())
+            param.view(-1)[0] = orig + eps
+            lp, _, _ = evaluate_hyperreduced_loss_and_adjoint_grad(
+                disc, basis, escw, mat, (obs,), compute_grad=False
+            )
+            param.view(-1)[0] = orig - eps
+            lm, _, _ = evaluate_hyperreduced_loss_and_adjoint_grad(
+                disc, basis, escw, mat, (obs,), compute_grad=False
+            )
+            param.view(-1)[0] = orig
+        fd = (lp - lm) / (2.0 * eps)
+        ana = float(grad_t.view(-1)[0].item())
+        assert abs(ana - fd) / max(abs(fd), 1.0e-8) < 1.0e-5
+        checked += 1
+    assert checked >= 2

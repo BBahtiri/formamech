@@ -42,6 +42,17 @@ from piginot.bounds.conformal_3d import (
     verify_as6983_holdout_coverage,
 )
 from piginot.bounds.gate import GateError, MahalanobisGate
+from piginot.bounds.picp import (
+    PICP_CALIBRATION_SCHEMA,
+    PICP_EVALUATION_SCHEMA,
+    PhysicsInformedConformalCalibrator,
+    PicpCalibrationRecord,
+    PicpEvaluationReport,
+    PicpLambdaTrial,
+    PicpMode,
+    PicpPrediction,
+    spearman_rank_correlation,
+)
 from piginot.bounds.record import (
     BOUND_KINDS,
     IN_CALIBRATION,
@@ -60,6 +71,8 @@ __all__ = (
     "CONFORMAL_3D_SCHEMA",
     "IN_CALIBRATION",
     "OUT_OF_CALIBRATION",
+    "PICP_CALIBRATION_SCHEMA",
+    "PICP_EVALUATION_SCHEMA",
     "As6983ConservativeBound",
     "As6983HoldoutCoverageReport",
     "CadCalibrationGateState",
@@ -79,6 +92,12 @@ __all__ = (
     "MahalanobisGate",
     "NoFiniteBound",
     "PhysicalUnitErrorSummary",
+    "PhysicsInformedConformalCalibrator",
+    "PicpCalibrationRecord",
+    "PicpEvaluationReport",
+    "PicpLambdaTrial",
+    "PicpMode",
+    "PicpPrediction",
     "ScalarQoiCalibration",
     "acceptance_count",
     "beta_binomial_pmf",
@@ -88,6 +107,7 @@ __all__ = (
     "case_ids_sha256",
     "confirmation_path",
     "conformal_rank",
+    "spearman_rank_correlation",
     "split_conformal_bound",
     "summarize_physical_errors",
     "verify_as6983_holdout_coverage",

@@ -31,7 +31,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import numpy as np
 import torch
@@ -216,6 +216,7 @@ class StructuralDiscretization:
     bc_dofs: Mapping[str, tuple[IntArray, ...]]  # bc_name -> per-component DOF indices
     reaction_element_indices: IntArray  # unique elements touching any Dirichlet node
     f_ext_full: FloatArray  # (N * dim,)
+    kinematics_2d: Literal["plane_stress", "plane_strain"] = "plane_stress"
 
     @property
     def n_nodes(self) -> int:
@@ -233,8 +234,14 @@ class StructuralDiscretization:
 def build_discretization_2d(
     mesh: CanonicalMesh,
     dirichlet_bcs: Sequence[StructuralBoundary2D],
+    *,
+    kinematics_2d: Literal["plane_stress", "plane_strain"] = "plane_stress",
 ) -> StructuralDiscretization:
-    """Precompute linear-triangle P1 plane-stress FEM operators for 2D FEMU."""
+    """Precompute linear-triangle P1 plane-stress or plane-strain FEM operators for 2D FEMU."""
+    if kinematics_2d not in ("plane_stress", "plane_strain"):
+        raise ValueError(
+            f"kinematics_2d must be 'plane_stress' or 'plane_strain', got {kinematics_2d!r}"
+        )
     nodes = np.asarray(mesh.nodes, dtype=np.float64)
     cells = np.asarray(mesh.cells, dtype=np.int64)
     n_nodes = nodes.shape[0]
@@ -322,6 +329,7 @@ def build_discretization_2d(
         bc_dofs=bc_dofs,
         reaction_element_indices=react_elems,
         f_ext_full=np.zeros(n_dofs, dtype=np.float64),
+        kinematics_2d=kinematics_2d,
     )
 
 
@@ -435,7 +443,28 @@ def _eval_element_forces_and_tangents(
     f_t = torch.from_numpy(np.ascontiguousarray(f_sub))
     with torch.no_grad():
         if dim == 2:
-            if isinstance(material, PolyconvexNeuralMaterial):
+            if disc.kinematics_2d == "plane_strain":
+                f33 = torch.ones(f_t.shape[:-2], dtype=f_t.dtype, device=f_t.device)
+                f3d = embed(f_t, f33)
+                if isinstance(material, PolyconvexNeuralMaterial):
+                    w_t = material.energy_density(f3d)
+                    p3d = material.first_piola(f3d)
+                    p_sub = p3d[..., :2, :2].numpy()
+                    c_sub = (
+                        material.consistent_tangent(f3d)[..., :2, :2, :2, :2].numpy()
+                        if need_tangent
+                        else None
+                    )
+                else:
+                    w_t = phys_energy(f3d, material)
+                    p3d = phys_piola(f3d, material)
+                    p_sub = p3d[..., :2, :2].numpy()
+                    c_sub = (
+                        phys_tangent(f3d, material)[..., :2, :2, :2, :2].numpy()
+                        if need_tangent
+                        else None
+                    )
+            elif isinstance(material, PolyconvexNeuralMaterial):
                 f33 = material.plane_stress_closure(f_t)
                 f3d = embed(f_t, f33)
                 w_t = material.energy_density(f3d)
@@ -523,9 +552,16 @@ def _eval_weighted_element_forces_torch(
         p_t = material.first_piola(f_t)
         return torch.sum(w_t * torch.sum(p_t * df_t, dim=(-2, -1)))
 
-    # 2D plane stress with exact implicit-function thickness multiplier eta
+    # 2D plane strain: F33 == 1 fixed, no thickness-multiplier adjoint correction needed
     f2_np = np.ascontiguousarray(f_sub_np)
     f2_t = torch.from_numpy(f2_np)
+    if disc.kinematics_2d == "plane_strain":
+        f33_ones = torch.ones(f2_t.shape[:-2], dtype=f2_t.dtype, device=f2_t.device)
+        f3d_ps = embed(f2_t, f33_ones).detach().requires_grad_(True)
+        p2_ps = material.first_piola(f3d_ps)[..., :2, :2]
+        return torch.sum(w_t * torch.sum(p2_ps * df_t, dim=(-2, -1)))
+
+    # 2D plane stress with exact implicit-function thickness multiplier eta
     with torch.no_grad():
         f33_fixed = material.plane_stress_closure(f2_t)
     _, dp33_df33, dp33_df2 = material.thickness_terms(f2_t, f33_fixed)
@@ -540,6 +576,107 @@ def _eval_weighted_element_forces_torch(
     return torch.sum(w_t * integrand)
 
 
+def _solve_fom_single_load_factor(
+    disc: StructuralDiscretization,
+    material: PolyconvexNeuralMaterial | MaterialSpec,
+    u_start: FloatArray,
+    lf: float,
+    *,
+    tolerance: float,
+    max_newton_iters: int,
+) -> FloatArray | None:
+    """Attempt one Newton-Raphson step to ``lf`` from ``u_start``; return ``None`` on failure."""
+    n_dofs = disc.n_dofs
+    dim = disc.dim
+    free = disc.free_dofs
+    u = u_start.copy()
+    f_ext = lf * disc.f_ext_full
+
+    # Tangent Dirichlet continuation predictor: move free DOFs smoothly with boundary jump
+    # so fine boundary triangles never invert before Newton iteration 1.
+    du_bc = np.zeros(n_dofs, dtype=np.float64)
+    for dof, val in disc.target_dirichlet.items():
+        du_bc[dof] = lf * val - u[dof]
+    if float(np.linalg.norm(du_bc)) > 1.0e-12:
+        _, k_pred_el, _, det_pred = _eval_element_forces_and_tangents(
+            disc, u, material, None, need_tangent=True
+        )
+        if k_pred_el is not None and det_pred > 1.0e-8:
+            k_pred = coo_matrix(
+                (k_pred_el.reshape(-1), (disc.rows, disc.cols)),
+                shape=(n_dofs, n_dofs),
+            ).tocsr()
+            rhs_pred = -(k_pred @ du_bc)[free]
+            du_f_pred = np.asarray(
+                spsolve(k_pred[free][:, free].tocsc(), rhs_pred), dtype=np.float64
+            )
+            if bool(np.all(np.isfinite(du_f_pred))):
+                u_trial = u + du_bc
+                u_trial[free] += du_f_pred
+                _, _, _, det_trial = _eval_element_forces_and_tangents(
+                    disc, u_trial, material, None, need_tangent=False
+                )
+                if det_trial > 1.0e-6:
+                    u = u_trial
+                else:
+                    u = u + du_bc
+            else:
+                u = u + du_bc
+        else:
+            u = u + du_bc
+    else:
+        for dof, val in disc.target_dirichlet.items():
+            u[dof] = lf * val
+
+    for it in range(1, max_newton_iters + 1):
+        f_elem, k_elem, energy, min_det = _eval_element_forces_and_tangents(
+            disc, u, material, None, need_tangent=True
+        )
+        if k_elem is None or min_det <= 1.0e-8:
+            return None
+        f_int = np.zeros((disc.n_nodes, dim), dtype=np.float64)
+        np.add.at(f_int, disc.cells, f_elem)
+        f_int_flat = f_int.reshape(-1)
+        res = f_int_flat - f_ext
+        res_free = res[free]
+        res_norm = float(np.linalg.norm(res_free))
+        if res_norm <= tolerance:
+            return u
+
+        k_mat = coo_matrix(
+            (k_elem.reshape(-1), (disc.rows, disc.cols)),
+            shape=(n_dofs, n_dofs),
+        ).tocsr()
+        k_ff = k_mat[free][:, free].tocsc()
+        du_free = np.asarray(spsolve(k_ff, -res_free), dtype=np.float64)
+        if not bool(np.all(np.isfinite(du_free))):
+            return None
+
+        pi_curr = energy - float(np.dot(f_ext, u))
+        alpha = 1.0
+        accepted = False
+        for ls in range(12):
+            u_cand = u.copy()
+            u_cand[free] += alpha * du_free
+            _, _, e_cand, det_cand = _eval_element_forces_and_tangents(
+                disc, u_cand, material, None, need_tangent=False
+            )
+            if det_cand > 1.0e-6 and math.isfinite(e_cand):
+                pi_cand = e_cand - float(np.dot(f_ext, u_cand))
+                if (
+                    it == 1
+                    or ls >= 4
+                    or pi_cand <= pi_curr + 1.0e-8 * max(abs(pi_curr), 1.0)
+                ):
+                    u = u_cand
+                    accepted = True
+                    break
+            alpha *= 0.5
+        if not accepted:
+            return None
+    return None
+
+
 def solve_fom_structural(
     disc: StructuralDiscretization,
     material: PolyconvexNeuralMaterial | MaterialSpec,
@@ -548,77 +685,55 @@ def solve_fom_structural(
     tolerance: float = 1.0e-9,
     max_newton_iters: int = 25,
 ) -> tuple[list[FloatArray], list[dict[str, FloatArray]]]:
-    """Solve full-order nonlinear FEM across ``load_factors`` returning ``(u_list, reactions_list)``."""
+    """Solve full-order nonlinear FEM across ``load_factors`` with adaptive sub-stepping."""
     n_dofs = disc.n_dofs
     dim = disc.dim
-    free = disc.free_dofs
-    u = np.zeros(n_dofs, dtype=np.float64)
+    u: FloatArray = np.zeros(n_dofs, dtype=np.float64)
+    prev_lf = 0.0
     u_solutions: list[FloatArray] = []
     reaction_list: list[dict[str, FloatArray]] = []
 
     for factor in load_factors:
-        lf = float(factor)
-        f_ext = lf * disc.f_ext_full
-        for dof, val in disc.target_dirichlet.items():
-            u[dof] = lf * val
-
-        converged = False
-        for it in range(1, max_newton_iters + 1):
-            f_elem, k_elem, energy, min_det = _eval_element_forces_and_tangents(
-                disc, u, material, None, need_tangent=True
-            )
-            if k_elem is None or min_det <= 1.0e-8:
+        target_lf = float(factor)
+        curr_lf = prev_lf
+        step_size = target_lf - curr_lf
+        min_step = max(abs(target_lf - prev_lf) / 64.0, 1.0e-4)
+        sub_count = 0
+        while abs(target_lf - curr_lf) > 1.0e-12:
+            if sub_count > 128:
                 raise RuntimeError(
-                    f"FOM assembly inadmissible at load factor {lf:.3f} (min_det={min_det:.3e})"
+                    f"FOM adaptive continuation exceeded max substeps at load factor {target_lf:.3f}"
                 )
-            f_int = np.zeros((disc.n_nodes, dim), dtype=np.float64)
-            np.add.at(f_int, disc.cells, f_elem)
-            f_int_flat = f_int.reshape(-1)
-            res = f_int_flat - f_ext
-            res_free = res[free]
-            res_norm = float(np.linalg.norm(res_free))
-            if res_norm <= tolerance:
-                converged = True
-                break
-
-            k_mat = coo_matrix(
-                (k_elem.reshape(-1), (disc.rows, disc.cols)),
-                shape=(n_dofs, n_dofs),
-            ).tocsr()
-            k_ff = k_mat[free][:, free].tocsc()
-            du_free = np.asarray(spsolve(k_ff, -res_free), dtype=np.float64)
-            if not bool(np.all(np.isfinite(du_free))):
-                raise RuntimeError("FOM linear solve returned non-finite increment")
-
-            pi_curr = energy - float(np.dot(f_ext, u))
-            alpha = 1.0
-            accepted = False
-            for ls in range(12):
-                u_cand = u.copy()
-                u_cand[free] += alpha * du_free
-                _, _, e_cand, det_cand = _eval_element_forces_and_tangents(
-                    disc, u_cand, material, None, need_tangent=False
-                )
-                if det_cand > 1.0e-6 and math.isfinite(e_cand):
-                    pi_cand = e_cand - float(np.dot(f_ext, u_cand))
-                    if (
-                        it == 1
-                        or ls >= 4
-                        or pi_cand <= pi_curr + 1.0e-8 * max(abs(pi_curr), 1.0)
-                    ):
-                        u = u_cand
-                        accepted = True
-                        break
-                alpha *= 0.5
-            if not accepted:
-                raise RuntimeError(f"FOM line search failed at load factor {lf:.3f}")
-
-        if not converged:
-            raise RuntimeError(
-                f"FOM Newton did not converge at load factor {lf:.3f} (res={res_norm:.3e})"
+            sub_count += 1
+            if step_size >= 0.0:
+                next_lf = min(target_lf, curr_lf + step_size)
+            else:
+                next_lf = max(target_lf, curr_lf + step_size)
+            u_next = _solve_fom_single_load_factor(
+                disc,
+                material,
+                u,
+                next_lf,
+                tolerance=tolerance,
+                max_newton_iters=max_newton_iters,
             )
+            if u_next is not None:
+                u = u_next
+                curr_lf = next_lf
+                if abs(step_size) < abs(target_lf - curr_lf):
+                    step_size = min(abs(target_lf - curr_lf), abs(step_size) * 1.5) * (
+                        1.0 if target_lf >= curr_lf else -1.0
+                    )
+            else:
+                step_size *= 0.5
+                if abs(step_size) < min_step:
+                    raise RuntimeError(
+                        f"FOM Newton/continuation failed at load factor {target_lf:.3f}"
+                    )
+        prev_lf = target_lf
 
         # Compute exact boundary reactions
+        f_ext = target_lf * disc.f_ext_full
         f_elem_f, _, _, _ = _eval_element_forces_and_tangents(
             disc, u, material, disc.reaction_element_indices, need_tangent=False
         )
@@ -1090,7 +1205,7 @@ def evaluate_hyperreduced_loss_and_adjoint_grad(
     phi_full = basis.full_basis_matrix(disc)  # (n_dofs, r)
     phi_nodal = phi_full.reshape(disc.n_nodes, dim, r)
 
-    params = list(material.parameters())
+    params = [p for p in material.parameters() if p.requires_grad]
     total_grads = [torch.zeros_like(p) for p in params]
     total_loss = 0.0
     min_eig_seen = float("inf")
@@ -1206,6 +1321,9 @@ def evaluate_hyperreduced_loss_and_adjoint_grad(
                     unit_w,
                     react_test_nodal,
                 )
+
+            if not params:
+                continue
 
             step_grads = torch.autograd.grad(
                 scalar_obj, params, retain_graph=False, allow_unused=False
@@ -1449,7 +1567,10 @@ def discover_neural_material_femu(
     ).to_state
 
     # 3) Reduced-adjoint optimization with periodic FOM drift check & adaptive enrichment
-    optimizer = torch.optim.Adam(material.parameters(), lr=cfg.adam_lr)
+    trainable_params = [p for p in material.parameters() if p.requires_grad]
+    if not trainable_params:
+        raise ValueError("material has no trainable parameters (requires_grad=True)")
+    optimizer = torch.optim.Adam(trainable_params, lr=cfg.adam_lr)
     loss_history: list[float] = []
     enrichment_history: list[dict[str, Any]] = []
     enrichment_count = 0
@@ -1527,7 +1648,7 @@ def discover_neural_material_femu(
             best_state = {
                 k: v.detach().clone() for k, v in material.state_dict().items()
             }
-        for p, g in zip(material.parameters(), grads, strict=True):
+        for p, g in zip(trainable_params, grads, strict=True):
             p.grad = g
         optimizer.step()
 
@@ -1540,7 +1661,7 @@ def discover_neural_material_femu(
 
     if cfg.lbfgs_steps > 0:
         lbfgs = torch.optim.LBFGS(
-            material.parameters(),
+            trainable_params,
             lr=0.5,
             max_iter=cfg.lbfgs_steps,
             history_size=10,
@@ -1559,7 +1680,7 @@ def discover_neural_material_femu(
                 reaction_weight=cfg.reaction_weight,
             )
             loss_history.append(l_val)
-            for p, g in zip(material.parameters(), g_list, strict=True):
+            for p, g in zip(trainable_params, g_list, strict=True):
                 p.grad = g
             return torch.tensor(l_val, dtype=torch.float64)
 

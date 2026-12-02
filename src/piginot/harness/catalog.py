@@ -2329,6 +2329,188 @@ def _register_v4_fleet_continual_capabilities(reg: CapabilityRegistry) -> None:
         _continual_status,
     )
 
+    def _continual_query_fallbacks(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from piginot.serving.audit_ledger import SignedAuditLedger
+
+        ledger_p = ctx.resolve_path(str(args.get("ledger_path", "audit-ledger.jsonl")))
+        limit = int(args.get("limit", 50))
+        min_trigger = int(args.get("min_fallbacks_to_trigger", 1))
+        ledger = SignedAuditLedger(ledger_p)
+        chain_valid, chain_errors = ledger.verify_chain()
+        if not chain_valid:
+            return {
+                "ledger_valid": False,
+                "ledger_errors": list(chain_errors),
+                "fallback_count": 0,
+                "ready_for_cycle": False,
+                "fallbacks": [],
+            }
+        fallbacks = ledger.query_fallbacks()
+        selected = fallbacks[-limit:] if limit > 0 else []
+        return {
+            "ledger_valid": True,
+            "ledger_errors": [],
+            "fallback_count": len(fallbacks),
+            "min_fallbacks_to_trigger": min_trigger,
+            "ready_for_cycle": len(fallbacks) >= min_trigger,
+            "fallbacks": [dict(entry) for entry in selected],
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.continual_query_fallbacks",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Verify SignedAuditLedger chain and inspect queued FEM_FALLBACK / OOD_REFUSED events.",
+            description=(
+                "Read-only CLPM preflight inspecting hash-chain integrity and listing "
+                "fallback/OOD events eligible to trigger a continual qualification cycle."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "ledger_path": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+                    "min_fallbacks_to_trigger": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("continual", "clpm", "fallbacks", "ood", "audit-ledger"),
+        ),
+        _continual_query_fallbacks,
+    )
+
+    def _continual_run_cycle(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from piginot.contracts.canonical import strict_json_loads
+        from piginot.training.continual_clpm import (
+            ContinualQualificationConfig,
+            run_continual_cycle_from_spec,
+        )
+
+        ctx.consume_training_epochs(1)
+        cycle_id = str(args["cycle_id"])
+        active_dir = ctx.resolve_path(str(args["active_checkpoint_dir"]))
+        ledger_p = ctx.resolve_path(str(args.get("ledger_path", "audit-ledger.jsonl")))
+        ds_p = ctx.resolve_path(str(args.get("dataset_dir", "dataset-3d")))
+        wd_p = ctx.resolve_path(str(args.get("workdir", "clpm-workdir")))
+
+        fb_ds_arg = args.get("fallback_dataset_dir")
+        fb_json_arg = args.get("solved_fallbacks_path")
+        fb_ds_p = None if fb_ds_arg is None else ctx.resolve_path(str(fb_ds_arg))
+        fb_json_p = None if fb_json_arg is None else ctx.resolve_path(str(fb_json_arg))
+
+        cand_arg = args.get("shadow_candidate_dir")
+        cand_p = None if cand_arg is None else ctx.resolve_path(str(cand_arg))
+
+        hitl_arg = args.get("hitl_signoff_path")
+        hitl_p = None if hitl_arg is None else ctx.resolve_path(str(hitl_arg))
+
+        eval_inline = args.get("shadow_evaluation")
+        eval_path_arg = args.get("shadow_evaluation_path")
+        if (eval_inline is None) == (eval_path_arg is None):
+            raise ValueError(
+                "provide exactly one of shadow_evaluation or shadow_evaluation_path"
+            )
+        if eval_path_arg is not None:
+            eval_p = ctx.resolve_path(str(eval_path_arg))
+            loaded_eval = strict_json_loads(eval_p.read_text(encoding="utf-8"))
+            if not isinstance(loaded_eval, Mapping):
+                raise ValueError("shadow_evaluation_path must contain a JSON object")
+            shadow_eval: Mapping[str, Any] = loaded_eval
+        else:
+            assert isinstance(eval_inline, Mapping)
+            shadow_eval = eval_inline
+
+        cfg = ContinualQualificationConfig(
+            min_fallbacks_to_trigger=int(args.get("min_fallbacks_to_trigger", 1)),
+            max_holdout_regression_tol=float(
+                args.get("max_holdout_regression_tol", 1.0e-6)
+            ),
+            max_allowed_holdout_error=float(
+                args.get("max_allowed_holdout_error", 0.25)
+            ),
+            require_fallback_improvement=bool(
+                args.get("require_fallback_improvement", True)
+            ),
+            replay_max_records=int(args.get("replay_max_records", 64)),
+            require_hitl_signoff=bool(args.get("require_hitl_signoff", False)),
+        )
+        res = run_continual_cycle_from_spec(
+            cycle_id=cycle_id,
+            active_checkpoint_dir=active_dir,
+            ledger_path=ledger_p,
+            dataset_dir=ds_p,
+            workdir=wd_p,
+            shadow_evaluation=shadow_eval,
+            fallback_dataset_dir=fb_ds_p,
+            solved_fallbacks_path=fb_json_p,
+            shadow_candidate_dir=cand_p,
+            hitl_signoff_path=hitl_p,
+            config=cfg,
+        )
+        ctx.set_receipt(res.receipt_sha256)
+        pointer_p = wd_p / "active-checkpoint.json"
+        if pointer_p.is_file():
+            ctx.record_artifact(pointer_p)
+        doc = res.document()
+        doc["state_history"] = [snap.state.value for snap in res.state_history]
+        return doc
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.continual_run_cycle",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Execute one fail-closed Continual Qualification Loop (CLPM) cycle with shadow gating.",
+            description=(
+                "Verifies SignedAuditLedger integrity, checks ShardedMeshDataset3D split leakage, "
+                "curates replay-protected batches, evaluates shadow vs. active metrics on frozen blind "
+                "HOLDOUT + fallbacks, enforces optional HITL signoff, and atomically promotes or rolls back."
+            ),
+            input_schema={
+                "type": "object",
+                "required": ["cycle_id", "active_checkpoint_dir"],
+                "properties": {
+                    "cycle_id": {"type": "string"},
+                    "active_checkpoint_dir": {"type": "string"},
+                    "ledger_path": {"type": "string"},
+                    "dataset_dir": {"type": "string"},
+                    "workdir": {"type": "string"},
+                    "fallback_dataset_dir": {"type": "string"},
+                    "solved_fallbacks_path": {"type": "string"},
+                    "shadow_candidate_dir": {"type": "string"},
+                    "shadow_evaluation": {"type": "object"},
+                    "shadow_evaluation_path": {"type": "string"},
+                    "hitl_signoff_path": {"type": "string"},
+                    "min_fallbacks_to_trigger": {"type": "integer", "minimum": 1},
+                    "max_holdout_regression_tol": {"type": "number", "minimum": 0.0},
+                    "max_allowed_holdout_error": {"type": "number", "minimum": 0.0},
+                    "require_fallback_improvement": {"type": "boolean"},
+                    "replay_max_records": {"type": "integer", "minimum": 1},
+                    "require_hitl_signoff": {"type": "boolean"},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.TRAINING_JOB,
+            tags=(
+                "continual",
+                "clpm",
+                "promotion",
+                "rollback",
+                "hitl",
+                "audit-ledger",
+            ),
+        ),
+        _continual_run_cycle,
+    )
+
 
 def _register_v5_capabilities(reg: CapabilityRegistry) -> None:
     """Register FormaMech v0.5 market-gap production capabilities (V5-1 through V5-5)."""
@@ -3857,6 +4039,93 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
     )
 
 
+def _register_v9_picp_and_trust_capabilities(reg: CapabilityRegistry) -> None:
+    """Register PI-CP and model-agnostic external surrogate qualification capabilities."""
+
+    def _qualify_external_picp(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from piginot.contracts.canonical import strict_json_loads
+        from piginot.qualify.external import qualify_external_from_document
+
+        in_path_arg = args.get("input_path")
+        inline_doc = args.get("document")
+        if (in_path_arg is None) == (inline_doc is None):
+            raise ValueError("provide exactly one of input_path or document")
+
+        if in_path_arg is not None:
+            src_p = ctx.resolve_path(str(in_path_arg))
+            raw_doc = strict_json_loads(src_p.read_text(encoding="utf-8"))
+            if not isinstance(raw_doc, Mapping):
+                raise ValueError("input_path must contain a JSON object")
+            payload: Mapping[str, Any] = raw_doc
+        else:
+            assert isinstance(inline_doc, Mapping)
+            payload = inline_doc
+
+        dossier = qualify_external_from_document(payload)
+        ctx.set_receipt(dossier.dossier_sha256)
+
+        out_dir_arg = args.get("output_dir")
+        emitted: dict[str, str] = {}
+        if out_dir_arg is not None:
+            out_dir = ctx.resolve_path(str(out_dir_arg))
+            json_p, md_p = dossier.save(out_dir)
+            emitted["json_path"] = ctx.record_artifact(json_p)
+            emitted["markdown_path"] = ctx.record_artifact(md_p)
+
+        return {
+            "verdict": dossier.verdict.value,
+            "qualified": dossier.qualified,
+            "granted_claim_level": dossier.granted_claim_level.value,
+            "dossier_sha256": dossier.dossier_sha256,
+            "picp_calibration": dossier.picp_calibration.document(),
+            "picp_holdout": dossier.picp_holdout.document(),
+            "checks": [c.document() for c in dossier.checks],
+            "epistemic_assurance": dict(dossier.epistemic_assurance),
+            "amortization": (
+                None
+                if dossier.amortization is None
+                else dossier.amortization.document()
+            ),
+            "artifacts": emitted,
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="validate.qualify_external_picp",
+            domain=CapabilityDomain.INGEST_VALIDATE,
+            summary="Qualify any external surrogate via PI-CP and emit a 6-layer ASME V&V 10 / VVUQ-70 dossier.",
+            description=(
+                "Fits PDE-residual-weighted split conformal prediction (PI-CP), evaluates blind "
+                "holdout coverage, spatial adaptivity (width_cv), AS6983 conservative shifts, "
+                "FEM fallback rate, and honest N* economics, and emits a SHA-256 hash-pinned dossier."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "input_path": {"type": "string"},
+                    "document": {"type": "object"},
+                    "output_dir": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=(
+                "picp",
+                "conformal",
+                "uq",
+                "qualify",
+                "external",
+                "vvuq70",
+                "as6983",
+                "vv10",
+            ),
+        ),
+        _qualify_external_picp,
+    )
+
+
 def build_default_registry(*, include_plugins: bool = True) -> CapabilityRegistry:
     """Create a populated :class:`CapabilityRegistry` covering all FormaMech domains."""
     reg = CapabilityRegistry()
@@ -3871,6 +4140,7 @@ def build_default_registry(*, include_plugins: bool = True) -> CapabilityRegistr
     _register_v6_robotics_capabilities(reg)
     _register_v7_robotics_capabilities(reg)
     _register_v8_snap_and_femu_capabilities(reg)
+    _register_v9_picp_and_trust_capabilities(reg)
     if include_plugins:
         reg.load_entry_point_plugins()
     return reg

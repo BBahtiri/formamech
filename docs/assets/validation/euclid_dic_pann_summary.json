@@ -1,0 +1,472 @@
+{
+  "pillar1_euclid_arrudaboyce_low": {
+    "admission_passed": true,
+    "baseline_nh_hidden_stress_rel_pct": 12.874,
+    "blind_hidden_stress_rel_pct": 5.621,
+    "cal_disp_rel_pct": 0.798,
+    "cal_reac_rel_pct": 1.495,
+    "cal_steps": [
+      10,
+      20,
+      30,
+      40
+    ],
+    "case": "EUCLID-ArrudaBoyce-noise-low",
+    "dic_noise_std": 0.000969,
+    "elements": 2752,
+    "enrichment_count": 0,
+    "escw_compression_pct": 0.8,
+    "escw_sampled_elements": 22,
+    "escw_total_elements": 2752,
+    "file_sha256": {
+      "50/output_elements.csv": "d8f56c0cef88d4af7e567a58c1ac8b19cf2deb3f8fce1713a66dd6ebf1e44e0e",
+      "50/output_nodes.csv": "fba6f76aced15ab3930b1e4bd08673bbbbc95713b8d599d944f553279457ad95",
+      "50/output_reactions.csv": "382b9074a92fe3c2062be5ce4dcc898e6f7bbeb334a91ad1f808d57fda3315dd"
+    },
+    "holdout_clean_disp_rel_pct": 1.12,
+    "holdout_disp_rel_pct": 0.646,
+    "holdout_reac_rel_pct": 2.2,
+    "holdout_steps": [
+      50
+    ],
+    "hrom_vs_fom_rel_pct": 1.9442,
+    "is_physical_experiment": false,
+    "kinematics": "2d-plane-strain",
+    "license_tier": "TIER_C_EVAL_ONLY (fetched on demand, never committed)",
+    "nodes": 1441,
+    "pann_moduli_mpa": [
+      2.5674,
+      3.2213
+    ],
+    "picp": null,
+    "pod_modes": 3,
+    "result_sha256": "59c161fb9967e7c7569800f727fcf35960f0118db06927690077b8d1c96a73b6",
+    "snap": null,
+    "source": "EUCLID-code/EUCLID-hyperelasticity-NN (Thakolkaran et al. JMPS 2022)",
+    "stress_error_reduction_vs_nh_pct": 56.3,
+    "validation_tier": "UNVALIDATED",
+    "wall_seconds": 56.02
+  },
+  "pillar1_euclid_isihara_high": {
+    "admission_passed": true,
+    "baseline_nh_hidden_stress_rel_pct": 18.168,
+    "blind_hidden_stress_rel_pct": 3.477,
+    "cal_disp_rel_pct": 0.198,
+    "cal_reac_rel_pct": 0.527,
+    "cal_steps": [
+      10,
+      20,
+      30,
+      40,
+      50,
+      60
+    ],
+    "case": "EUCLID-Isihara-noise-high",
+    "dic_noise_std": 0.000558,
+    "elements": 2752,
+    "enrichment_count": 0,
+    "escw_compression_pct": 1.45,
+    "escw_sampled_elements": 40,
+    "escw_total_elements": 2752,
+    "file_sha256": {
+      "80/output_elements.csv": "163e6320fdced3364fb496ac7eee53d99d99eae3d387793031b69af4c9b96f63",
+      "80/output_nodes.csv": "fb7cfa9a4ff195bf11c344ece012535ab0732958afa5ba176911c79d580fd121",
+      "80/output_reactions.csv": "619c5f44b7ebd8001d9e9a200d3fb4f347ca21d8cdd111903ee22a5eaf97b7cb"
+    },
+    "holdout_clean_disp_rel_pct": 0.75,
+    "holdout_disp_rel_pct": 0.503,
+    "holdout_reac_rel_pct": 0.249,
+    "holdout_steps": [
+      70,
+      80
+    ],
+    "hrom_vs_fom_rel_pct": 1.0341,
+    "is_physical_experiment": false,
+    "kinematics": "2d-plane-strain",
+    "license_tier": "TIER_C_EVAL_ONLY (fetched on demand, never committed)",
+    "nodes": 1441,
+    "pann_moduli_mpa": [
+      2.9069,
+      3.3301
+    ],
+    "picp": null,
+    "pod_modes": 4,
+    "result_sha256": "9af90bb1a1aa4e3c795d73969777897b8d625e98ff8265cf12f6347291062cdd",
+    "snap": null,
+    "source": "EUCLID-code/EUCLID-hyperelasticity-NN (Thakolkaran et al. JMPS 2022)",
+    "stress_error_reduction_vs_nh_pct": 80.9,
+    "validation_tier": "UNVALIDATED",
+    "wall_seconds": 99.52
+  },
+  "pillar1_euclid_isihara_low": {
+    "admission_passed": true,
+    "baseline_nh_hidden_stress_rel_pct": 18.168,
+    "blind_hidden_stress_rel_pct": 3.388,
+    "cal_disp_rel_pct": 0.188,
+    "cal_reac_rel_pct": 0.511,
+    "cal_steps": [
+      10,
+      20,
+      30,
+      40,
+      50,
+      60
+    ],
+    "case": "EUCLID-Isihara-noise-low",
+    "dic_noise_std": 0.000553,
+    "elements": 2752,
+    "enrichment_count": 0,
+    "escw_compression_pct": 1.45,
+    "escw_sampled_elements": 40,
+    "escw_total_elements": 2752,
+    "file_sha256": {
+      "80/output_elements.csv": "163e6320fdced3364fb496ac7eee53d99d99eae3d387793031b69af4c9b96f63",
+      "80/output_nodes.csv": "fc90917897d576fbdb4e6982c3dccdf7e10c2d8da77db789c5e6f256fcff89bb",
+      "80/output_reactions.csv": "619c5f44b7ebd8001d9e9a200d3fb4f347ca21d8cdd111903ee22a5eaf97b7cb"
+    },
+    "holdout_clean_disp_rel_pct": 0.727,
+    "holdout_disp_rel_pct": 0.481,
+    "holdout_reac_rel_pct": 0.243,
+    "holdout_steps": [
+      70,
+      80
+    ],
+    "hrom_vs_fom_rel_pct": 1.0387,
+    "is_physical_experiment": false,
+    "kinematics": "2d-plane-strain",
+    "license_tier": "TIER_C_EVAL_ONLY (fetched on demand, never committed)",
+    "nodes": 1441,
+    "pann_moduli_mpa": [
+      2.9008,
+      3.3314
+    ],
+    "picp": {
+      "as6983_upper_coverage": 0.8863636363636364,
+      "baseline_split_cp_half_width": 0.00913922091433328,
+      "beta_binomial_passed": true,
+      "dossier_sha256": "b7e72ed9921bb0f3962a50dc9615500ef6bbe40ca557f1f25b7939cee2cb3c9e",
+      "empirical_coverage": 0.8863636363636364,
+      "fallback_rate": 0.0,
+      "interval_width_cv": 0.2894967245088415,
+      "lam": 0.25,
+      "mean_half_width": 0.00609182314565868,
+      "mean_width_ratio_vs_split_cp": 0.666558255102983,
+      "nominal_coverage": 0.9,
+      "regulatory_certified": false,
+      "spearman_residual_error": 0.9635878602367778,
+      "verdict": "QUALIFIED"
+    },
+    "pod_modes": 4,
+    "result_sha256": "8722ee4f88bc071c060694f3ecb5da25bea140b366eb74e12158138063f4656b",
+    "snap": {
+      "adversarial_accepted_bad_steps": 0,
+      "adversarial_cooldown_triggered": true,
+      "adversarial_vs_cold_parity": 0.0,
+      "cold_classical_steps": 7,
+      "cold_wall_s": 0.7194,
+      "snap_classical_steps": 3,
+      "snap_final_min_det_f": 2.3406179374071647,
+      "snap_final_residual": 6.147294087265612e-12,
+      "snap_neural_accepted": 2,
+      "snap_report_sha256": "bd252df2ae98735966be28a6b638564c5f6da75d3be3c7298cf0e012089594a2",
+      "snap_vs_cold_rel_l2_parity": 1.5079973729565074e-13,
+      "snap_wall_s": 0.3972
+    },
+    "source": "EUCLID-code/EUCLID-hyperelasticity-NN (Thakolkaran et al. JMPS 2022)",
+    "stress_error_reduction_vs_nh_pct": 81.4,
+    "validation_tier": "UNVALIDATED",
+    "wall_seconds": 87.18
+  },
+  "pillar2_anr12_real_sbr_dic": {
+    "admission_passed": true,
+    "baseline_nh_holdout_mean_rel_pct": 3.03,
+    "baseline_nh_holdout_mean_rmse_mm": 0.5602,
+    "blind_holdout_mean_rel_pct": 2.713,
+    "blind_holdout_mean_rmse_mm": 0.5092,
+    "cal_frames": [
+      60,
+      120
+    ],
+    "case": "Real-Physical-6Hole-SBR-Rubber-ANR1.2",
+    "displacement_only_scale_note": "ANR 1.2 supplies camera-measured full-field displacements without a global force scale; FEMU identifies the nonlinear strain-energy shape and compressibility up to a scalar shear modulus.",
+    "elements": 3370,
+    "frame_records": [
+      {
+        "frame": 0,
+        "idx": 0,
+        "is_holdout": false,
+        "max_disp_mm": 0.001,
+        "mode": "BLIND (Multiaxial)",
+        "nh_rel_pct": 55.631,
+        "nh_rmse_mm": 0.0003,
+        "pann_rel_pct": 55.573,
+        "pann_rmse_mm": 0.0003
+      },
+      {
+        "frame": 40,
+        "idx": 2,
+        "is_holdout": false,
+        "max_disp_mm": 3.713,
+        "mode": "BLIND (Multiaxial)",
+        "nh_rel_pct": 2.283,
+        "nh_rmse_mm": 0.0522,
+        "pann_rel_pct": 2.355,
+        "pann_rmse_mm": 0.0538
+      },
+      {
+        "frame": 60,
+        "idx": 3,
+        "is_holdout": false,
+        "max_disp_mm": 7.828,
+        "mode": "CAL (Tension)",
+        "nh_rel_pct": 2.533,
+        "nh_rmse_mm": 0.1222,
+        "pann_rel_pct": 2.425,
+        "pann_rmse_mm": 0.117
+      },
+      {
+        "frame": 100,
+        "idx": 5,
+        "is_holdout": false,
+        "max_disp_mm": 16.398,
+        "mode": "BLIND (Multiaxial)",
+        "nh_rel_pct": 3.464,
+        "nh_rmse_mm": 0.348,
+        "pann_rel_pct": 2.935,
+        "pann_rmse_mm": 0.2948
+      },
+      {
+        "frame": 120,
+        "idx": 6,
+        "is_holdout": false,
+        "max_disp_mm": 18.963,
+        "mode": "CAL (Tension)",
+        "nh_rel_pct": 3.638,
+        "nh_rmse_mm": 0.4221,
+        "pann_rel_pct": 3.03,
+        "pann_rmse_mm": 0.3515
+      },
+      {
+        "frame": 160,
+        "idx": 8,
+        "is_holdout": false,
+        "max_disp_mm": 19.899,
+        "mode": "BLIND (Multiaxial)",
+        "nh_rel_pct": 3.8,
+        "nh_rmse_mm": 0.4608,
+        "pann_rel_pct": 3.122,
+        "pann_rmse_mm": 0.3785
+      },
+      {
+        "frame": 200,
+        "idx": 10,
+        "is_holdout": true,
+        "max_disp_mm": 22.373,
+        "mode": "BLIND (+X Shear)",
+        "nh_rel_pct": 3.696,
+        "nh_rmse_mm": 0.4944,
+        "pann_rel_pct": 3.009,
+        "pann_rmse_mm": 0.4025
+      },
+      {
+        "frame": 250,
+        "idx": 12,
+        "is_holdout": false,
+        "max_disp_mm": 33.055,
+        "mode": "BLIND (Multiaxial)",
+        "nh_rel_pct": 3.293,
+        "nh_rmse_mm": 0.5559,
+        "pann_rel_pct": 2.813,
+        "pann_rmse_mm": 0.4749
+      },
+      {
+        "frame": 300,
+        "idx": 14,
+        "is_holdout": true,
+        "max_disp_mm": 38.858,
+        "mode": "BLIND (Multiaxial)",
+        "nh_rel_pct": 3.034,
+        "nh_rmse_mm": 0.5761,
+        "pann_rel_pct": 2.746,
+        "pann_rmse_mm": 0.5215
+      },
+      {
+        "frame": 350,
+        "idx": 16,
+        "is_holdout": true,
+        "max_disp_mm": 38.166,
+        "mode": "BLIND (-X Shear)",
+        "nh_rel_pct": 2.727,
+        "nh_rmse_mm": 0.5258,
+        "pann_rel_pct": 2.465,
+        "pann_rmse_mm": 0.4755
+      },
+      {
+        "frame": 400,
+        "idx": 18,
+        "is_holdout": false,
+        "max_disp_mm": 38.776,
+        "mode": "BLIND (Multiaxial)",
+        "nh_rel_pct": 2.912,
+        "nh_rmse_mm": 0.658,
+        "pann_rel_pct": 2.786,
+        "pann_rmse_mm": 0.6293
+      },
+      {
+        "frame": 450,
+        "idx": 20,
+        "is_holdout": true,
+        "max_disp_mm": 39.839,
+        "mode": "BLIND (67% Stretch)",
+        "nh_rel_pct": 2.663,
+        "nh_rmse_mm": 0.6446,
+        "pann_rel_pct": 2.633,
+        "pann_rmse_mm": 0.6374
+      },
+      {
+        "frame": 498,
+        "idx": 22,
+        "is_holdout": false,
+        "max_disp_mm": 40.852,
+        "mode": "BLIND (67% Stretch)",
+        "nh_rel_pct": 2.433,
+        "nh_rmse_mm": 0.6049,
+        "pann_rel_pct": 2.501,
+        "pann_rmse_mm": 0.6218
+      }
+    ],
+    "free_interior_nodes": 1700,
+    "holdout_frames": [
+      200,
+      300,
+      350,
+      450
+    ],
+    "holes": 6,
+    "is_physical_experiment": true,
+    "kinematics": "2d-plane-stress",
+    "license": "CC-BY-4.0 (TIER_A_COMMERCIAL_CLEAN)",
+    "mat_sha256": "8dbb1ccf36ca482aa5ac923a3e9ebdf5e6a01d904225aad5999ad024c2e2664f",
+    "nodes": 1814,
+    "picp": {
+      "as6983_upper_coverage": 0.9509803921568627,
+      "beta_binomial_passed": true,
+      "dossier_sha256": "f5daf8ff92d259b60ad20c685c0cc493ba622992cf3ee5254dbd608795d2dc02",
+      "empirical_coverage": 0.8960784313725491,
+      "interval_width_cv": 0.09298408931493841,
+      "lam": 0.25,
+      "mean_width_ratio_vs_split_cp": 1.0155281521818662,
+      "verdict": "QUALIFIED"
+    },
+    "rmse_reduction_vs_nh_pct": 9.1,
+    "source": "Costecalde / CNRS GeM / Ecole Centrale de Nantes (Zenodo 10.5281/zenodo.10033038)",
+    "two_u_val_mm": 0.8602,
+    "u_exp_mm": 0.35,
+    "u_num_mm": 0.25,
+    "validation_tier": "HOLDOUT_EXPERIMENTALLY_VALIDATED",
+    "vv10_holdout_passed": true,
+    "wall_seconds": 145.55
+  },
+  "pillar3_zenodo18617429_real_polymer": {
+    "admission_passed": true,
+    "baseline_nh_mean_r2": 0.9257,
+    "baseline_nh_mean_rmse_mpa": 0.3708,
+    "batch_shift_probe": {
+      "holdout_group": "e3 (6 coupons, +0.38 MPa stiffer batch)",
+      "honest_fail_closed_caught_shift": true,
+      "nh_blind_rmse_mpa": 0.4069,
+      "pann_blind_rmse_mpa": 0.2338,
+      "train_groups": "e1+e2 (12 coupons)",
+      "vv10_passed": false,
+      "within_group_two_u_val_mpa": 0.1558
+    },
+    "blind_holdout_specimens": 6,
+    "blind_mean_r2": 0.9701,
+    "blind_mean_rmse_mpa": 0.2327,
+    "calibration_specimens": 12,
+    "case": "Real-Physical-Polymer-Tensile-Zenodo18617429",
+    "coupons": [
+      {
+        "max_strain_pct": 37.16,
+        "max_stress_mpa": 4.045,
+        "nh_r2": 0.9639,
+        "nh_rmse_mpa": 0.2377,
+        "pann_r2": 0.9851,
+        "pann_rmse_mpa": 0.1528,
+        "specimen": "e1/e3"
+      },
+      {
+        "max_strain_pct": 24.4,
+        "max_stress_mpa": 3.4,
+        "nh_r2": 0.9107,
+        "nh_rmse_mpa": 0.3237,
+        "pann_r2": 0.9779,
+        "pann_rmse_mpa": 0.1612,
+        "specimen": "e1/e6"
+      },
+      {
+        "max_strain_pct": 40.23,
+        "max_stress_mpa": 4.234,
+        "nh_r2": 0.9546,
+        "nh_rmse_mpa": 0.2944,
+        "pann_r2": 0.9799,
+        "pann_rmse_mpa": 0.196,
+        "specimen": "e2/e3"
+      },
+      {
+        "max_strain_pct": 50.19,
+        "max_stress_mpa": 4.57,
+        "nh_r2": 0.8969,
+        "nh_rmse_mpa": 0.4595,
+        "pann_r2": 0.9387,
+        "pann_rmse_mpa": 0.3544,
+        "specimen": "e2/e6"
+      },
+      {
+        "max_strain_pct": 61.31,
+        "max_stress_mpa": 5.533,
+        "nh_r2": 0.9109,
+        "nh_rmse_mpa": 0.4854,
+        "pann_r2": 0.9776,
+        "pann_rmse_mpa": 0.2434,
+        "specimen": "e3/e3"
+      },
+      {
+        "max_strain_pct": 40.79,
+        "max_stress_mpa": 4.714,
+        "nh_r2": 0.9173,
+        "nh_rmse_mpa": 0.4238,
+        "pann_r2": 0.9617,
+        "pann_rmse_mpa": 0.2882,
+        "specimen": "e3/e6"
+      }
+    ],
+    "file_sha256": {
+      "e1.npz": "899bd7974514359ecd7b66254b2389b38d51053d2ffc7c24bbb0945a2b400013",
+      "e2.npz": "9b8eb486b1bfa2bcc0b6908499ba8155959145993be95b1ad59329cd9fe9b863",
+      "e3.npz": "2b4168bed05f4946e007eeb8184468274967c8668b3f0d8d35f882cf32ef3989"
+    },
+    "is_physical_experiment": true,
+    "license": "CC-BY-4.0 (TIER_A_COMMERCIAL_CLEAN)",
+    "max_holdout_strain_pct": 61.31,
+    "picp": {
+      "beta_binomial_passed": true,
+      "dossier_sha256": "f40105fc3d8506a7998618cab360a202a4df0b61d4128ad617127769ada27bbe",
+      "empirical_coverage": 0.9464285714285714,
+      "interval_width_cv": 0.1692650677296441,
+      "mean_width_ratio_vs_split_cp": 1.0152280827688542,
+      "verdict": "QUALIFIED"
+    },
+    "rmse_reduction_vs_nh_pct": 37.2,
+    "source": "IPPT PAN Polymer Hyperelasticity (Zenodo 10.5281/zenodo.18617429)",
+    "two_u_val_mpa": 0.2637,
+    "u_exp_mpa": 0.1303,
+    "u_num_mpa": 0.02,
+    "validation_tier": "HOLDOUT_EXPERIMENTALLY_VALIDATED",
+    "vv10_holdout_passed": true,
+    "wall_seconds": 65.96
+  },
+  "schema": "formamech.euclid-dic-pann-validation-v1",
+  "summary_sha256": "3c687e317615b4387d33158c9f188bcfe1ab1315d25615754bad49b1a907f8af",
+  "total_wall_seconds": 554.66
+}

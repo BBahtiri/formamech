@@ -35,6 +35,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
 
+import numpy as np
+
 from piginot.contracts import canonical_json_bytes
 from piginot.contracts.canonical import strict_json_loads
 from piginot.contracts.state_machine import (
@@ -705,6 +707,158 @@ class ContinualQualificationLoop:
         )
 
 
+def load_solved_fallbacks_json(path: Path | str) -> tuple[ShardedRecord3D, ...]:
+    """Load solved ``TRAIN`` fallback :class:`ShardedRecord3D` entries from JSON."""
+    raw = strict_json_loads(Path(path).read_text(encoding="utf-8"))
+    items: Sequence[Any]
+    if isinstance(raw, Mapping):
+        raw_records = raw.get("records")
+        if not isinstance(raw_records, list):
+            raise ValueError(
+                "solved fallbacks JSON must be a list of records or {'records': [...]}"
+            )
+        items = raw_records
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        raise ValueError(
+            "solved fallbacks JSON must be a list of records or {'records': [...]}"
+        )
+    records: list[ShardedRecord3D] = []
+    for idx, item in enumerate(items):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"fallback record {idx} must be a JSON object")
+        split_val = DatasetSplit(str(item.get("split", DatasetSplit.TRAIN.value)))
+        meta_raw = item.get("metadata") or {}
+        if not isinstance(meta_raw, Mapping):
+            raise ValueError(f"fallback record {idx} metadata must be a JSON object")
+        params_raw = item.get("parameters", [])
+        if not isinstance(params_raw, Sequence) or isinstance(params_raw, str):
+            raise ValueError(f"fallback record {idx} parameters must be a JSON list")
+        params_list: list[float] = []
+        for p_idx, v in enumerate(params_raw):
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ValueError(
+                    f"fallback record {idx} parameter {p_idx} must be a finite number"
+                )
+            params_list.append(float(v))
+        records.append(
+            ShardedRecord3D(
+                record_id=str(item["record_id"]),
+                mesh_id=str(item["mesh_id"]),
+                split=split_val,
+                parameters=tuple(params_list),
+                nodes_mm=np.asarray(item["nodes_mm"], dtype=np.float64),
+                cells=np.asarray(item["cells"], dtype=np.int64),
+                displacement_mm=np.asarray(item["displacement_mm"], dtype=np.float64),
+                metadata=dict(meta_raw),
+            )
+        )
+    return tuple(records)
+
+
+def run_continual_cycle_from_spec(
+    *,
+    cycle_id: str,
+    active_checkpoint_dir: Path | str,
+    ledger_path: Path | str,
+    dataset_dir: Path | str,
+    workdir: Path | str,
+    shadow_evaluation: Mapping[str, Any],
+    fallback_dataset_dir: Path | str | None = None,
+    solved_fallbacks_path: Path | str | None = None,
+    shadow_candidate_dir: Path | str | None = None,
+    hitl_signoff_path: Path | str | None = None,
+    config: ContinualQualificationConfig | None = None,
+) -> ContinualCycleResult:
+    """Run one governed CLPM cycle from persisted workspace artifacts (CLI / MCP / Harness)."""
+    if (fallback_dataset_dir is None) == (solved_fallbacks_path is None):
+        raise ValueError(
+            "provide exactly one of fallback_dataset_dir or solved_fallbacks_path"
+        )
+    for key in (
+        "holdout_error_active",
+        "holdout_error_shadow",
+        "fallback_error_active",
+        "fallback_error_shadow",
+    ):
+        if key not in shadow_evaluation:
+            raise ValueError(f"shadow_evaluation missing required metric {key!r}")
+
+    if fallback_dataset_dir is not None:
+        staging_ds = ShardedMeshDataset3D(fallback_dataset_dir)
+        staging_ds.verify_integrity()
+        solved_fallbacks: tuple[ShardedRecord3D, ...] = tuple(staging_ds.iter_records())
+    else:
+        assert solved_fallbacks_path is not None
+        solved_fallbacks = load_solved_fallbacks_json(solved_fallbacks_path)
+
+    hitl_record: HitlSignoffRecord | None = None
+    if hitl_signoff_path is not None:
+        raw_sig = strict_json_loads(Path(hitl_signoff_path).read_text(encoding="utf-8"))
+        if not isinstance(raw_sig, Mapping):
+            raise ValueError("HITL signoff file must contain a JSON object")
+        hitl_record = HitlSignoffRecord.from_document(raw_sig)
+
+    candidate_path: Path | None = None
+    if shadow_candidate_dir is not None:
+        candidate_path = Path(shadow_candidate_dir).resolve()
+        if not candidate_path.is_dir():
+            raise FileNotFoundError(
+                f"shadow_candidate_dir does not exist: {candidate_path}"
+            )
+
+    def _candidate_adapter(
+        active_dir: Path,
+        shadow_dir: Path,
+        replay_records: Sequence[ShardedRecord3D],
+    ) -> dict[str, Any]:
+        src = active_dir if candidate_path is None else candidate_path
+        if shadow_dir.exists():
+            shutil.rmtree(shadow_dir)
+        shutil.copytree(src, shadow_dir)
+        meta = {
+            "adapted_from": str(active_dir),
+            "candidate_source": str(src),
+            "replay_record_ids": [r.record_id for r in replay_records],
+            "replay_count": len(replay_records),
+        }
+        (shadow_dir / "continual-adapt.json").write_bytes(canonical_json_bytes(meta))
+        return meta
+
+    h_active = float(shadow_evaluation["holdout_error_active"])
+    h_shadow = float(shadow_evaluation["holdout_error_shadow"])
+    f_active = float(shadow_evaluation["fallback_error_active"])
+    f_shadow = float(shadow_evaluation["fallback_error_shadow"])
+
+    wd = Path(workdir).resolve()
+    expected_shadow = (wd / f"shadow-{cycle_id}").resolve()
+
+    def _spec_evaluator(ckpt_dir: Path, records: Sequence[ShardedRecord3D]) -> float:
+        is_shadow = ckpt_dir.resolve() == expected_shadow
+        is_holdout = bool(records) and records[0].split is DatasetSplit.HOLDOUT
+        if is_holdout:
+            return h_shadow if is_shadow else h_active
+        return f_shadow if is_shadow else f_active
+
+    ledger = SignedAuditLedger(ledger_path)
+    dataset = ShardedMeshDataset3D(dataset_dir)
+    loop = ContinualQualificationLoop(
+        active_checkpoint_dir=active_checkpoint_dir,
+        audit_ledger=ledger,
+        dataset=dataset,
+        workdir=wd,
+        config=config,
+    )
+    return loop.run_cycle(
+        cycle_id,
+        solved_fallbacks=solved_fallbacks,
+        evaluator=_spec_evaluator,
+        adapter=_candidate_adapter,
+        hitl_signoff=hitl_record,
+    )
+
+
 __all__ = (
     "CONTINUAL_LOOP_MACHINE",
     "CONTINUAL_LOOP_SCHEMA",
@@ -713,4 +867,6 @@ __all__ = (
     "ContinualQualificationConfig",
     "ContinualQualificationLoop",
     "ShadowEvaluationMetrics",
+    "load_solved_fallbacks_json",
+    "run_continual_cycle_from_spec",
 )

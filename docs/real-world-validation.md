@@ -1,17 +1,18 @@
 # Real-World Experimental Validation (ASME V&V 10 & Active Test Reduction)
 
-This page documents FormaMech's end-to-end validation against **two real, public, peer-reviewed experimental datasets** spanning electro-thermal battery cycling and 3D laser-printed aerospace superalloys.
+This page documents FormaMech's end-to-end validation against **real, public, peer-reviewed experimental datasets** spanning electro-thermal battery cycling, 3D laser-printed aerospace superalloys, and finite-strain rubber/polymer digital image correlation (DIC) & tensile testing.
 
-> **Pure-MIT Repository Hygiene:** Raw external dataset files are **never** committed to this repository. Both reproduction scripts download and SHA-256 verify upstream files strictly inside the gitignored `.formamech-runs/datasets/` cache. Only pure-MIT reproduction scripts, aggregate metrics, cryptographic receipts, and self-generated plots live in Git.
+> **Pure-MIT Repository Hygiene:** Raw external dataset files are **never** committed to this repository. All reproduction scripts download and SHA-256 verify upstream files strictly inside the gitignored `.formamech-runs/datasets/` cache. Only pure-MIT reproduction scripts, aggregate metrics, cryptographic receipts, and self-generated plots live in Git.
 
 ---
 
 ## Executive Summary
 
-| Benchmark | Physical Domain & Source | Physics Simulation Prior | Best Blind Holdout Result | Physical Lab Tests Skipped (Active vs. 10-Seed Random) | Key Epistemic / Safety Verification |
+| Benchmark | Physical Domain & Source | Physics Simulation Prior | Best Blind Holdout Result | Physical Lab Tests Skipped / Mesh Compression | Key Epistemic / Safety Verification |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Case #1 — Attia et al. (*Nature* 2020)** | **230 real A123 18650 LFP cells** (`185` cycler + `45` true run-to-failure), `CC-BY-4.0` | Frozen 1D electro-thermal Joule ODE + Wang et al. (2011) Arrhenius SEI law (`u_num = 0.93 cyc`) | **97.2%–99.4%** bias cut (`3,730 → 106 cyc`, `R²=0.731`; 45 RTF cells: **`30.0 cyc`, `R²=0.949`**; 224-policy: **`22.5 cyc`, `R²=0.968`**) | **+44% to +81% saved** above replicate noise floor (`6–7` active vs. `11–36` random tests) | **Fail-closed on real batch drift:** Automatically `REJECTED` un-recalibrated calendar-aged validation batch (`E=220.9 > 2·u_val=150.1`); restored `VALIDATED` with 5 calibration protocols |
 | **Case #2 — NIST AM-Bench 2022 (`AMB2022-01`)** | **75 mm 3D-printed IN718 bridge** (`2,248` Cornell CHESS synchrotron X-ray voxels + `6` CMM EDM-cut ridges), US Public Domain | **FormaMech V5-5 3D STEP + finite-strain thermo-mechanical FEM** (`F = F_m F_th`, `4,531` & `8,272` tets, `~3–6 s`) | **EDM warpage:** `r = 0.9996` raw shape; **`20.1 µm`** blind RMSE on 3 ridges (**93.4%** bias cut, **`R²=0.9978`**). **X-ray internal strains (20% scan):** `e_xx` **`459 µε` (`R²=0.856`)**, `e_zz` **`766 µε` (`R²=0.784`)** | **+47% to +72% synchrotron X-ray scans saved** (`50–51` active vs. `111–>130` random scans) | **Actionable engineering finding:** Pure statistical `E ≤ 2·u_val` passed `Anchor → Thin Legs` extrapolation (`R²=0.206`) only via wide GP uncertainty (`±1,695 µε`), highlighting why production gates should pair `E ≤ 2·u_val` with an engineering `max_u_val` cap |
+| **Case #3 — Finite-Strain Elastomer & Polymer DIC (`EUCLID` + `Zenodo 10033038` + `Zenodo 18617429`)** | **Real 6-hole SBR rubber FE-DIC** (`1,814` camera nodes, `CC-BY-4.0`) + **18 real polymer tensile coupons** (`CC-BY-4.0`) + **ETH EUCLID** noisy plane-strain plate (`1,441` nodes, eval-only) | **Polyconvex Neural Material (`PANN`) + Adaptive POD/ESCW Hyperreduced FEMU** (zero stress labels in DIC discovery) + **SNAP** + **PI-CP** | **EUCLID hidden stress:** **`3.39%`** (`-81.4%` vs NH `18.17%`), `0.24%` blind reactions. **Real 6-hole SBR blind shear/67% stretch:** **`0.509 mm` (`2.71%` rel-L2)**. **18 real polymer coupons:** **`0.233 MPa` (`R²=0.970`)** | **98.5%–99.2% FEMU mesh reduction** (`22–40` / `2,752` ESCW elements); **SNAP `7 → 3`** Newton steps (`1.5e-13` parity); **PI-CP `33%` tighter** intervals (`0.67×` Split-CP) | **Strict epistemic separation:** Synthetic EUCLID capped at `UNVALIDATED`; physical `ANR 1.2` & `18617429` (`3A`) reach `HOLDOUT_EXPERIMENTALLY_VALIDATED`; cross-batch probe (`3B`, `+0.38 MPa` shift) caught fail-closed (`UNVALIDATED`); `0` bad adversarial SNAP steps |
 
 ---
 
@@ -83,6 +84,41 @@ This page documents FormaMech's end-to-end validation against **two real, public
 
 - **Canonical aggregate summary:** `docs/assets/validation/nist_ambench_2022_vv10_summary.json`
 - **Reproduce locally:** `python scripts/validate_nist_ambench_2022.py`
+
+---
+
+## Case #3 — Finite-Strain Elastomer & Polymer DIC Discovery (`EUCLID` + Real 6-Hole SBR Rubber + 18 Polymer Coupons)
+
+This three-pillar study stress-tests FormaMech's full finite-strain constitutive discovery and trust stack—**Polyconvex Neural Materials (`PANN`)**, **Adaptive POD + ESCW Hyperreduced FEMU**, **8-Check Material Admission (`admit`)**, **SNAP Safeguarded Preconditioning**, and **PI-CP Residual-Weighted Conformal UQ + 6-Layer ASME V&V 10 / VVUQ-70 Dossiers**—strictly on CPU with **zero stress labels used during DIC discovery**:
+
+- **Pillar 1 — ETH Zurich EUCLID Noisy Plate-with-Hole DIC** ([EUCLID-code/EUCLID-hyperelasticity-NN](https://github.com/EUCLID-code/EUCLID-hyperelasticity-NN), Thakolkaran et al., *JMPS* 2022; eval-only benchmark fetched on demand into gitignored cache, never committed): `1,441` nodes / `2,752` triangles in 2D plane strain stretched up to `40% × 80%` (`J` up to `3.77`). Uses the strictly polyconvex isochoric–volumetric PANN invariant basis $(\bar{I}_1 - 3, (\bar{I}_1 - 3)^2, \bar{I}_2^{3/2} - 3\sqrt{3}, J + J^{-1} - 2, (J-1)^2)$ with exact zero stress at $F = I$. Because EUCLID DIC is synthetic noisy FEM data, FormaMech **strictly caps** its tier at `ExperimentalValidationTier.UNVALIDATED` (numerical identifiability only).
+- **Pillar 2 — Real Physical 6-Hole Carbon-Black SBR Rubber Hexapod FE-DIC** (Costecalde, CNRS GeM / École Centrale de Nantes, [doi:10.5281/zenodo.10033038](https://doi.org/10.5281/zenodo.10033038), `CC-BY-4.0`): `1,814` camera nodes / `3,370` plane-stress triangles with `6` asymmetric holes measured via Ufreckles stereo-camera FE-DIC across multiaxial tension, `+X` shear, `-X` reverse shear, and `67%` extreme stretch (`499` frames). Calibrated on **pure vertical tension frames `60` & `120` only** (zero stress labels, zero shear seen) and evaluated strictly blind across unseen cross-mode shear and `67%` stretch. *Honest scope disclosure:* `ANR 1.2` supplies camera-measured full-field displacements without a global load-cell force vector, so FEMU identifies the nonlinear strain-energy shape and compressibility up to a scalar shear modulus.
+- **Pillar 3 — Real Physical Polymer Uniaxial Tensile Specimens (18 Coupons)** (IPPT PAN Polymer Hyperelasticity, [doi:10.5281/zenodo.18617429](https://doi.org/10.5281/zenodo.18617429), `CC-BY-4.0`): absolute-MPa tensile validation up to `61.31%` strain (`5.533 MPa`) across `18` physical coupons in `3` groups (`e1`, `e2`, `e3`), testing both **Study 3A** (stratified `12` cal → `6` blind holdouts with empirical replicate scatter `u_exp = 0.1303 MPa`) and **Study 3B** (companion cross-batch shift probe `e1+e2 → e3` catching the `+0.38 MPa` physical batch shift fail-closed).
+
+![FormaMech Track-2 Validation on EUCLID & Real Physical Rubber/Polymer DIC](assets/validation/euclid_dic_pann_4panel.png)
+
+### Live Dark-Mode Animations (D3.js + Custom SVG + Playwright)
+
+| ETH Zurich EUCLID Zero-Stress-Label Discovery (`40% × 80%` Biaxial + PI-CP) | Real Physical 6-Hole SBR Rubber FE-DIC (`Pure Tension → Blind Shear & 67% Stretch`) |
+| :---: | :---: |
+| ![EUCLID PANN Live](assets/validation/euclid_dic_pann_live.gif) | ![ANR 1.2 Real 6-Hole SBR Rubber Live](assets/validation/anr12_real_rubber_6hole_live.gif) |
+
+### Quantitative Results Across All Three Pillars (Case #3)
+
+| Pillar / Study | Kinematics & Mesh | ESCW Reduction / Train Split | Blind Holdout Error (PANN) | Neo-Hookean Baseline | Error Cut vs. NH | 8-Check Admit | PI-CP (`α=0.10`) | ASME V&V 10 Tier |
+| :--- | :--- | :--- | ---: | ---: | ---: | :-: | :--- | :--- |
+| **1A — EUCLID `Isihara` (`noise=low`)** | 2D Plane Strain (`1,441` nodes, `2,752` tris) | **`40/2,752` (`1.45%`)**; cal `10–60` → blind `70–80` | **Hidden `|P|`: `3.39%`** (`u`: `0.73%`, `R`: `0.24%`) | `18.17%` hidden `|P|` | **`-81.4%`** | **PASS** | **`QUALIFIED`** (`0.67×` width, `CV=0.29`, `ρ=0.96`, `88.6%` cov) | `UNVALIDATED` *(synthetic DIC)* |
+| **1B — EUCLID `Isihara` (`noise=high`)** | 2D Plane Strain (`1,441` nodes, `2,752` tris) | **`40/2,752` (`1.45%`)**; cal `10–60` → blind `70–80` | **Hidden `|P|`: `3.48%`** (`u`: `0.75%`, `R`: `0.25%`) | `18.17%` hidden `|P|` | **`-80.9%`** | **PASS** | — | `UNVALIDATED` *(synthetic DIC)* |
+| **1C — EUCLID `ArrudaBoyce` (`noise=low`)** | 2D Plane Strain (`1,441` nodes, `2,752` tris) | **`22/2,752` (`0.80%`)**; cal `10–40` → blind `50` | **Hidden `|P|`: `5.62%`** (`u`: `1.12%`, `R`: `2.20%`) | `12.87%` hidden `|P|` | **`-56.3%`** | **PASS** | — | `UNVALIDATED` *(synthetic DIC)* |
+| **2 — Real 6-Hole SBR Rubber (`ANR 1.2`)** | 2D Plane Stress (`1,814` nodes, `3,370` tris, `6` holes) | Cal pure tension `fr 60,120` → blind `+X/-X` shear & `67%` stretch | **`0.509 mm` RMSE** (`2.71%` rel-L2, `≤ 2·u_val=0.860 mm`) | `0.560 mm` (`3.03%`) | **`-9.1%`** (`-18.6%` in `+X` shear) | **PASS** | **`QUALIFIED`** (`λ=0.25`, `89.6%` cov, `95.1%` AS6983) | **`HOLDOUT_EXPERIMENTALLY_VALIDATED`** |
+| **3A — Real Polymer 18 Coupons (Stratified)** | 3D Uniaxial (`18` real specimens, up to `61.3%` strain) | `9` fit + `3` PI-CP cal → `6` blind holdouts | **`0.233 MPa` RMSE** (`R²=0.970`, `≤ 2·u_val=0.264 MPa`) | `0.371 MPa` (`R²=0.926`) | **`-37.2%`** | **PASS** | **`QUALIFIED`** (`λ=0.25`, `94.6%` cov, `CV=0.17`) | **`HOLDOUT_EXPERIMENTALLY_VALIDATED`** |
+| **3B — Real Polymer Cross-Batch Shift Probe** | 3D Uniaxial (`e1+e2 → e3`, `+0.38 MPa` stiffer batch) | `12` (`e1+e2`) → `6` (`e3`) vs. within-group `2·u_val=0.156 MPa` | `0.234 MPa` RMSE (`> 0.156 MPa`) | `0.407 MPa` | `-42.5%` | **PASS** | — | **`UNVALIDATED`** *(honestly caught shift)* |
+
+- **SNAP Nonlinear Preconditioning Audit (EUCLID Step 80, `40% × 80%` stretch):**
+  - Classical Newton required **`7` solves (`0.719 s`)**; SNAP accepted `2` safeguarded proposals and converged in **`3` classical solves (`0.397 s`, `1.81×` faster)** with **`1.51 × 10⁻¹³`** relative-L2 exact parity (`final residual = 6.15 × 10⁻¹²`, `min det F = 2.34`).
+  - Under an adversarial random-folding proposer, SNAP accepted **`0` bad steps**, triggered cooldown automatically, and recovered cold FEM to **`0.0`** bit-identical parity.
+- **Canonical aggregate summary:** `docs/assets/validation/euclid_dic_pann_summary.json`
+- **Reproduce locally (CPU):** `python scripts/validate_euclid_dic_pann.py`
 
 ---
 

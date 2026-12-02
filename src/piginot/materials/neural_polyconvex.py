@@ -45,7 +45,7 @@ import struct
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import torch
 import torch.nn.functional as F_nn
@@ -75,6 +75,7 @@ from piginot.physics.errors import (
 
 NEURAL_PANN_SCHEMA: Final = "formamech.neural-pann-v1"
 NEURAL_PANN_PREFIX: Final = "pann-"
+_THREE_POW_1P5: Final = 3.0 * math.sqrt(3.0)
 
 
 def _inv_softplus(value: float, floor: float = 1.0e-8) -> float:
@@ -102,6 +103,7 @@ class PolyconvexNeuralConfig:
     initial_bulk_mpa: float = 6.0
     initial_icnn_scale: float = 0.02
     seed: int = 0
+    invariant_basis: Literal["coupled", "isochoric_polyconvex"] = "coupled"
 
     def __post_init__(self) -> None:
         if not self.hidden_dims or any(
@@ -128,9 +130,13 @@ class PolyconvexNeuralConfig:
             raise ValueError("initial_icnn_scale must be finite and strictly positive")
         if type(self.seed) is not int:
             raise ValueError("seed must be an integer")
+        if self.invariant_basis not in ("coupled", "isochoric_polyconvex"):
+            raise ValueError(
+                "invariant_basis must be 'coupled' or 'isochoric_polyconvex'"
+            )
 
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "schema": NEURAL_PANN_SCHEMA,
             "hidden_dims": list(self.hidden_dims),
             "softplus_beta": float(self.softplus_beta),
@@ -141,11 +147,18 @@ class PolyconvexNeuralConfig:
             "initial_icnn_scale": float(self.initial_icnn_scale),
             "seed": self.seed,
         }
+        if self.invariant_basis != "coupled":
+            doc["invariant_basis"] = self.invariant_basis
+        return doc
 
     @classmethod
     def from_document(cls, doc: dict[str, Any]) -> PolyconvexNeuralConfig:
         if doc.get("schema") != NEURAL_PANN_SCHEMA:
             raise ValueError(f"unsupported neural PANN schema {doc.get('schema')!r}")
+        raw_basis = doc.get("invariant_basis", "coupled")
+        if raw_basis not in ("coupled", "isochoric_polyconvex"):
+            raise ValueError(f"unsupported invariant_basis {raw_basis!r}")
+        basis: Literal["coupled", "isochoric_polyconvex"] = raw_basis
         return cls(
             hidden_dims=tuple(int(v) for v in doc["hidden_dims"]),
             softplus_beta=float(doc["softplus_beta"]),
@@ -155,6 +168,7 @@ class PolyconvexNeuralConfig:
             initial_bulk_mpa=float(doc["initial_bulk_mpa"]),
             initial_icnn_scale=float(doc["initial_icnn_scale"]),
             seed=int(doc["seed"]),
+            invariant_basis=basis,
         )
 
 
@@ -169,7 +183,8 @@ class PolyconvexNeuralMaterial(nn.Module):
 
         gen = torch.Generator().manual_seed(cfg.seed)
         dims = cfg.hidden_dims
-        in_dim = 3
+        is_iso = cfg.invariant_basis == "isochoric_polyconvex"
+        in_dim = 5 if is_iso else 3
 
         # Layer 0: x -> h_0 (non-negative weights via softplus)
         w0_target = cfg.initial_icnn_scale * (
@@ -183,7 +198,9 @@ class PolyconvexNeuralMaterial(nn.Module):
             )
         )
         self.b0 = nn.Parameter(
-            0.05 * torch.randn((dims[0],), generator=gen, dtype=torch.float64)
+            torch.linspace(-1.5, 0.2, dims[0], dtype=torch.float64)
+            if is_iso
+            else 0.05 * torch.randn((dims[0],), generator=gen, dtype=torch.float64)
         )
 
         # Hidden ICNN layers: z_{l-1}, x -> z_l (all weights non-negative via softplus)
@@ -245,11 +262,15 @@ class PolyconvexNeuralMaterial(nn.Module):
 
         # Trainable strictly positive baseline Neo-Hookean shear & volumetric bulk terms
         mu_excess = max(cfg.initial_shear_mpa - cfg.min_shear_mpa, 1.0e-4)
-        # Note: for W_vol = (kappa/4)*(J^2 - 1 - 2 log J), small-strain Lame lambda = kappa,
-        # so small-strain bulk K0 = kappa + 2/3 * mu.
-        kappa_target = max(
-            cfg.initial_bulk_mpa - (2.0 / 3.0) * cfg.initial_shear_mpa,
-            cfg.min_bulk_mpa + 1.0e-4,
+        # Note: for W_vol = (kappa/4)*(J^2 - 1 - 2 log J), small-strain Lame lambda = kappa.
+        # Under coupled (I1 - 3 - 2 ln J), K0 = kappa + 2/3 * mu; under isochoric (I1_bar - 3), K0 = kappa.
+        kappa_target = (
+            max(cfg.initial_bulk_mpa, cfg.min_bulk_mpa + 1.0e-4)
+            if is_iso
+            else max(
+                cfg.initial_bulk_mpa - (2.0 / 3.0) * cfg.initial_shear_mpa,
+                cfg.min_bulk_mpa + 1.0e-4,
+            )
         )
         kappa_excess = max(kappa_target - cfg.min_bulk_mpa, 1.0e-4)
         self.raw_mu_excess = nn.Parameter(
@@ -288,6 +309,12 @@ class PolyconvexNeuralMaterial(nn.Module):
         ).to(device=dev)
         return w0, wz, wx, w_out, wx_out, mu_base, kappa_base
 
+    def _act(self, a: torch.Tensor) -> torch.Tensor:
+        return _shifted_softplus(a, self.config.softplus_beta)
+
+    def _act_deriv(self, a: torch.Tensor) -> torch.Tensor:
+        return torch.sigmoid(self.config.softplus_beta * a)
+
     def _icnn_eval(
         self,
         x: torch.Tensor,
@@ -297,14 +324,12 @@ class PolyconvexNeuralMaterial(nn.Module):
         w_out: torch.Tensor,
         wx_out: torch.Tensor,
     ) -> torch.Tensor:
-        """Evaluate convex non-decreasing ICNN ``N(x)`` for ``x`` of shape ``(..., 3)``."""
-        beta = self.config.softplus_beta
+        """Evaluate convex non-decreasing ICNN ``N(x)``."""
         dev = w0.device
-        z = _shifted_softplus(F_nn.linear(x, w0, self.b0.to(device=dev)), beta)
+        z = self._act(F_nn.linear(x, w0, self.b0.to(device=dev)))
         for w_z_l, w_x_l, b_l in zip(wz, wx, self.hidden_biases, strict=True):
-            z = _shifted_softplus(
-                F_nn.linear(z, w_z_l) + F_nn.linear(x, w_x_l, b_l.to(device=dev)),
-                beta,
+            z = self._act(
+                F_nn.linear(z, w_z_l) + F_nn.linear(x, w_x_l, b_l.to(device=dev))
             )
         return torch.einsum("...h,h->...", z, w_out) + torch.einsum(
             "...i,i->...", x, wx_out
@@ -323,21 +348,20 @@ class PolyconvexNeuralMaterial(nn.Module):
         Keeps the full autograd graph w.r.t. network parameters without requiring
         nested ``autograd.grad(..., create_graph=True)`` inside ``_energy``.
         """
-        beta = self.config.softplus_beta
         dev = w0.device
         a0 = self.b0.to(device=dev)  # (H_0,)
-        z = _shifted_softplus(a0, beta)
-        sig0 = torch.sigmoid(beta * a0)  # (H_0,)
-        jac = sig0.unsqueeze(-1) * w0  # (H_0, 3)
+        z = self._act(a0)
+        d0 = self._act_deriv(a0)  # (H_0,)
+        jac = d0.unsqueeze(-1) * w0  # (H_0, in_dim)
 
         for w_z_l, w_x_l, b_l in zip(wz, wx, self.hidden_biases, strict=True):
             a_l = F_nn.linear(z, w_z_l, b_l.to(device=dev))  # (H_l,)
-            z = _shifted_softplus(a_l, beta)
-            sig_l = torch.sigmoid(beta * a_l)  # (H_l,)
-            jac = sig_l.unsqueeze(-1) * (w_z_l @ jac + w_x_l)  # (H_l, 3)
+            z = self._act(a_l)
+            d_l = self._act_deriv(a_l)  # (H_l,)
+            jac = d_l.unsqueeze(-1) * (w_z_l @ jac + w_x_l)  # (H_l, in_dim)
 
         y0 = torch.dot(w_out, z)  # scalar
-        grad0 = w_out @ jac + wx_out  # (3,)
+        grad0 = w_out @ jac + wx_out  # (in_dim,)
         return y0, grad0
 
     def icnn_raw(self, x: torch.Tensor) -> torch.Tensor:
@@ -356,11 +380,33 @@ class PolyconvexNeuralMaterial(nn.Module):
         i2 = inv["I2"]
         j = inv["J"]
         log_j = torch.log(j)
-        x = torch.stack((i1 - 3.0, i2 - 3.0, j + (1.0 / j) - 2.0), dim=-1)
 
         w0, wz, wx, w_out, wx_out, mu_base, kappa_base = self._positive_weights(
             device=f64.device
         )
+        if self.config.invariant_basis == "isochoric_polyconvex":
+            i1_bar = i1 * j.pow(-2.0 / 3.0)
+            i2_bar = (i2 * j.pow(-4.0 / 3.0)).clamp_min(1.0e-12)
+            i1m3 = i1_bar - 3.0
+            x = torch.stack(
+                (
+                    i1m3,
+                    i1m3 * i1m3,
+                    i2_bar.pow(1.5) - _THREE_POW_1P5,
+                    j + (1.0 / j) - 2.0,
+                    (j - 1.0) * (j - 1.0),
+                ),
+                dim=-1,
+            )
+            y = self._icnn_eval(x, w0, wz, wx, w_out, wx_out)
+            y0, _ = self._icnn_origin_value_and_grad(w0, wz, wx, w_out, wx_out)
+            w_icnn = y - y0
+            w_growth = 0.5 * mu_base * (i1_bar - 3.0) + 0.25 * kappa_base * (
+                j * j - 1.0 - 2.0 * log_j
+            )
+            return (w_icnn + w_growth).to(dtype=orig_dtype)
+
+        x = torch.stack((i1 - 3.0, i2 - 3.0, j + (1.0 / j) - 2.0), dim=-1)
         y = self._icnn_eval(x, w0, wz, wx, w_out, wx_out)
         y0, grad0 = self._icnn_origin_value_and_grad(w0, wz, wx, w_out, wx_out)
         n0 = 2.0 * grad0[0] + 4.0 * grad0[1]

@@ -22,6 +22,7 @@ nav:
   - Architecture and lineage: architecture.md
   - User guide: user-guide.md
   - Limitations: limitations.md
+  - Epistemic assurance, PI-CP & CLPM: epistemic-assurance.md
   - Examples: examples.md
   - Showcase demo suite: showcase-demos.md
   - Benchmarks: benchmarks.md
