@@ -66,6 +66,16 @@ from piginot.fem.torch_backend import (
     TorchFemBackend,
     TorchFemLinearization,
 )
+from piginot.fem.torch_sparse_solver import (
+    TORCH_SPARSE_SOLVER_SCHEMA,
+    TorchCsrMatrix,
+    TorchSparseSolveStats,
+    is_torch_sla_available,
+    torch_bicgstab_solve,
+    torch_coo_solve_adjoint,
+    torch_pcg_solve,
+    torch_sparse_solve_adjoint,
+)
 
 __all__ = (
     "FEM_BACKEND_GROUP",
@@ -75,6 +85,7 @@ __all__ = (
     "LINEAR_SOLVER_MACHINE",
     "LINEAR_SOLVE_REPORT_SCHEMA",
     "TORCH_PHYSICS_MODES",
+    "TORCH_SPARSE_SOLVER_SCHEMA",
     "BackendCapabilities",
     "BodyForceProvider",
     "ConstantBodyForce",
@@ -104,9 +115,11 @@ __all__ = (
     "ScikitFemBackend3D",
     "SolverBackend",
     "SparseLinearSolver3D",
+    "TorchCsrMatrix",
     "TorchFemBackend",
     "TorchFemBackend3D",
     "TorchFemLinearization",
+    "TorchSparseSolveStats",
     "TractionBC3D",
     "TractionFieldProvider",
     "analytical_3d_uniaxial_hyperelastic",
@@ -115,8 +128,13 @@ __all__ = (
     "available_backends",
     "face_node_indices_3d",
     "is_pyamg_available",
+    "is_torch_sla_available",
     "register_backend",
     "resolve_backend",
     "solve_linear_system",
+    "torch_bicgstab_solve",
+    "torch_coo_solve_adjoint",
+    "torch_pcg_solve",
+    "torch_sparse_solve_adjoint",
     "unregister_backend",
 )

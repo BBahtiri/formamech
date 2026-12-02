@@ -62,6 +62,7 @@ from piginot.fem.backend_3d import (
     _project_cell_scalar_to_nodes_3d,
     assemble_surface_tractions_3d,
     compute_3d_element_hotspots,
+    face_node_indices_3d,
 )
 from piginot.fem.linear_solvers import LinearSolverConfig
 from piginot.lifting.adf_3d import (
@@ -90,6 +91,13 @@ from piginot.training.compute import (
 from piginot.training.energy_engine_3d import (
     _volumetric_quadrature_3d,
     lifted_displacement_and_gradient,
+)
+from piginot.training.preconditioned_pino import (
+    MeshHelmholtzPreconditioner,
+    PreconditionerKind,
+    PrePinoConfig,
+    TetDiscreteGradientOperator,
+    preconditioned_variational_surrogate,
 )
 
 FloatArray = NDArray[np.float64]
@@ -225,12 +233,17 @@ class Parametric3DTrainingConfig:
     use_fem_supervision: bool = False
     seed: int = 0
     compute_config: ComputeRuntimeConfig | None = None
+    preconditioning: PrePinoConfig | None = None
 
     def __post_init__(self) -> None:
         if type(self.epochs) is not int or self.epochs < 1:
             raise ValueError("epochs must be >= 1")
         if not math.isfinite(self.learning_rate) or self.learning_rate <= 0.0:
             raise ValueError("learning_rate must be positive")
+        if self.preconditioning is not None and not isinstance(
+            self.preconditioning, PrePinoConfig
+        ):
+            raise TypeError("preconditioning must be a PrePinoConfig or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,85 +425,250 @@ def train_parametric_3d_operator(
     gen.manual_seed(t_cfg.seed)
     n_b = len(train_instances)
     loss_history: list[float] = []
+    pre_cfg = t_cfg.preconditioning
+    use_pre_pino = pre_cfg is not None and pre_cfg.kind is not PreconditionerKind.NONE
 
-    for _ in range(t_cfg.epochs):
-        optimizer.zero_grad(set_to_none=True)
-        with autocast_context(c_cfg):
-            enc_all = operator.encode_surface(
-                s_cent, s_norm, s_area, s_feat, surface_mask=s_mask
+    if use_pre_pino and pre_cfg is not None:
+        tet_grads = [
+            TetDiscreteGradientOperator.from_tet_mesh(
+                nodes_list[i][0][0], train_instances[i].imported.mesh.cells
             )
-        total_loss = torch.zeros((), dtype=dtype, device=device)
-        for i in range(n_b):
-            enc_i = Surface3DEncoding(
-                slice_tokens=enc_all.slice_tokens[i : i + 1],
-                origin=enc_all.origin[i : i + 1],
-                extent=enc_all.extent[i : i + 1],
+            for i in range(n_b)
+        ]
+        preconds = [
+            MeshHelmholtzPreconditioner.from_mesh_connectivity(
+                nodes_list[i][0][0],
+                train_instances[i].imported.mesh.cells,
+                clamped_node_indices=face_node_indices_3d(
+                    train_instances[i].imported.mesh,
+                    train_instances[i].clamped_face_tags,
+                ),
+                alpha=pre_cfg.helmholtz_alpha,
+                reg=pre_cfg.helmholtz_reg,
+                cg_sweeps=pre_cfg.cg_sweeps,
             )
-            p_i = p_batch[i : i + 1]
-            q_pts_all, q_wts_all, vol_i = quad_data[i]
-            n_q = int(q_pts_all.shape[0])
-            if (
-                t_cfg.quadrature_subsample is not None
-                and t_cfg.quadrature_subsample < n_q
-            ):
-                idx = torch.randperm(n_q, generator=gen)[
-                    : t_cfg.quadrature_subsample
-                ].to(device=device)
-                q_pts = q_pts_all[idx].unsqueeze(0)
-                q_wts = q_wts_all[idx] * (
-                    float(n_q) / float(t_cfg.quadrature_subsample)
-                )
-            else:
-                q_pts = q_pts_all.unsqueeze(0)
-                q_wts = q_wts_all
+            for i in range(n_b)
+        ]
 
+        def _inst_energy(i_idx: int, u_in: torch.Tensor) -> torch.Tensor:
+            tg = tet_grads[i_idx]
+            _, _, _, f_ext_i = nodes_list[i_idx]
+            g_u = tg.grad_u(u_in)
+            f_d = eye3 + g_u
+            det_d = torch.linalg.det(f_d)
+            adm_d = det_d > 1.0e-5
+            safe_d = torch.where(adm_d[..., None, None], f_d, eye3.expand_as(f_d))
+            w_d = torch.where(
+                adm_d, energy_density(safe_d, mat), torch.zeros_like(det_d)
+            )
+            strain_d = torch.sum(w_d * tg.qp_weights.unsqueeze(0))
+            ext_d = torch.sum(f_ext_i * u_in)
+            f_sq = float(torch.sum(f_ext_i * f_ext_i).item())
+            l_char_i = max(tg.total_volume ** (1.0 / 3.0), 1.0e-6)
+            w_scale = max(f_sq / max(e_ref * l_char_i, 1.0e-12), 1.0e-12)
+            pi_d = (strain_d - ext_d) / w_scale
+            bar_d = torch.mean(torch.relu(t_cfg.barrier_threshold - det_d).square())
+            tot_d: torch.Tensor = pi_d + t_cfg.barrier_weight * bar_d
+            u_ref_i = fem_targets[i_idx]
+            if u_ref_i is not None:
+                ref_n = torch.linalg.vector_norm(u_ref_i).clamp_min(1.0e-6)
+                rel = torch.linalg.vector_norm(u_in - u_ref_i) / ref_n
+                tot_d = tot_d + t_cfg.supervision_weight * (rel + 0.5 * rel.square())
+            return tot_d
+
+        best_energy = float("inf")
+        best_state = {k: v.detach().clone() for k, v in operator.state_dict().items()}
+
+        for _ in range(t_cfg.epochs):
+            optimizer.zero_grad(set_to_none=True)
             with autocast_context(c_cfg):
-                _, grad_u = lifted_displacement_and_gradient(
-                    operator,
-                    encoding=enc_i,
-                    query_xyz=q_pts,
-                    parameters=p_i,
-                    lifting=liftings[i],  # type: ignore[arg-type]
-                    create_graph=True,
+                enc_all = operator.encode_surface(
+                    s_cent, s_norm, s_area, s_feat, surface_mask=s_mask
                 )
-            f_def = eye3 + grad_u.to(dtype=dtype)
-            det_f = torch.linalg.det(f_def)
-            adm = det_f > 1.0e-5
-            safe_f = torch.where(adm[..., None, None], f_def, eye3.expand_as(f_def))
-            w_d = torch.where(adm, energy_density(safe_f, mat), torch.zeros_like(det_f))
-            strain_e = torch.sum(w_d * q_wts.unsqueeze(0))
+            total_surr = torch.zeros((), dtype=dtype, device=device)
+            true_pi_acc = 0.0
+            for i in range(n_b):
+                enc_i = Surface3DEncoding(
+                    slice_tokens=enc_all.slice_tokens[i : i + 1],
+                    origin=enc_all.origin[i : i + 1],
+                    extent=enc_all.extent[i : i + 1],
+                )
+                p_i = p_batch[i : i + 1]
+                n_t, n_sc, n_off, _ = nodes_list[i]
+                with autocast_context(c_cfg):
+                    u_nodes = operator.displacement(
+                        encoding=enc_i,
+                        query_xyz=n_t,
+                        parameters=p_i,
+                        lifting_offset=n_off,
+                        lifting_scale=n_sc,
+                    )
+                u_eval = u_nodes.to(dtype=dtype)
+                with torch.no_grad():
+                    true_pi_acc += float(_inst_energy(i, u_eval).item()) / float(n_b)
+                surr_i, _, _ = preconditioned_variational_surrogate(
+                    u_eval, lambda u_in, idx=i: _inst_energy(idx, u_in), preconds[i]
+                )
+                total_surr = total_surr + surr_i / float(n_b)
 
-            n_t, n_sc, n_off, f_ext = nodes_list[i]
+            loss_val = validate_loss_finite(true_pi_acc)
+            if loss_val < best_energy:
+                best_energy = loss_val
+                best_state = {
+                    k: v.detach().clone() for k, v in operator.state_dict().items()
+                }
+            total_surr.backward()  # type: ignore[no-untyped-call]
+            torch.nn.utils.clip_grad_norm_(operator.parameters(), max_norm=5.0)
+            optimizer.step()
+            scheduler.step()
+            loss_history.append(loss_val)
+
+        operator.load_state_dict(best_state)
+        if pre_cfg.kind is PreconditionerKind.SOBOLEV_LBFGS and pre_cfg.lbfgs_steps > 0:
+            lbfgs = torch.optim.LBFGS(
+                operator.parameters(),
+                lr=pre_cfg.lbfgs_lr,
+                max_iter=pre_cfg.lbfgs_steps,
+                history_size=pre_cfg.lbfgs_history_size,
+                tolerance_grad=1.0e-12,
+                tolerance_change=1.0e-14,
+                line_search_fn="strong_wolfe",
+            )
+
+            def _parametric_lbfgs_closure() -> torch.Tensor:
+                lbfgs.zero_grad()
+                enc_all_l = operator.encode_surface(
+                    s_cent, s_norm, s_area, s_feat, surface_mask=s_mask
+                )
+                tot_l = torch.zeros((), dtype=dtype, device=device)
+                for i_l in range(n_b):
+                    enc_il = Surface3DEncoding(
+                        slice_tokens=enc_all_l.slice_tokens[i_l : i_l + 1],
+                        origin=enc_all_l.origin[i_l : i_l + 1],
+                        extent=enc_all_l.extent[i_l : i_l + 1],
+                    )
+                    n_tl, n_scl, n_offl, _ = nodes_list[i_l]
+                    u_l = operator.displacement(
+                        encoding=enc_il,
+                        query_xyz=n_tl,
+                        parameters=p_batch[i_l : i_l + 1],
+                        lifting_offset=n_offl,
+                        lifting_scale=n_scl,
+                    ).to(dtype=dtype)
+                    tot_l = tot_l + _inst_energy(i_l, u_l) / float(n_b)
+                tot_l.backward()  # type: ignore[no-untyped-call]
+                return tot_l
+
+            try:
+                lbfgs.step(_parametric_lbfgs_closure)  # type: ignore[no-untyped-call]
+                with torch.no_grad():
+                    enc_all_f = operator.encode_surface(
+                        s_cent, s_norm, s_area, s_feat, surface_mask=s_mask
+                    )
+                    fin_pi = 0.0
+                    for i_f in range(n_b):
+                        enc_if = Surface3DEncoding(
+                            slice_tokens=enc_all_f.slice_tokens[i_f : i_f + 1],
+                            origin=enc_all_f.origin[i_f : i_f + 1],
+                            extent=enc_all_f.extent[i_f : i_f + 1],
+                        )
+                        n_tf, n_scf, n_offf, _ = nodes_list[i_f]
+                        u_f = operator.displacement(
+                            encoding=enc_if,
+                            query_xyz=n_tf,
+                            parameters=p_batch[i_f : i_f + 1],
+                            lifting_offset=n_offf,
+                            lifting_scale=n_scf,
+                        ).to(dtype=dtype)
+                        fin_pi += float(_inst_energy(i_f, u_f).item()) / float(n_b)
+                if math.isfinite(fin_pi) and fin_pi <= best_energy:
+                    best_energy = fin_pi
+                    loss_history.append(fin_pi)
+                else:
+                    operator.load_state_dict(best_state)
+            except RuntimeError:
+                operator.load_state_dict(best_state)
+    else:
+        for _ in range(t_cfg.epochs):
+            optimizer.zero_grad(set_to_none=True)
             with autocast_context(c_cfg):
-                u_nodes = operator.displacement(
-                    encoding=enc_i,
-                    query_xyz=n_t,
-                    parameters=p_i,
-                    lifting_offset=n_off,
-                    lifting_scale=n_sc,
+                enc_all = operator.encode_surface(
+                    s_cent, s_norm, s_area, s_feat, surface_mask=s_mask
                 )
-            u_eval = u_nodes.to(dtype=dtype)
-            ext_w = torch.sum(f_ext * u_eval)
-            e_scale = max(e_ref * vol_i, 1.0e-12)
-            pi_i = (strain_e - ext_w) / e_scale
-            bar_i = torch.mean(torch.relu(t_cfg.barrier_threshold - det_f).square())
-            inst_loss = pi_i + t_cfg.barrier_weight * bar_i
-
-            u_ref = fem_targets[i]
-            if u_ref is not None:
-                ref_n = torch.linalg.vector_norm(u_ref).clamp_min(1.0e-6)
-                rel = torch.linalg.vector_norm(u_eval - u_ref) / ref_n
-                inst_loss = inst_loss + t_cfg.supervision_weight * (
-                    rel + 0.5 * rel.square()
+            total_loss = torch.zeros((), dtype=dtype, device=device)
+            for i in range(n_b):
+                enc_i = Surface3DEncoding(
+                    slice_tokens=enc_all.slice_tokens[i : i + 1],
+                    origin=enc_all.origin[i : i + 1],
+                    extent=enc_all.extent[i : i + 1],
                 )
-            total_loss = total_loss + inst_loss / float(n_b)
+                p_i = p_batch[i : i + 1]
+                q_pts_all, q_wts_all, vol_i = quad_data[i]
+                n_q = int(q_pts_all.shape[0])
+                if (
+                    t_cfg.quadrature_subsample is not None
+                    and t_cfg.quadrature_subsample < n_q
+                ):
+                    idx = torch.randperm(n_q, generator=gen)[
+                        : t_cfg.quadrature_subsample
+                    ].to(device=device)
+                    q_pts = q_pts_all[idx].unsqueeze(0)
+                    q_wts = q_wts_all[idx] * (
+                        float(n_q) / float(t_cfg.quadrature_subsample)
+                    )
+                else:
+                    q_pts = q_pts_all.unsqueeze(0)
+                    q_wts = q_wts_all
 
-        loss_val = validate_loss_finite(float(total_loss.detach().item()))
-        total_loss.backward()  # type: ignore[no-untyped-call]
-        torch.nn.utils.clip_grad_norm_(operator.parameters(), max_norm=5.0)
-        optimizer.step()
-        scheduler.step()
-        loss_history.append(loss_val)
+                with autocast_context(c_cfg):
+                    _, grad_u = lifted_displacement_and_gradient(
+                        operator,
+                        encoding=enc_i,
+                        query_xyz=q_pts,
+                        parameters=p_i,
+                        lifting=liftings[i],  # type: ignore[arg-type]
+                        create_graph=True,
+                    )
+                f_def = eye3 + grad_u.to(dtype=dtype)
+                det_f = torch.linalg.det(f_def)
+                adm = det_f > 1.0e-5
+                safe_f = torch.where(adm[..., None, None], f_def, eye3.expand_as(f_def))
+                w_d = torch.where(
+                    adm, energy_density(safe_f, mat), torch.zeros_like(det_f)
+                )
+                strain_e = torch.sum(w_d * q_wts.unsqueeze(0))
+
+                n_t, n_sc, n_off, f_ext = nodes_list[i]
+                with autocast_context(c_cfg):
+                    u_nodes = operator.displacement(
+                        encoding=enc_i,
+                        query_xyz=n_t,
+                        parameters=p_i,
+                        lifting_offset=n_off,
+                        lifting_scale=n_sc,
+                    )
+                u_eval = u_nodes.to(dtype=dtype)
+                ext_w = torch.sum(f_ext * u_eval)
+                e_scale = max(e_ref * vol_i, 1.0e-12)
+                pi_i = (strain_e - ext_w) / e_scale
+                bar_i = torch.mean(torch.relu(t_cfg.barrier_threshold - det_f).square())
+                inst_loss = pi_i + t_cfg.barrier_weight * bar_i
+
+                u_ref = fem_targets[i]
+                if u_ref is not None:
+                    ref_n = torch.linalg.vector_norm(u_ref).clamp_min(1.0e-6)
+                    rel = torch.linalg.vector_norm(u_eval - u_ref) / ref_n
+                    inst_loss = inst_loss + t_cfg.supervision_weight * (
+                        rel + 0.5 * rel.square()
+                    )
+                total_loss = total_loss + inst_loss / float(n_b)
+
+            loss_val = validate_loss_finite(float(total_loss.detach().item()))
+            total_loss.backward()  # type: ignore[no-untyped-call]
+            torch.nn.utils.clip_grad_norm_(operator.parameters(), max_norm=5.0)
+            optimizer.step()
+            scheduler.step()
+            loss_history.append(loss_val)
 
     session.complete()
     operator = operator.to(device="cpu")
@@ -513,11 +691,18 @@ def train_parametric_3d_operator(
         [inst.descriptor for inst in train_instances],
         latent_vectors=latents,
     )
-    training_mode = (
-        "multi-fidelity-label-efficient"
-        if t_cfg.use_fem_supervision
-        else "variational-energy-label-free"
-    )
+    if use_pre_pino:
+        training_mode = (
+            "multi-fidelity-pre-pino"
+            if t_cfg.use_fem_supervision
+            else "variational-pre-pino-label-free"
+        )
+    else:
+        training_mode = (
+            "multi-fidelity-label-efficient"
+            if t_cfg.use_fem_supervision
+            else "variational-energy-label-free"
+        )
     return Parametric3DBundle(
         spec=spec,
         physics=physics,

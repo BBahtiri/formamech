@@ -8,9 +8,11 @@ autograd for Deep Ritz / energy-form training on CPU and GPU).
 
 from __future__ import annotations
 
+import hashlib
 import math
+from collections import OrderedDict
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 import torch
 from torch import nn
@@ -34,6 +36,7 @@ class Surface3DConfig:
     anchor_count: int | None = None  # V6-R5 AB-UPT anchor-token subsampling
     low_rank_query_dim: int | None = None  # V6-R5 LRQ-Solver low-rank query compression
     decode_chunk_size: int | None = None  # V6-R5 bounded-memory 100K-1M query decoding
+    encode_chunk_size: int | None = None  # Track 3B exact chunked full-surface encoding
 
     def __post_init__(self) -> None:
         if self.hidden_dim <= 0 or self.hidden_dim % self.num_heads != 0:
@@ -54,6 +57,8 @@ class Surface3DConfig:
             raise ValueError("low_rank_query_dim must lie in [1, hidden_dim]")
         if self.decode_chunk_size is not None and self.decode_chunk_size < 1:
             raise ValueError("decode_chunk_size must be >= 1 when set")
+        if self.encode_chunk_size is not None and self.encode_chunk_size < 1:
+            raise ValueError("encode_chunk_size must be >= 1 when set")
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +127,49 @@ class PhysicsSliceAttention(nn.Module):
         )
         self.norm2 = nn.LayerNorm(hidden_dim)
 
+    def slice_weights_chunk(
+        self,
+        tokens: torch.Tensor,
+        measure_weights: torch.Tensor | None = None,
+        token_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Compute slice assignment ``pi`` and measure-weighted ``weighted_pi`` on a chunk."""
+        logits = self.slice_weights(tokens)
+        if self.temp_proj is not None:
+            # Transolver++ locally adaptive positive temperature preventing slice collapse
+            tau = torch.nn.functional.softplus(self.temp_proj(tokens)) + 0.25
+            logits = logits / tau
+        pi = torch.softmax(logits, dim=-1)
+        if token_mask is not None:
+            mask_f = token_mask.to(dtype=tokens.dtype).unsqueeze(-1)
+            pi = pi * mask_f
+        weighted_pi = (
+            pi * measure_weights.unsqueeze(-1) if measure_weights is not None else pi
+        )
+        return pi, weighted_pi
+
+    def attend_slices(self, numer: torch.Tensor, denom: torch.Tensor) -> torch.Tensor:
+        """Apply slice-space self-attention & FFN to accumulated ``(numer, denom)``."""
+        slices = numer / denom.clamp_min(1.0e-8).transpose(1, 2)
+        attn_out = self.slice_attn(slices, slices, slices)
+        slices = self.norm1(slices + attn_out)
+        out: torch.Tensor = self.norm2(slices + self.ffn(slices))
+        return out
+
+    def deslice_chunk(
+        self,
+        tokens: torch.Tensor,
+        pi: torch.Tensor,
+        slices: torch.Tensor,
+        token_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Broadcast slice tokens ``(B, S, D)`` back onto a token chunk ``(B, M_c, D)``."""
+        desliced = torch.einsum("bns,bsd->bnd", pi, slices)
+        out_tokens = tokens + desliced
+        if token_mask is not None:
+            out_tokens = out_tokens * token_mask.to(dtype=tokens.dtype).unsqueeze(-1)
+        return out_tokens
+
     def forward(
         self,
         tokens: torch.Tensor,
@@ -135,29 +183,13 @@ class PhysicsSliceAttention(nn.Module):
 
         Returns ``(updated_tokens (B, N, D), slice_tokens (B, S, D))``.
         """
-        logits = self.slice_weights(tokens)
-        if self.temp_proj is not None:
-            # Transolver++ locally adaptive positive temperature preventing slice collapse
-            tau = torch.nn.functional.softplus(self.temp_proj(tokens)) + 0.25
-            logits = logits / tau
-        pi = torch.softmax(logits, dim=-1)
-        if token_mask is not None:
-            mask_f = token_mask.to(dtype=tokens.dtype).unsqueeze(-1)
-            pi = pi * mask_f
-        weighted_pi = (
-            pi * measure_weights.unsqueeze(-1) if measure_weights is not None else pi
+        pi, weighted_pi = self.slice_weights_chunk(
+            tokens, measure_weights=measure_weights, token_mask=token_mask
         )
-        denom = weighted_pi.sum(dim=1, keepdim=True).clamp_min(1.0e-8)
-        slices = torch.einsum("bns,bnd->bsd", weighted_pi, tokens) / denom.transpose(
-            1, 2
-        )
-        attn_out = self.slice_attn(slices, slices, slices)
-        slices = self.norm1(slices + attn_out)
-        slices = self.norm2(slices + self.ffn(slices))
-        desliced = torch.einsum("bns,bsd->bnd", pi, slices)
-        out_tokens = tokens + desliced
-        if token_mask is not None:
-            out_tokens = out_tokens * token_mask.to(dtype=tokens.dtype).unsqueeze(-1)
+        denom = weighted_pi.sum(dim=1, keepdim=True)
+        numer = torch.einsum("bns,bnd->bsd", weighted_pi, tokens)
+        slices = self.attend_slices(numer, denom)
+        out_tokens = self.deslice_chunk(tokens, pi, slices, token_mask=token_mask)
         return out_tokens, slices
 
 
@@ -257,6 +289,109 @@ class Surface3DEnergyOperator(nn.Module):
     def architecture_id(self) -> str:
         return SURFACE_3D_ARCHITECTURE_ID
 
+    def _compute_surface_bbox_chunked(
+        self,
+        centroids: torch.Tensor,
+        surface_mask: torch.Tensor | None,
+        chunk_size: int,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        b, m, _ = centroids.shape
+        origin = torch.full(
+            (b, 3), float("inf"), dtype=centroids.dtype, device=centroids.device
+        )
+        upper = torch.full(
+            (b, 3), float("-inf"), dtype=centroids.dtype, device=centroids.device
+        )
+        for start in range(0, m, chunk_size):
+            end = min(start + chunk_size, m)
+            c_c = centroids[:, start:end, :]
+            if surface_mask is not None:
+                valid = surface_mask[:, start:end].to(dtype=torch.bool).unsqueeze(-1)
+                c_min = torch.where(
+                    valid, c_c, torch.full_like(c_c, float("inf"))
+                ).amin(dim=1)
+                c_max = torch.where(
+                    valid, c_c, torch.full_like(c_c, float("-inf"))
+                ).amax(dim=1)
+            else:
+                c_min = c_c.amin(dim=1)
+                c_max = c_c.amax(dim=1)
+            origin = torch.minimum(origin, c_min)
+            upper = torch.maximum(upper, c_max)
+        extent = (upper - origin).clamp_min(1.0e-6)
+        return origin, extent
+
+    def _encode_surface_chunked(
+        self,
+        centroids: torch.Tensor,
+        normals: torch.Tensor,
+        area_weights: torch.Tensor,
+        features: torch.Tensor,
+        surface_mask: torch.Tensor | None,
+        chunk_size: int,
+        *,
+        origin: torch.Tensor,
+        extent: torch.Tensor,
+    ) -> Surface3DEncoding:
+        """Exact bounded-memory streaming slice encoding over all ``M`` surface facets.
+
+        Peak activation memory scales as ``O(chunk_size * D)`` regardless of total
+        surface triangle count ``M`` (100K-1M+ facets) and matches full unchunked
+        :meth:`encode_surface` to machine precision across arbitrary block depth.
+        """
+        b, m, _ = centroids.shape
+        origin_u = origin.unsqueeze(1)
+        extent_u = extent.unsqueeze(1)
+        s_cnt = self.config.slice_count
+        d_hid = self.config.hidden_dim
+        cached_slices: list[torch.Tensor] = []
+
+        for blk_idx, block in enumerate(self.encoder_blocks):
+            assert isinstance(block, PhysicsSliceAttention)
+            numer = torch.zeros(
+                (b, s_cnt, d_hid), dtype=centroids.dtype, device=centroids.device
+            )
+            denom = torch.zeros(
+                (b, 1, s_cnt), dtype=centroids.dtype, device=centroids.device
+            )
+            for start in range(0, m, chunk_size):
+                end = min(start + chunk_size, m)
+                c_c = centroids[:, start:end, :]
+                n_c = normals[:, start:end, :]
+                f_c = features[:, start:end, :]
+                w_c = area_weights[:, start:end]
+                m_c = surface_mask[:, start:end] if surface_mask is not None else None
+                norm_c = (c_c - origin_u) / extent_u
+                if m_c is not None:
+                    mask_f = m_c.to(dtype=c_c.dtype).unsqueeze(-1)
+                    norm_c = norm_c * mask_f
+                    n_c = n_c * mask_f
+                    f_c = f_c * mask_f
+                    w_c = w_c * m_c.to(dtype=w_c.dtype)
+                x_c = torch.cat((norm_c, n_c, f_c), dim=-1)
+                h_c: torch.Tensor = self.surface_in(x_c)
+                if m_c is not None:
+                    h_c = h_c * m_c.to(dtype=h_c.dtype).unsqueeze(-1)
+                for prev_idx in range(blk_idx):
+                    prev_blk = self.encoder_blocks[prev_idx]
+                    assert isinstance(prev_blk, PhysicsSliceAttention)
+                    pi_prev, _ = prev_blk.slice_weights_chunk(
+                        h_c, measure_weights=w_c, token_mask=m_c
+                    )
+                    h_c = prev_blk.deslice_chunk(
+                        h_c, pi_prev, cached_slices[prev_idx], token_mask=m_c
+                    )
+                _, w_pi = block.slice_weights_chunk(
+                    h_c, measure_weights=w_c, token_mask=m_c
+                )
+                numer = numer + torch.einsum("bns,bnd->bsd", w_pi, h_c)
+                denom = denom + w_pi.sum(dim=1, keepdim=True)
+            cached_slices.append(block.attend_slices(numer, denom))
+
+        return Surface3DEncoding(
+            slice_tokens=cached_slices[-1], origin=origin, extent=extent
+        )
+
     def encode_surface(
         self,
         centroids: torch.Tensor,
@@ -264,49 +399,85 @@ class Surface3DEnergyOperator(nn.Module):
         area_weights: torch.Tensor,
         features: torch.Tensor,
         surface_mask: torch.Tensor | None = None,
+        *,
+        encode_chunk_size: int | None = None,
     ) -> Surface3DEncoding:
         """Encode 3D surface triangles ``(B, M, ...)`` into ``S`` physics slices.
 
         When ``surface_mask`` (shape ``(B, M)``, 1 valid / 0 padded) is provided,
         bounding-box normalization and slice aggregation strictly ignore padded
         entries so heterogeneous 3D meshes batch with zero cross-contamination.
+
+        When ``encode_chunk_size`` (argument or ``config.encode_chunk_size``) is
+        set and ``M > encode_chunk_size``, streams all ``M`` triangles in exact
+        ``O(encode_chunk_size * D)`` bounded memory without dropping any facets.
         """
-        if surface_mask is not None:
+        eff_chunk = (
+            encode_chunk_size
+            if encode_chunk_size is not None
+            else self.config.encode_chunk_size
+        )
+        if eff_chunk is not None and eff_chunk < 1:
+            raise ValueError("encode_chunk_size must be >= 1 when set")
+
+        # Always compute exact bounding box on the full surface (streaming if chunked)
+        if eff_chunk is not None and centroids.shape[1] > eff_chunk:
+            origin, extent = self._compute_surface_bbox_chunked(
+                centroids, surface_mask, eff_chunk
+            )
+        elif surface_mask is not None:
             valid = surface_mask.to(dtype=torch.bool).unsqueeze(-1)
             inf_pos = torch.full_like(centroids, float("inf"))
             inf_neg = torch.full_like(centroids, float("-inf"))
             origin = torch.where(valid, centroids, inf_pos).amin(dim=1)
             upper = torch.where(valid, centroids, inf_neg).amax(dim=1)
             extent = (upper - origin).clamp_min(1.0e-6)
-            norm_c = (centroids - origin.unsqueeze(1)) / extent.unsqueeze(1)
+        else:
+            origin = centroids.amin(dim=1)
+            extent = (centroids.amax(dim=1) - origin).clamp_min(1.0e-6)
+
+        # V6-R5 AB-UPT deterministic anchor-token subsampling (only when requested)
+        if (
+            self.config.anchor_count is not None
+            and centroids.shape[1] > self.config.anchor_count
+        ):
+            anchor_idx = torch.linspace(
+                0,
+                centroids.shape[1] - 1,
+                steps=self.config.anchor_count,
+                device=centroids.device,
+            ).long()
+            centroids = centroids[:, anchor_idx, :]
+            normals = normals[:, anchor_idx, :]
+            area_weights = area_weights[:, anchor_idx]
+            features = features[:, anchor_idx, :]
+            if surface_mask is not None:
+                surface_mask = surface_mask[:, anchor_idx]
+
+        if eff_chunk is not None and centroids.shape[1] > eff_chunk:
+            return self._encode_surface_chunked(
+                centroids,
+                normals,
+                area_weights,
+                features,
+                surface_mask,
+                eff_chunk,
+                origin=origin,
+                extent=extent,
+            )
+
+        norm_c = (centroids - origin.unsqueeze(1)) / extent.unsqueeze(1)
+        if surface_mask is not None:
             mask_f = surface_mask.to(dtype=centroids.dtype).unsqueeze(-1)
             norm_c = norm_c * mask_f
             normals_eff = normals * mask_f
             features_eff = features * mask_f
             weights_eff = area_weights * surface_mask.to(dtype=area_weights.dtype)
         else:
-            origin = centroids.amin(dim=1)
-            extent = (centroids.amax(dim=1) - origin).clamp_min(1.0e-6)
-            norm_c = (centroids - origin.unsqueeze(1)) / extent.unsqueeze(1)
             normals_eff = normals
             features_eff = features
             weights_eff = area_weights
         x = torch.cat((norm_c, normals_eff, features_eff), dim=-1)
-        # V6-R5 AB-UPT deterministic anchor-token subsampling for huge 3D surfaces
-        if (
-            self.config.anchor_count is not None
-            and x.shape[1] > self.config.anchor_count
-        ):
-            anchor_idx = torch.linspace(
-                0,
-                x.shape[1] - 1,
-                steps=self.config.anchor_count,
-                device=x.device,
-            ).long()
-            x = x[:, anchor_idx, :]
-            weights_eff = weights_eff[:, anchor_idx]
-            if surface_mask is not None:
-                surface_mask = surface_mask[:, anchor_idx]
         h = self.surface_in(x)
         if surface_mask is not None:
             h = h * surface_mask.to(dtype=h.dtype).unsqueeze(-1)
@@ -409,10 +580,121 @@ class Surface3DEnergyOperator(nn.Module):
         return u, grad_u
 
 
+def _operator_weights_fingerprint(operator: Surface3DEnergyOperator) -> str:
+    """Fast deterministic SHA-256 fingerprint of operator weights & architecture."""
+    h = hashlib.sha256()
+    h.update(operator.architecture_id.encode("utf-8"))
+    for name in sorted(operator.state_dict().keys()):
+        t = operator.state_dict()[name].detach().cpu().contiguous()
+        h.update(name.encode("utf-8"))
+        h.update(t.numpy().tobytes())
+    return h.hexdigest()
+
+
+class Surface3DEncodingCache:
+    """Decoupled LRU physical-state cache for reusable :class:`Surface3DEncoding` tokens.
+
+    Allows ``encode_once -> decode_many`` across repeated load, material, or
+    query-slice evaluations on large 3D CAD meshes while strictly invalidating
+    whenever operator weights, geometry identity, device, or dtype change.
+    """
+
+    def __init__(self, *, max_entries: int = 32) -> None:
+        if type(max_entries) is not int or max_entries < 1:
+            raise ValueError("max_entries must be a positive integer")
+        self._max_entries = max_entries
+        self._entries: OrderedDict[tuple[str, str, str, str], Surface3DEncoding] = (
+            OrderedDict()
+        )
+        self._hits = 0
+        self._misses = 0
+        self._evictions = 0
+
+    @property
+    def size(self) -> int:
+        return len(self._entries)
+
+    @property
+    def hits(self) -> int:
+        return self._hits
+
+    @property
+    def misses(self) -> int:
+        return self._misses
+
+    @property
+    def evictions(self) -> int:
+        return self._evictions
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+    def stats(self) -> dict[str, Any]:
+        total = self._hits + self._misses
+        return {
+            "size": len(self._entries),
+            "max_entries": self._max_entries,
+            "hits": self._hits,
+            "misses": self._misses,
+            "evictions": self._evictions,
+            "hit_rate": float(self._hits / total) if total > 0 else 0.0,
+        }
+
+    def encode_or_get(
+        self,
+        operator: Surface3DEnergyOperator,
+        *,
+        geometry_key: str,
+        centroids: torch.Tensor,
+        normals: torch.Tensor,
+        area_weights: torch.Tensor,
+        features: torch.Tensor,
+        surface_mask: torch.Tensor | None = None,
+        encode_chunk_size: int | None = None,
+        operator_fingerprint: str | None = None,
+    ) -> tuple[Surface3DEncoding, bool]:
+        """Return ``(encoding, cache_hit)``, computing via ``encode_surface`` on miss."""
+        if not isinstance(geometry_key, str) or not geometry_key.strip():
+            raise ValueError("geometry_key must be non-empty text")
+        op_fp = (
+            _operator_weights_fingerprint(operator)
+            if operator_fingerprint is None
+            else operator_fingerprint
+        )
+        key = (op_fp, geometry_key, str(centroids.device), str(centroids.dtype))
+        cached = self._entries.get(key)
+        if cached is not None:
+            self._entries.move_to_end(key)
+            self._hits += 1
+            return cached, True
+
+        self._misses += 1
+        with torch.no_grad():
+            enc = operator.encode_surface(
+                centroids,
+                normals,
+                area_weights,
+                features,
+                surface_mask=surface_mask,
+                encode_chunk_size=encode_chunk_size,
+            )
+        detached = Surface3DEncoding(
+            slice_tokens=enc.slice_tokens.detach(),
+            origin=enc.origin.detach(),
+            extent=enc.extent.detach(),
+        )
+        self._entries[key] = detached
+        while len(self._entries) > self._max_entries:
+            self._entries.popitem(last=False)
+            self._evictions += 1
+        return detached, False
+
+
 __all__ = (
     "SURFACE_3D_ARCHITECTURE_ID",
     "PhysicsSliceAttention",
     "Surface3DConfig",
     "Surface3DEncoding",
+    "Surface3DEncodingCache",
     "Surface3DEnergyOperator",
 )

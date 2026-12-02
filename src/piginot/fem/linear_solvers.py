@@ -57,6 +57,8 @@ class LinearSolverMethod(StrEnum):
     PCG_ILU = "pcg-ilu"
     PCG_AMG = "pcg-amg"
     GMRES_ILU = "gmres-ilu"
+    TORCH_PCG_JACOBI = "torch-pcg-jacobi"
+    TORCH_BICGSTAB_JACOBI = "torch-bicgstab-jacobi"
 
 
 class LinearSolverState(StrEnum):
@@ -177,6 +179,7 @@ class LinearSolverConfig:
     allow_fallback_to_direct: bool = True
     use_neural_coarse_deflation: bool = False
     block_size: int = 3
+    device: str | None = None
 
     def __post_init__(self) -> None:
         method = LinearSolverMethod(self.method)
@@ -203,9 +206,13 @@ class LinearSolverConfig:
             raise TypeError("use_neural_coarse_deflation must be bool")
         if type(self.block_size) is not int or self.block_size < 1:
             raise ValueError("block_size must be >= 1")
+        if self.device is not None and (
+            not isinstance(self.device, str) or not self.device.strip()
+        ):
+            raise ValueError("device must be None or a non-empty device string")
 
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "schema": LINEAR_SOLVER_CONFIG_SCHEMA,
             "method": self.method.value,
             "direct_dof_threshold": self.direct_dof_threshold,
@@ -220,6 +227,9 @@ class LinearSolverConfig:
             "use_neural_coarse_deflation": self.use_neural_coarse_deflation,
             "block_size": self.block_size,
         }
+        if self.device is not None:
+            doc["device"] = self.device
+        return doc
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,6 +353,11 @@ class NeuralCoarsePreconditioner:
     @property
     def n_modes(self) -> int:
         return int(self._basis.shape[1])
+
+    @property
+    def basis(self) -> FloatArray:
+        """Orthonormal coarse basis matrix of shape ``(n_dofs, n_modes)``."""
+        return self._basis
 
     def wrap(
         self,
@@ -538,10 +553,12 @@ def _resolve_effective_method(
         LinearSolverMethod.PCG_JACOBI,
         LinearSolverMethod.PCG_SSOR,
         LinearSolverMethod.PCG_AMG,
+        LinearSolverMethod.TORCH_PCG_JACOBI,
     ):
         raise ValueError(
             f"symmetric CG method {method.value!r} cannot be used on an "
-            f"unsymmetric tangent matrix; use 'gmres-ilu', 'direct', or 'auto'"
+            f"unsymmetric tangent matrix; use 'gmres-ilu', 'torch-bicgstab-jacobi', "
+            f"'direct', or 'auto'"
         )
     return method
 
@@ -697,10 +714,103 @@ def solve_linear_system(
     if effective is LinearSolverMethod.DIRECT:
         return _run_direct(state, used_fb=False)
 
-    # Build preconditioner
+    # Build preconditioner (or route to PyTorch CPU/CUDA sparse Krylov backend)
     use_deflation = (
         neural_preconditioner is not None and cfg.use_neural_coarse_deflation
     )
+    if effective in (
+        LinearSolverMethod.TORCH_PCG_JACOBI,
+        LinearSolverMethod.TORCH_BICGSTAB_JACOBI,
+    ):
+        import torch
+
+        from piginot.fem.torch_sparse_solver import (
+            TorchCsrMatrix,
+            torch_bicgstab_solve,
+            torch_pcg_solve,
+        )
+
+        state = LINEAR_SOLVER_MACHINE.require_transition(
+            state, LinearSolverState.ITERATING, trigger="start_krylov"
+        ).to_state
+        t_mat = TorchCsrMatrix.from_scipy(
+            mat_csr, device=cfg.device, dtype=torch.float64
+        )
+        rhs_t = torch.as_tensor(rhs_arr, dtype=torch.float64, device=t_mat.device)
+        coarse_t = (
+            torch.as_tensor(
+                neural_preconditioner.basis,
+                dtype=torch.float64,
+                device=t_mat.device,
+            )
+            if (use_deflation and neural_preconditioner is not None)
+            else None
+        )
+        if effective is LinearSolverMethod.TORCH_PCG_JACOBI:
+            sol_t, t_stats = torch_pcg_solve(
+                t_mat,
+                rhs_t,
+                rtol=cfg.rtol,
+                atol=cfg.atol,
+                max_iterations=cfg.max_iterations,
+                block_size=cfg.block_size,
+                coarse_basis=coarse_t,
+            )
+        else:
+            sol_t, t_stats = torch_bicgstab_solve(
+                t_mat,
+                rhs_t,
+                rtol=cfg.rtol,
+                atol=cfg.atol,
+                max_iterations=cfg.max_iterations,
+                block_size=cfg.block_size,
+            )
+        sol_np = np.asarray(sol_t.detach().cpu().numpy(), dtype=np.float64)
+        if t_stats.converged:
+            state = LINEAR_SOLVER_MACHINE.require_transition(
+                state, LinearSolverState.CONVERGED, trigger="krylov_converged"
+            ).to_state
+            return (
+                sol_np,
+                LinearSolveReport(
+                    requested_method=cfg.method,
+                    method_used=effective,
+                    state=state,
+                    converged=True,
+                    iterations=max(t_stats.iterations, 1),
+                    relative_residual=t_stats.relative_residual,
+                    n_dofs=n_dofs,
+                    wall_time_s=time.perf_counter() - t0,
+                    used_fallback=False,
+                    used_neural_deflation=t_stats.used_neural_deflation,
+                    reason=f"{t_stats.reason} ({t_stats.device})",
+                ),
+            )
+        if cfg.allow_fallback_to_direct:
+            state = LINEAR_SOLVER_MACHINE.require_transition(
+                state, LinearSolverState.STAGNATED_FALLBACK, trigger="krylov_fallback"
+            ).to_state
+            return _run_direct(state, used_fb=True)
+        state = LINEAR_SOLVER_MACHINE.require_transition(
+            state, LinearSolverState.FAILED, trigger="krylov_failed"
+        ).to_state
+        return (
+            sol_np,
+            LinearSolveReport(
+                requested_method=cfg.method,
+                method_used=effective,
+                state=state,
+                converged=False,
+                iterations=t_stats.iterations,
+                relative_residual=t_stats.relative_residual,
+                n_dofs=n_dofs,
+                wall_time_s=time.perf_counter() - t0,
+                used_fallback=False,
+                used_neural_deflation=t_stats.used_neural_deflation,
+                reason=t_stats.reason,
+            ),
+        )
+
     precond: LinearOperator | None = None
     precond_error: str | None = None
     try:

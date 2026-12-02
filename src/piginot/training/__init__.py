@@ -44,6 +44,16 @@ from piginot.training.engine import (
     train_to_checkpoint,
 )
 from piginot.training.identity import TrainingRunBinding
+from piginot.training.preconditioned_pino import (
+    PRECONDITIONED_PINO_SCHEMA,
+    ElasticityOperatorPreconditioner,
+    MeshHelmholtzPreconditioner,
+    PreconditionerKind,
+    PrePinoConfig,
+    PrePinoDiagnostics,
+    TetDiscreteGradientOperator,
+    preconditioned_variational_surrogate,
+)
 from piginot.training.scheduler import (
     PlateauSchedulerConfig,
     advance_plateau_scheduler,
@@ -109,6 +119,12 @@ __all__ = (
     "ObjectiveGradientDiagnostic",
     "PairwiseGradientDiagnostic",
     "PlateauSchedulerConfig",
+    "PRECONDITIONED_PINO_SCHEMA",
+    "ElasticityOperatorPreconditioner",
+    "MeshHelmholtzPreconditioner",
+    "PrePinoConfig",
+    "PrePinoDiagnostics",
+    "PreconditionerKind",
     "SelectionDecision",
     "SelectionGuardrails",
     "SelectionMetrics",
@@ -119,6 +135,7 @@ __all__ = (
     "TrainingRunResult",
     "TrainingSchedulerState",
     "TermGradientDiagnostic",
+    "TetDiscreteGradientOperator",
     "TrialConfig",
     "TrialResult",
     "WrittenTrainingCheckpoint",
@@ -131,6 +148,7 @@ __all__ = (
     "measure_objective_gradient_diagnostic",
     "model_state_hash",
     "next_sampler_batch",
+    "preconditioned_variational_surrogate",
     "require_trial_in_space",
     "select_checkpoint",
     "scheduler_state_for_step",

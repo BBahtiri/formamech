@@ -98,6 +98,7 @@ from piginot.operators.surface_operator_3d import (
     PhysicsSliceAttention,
     Surface3DConfig,
     Surface3DEncoding,
+    Surface3DEncodingCache,
     Surface3DEnergyOperator,
 )
 
@@ -124,6 +125,7 @@ __all__ = (
     "PhysicsSliceAttention",
     "Surface3DConfig",
     "Surface3DEncoding",
+    "Surface3DEncodingCache",
     "Surface3DEnergyOperator",
     "AdaptationPhase",
     "AdaptationPlan",
