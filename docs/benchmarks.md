@@ -42,3 +42,21 @@ Amortized break-even query count `N* = (T_train + N_cal * T_FEM) / (T_FEM - T_in
 | --- | --- | --- |
 | dogbone-v1 | True | True |
 | notched-v1 | True | True |
+
+---
+
+## Track 3 — Pre-PINO, Chunked 100k Streaming & Differentiable PyTorch Sparse Solvers
+
+> **Epistemic scope (ASME V&V 10):** All Track 3 benchmarks below verify numerical accuracy, scaling, and gradient parity against converged FEM references and central finite differences (`verification_tier = "NUMERICAL_VERIFICATION_ONLY"`). They do not constitute physical experimental validation.
+
+Reproduced locally on CPU with `python scripts/benchmark_track3_acceleration.py` (canonical SHA-256 summary: `docs/assets/validation/track3_acceleration_summary.json`):
+
+| Pillar | Benchmark | Result |
+| :--- | :--- | :--- |
+| **3A — Pre-PINO Label-Free 3D Deep Ritz** | 3D finite-strain Neo-Hookean cantilever (`12×4×4 mm`, `TET4`), `0` FEM labels, `0%` inference overhead | Unseen midpoint holdout error **`23.89%` → `5.90%`** (**`4.05×` lower**; `c1`: `28.71% → 2.36%`, **`12.2×` lower**; `c2`: `38.92% → 8.42%`, **`4.6×` lower**); label-free $\|K_0^{-1} r\|_2$ residual reduced **`25.1×`** (`ratio = 0.0398`); exact warm-started FEM serve parity **`4.1e-15`** |
+| **3B — Exact Chunked Full-Surface Streaming & Cache** | `Surface3DEnergyOperator` (`encode_chunk_size=2048`, `0` facets dropped) + `Surface3DEncodingCache` (`1k → 100k` facets) | Multi-block `512`-facet parity **`1.33e-15`** (forward) / **`4.26e-14`** (autograd); `100,000` facets streamed in **`162.8 ms`** cold → **`11.72 ms`** cached (**`13.9×`** speedup), **`48.8×`** lower peak activation footprint (`61.0 → 1.25 MB`), SHA-256 weight-mutation auto-invalidation verified |
+| **3C — Differentiable PyTorch Sparse Krylov & Adjoints** | Real 3D `TET4` tangent $K_{\mathrm{ff}}$ (`384` free DOFs, `nnz = 12,078`), Pre-PINO neural coarse deflation, CSR/COO `O(nnz)` adjoint | `TORCH_PCG_JACOBI`: `152` → **`134` iterations (`-11.8%`)** via Pre-PINO neural deflation (`2.98e-14` rel-L2); `TorchFemBackend3D` 3D parity **`4.14e-15`**; nonsymmetric `TORCH_BICGSTAB_JACOBI` `3.09e-12` (symmetry guard refuses nonsymmetric PCG); `torch_sparse_solve_adjoint` & COO wrapper match central FD to **`2.42e-6`** (`R² = 1.000000`) |
+
+![FormaMech Track 3 — Pre-PINO, Chunked 100k Streaming & Differentiable PyTorch Sparse Solvers](assets/validation/track3_acceleration_4panel.png)
+
+![FormaMech Track 3 Unified 3-Act Live Benchmark](assets/validation/track3_acceleration_unified.gif)

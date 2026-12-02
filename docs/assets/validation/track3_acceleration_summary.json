@@ -1,0 +1,114 @@
+{
+  "schema": "formamech.track3-acceleration-benchmark-v1",
+  "verification_tier": "NUMERICAL_VERIFICATION_ONLY",
+  "epistemic_note": "All Track 3 benchmarks verify numerical accuracy, scaling, and gradient parity against converged FEM references and central finite differences (ASME V&V 10 Numerical Verification; not physical experimental validation).",
+  "pillar_3a_pre_pino": {
+    "problem": "3D finite-strain Neo-Hookean cantilever (12x4x4 mm, TET4, E=12 MPa, nu=0.35)",
+    "fem_labels_used_in_training": 0,
+    "inference_overhead_pct": 0.0,
+    "raw_adam_wall_s": 1.7265,
+    "raw_adam_holdout_err_pct": 23.885,
+    "raw_adam_c1_err_pct": 28.711,
+    "raw_adam_c2_err_pct": 38.924,
+    "pre_pino_wall_s": 3.7723,
+    "pre_pino_holdout_err_pct": 5.902,
+    "pre_pino_c1_err_pct": 2.358,
+    "pre_pino_c2_err_pct": 8.421,
+    "holdout_error_reduction_x": 4.05,
+    "c1_error_reduction_x": 12.18,
+    "k0_residual_reduction_ratio": 0.03982,
+    "k0_residual_reduction_x": 25.12,
+    "exact_serve_fem_parity": 4.1050550293122346e-15
+  },
+  "pillar_3b_chunked_streaming": {
+    "chunk_size": 2048,
+    "facets_dropped": 0,
+    "multiblock_512_forward_max_abs_diff": 1.3322676295501878e-15,
+    "multiblock_512_autograd_max_abs_diff": 4.263256414560601e-14,
+    "max_facets_tested": 100000,
+    "facets_100k_cold_ms": 162.78,
+    "facets_100k_cached_ms": 11.7162,
+    "facets_100k_cache_speedup_x": 13.9,
+    "facets_100k_memory_reduction_x": 48.83,
+    "weight_mutation_auto_invalidated": true,
+    "scaling_sweep": [
+      {
+        "facets": 1000,
+        "n_chunks": 1,
+        "cold_chunked_ms": 16.33,
+        "cached_hit_ms": 11.6908,
+        "cache_speedup_x": 1.4,
+        "unchunked_peak_mb": 0.61,
+        "chunked_peak_mb": 0.61,
+        "memory_reduction_x": 1.0
+      },
+      {
+        "facets": 5000,
+        "n_chunks": 3,
+        "cold_chunked_ms": 25.01,
+        "cached_hit_ms": 11.1239,
+        "cache_speedup_x": 2.2,
+        "unchunked_peak_mb": 3.052,
+        "chunked_peak_mb": 1.25,
+        "memory_reduction_x": 2.44
+      },
+      {
+        "facets": 10000,
+        "n_chunks": 5,
+        "cold_chunked_ms": 29.05,
+        "cached_hit_ms": 11.8887,
+        "cache_speedup_x": 2.4,
+        "unchunked_peak_mb": 6.104,
+        "chunked_peak_mb": 1.25,
+        "memory_reduction_x": 4.88
+      },
+      {
+        "facets": 25000,
+        "n_chunks": 13,
+        "cold_chunked_ms": 54.79,
+        "cached_hit_ms": 11.4937,
+        "cache_speedup_x": 4.8,
+        "unchunked_peak_mb": 15.259,
+        "chunked_peak_mb": 1.25,
+        "memory_reduction_x": 12.21
+      },
+      {
+        "facets": 50000,
+        "n_chunks": 25,
+        "cold_chunked_ms": 81.22,
+        "cached_hit_ms": 11.8172,
+        "cache_speedup_x": 6.9,
+        "unchunked_peak_mb": 30.518,
+        "chunked_peak_mb": 1.25,
+        "memory_reduction_x": 24.41
+      },
+      {
+        "facets": 100000,
+        "n_chunks": 49,
+        "cold_chunked_ms": 162.78,
+        "cached_hit_ms": 11.7162,
+        "cache_speedup_x": 13.9,
+        "unchunked_peak_mb": 61.035,
+        "chunked_peak_mb": 1.25,
+        "memory_reduction_x": 48.83
+      }
+    ]
+  },
+  "pillar_3c_torch_sparse_adjoint": {
+    "fem_3d_free_dofs": 384,
+    "fem_3d_nnz": 12078,
+    "pcg_plain_iterations": 152,
+    "pcg_neural_deflated_iterations": 134,
+    "deflation_iteration_reduction_pct": 11.8,
+    "pcg_plain_rel_err": 2.0044503189569876e-14,
+    "pcg_deflated_rel_err": 2.9772714203204125e-14,
+    "torch_fem_backend_3d_parity": 4.140361662768028e-15,
+    "bicgstab_unsym_iterations": 6,
+    "bicgstab_unsym_rel_err": 3.088825420772694e-12,
+    "symmetry_guard_refused_unsym_pcg": true,
+    "adjoint_max_rel_err_vs_central_fd": 2.417480651229291e-06,
+    "adjoint_r2_vs_central_fd": 1.0,
+    "coo_wrapper_rhs_parity": 0.0
+  },
+  "canonical_sha256": "d46f3aa741afd30a4318b62891c2fe8a14f20b296d3e610c27a333aed0291e62"
+}
