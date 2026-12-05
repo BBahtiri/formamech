@@ -14,12 +14,13 @@ from typing import Any
 
 import pytest
 
+import piginot
 from piginot.compiler import provenance
 from piginot.contracts import canonical_json_bytes
 from tests.platform_support import requires_symlinks
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSION = "0.2.0.dev0"
+VERSION = piginot.__version__
 
 
 def _sha(path: Path) -> str:

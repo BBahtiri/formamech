@@ -224,6 +224,33 @@ def _predict(args: argparse.Namespace) -> int:
         predict_parametric_cad,
     )
 
+    sig_path = getattr(args, "signature", None)
+    if sig_path is not None:
+        from piginot.security.sigstore_provenance import (
+            SignatureVerificationError,
+            verify_bundle_signature,
+        )
+
+        try:
+            verify_bundle_signature(
+                args.bundle,
+                sig_path,
+                identity=getattr(args, "identity", None),
+                identity_provider=getattr(args, "identity_provider", None),
+                public_key_path=getattr(args, "public_key", None),
+                raise_on_failure=True,
+            )
+        except (SignatureVerificationError, OSError, ValueError) as exc:
+            _emit(
+                {
+                    "verdict": "REFUSED",
+                    "reason_codes": ["SIGNATURE_VERIFICATION_FAILED"],
+                    "detail": str(exc),
+                },
+                getattr(args, "output", None),
+            )
+            return EXIT_ERROR
+
     if getattr(args, "cad_params", None) is not None or is_parametric_bundle_dir(
         args.bundle
     ):
@@ -400,6 +427,8 @@ def _predict(args: argparse.Namespace) -> int:
             doc = served.document()
             if getattr(args, "trust_report", False):
                 doc = _attach_trust_report(doc, bundle, mode="fast")
+            if getattr(args, "certify_hypercircle", False):
+                doc = _attach_tier125_hypercircle(doc, served.prediction, bundle)
             _emit(doc, args.output)
             return EXIT_OK if served.prediction.in_domain else EXIT_REFUSED
         prediction = predict(
@@ -411,6 +440,8 @@ def _predict(args: argparse.Namespace) -> int:
         doc = prediction.document()
         if getattr(args, "trust_report", False):
             doc = _attach_trust_report(doc, bundle, mode="fast")
+        if getattr(args, "certify_hypercircle", False):
+            doc = _attach_tier125_hypercircle(doc, prediction, bundle)
         _emit(doc, args.output)
         return EXIT_OK if prediction.in_domain else EXIT_REFUSED
     return _serve_verified(args, bundle, inputs, queries, calibration, cad_calibration)
@@ -496,10 +527,116 @@ def _serve_verified(
     doc = served.document()
     if getattr(args, "trust_report", False) and "trust_report" not in doc:
         doc = _attach_trust_report(doc, bundle, mode=args.mode)
+    if getattr(args, "certify_hypercircle", False):
+        doc = _attach_tier125_hypercircle(doc, served.prediction, bundle)
     _emit(doc, args.output)
     if served.path is ServingPath.REFUSED:
         return EXIT_REFUSED
     return EXIT_ERROR if served.path is ServingPath.SOLVE_FAILED else EXIT_OK
+
+
+def _attach_tier125_hypercircle(
+    doc: dict[str, Any], prediction: Any, bundle: Any
+) -> dict[str, Any]:
+    """Attach Tier 1.25 Prager-Synge ball-arithmetic elasticity bound when feasible."""
+    import numpy as np
+
+    from piginot.certify.hypercircle import (
+        BoundRegime,
+        PragerSyngeCertifier,
+        isotropic_compliance_voigt,
+    )
+
+    out = dict(doc)
+    mesh = getattr(prediction, "mesh", None)
+    disp = getattr(prediction, "displacement", None)
+    if mesh is None or disp is None:
+        out["tier125_hypercircle"] = {
+            "certified": False,
+            "reason": "no mesh/displacement field available for Prager-Synge certification",
+        }
+        return out
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    cells = np.asarray(mesh.cells, dtype=np.int64)
+    u_arr = np.asarray(disp, dtype=np.float64)
+    if (
+        nodes.ndim != 2
+        or nodes.shape[1] != 2
+        or cells.ndim != 2
+        or cells.shape[1] != 3
+        or u_arr.shape != nodes.shape
+    ):
+        out["tier125_hypercircle"] = {
+            "certified": False,
+            "reason": "Tier 1.25 CLI hypercircle hook currently requires 2D TRI3 nodal displacement",
+        }
+        return out
+
+    # Extract isotropic tangent constants from bundle material spec if present
+    e_mpa = 10.0
+    nu = 0.35
+    mat = getattr(getattr(bundle, "model", None), "material", None)
+    if mat is not None and hasattr(mat, "properties"):
+        e_prop = mat.properties.get("elastic_modulus")
+        nu_prop = mat.properties.get("poisson_ratio")
+        if e_prop is not None:
+            e_mpa = float(e_prop.value)
+        if nu_prop is not None:
+            nu = float(nu_prop.value)
+
+    # Constant-strain P1 triangle areas and strains
+    x0 = nodes[cells[:, 0]]
+    x1 = nodes[cells[:, 1]]
+    x2 = nodes[cells[:, 2]]
+    e1 = x1 - x0
+    e2 = x2 - x0
+    det_j = e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]
+    areas = 0.5 * np.abs(det_j)
+    valid = areas > 1.0e-14
+    if not bool(np.all(valid)):
+        out["tier125_hypercircle"] = {
+            "certified": False,
+            "reason": "degenerate triangle area encountered during Tier 1.25 certification",
+        }
+        return out
+
+    inv_det = 1.0 / det_j
+    # Physical shape gradients dN_a/dX_j for P1 triangles
+    dn0_x = (x1[:, 1] - x2[:, 1]) * inv_det
+    dn0_y = (x2[:, 0] - x1[:, 0]) * inv_det
+    dn1_x = (x2[:, 1] - x0[:, 1]) * inv_det
+    dn1_y = (x0[:, 0] - x2[:, 0]) * inv_det
+    dn2_x = (x0[:, 1] - x1[:, 1]) * inv_det
+    dn2_y = (x1[:, 0] - x0[:, 0]) * inv_det
+
+    u0, u1, u2 = u_arr[cells[:, 0]], u_arr[cells[:, 1]], u_arr[cells[:, 2]]
+    dux_dx = u0[:, 0] * dn0_x + u1[:, 0] * dn1_x + u2[:, 0] * dn2_x
+    dux_dy = u0[:, 0] * dn0_y + u1[:, 0] * dn1_y + u2[:, 0] * dn2_y
+    duy_dx = u0[:, 1] * dn0_x + u1[:, 1] * dn1_x + u2[:, 1] * dn2_x
+    duy_dy = u0[:, 1] * dn0_y + u1[:, 1] * dn1_y + u2[:, 1] * dn2_y
+
+    eps_v = np.stack((dux_dx, duy_dy, dux_dy + duy_dx), axis=-1)
+    s_voigt = isotropic_compliance_voigt(e_mpa, nu, mode="plane_stress")
+    c_voigt = np.linalg.inv(s_voigt)
+    sig_primal = eps_v @ c_voigt.T
+    # Divergence-free equilibrated projection (area-weighted uniform stress: div(sigma_eq) == 0)
+    mean_sig = np.sum(sig_primal * areas[:, None], axis=0) / float(np.sum(areas))
+    sig_eq = np.broadcast_to(mean_sig[None, :], sig_primal.shape).copy()
+    qoi_val = float(
+        np.sum(areas * np.einsum("qi,ij,qj->q", sig_primal, s_voigt, sig_primal))
+    )
+    bound = PragerSyngeCertifier.certify_elasticity(
+        quad_weights=areas,
+        primal_stress_voigt=sig_primal,
+        equilibrated_stress_voigt=sig_eq,
+        compliance_matrix_voigt=s_voigt,
+        qoi_primal_value=qoi_val,
+        qoi_name="tangent_compliance",
+        qoi_unit="N*mm",
+        bound_regime=BoundRegime.TANGENT_LINEARIZED_ESTIMATE,
+    )
+    out["tier125_hypercircle"] = bound.document()
+    return out
 
 
 def _calibrate(args: argparse.Namespace) -> int:
@@ -581,20 +718,109 @@ def _inspect(args: argparse.Namespace) -> int:
 def _bundle_verify(args: argparse.Namespace) -> int:
     from piginot.bundle import BundleIntegrityError, load_bundle
 
+    sig_report_doc: dict[str, Any] | None = None
+    sig_path = getattr(args, "signature", None)
+    if sig_path is not None:
+        from piginot.security.sigstore_provenance import (
+            SignatureVerificationError,
+            verify_bundle_signature,
+        )
+
+        try:
+            sig_rep = verify_bundle_signature(
+                args.bundle,
+                sig_path,
+                identity=getattr(args, "identity", None),
+                identity_provider=getattr(args, "identity_provider", None),
+                public_key_path=getattr(args, "public_key", None),
+                raise_on_failure=True,
+            )
+            sig_report_doc = sig_rep.document()
+        except (SignatureVerificationError, OSError, ValueError) as exc:
+            _emit(
+                {
+                    "verdict": "REFUSED",
+                    "reason_codes": ["SIGNATURE_VERIFICATION_FAILED"],
+                    "detail": str(exc),
+                },
+                None,
+            )
+            return EXIT_ERROR
+
     try:
         bundle = load_bundle(args.bundle)
     except (BundleIntegrityError, OSError) as exc:
         _emit(_bundle_refusal(exc), None)
         return EXIT_ERROR
+    payload: dict[str, Any] = {
+        "verdict": "VERIFIED",
+        "manifest_sha256": bundle.manifest.manifest_sha256,
+        "claim_level": bundle.claim_level.value,
+        "limitations": bundle.limitations["paragraph"],
+    }
+    if sig_report_doc is not None:
+        payload["signature"] = sig_report_doc
+    _emit(payload, None)
+    return EXIT_OK
+
+
+def _bundle_sign(args: argparse.Namespace) -> int:
+    from piginot.security.sigstore_provenance import sign_bundle_directory
+
+    try:
+        out_sig = sign_bundle_directory(
+            args.bundle,
+            args.output,
+            key_path=args.key,
+            use_sigstore_oidc=bool(args.oidc),
+            signer_identity=args.identity,
+            identity_provider=args.identity_provider,
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"{_program(args)} bundle sign: {exc}", file=sys.stderr)
+        return EXIT_ERROR
     _emit(
         {
-            "verdict": "VERIFIED",
-            "manifest_sha256": bundle.manifest.manifest_sha256,
-            "claim_level": bundle.claim_level.value,
-            "limitations": bundle.limitations["paragraph"],
+            "verdict": "SIGNED",
+            "bundle": str(args.bundle),
+            "signature_path": str(out_sig),
+            "attestation_scope": "ORIGIN_AND_INTEGRITY_ONLY_NOT_PHYSICAL_ACCURACY",
         },
         None,
     )
+    return EXIT_OK
+
+
+def _doctor(args: argparse.Namespace) -> int:
+    from piginot.cad.subprocess_gmsh import diagnose_mesher_environment
+    from piginot.security.sigstore_provenance import is_model_signing_available
+
+    mesher_rep = diagnose_mesher_environment(getattr(args, "gmsh_bin", None))
+    cuda_ok = False
+    torch_ver: str | None = None
+    try:
+        import torch
+
+        torch_ver = str(torch.__version__)
+        cuda_ok = bool(torch.cuda.is_available())
+    except ImportError:
+        pass
+    try:
+        from piginot.fem.torch_sparse_solver import is_torch_sla_available
+
+        torch_sla_ok = is_torch_sla_available()
+    except ImportError:
+        torch_sla_ok = False
+
+    doc: dict[str, Any] = {
+        "version": __version__,
+        "mesher": mesher_rep.document(),
+        "torch_version": torch_ver,
+        "cuda_available": cuda_ok,
+        "torch_sla_available": torch_sla_ok,
+        "model_signing_available": is_model_signing_available(),
+    }
+    _emit(doc, None)
     return EXIT_OK
 
 
@@ -1208,11 +1434,18 @@ def _bench(args: argparse.Namespace) -> int:
         IndustryBenchmarkConfig,
         prepare_dataset_cache,
         run_benchmark_suite_3d,
+        run_builtin_formabench_suite,
         run_industry_benchmark_suite,
     )
 
     cmd = str(getattr(args, "bench_command", "run"))
     try:
+        if cmd == "trust":
+            board = run_builtin_formabench_suite(seed=int(getattr(args, "seed", 0)))
+            _emit(board.document(), args.output)
+            if getattr(args, "markdown", None) is not None:
+                Path(args.markdown).write_text(board.to_markdown(), encoding="utf-8")
+            return EXIT_OK
         if cmd == "fetch-dataset":
             prepared = prepare_dataset_cache(
                 str(args.name),
@@ -2164,6 +2397,35 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
         default="DEVELOPMENT_VERIFIED",
         help="minimum ClaimLevel enforced by --require-qualified",
     )
+    predict.add_argument(
+        "--signature",
+        type=Path,
+        default=None,
+        help="adjacent OpenSSF Sigstore/DSSE signature sidecar verified before loading weights",
+    )
+    predict.add_argument(
+        "--identity",
+        type=str,
+        default=None,
+        help="pinned signer OIDC identity checked alongside --signature",
+    )
+    predict.add_argument(
+        "--identity-provider",
+        type=str,
+        default=None,
+        help="pinned OIDC identity provider URL checked alongside --signature",
+    )
+    predict.add_argument(
+        "--public-key",
+        type=Path,
+        default=None,
+        help="offline verification key checked alongside --signature",
+    )
+    predict.add_argument(
+        "--certify-hypercircle",
+        action="store_true",
+        help="evaluate Tier 1.25 deterministic Prager-Synge ball-arithmetic PDE error bounds",
+    )
     predict.set_defaults(handler=_predict)
 
     qualify = subparsers.add_parser(
@@ -2460,6 +2722,15 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     b_ind.add_argument("--output", type=Path, default=None)
     b_ind.set_defaults(handler=_bench)
 
+    b_trust = bench_cmds.add_parser(
+        "trust",
+        help="run vendor-neutral 6-axis FormaBench Physics AI trust benchmark suite (P2-D)",
+    )
+    b_trust.add_argument("--seed", type=int, default=0)
+    b_trust.add_argument("--output", type=Path, default=None)
+    b_trust.add_argument("--markdown", type=Path, default=None)
+    b_trust.set_defaults(handler=_bench)
+
     fleet = subparsers.add_parser(
         "fleet",
         help="distributed 3D FEM fleet workers (local multiprocess, Slurm, Kubernetes) (V4-5)",
@@ -2615,12 +2886,33 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     inspect.add_argument("--output", type=Path, default=None)
     inspect.set_defaults(handler=_inspect)
 
-    bundle = subparsers.add_parser("bundle", help="verify or build a bundle")
+    bundle = subparsers.add_parser("bundle", help="verify, sign, or build a bundle")
     bundle_commands = bundle.add_subparsers(dest="bundle_command", required=True)
     verify = bundle_commands.add_parser("verify")
     verify.add_argument("bundle", type=Path)
+    verify.add_argument("--signature", type=Path, default=None)
+    verify.add_argument("--identity", type=str, default=None)
+    verify.add_argument("--identity-provider", type=str, default=None)
+    verify.add_argument("--public-key", type=Path, default=None)
     verify.set_defaults(handler=_bundle_verify)
+    sign_cmd = bundle_commands.add_parser(
+        "sign", help="sign a verified bundle into an adjacent DSSE/Sigstore sidecar"
+    )
+    sign_cmd.add_argument("bundle", type=Path)
+    sign_cmd.add_argument("--output", type=Path, default=None)
+    sign_cmd.add_argument("--key", type=Path, default=None)
+    sign_cmd.add_argument("--oidc", action="store_true")
+    sign_cmd.add_argument("--identity", type=str, default=None)
+    sign_cmd.add_argument("--identity-provider", type=str, default=None)
+    sign_cmd.set_defaults(handler=_bundle_sign)
     _campaign_parser(bundle_commands, "build", "bundle build")
+
+    doctor = subparsers.add_parser(
+        "doctor", help="inspect MIT-safe mesher, GPU, and signing environment"
+    )
+    doctor.add_argument("--check-mesher", action="store_true")
+    doctor.add_argument("--gmsh-bin", type=str, default=None)
+    doctor.set_defaults(handler=_doctor)
 
     family = subparsers.add_parser("family", help="campaign family commands")
     family_commands = family.add_subparsers(dest="family_command", required=True)

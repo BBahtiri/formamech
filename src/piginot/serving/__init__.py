@@ -131,6 +131,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "piginot.serving.test_time_lora",
         "adapt_operator_at_test_time",
     ),
+    "adapt_surface_operator_3d_at_test_time": (
+        "piginot.serving.test_time_lora",
+        "adapt_surface_operator_3d_at_test_time",
+    ),
     "spectrally_safe_repair": (
         "piginot.serving.spectral_repair",
         "spectrally_safe_repair",
@@ -181,6 +185,7 @@ __all__ = (
     "TestTimeLoraStatus",
     "VerifiedPrediction",
     "adapt_operator_at_test_time",
+    "adapt_surface_operator_3d_at_test_time",
     "default_request_id",
     "load_recipe",
     "operator_displacement",

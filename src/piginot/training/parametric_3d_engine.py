@@ -1003,7 +1003,7 @@ def predict_parametric_3d(
     """Evaluate (or fail-closed refuse) an unseen 3D CAD variant.
 
     * ``fast``: zero-FEM 3D operator + unsmoothed element hotspots + <1% conformal
-      UQ / AS6983 shifts + physics-regime guards + RFC 8785 Trust Receipt.
+      UQ / draft ARP6983/ED-324 shifts + physics-regime guards + RFC 8785 Trust Receipt.
     * ``certified``: fast path + single-linearization 3D DWR adjoint (no nonlinear
       FEM solve unless ``escalate=True`` and a DWR/regime guard triggers).
     * ``exact``: warm-started 3D nonlinear FEM verification solve.
@@ -1203,7 +1203,7 @@ def predict_parametric_3d(
     max_u_pred = float(np.max(np.linalg.norm(u_pred, axis=1)))
     peak_vm_nodal = float(np.max(vm_nodes))
 
-    # Negligible-overhead (<1%) 3D split-conformal UQ & AS6983 conservative shifts
+    # Negligible-overhead (<1%) 3D split-conformal UQ & draft ARP6983/ED-324 shifts
     conformal_uq: Conformal3DAssessment | None = None
     if conformal_record is not None:
         conformal_uq = conformal_record.evaluate(

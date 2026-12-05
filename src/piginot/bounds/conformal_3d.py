@@ -1,13 +1,14 @@
-"""Negligible-overhead (<1%) 3D split-conformal UQ & AS6983 conservative shifts (V5-1).
+"""Negligible-overhead (<1%) 3D split-conformal UQ & draft SAE ARP6983 / EUROCAE ED-324 shifts (V5-1).
 
 Provides single-forward-pass, NumPy-only calibrated uncertainty quantification for
 3D neural operators with zero FEM overhead during ``fast`` serving:
 
 * **Two-sided split-conformal intervals** scaled by a fast latent-distance
   difficulty proxy ``sigma_hat(z)``, fitted strictly on ``DEV`` cases.
-* **AS6983 conservative one-sided shifted bounds** protecting against
-  underpredicting safety-critical peaks (von Mises hotspot stress, displacement,
-  temperature) with exact finite-sample exchangeability guarantee
+* **Conservative one-sided shifted bounds (aligned with draft SAE ARP6983 /
+  EUROCAE ED-324; non-certified alignment)** protecting against underpredicting
+  safety-critical peaks (von Mises hotspot stress, displacement, temperature)
+  with exact finite-sample exchangeability guarantee
   ``P(y_true > y_shifted) <= alpha``.
 * **Physical-unit error summaries** mandating mean, p90, and worst-case (max)
   held-out error reporting in physical units (``mm``, ``MPa``, ``K``).
@@ -30,6 +31,12 @@ from piginot.contracts.canonical import canonical_json_bytes
 FloatArray = NDArray[np.float64]
 
 CONFORMAL_3D_SCHEMA: Final = "formamech.conformal-3d-v1"
+ARP6983_ED324_ASSESSMENT_SCHEMA: Final = "formamech.arp6983-ed324-draft-assessment-v1"
+ARP6983_ED324_STANDARD_REFERENCE: Final = (
+    "Draft SAE ARP6983 / EUROCAE ED-324 (non-certified alignment)"
+)
+ARP6983_ED324_STANDARD_STATUS: Final = "DRAFT_NON_CERTIFIED_ALIGNMENT"
+# Backward-compatible legacy alias retained for serialized v1 read-back
 AS6983_ASSESSMENT_SCHEMA: Final = "formamech.as6983-assessment-v1"
 
 
@@ -149,7 +156,10 @@ class Conformal3DQoiCalibration:
             "alpha": float(self.alpha),
             "calibration_n": self.calibration_n,
             "two_sided_quantile": float(self.two_sided_quantile),
+            "arp6983_ed324_upper_quantile": float(self.as6983_upper_quantile),
             "as6983_upper_quantile": float(self.as6983_upper_quantile),
+            "standard_reference": ARP6983_ED324_STANDARD_REFERENCE,
+            "standard_status": ARP6983_ED324_STANDARD_STATUS,
             "base_scale": float(self.base_scale),
             "dev_error_summary": self.dev_error_summary.document(),
         }
@@ -157,13 +167,18 @@ class Conformal3DQoiCalibration:
     @classmethod
     def from_document(cls, doc: Mapping[str, Any]) -> Conformal3DQoiCalibration:
         err_doc = doc["dev_error_summary"]
+        upper_q = (
+            doc["arp6983_ed324_upper_quantile"]
+            if "arp6983_ed324_upper_quantile" in doc
+            else doc["as6983_upper_quantile"]
+        )
         return cls(
             qoi_name=str(doc["qoi_name"]),
             unit=str(doc["unit"]),
             alpha=float(doc["alpha"]),
             calibration_n=int(doc["calibration_n"]),
             two_sided_quantile=float(doc["two_sided_quantile"]),
-            as6983_upper_quantile=float(doc["as6983_upper_quantile"]),
+            as6983_upper_quantile=float(upper_q),
             base_scale=float(doc["base_scale"]),
             dev_error_summary=PhysicalUnitErrorSummary(
                 qoi_name=str(err_doc["qoi_name"]),
@@ -222,7 +237,10 @@ class Conformal3DAssessment:
 
     def document(self) -> dict[str, Any]:
         return {
-            "schema": AS6983_ASSESSMENT_SCHEMA,
+            "schema": ARP6983_ED324_ASSESSMENT_SCHEMA,
+            "legacy_schema_alias": AS6983_ASSESSMENT_SCHEMA,
+            "standard_reference": ARP6983_ED324_STANDARD_REFERENCE,
+            "standard_status": ARP6983_ED324_STANDARD_STATUS,
             "calibration_sha256": self.calibration_sha256,
             "alpha": float(self.alpha),
             "difficulty_scale": float(self.difficulty_scale),
@@ -466,7 +484,10 @@ class As6983HoldoutCoverageReport:
             "empirical_two_sided_coverage": self.empirical_two_sided_coverage,
             "empirical_non_underprediction_rate": self.empirical_non_underprediction_rate,
             "two_sided_passed": self.two_sided_passed,
+            "arp6983_ed324_passed": self.as6983_passed,
             "as6983_passed": self.as6983_passed,
+            "standard_reference": ARP6983_ED324_STANDARD_REFERENCE,
+            "standard_status": ARP6983_ED324_STANDARD_STATUS,
             "holdout_error_summary": self.holdout_error_summary.document(),
         }
 
@@ -532,9 +553,20 @@ def verify_as6983_holdout_coverage(
     return reports
 
 
+# Canonical draft SAE ARP6983 / EUROCAE ED-324 aliases
+Arp6983Ed324ConservativeBound = As6983ConservativeBound
+Arp6983Ed324HoldoutCoverageReport = As6983HoldoutCoverageReport
+verify_arp6983_ed324_holdout_coverage = verify_as6983_holdout_coverage
+
+
 __all__ = (
+    "ARP6983_ED324_ASSESSMENT_SCHEMA",
+    "ARP6983_ED324_STANDARD_REFERENCE",
+    "ARP6983_ED324_STANDARD_STATUS",
     "AS6983_ASSESSMENT_SCHEMA",
     "CONFORMAL_3D_SCHEMA",
+    "Arp6983Ed324ConservativeBound",
+    "Arp6983Ed324HoldoutCoverageReport",
     "As6983ConservativeBound",
     "As6983HoldoutCoverageReport",
     "Conformal3DAssessment",
@@ -544,5 +576,6 @@ __all__ = (
     "Conformal3DQoiCalibration",
     "PhysicalUnitErrorSummary",
     "summarize_physical_errors",
+    "verify_arp6983_ed324_holdout_coverage",
     "verify_as6983_holdout_coverage",
 )

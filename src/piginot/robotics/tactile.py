@@ -1,7 +1,7 @@
 """Vision-based elastomer tactile sensor FEM & certified per-taxel surrogate (V6-R2).
 
 Bridges 3D finite-strain elastomer contact FEM (:mod:`piginot.fem.diff_contact_3d`)
-with real-time per-taxel 3D normal/shear force reconstruction and AS6983
+with real-time per-taxel 3D normal/shear force reconstruction and draft ARP6983/ED-324
 conservative slip/overload bounds (:mod:`piginot.bounds.conformal_3d`).
 """
 
@@ -262,7 +262,7 @@ class TactileElastomerNet(nn.Module):
 
 @dataclass(frozen=True, slots=True)
 class TactileCertifiedPrediction:
-    """Real-time tactile force/wrench prediction with AS6983 conservative bounds."""
+    """Real-time tactile force/wrench prediction with draft ARP6983/ED-324 conservative bounds."""
 
     taxel_forces_n: FloatArray  # (Gx, Gy, 3)
     wrench_6d: tuple[float, float, float, float, float, float]
@@ -291,7 +291,7 @@ class TactileCertifiedPrediction:
 
 
 class TactileElastomerSurrogate:
-    """End-to-end FEM-trained, AS6983-conformal tactile sensor digital twin."""
+    """End-to-end FEM-trained, draft ARP6983/ED-324 conformal tactile sensor digital twin."""
 
     def __init__(
         self,
@@ -330,7 +330,7 @@ class TactileElastomerSurrogate:
         lr: float = 3.0e-3,
         alpha: float = 0.10,
     ) -> dict[str, float]:
-        """Train surrogate on FEM tactile samples and calibrate AS6983 bounds on DEV."""
+        """Train surrogate on FEM tactile samples and calibrate draft ARP6983/ED-324 bounds on DEV."""
         if not train_samples:
             raise ValueError("train_samples must be non-empty")
         x_raw = np.stack([self._featurize(s) for s in train_samples], axis=0)
@@ -425,7 +425,7 @@ class TactileElastomerSurrogate:
         return tax_np, wrench, float(max(0.0, sum_np[6])), lat_np
 
     def predict(self, sample: TactileProbeSample) -> TactileCertifiedPrediction:
-        """Predict per-taxel forces, 6D wrench, and AS6983 conservative safety bounds."""
+        """Predict per-taxel forces, 6D wrench, and draft ARP6983/ED-324 conservative safety bounds."""
         t0 = time.perf_counter()
         tax_np, wrench, peak_vm, lat_np = self.predict_raw(sample)
         fn = abs(wrench[2])

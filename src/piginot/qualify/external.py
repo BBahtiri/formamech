@@ -4,8 +4,8 @@ Enables qualifying *any* PyTorch, NVIDIA PhysicsNeMo, Transolver, or NumPy
 surrogate using FormaMech's Physics-Informed Conformal Prediction (PI-CP),
 honest amortized break-even economics (``N*``), RFC 8785 SHA-256 provenance,
 and an explicit 6-layer epistemic assurance contract aligned with ASME V&V 10,
-SAE AS6983, and emerging ASME VVUQ 70 workflows without claiming regulatory
-certification.
+draft SAE ARP6983 / EUROCAE ED-324, and emerging ASME VVUQ 70 workflows without
+claiming regulatory certification.
 """
 
 from __future__ import annotations
@@ -44,10 +44,11 @@ from piginot.verification.status import CheckStatus, ClaimLevel
 EXTERNAL_QUALIFICATION_SCHEMA: Final = "formamech.external-qualification-dossier-v1"
 VVUQ70_NON_CERTIFICATION_STATEMENT: Final = (
     "FormaMech emits hash-pinned qualification evidence aligned with ASME V&V 10, "
-    "ASME V&V 40, SAE AS6983, and emerging ASME VVUQ 70 practices. It does NOT "
-    "constitute regulatory certification or authority sign-off (FDA, EASA, FAA, "
-    "ISO 26262). Finite-sample PI-CP coverage is a marginal statistical guarantee "
-    "under exchangeability, not a worst-case deterministic proof."
+    "ASME V&V 40, draft SAE ARP6983 / EUROCAE ED-324 (non-certified alignment), "
+    "and emerging ASME VVUQ 70 practices. It does NOT constitute regulatory "
+    "certification or authority sign-off (FDA, EASA, FAA, ISO 26262). "
+    "Finite-sample PI-CP coverage is a marginal statistical guarantee under "
+    "exchangeability, not a worst-case deterministic proof."
 )
 
 
@@ -364,7 +365,7 @@ def _build_epistemic_assurance_layers(
             "ASME-VV10",
             "ASME-VV40",
             "ASME-VVUQ70-DRAFT",
-            "SAE-AS6983",
+            "SAE-ARP6983-ED324-DRAFT",
         ],
         "1_numerical_verification": {
             "reference_solver": metadata.reference_solver,
@@ -389,6 +390,7 @@ def _build_epistemic_assurance_layers(
             "method": "PI-CP (PDE-residual-weighted split conformal prediction)",
             "nominal_coverage": float(holdout.nominal_coverage),
             "empirical_coverage": float(holdout.empirical_coverage),
+            "arp6983_ed324_upper_coverage": float(holdout.as6983_upper_coverage),
             "as6983_upper_coverage": float(holdout.as6983_upper_coverage),
             "beta_binomial_passed": holdout.beta_binomial_passed,
             "requires_exchangeability": True,
@@ -879,7 +881,7 @@ def render_external_dossier_markdown(dossier: ExternalQualificationDossier) -> s
         f"- **Mode:** `{cal.mode.value}` | **Nominal coverage:** `{cal.nominal_coverage:.1%}` (`alpha = {cal.alpha:.3g}`)",
         f"- **Residual weight `lambda`:** `{cal.lam:.4g}` (residual scale `{cal.residual_scale:.4g}`)",
         f"- **Holdout empirical coverage:** `{ho.empirical_coverage:.2%}` ({ho.covered_count}/{ho.total_count}, beta-binomial min `{ho.beta_binomial_min_count}` -> `{'PASS' if ho.beta_binomial_passed else 'FAIL'}`)",
-        f"- **AS6983 one-sided upper coverage:** `{ho.as6983_upper_coverage:.2%}`",
+        f"- **Draft SAE ARP6983 / ED-324 one-sided upper coverage:** `{ho.as6983_upper_coverage:.2%}`",
         f"- **Spatial adaptivity (`width_cv`):** `{ho.interval_width_cv:.4f}` | **Mean width ratio vs. split-CP:** `{ho.mean_width_ratio_vs_split_cp:.4f}`",
         f"- **Residual-error Spearman correlation:** `{ho.spearman_residual_error:.4f}`",
         f"- **FEM fallback rate:** `{ho.fallback_rate:.2%}` ({ho.fallback_count}/{ho.total_count}; OOD flagged: `{ho.ood_count}`)",

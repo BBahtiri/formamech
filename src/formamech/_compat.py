@@ -14,7 +14,15 @@ from importlib.machinery import ModuleSpec
 from types import ModuleType
 from typing import Any
 
-_OWN_MODULES = frozenset({"formamech._compat", "formamech.cli", "formamech.__main__"})
+_OWN_MODULES = frozenset(
+    {
+        "formamech._compat",
+        "formamech.api",
+        "formamech.cli",
+        "formamech.verify_cli",
+        "formamech.__main__",
+    }
+)
 
 
 class _LegacyLoader(importlib.abc.Loader):

@@ -598,7 +598,8 @@ class StatefulNeuralMaterial(nn.Module):
             db1 = diss_net.b1.to(dtype=dtype, device=device)
             dw2 = F_nn.softplus(diss_net.w2_raw).to(dtype=dtype, device=device)
 
-            q_norm: torch.Tensor = _RadialImplicitSolve.apply(  # type: ignore[no-untyped-call]
+            apply_radial: Any = _RadialImplicitSolve.apply
+            q_norm: torch.Tensor = apply_radial(
                 q_tr_norm,
                 g_lin[m],
                 eta_lin[m],
@@ -1035,7 +1036,7 @@ def fit_stateful_neural_material(
         if ep == 0:
             init_loss = val
         final_loss = val
-        loss.backward()  # type: ignore[no-untyped-call]
+        torch.autograd.backward(loss)
         torch.nn.utils.clip_grad_norm_(material.parameters(), max_norm=5.0)
         opt.step()
         sched.step()

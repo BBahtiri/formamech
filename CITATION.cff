@@ -2,21 +2,23 @@ cff-version: 1.2.0
 message: "If you use FormaMech, please cite the software and record the version or commit used."
 title: "FormaMech"
 type: software
-version: 0.2.0.dev0
+version: 0.3.0
 authors:
   - family-names: "Bahtiri"
     given-names: "Betim"
 license: MIT
 repository-code: "https://github.com/BBahtiri/formamech"
 abstract: >-
-  FormaMech is an open-source, pure-MIT, fail-closed Physics-AI and nonlinear
-  mechanics platform combining variational neural operators, dual 2D/3D nonlinear
-  finite element solvers, live DWR adjoint error certification, AS6983
-  conservative uncertainty bounds, ASME V&V 10 experimental grounding,
-  watertight B-Rep STEP synthesis, real-time robotics control, and a sandboxed
-  Model Context Protocol (MCP) agent harness. Numerical verification claim
-  levels and physical experimental validation tiers remain strictly orthogonal
-  and bounded by recorded evidence.
+  FormaMech is an open-source, pure-MIT core, fail-closed Physics-AI and
+  nonlinear mechanics platform combining variational neural operators,
+  deterministic Prager-Synge ball-arithmetic error certification, dual 2D/3D
+  nonlinear finite element solvers, live DWR adjoint error attribution,
+  Physics-Informed Conformal Prediction (PI-CP) aligned with draft SAE ARP6983
+  / EUROCAE ED-324 (non-certified alignment), ASME V&V 10 experimental
+  grounding, watertight B-Rep STEP synthesis, real-time robotics control, and a
+  sandboxed Model Context Protocol (MCP) agent harness. Numerical verification
+  claim levels and physical experimental validation tiers remain strictly
+  orthogonal and bounded by recorded evidence.
 keywords:
   - physics-ai
   - neural operator

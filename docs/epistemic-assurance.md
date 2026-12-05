@@ -20,7 +20,7 @@ Every external and internal qualification dossier explicitly separates:
    $u_{\mathrm{val}} = \sqrt{u_{\mathrm{num}}^2 + u_{\mathrm{input}}^2 + u_{\mathrm{exp}}^2}$
    per ASME V&V 10 (`validate.experimental_vv10`). Numerical verification alone
    always remains `ExperimentalValidationTier.UNVALIDATED`.
-3. **Statistical Coverage (PI-CP & AS6983):** Finite-sample marginal coverage
+3. **Statistical Coverage (PI-CP & draft ARP6983/ED-324):** Finite-sample marginal coverage
    $\mathbb{P}(y_{\mathrm{new}} \in C(x_{\mathrm{new}})) \ge 1 - \alpha$
    under **exchangeability** of calibration and test inputs, audited with exact
    beta-binomial acceptance tests. This is a statistical marginal guarantee,
@@ -34,7 +34,7 @@ Every external and internal qualification dossier explicitly separates:
    Statistical conformal intervals never assert formal worst-case proofs.
 6. **Regulatory Certification (Explicit Non-Claim):** FormaMech generates
    hash-pinned evidence aligned with **ASME V&V 10**, **ASME V&V 40**,
-   **SAE AS6983**, **EU AI Act Annex IV**, and emerging **ASME VVUQ 70**
+   **draft SAE ARP6983 / EUROCAE ED-324**, **EU AI Act Annex IV**, and emerging **ASME VVUQ 70**
    practices, but **never claims regulatory certification or authority
    sign-off** (FDA, EASA, FAA, ISO 26262).
 
@@ -54,10 +54,10 @@ $$
 
 - **Exact $\lambda = 0$ backward compatibility:** Setting `lam=0.0` recovers
   standard split conformal prediction (`split_conformal_bound`) identically.
-- **Spatially adaptive two-sided & AS6983 one-sided bounds:** Tightens bands in
+- **Spatially adaptive two-sided & draft ARP6983/ED-324 one-sided bounds:** Tightens bands in
   low-residual interior zones and widens them at stress concentrations or
   high-residual regions, while simultaneously calibrating conservative one-sided
-  AS6983 upper shifts protecting against peak underprediction.
+  draft ARP6983/ED-324 upper shifts protecting against peak underprediction.
 - **Pointwise and functional modes:** Supports both 1D sample-level
   (`PicpMode.POINTWISE`) and 2D simultaneous field-level
   (`PicpMode.FUNCTIONAL`, per-case supremum score) exchangeability.

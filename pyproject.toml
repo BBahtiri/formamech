@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "formamech"
-version = "0.2.0.dev0"
-description = "Pure-MIT, fail-closed Physics-AI, nonlinear 2D/3D FEM, verified neural operators, watertight CAD synthesis, real-time robotics control, and autonomous AI-agent harness"
+version = "0.3.0"
+description = "Pure-MIT core & fail-closed Physics-AI platform: variational neural operators, deterministic PDE certification, nonlinear 2D/3D FEM, ASME V&V 10 validation, real-time robotics control, and sandboxed MCP agent harness"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = "MIT"
@@ -43,16 +43,20 @@ Documentation = "https://github.com/BBahtiri/formamech/tree/main/docs"
 [project.optional-dependencies]
 fem = [
   "numpy>=1.26,<2.3",
-  "scikit-fem>=11,<13",
+  "scikit-fem>=12.0.2,<13",
   "scipy>=1.12,<2",
   "sympy>=1.13,<2",
   "torch>=2.6,<3",
 ]
 geometry = ["meshio>=5.3.5,<6", "numpy>=1.26,<2.3"]
-cad = ["gmsh>=4.15.2,<5", "ezdxf>=1.4.5,<2", "numpy>=1.26,<2.3"]
+cad = ["ezdxf>=1.4.5,<2", "meshio>=5.3.5,<6", "numpy>=1.26,<2.3"]
+cad-gpl = ["gmsh>=4.15.2,<5", "ezdxf>=1.4.5,<2", "meshio>=5.3.5,<6", "numpy>=1.26,<2.3"]
 physics = ["torch>=2.6,<3"]
 ml = ["torch>=2.6,<3", "safetensors>=0.8,<1"]
 runtime = ["numpy>=1.26,<2.3", "torch>=2.6,<3", "safetensors>=0.8,<1"]
+verify-lite = ["numpy>=1.26,<2.3"]
+trust-sign = ["model-signing>=1.1.1,<2"]
+gpu-fem = ["torch>=2.6,<3", "torch-sla>=0.1,<1"]
 plot = ["matplotlib>=3.9,<4", "numpy>=1.26,<2.3"]
 ui = ["streamlit>=1.51,<2", "plotly>=5.24,<7"]
 mcp = ["mcp>=1.6,<2"]
@@ -63,9 +67,25 @@ verify = [
   "threadpoolctl>=3.1,<4",
   "torch>=2.6,<3",
   "safetensors>=0.8,<1",
-  "scikit-fem>=11,<13",
+  "scikit-fem>=12.0.2,<13",
   "scipy>=1.12,<2",
   "sympy>=1.13,<2",
+]
+all-mit = [
+  "numpy>=1.26,<2.3",
+  "threadpoolctl>=3.1,<4",
+  "torch>=2.6,<3",
+  "safetensors>=0.8,<1",
+  "scikit-fem>=12.0.2,<13",
+  "scipy>=1.12,<2",
+  "sympy>=1.13,<2",
+  "meshio>=5.3.5,<6",
+  "ezdxf>=1.4.5,<2",
+  "matplotlib>=3.9,<4",
+  "mcp>=1.6,<2",
+  "onnx>=1.17,<2",
+  "onnxruntime>=1.20,<2",
+  "pyamg>=5.2,<6",
 ]
 dev = [
   "mkdocs>=1.6,<2",
@@ -80,6 +100,7 @@ dev = [
 
 [project.scripts]
 formamech = "formamech.cli:main"
+formamech-verify = "formamech.verify_cli:main"
 piginot = "piginot.cli:main"
 
 [project.entry-points."piginot.compiler.adapters"]
@@ -93,6 +114,7 @@ scikit-fem = "piginot.fem.backend:ScikitFemBackend"
 torch-fem = "piginot.fem.torch_backend:TorchFemBackend"
 scikit-fem-3d = "piginot.fem.backend_3d:ScikitFemBackend3D"
 torch-fem-3d = "piginot.fem.backend_3d:TorchFemBackend3D"
+torch-sla-3d = "piginot.fem.gpu_assembly_3d:TorchGpuFemBackend3D"
 
 [tool.hatch.build]
 exclude = ["/experiments"]

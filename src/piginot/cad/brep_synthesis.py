@@ -1,7 +1,9 @@
 """Watertight OpenCASCADE B-Rep STEP synthesis & GD&T tolerance verification (V5-4).
 
-Closes the mesh-to-manufacturable CAD loop using pure-MIT OpenCASCADE
-(``gmsh.model.occ``):
+Closes the mesh-to-manufacturable CAD loop via OpenCASCADE B-Rep synthesis
+(currently routed through the optional ``formamech[cad-gpl]`` ``gmsh.model.occ``
+binding; architected behind ``CadKernelProtocol`` for Phase 3 migration to
+dynamically linked LGPL-2.1 ``cadquery-ocp`` / Apache-2.0 ``build123d``):
 
 1. :func:`synthesize_watertight_brep_step`: converts a certified 3D SIMP solid
    mask into a smooth, lofted B-Rep solid while preserving exact analytical

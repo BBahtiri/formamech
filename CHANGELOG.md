@@ -4,7 +4,44 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] - 0.2.0.dev0
+## [0.3.0] - 2026-12-04
+
+Consolidation, licensing compliance, deterministic certification, GPU FEM, and operational hardening release consolidating the `v0.3`–`v0.7` 3D/multiphysics/robotics/agent tracks, Tracks 2–4 real-world validation & stateful/IPC/Warp couplers, and Phase 1–2 strategic upgrades.
+
+### Added
+
+- **Pure-MIT License Firewall & Packaging Consolidation (`P1-A`):**
+  - Isolated GPLv2+ Python `gmsh` into an explicit opt-in `[cad-gpl]` extra; added pure-permissive `[all-mit]`, `[verify-lite]`, `[trust-sign]`, and `[gpu-fem]` extras and pinned `scikit-fem>=12.0.2,<13`.
+  - Added `CadKernelProtocol` (`src/piginot/cad/kernel_protocol.py`) and MIT-safe external CLI `SubprocessGmshMesher` (`src/piginot/cad/subprocess_gmsh.py`) + `formamech doctor --check-mesher`.
+  - Added clean lazy top-level `import formamech` public facade (`src/formamech/api.py`), lightweight `formamech-verify` CLI (`src/formamech/verify_cli.py`), `THIRD_PARTY_LICENSES.md`, CI `license-audit.yml` GPL/AGPL gate, and PyPI OIDC Trusted Publishing + SLSA build provenance workflow (`release.yml`).
+- **Multi-Granularity Case-Wise OOF Conformal UQ & Sigstore Provenance (`P1-C`):**
+  - Pure-NumPy Laplacian-smoothed `CaseWiseConformalCalibrator` (`oof_casewise_v1` / `split_casewise_v1`) and `EpistemicVarianceDecomposition` (`src/piginot/bounds/multigranular.py`).
+  - Adjacent DSSE provenance sidecars (`<bundle>.sigstore.json`) with optional keyless `model-signing>=1.1.1` OIDC and offline HMAC-SHA256 verification (`src/piginot/security/sigstore_provenance.py`, `formamech bundle sign`, and `--signature`/`--identity` gates on `bundle verify` & `predict`).
+- **Tier 1.25 Deterministic Prager–Synge Hypercircle Certification (`P2-A`):**
+  - Outward-rounded IEEE-754 ball quadrature (`BallScalar`, `BallArray`, Higham summation bounds, optional 256-bit `python-flint`) in `src/piginot/certify/ball_quadrature.py`.
+  - `PragerSyngeCertifier`, `EquilibratedFluxReconstructor` (2D/3D scalar & Airy stress potential), `BoundRegime`, and `check_newton_kantorovich_contraction` in `src/piginot/certify/hypercircle.py`, integrated with `VerificationTier.HYPERCIRCLE_CERTIFIED` (bit-identical legacy v1 receipts when omitted), `--certify-hypercircle`, and [Deterministic Certification Guide](docs/deterministic-certification.md).
+- **Device-Resident Pure-PyTorch GPU `TET10`/`TET4` Assembly & `torch-sla-3d` (`P2-B`):**
+  - `TorchGpuGeometry3D`, `assemble_3d_hyperelastic_torch` (with multiplicative `F = F_m F_th F_ch` thermal + electrochemical swelling kinematics seam), `apply_tangent_matrix_free_3d`, and `TorchGpuFemBackend3D` (`torch-sla-3d` entry point) in `src/piginot/fem/gpu_assembly_3d.py` achieving `<= 1e-12` parity (`2.6e-15` on `TET10`) in `float64`.
+  - Upgraded `src/piginot/fem/torch_sparse_solver.py` with `diagnose_torch_sla()`, warm-start `x0` passthrough, and `O(1)`-graph implicit adjoint solves, documented in [GPU FEM Backend](docs/gpu-fem-backend.md).
+- **Operational Hardening — SNAP, 3D LoRA & CloakFEM MCP Circuit-Breaker (`P2-C`):**
+  - Wall-clock merit-efficiency EMA gating inside `run_snap_solver` (`src/piginot/serving/snap.py`) transitioning cleanly to `SnapSolverState.COOLDOWN_CLASSICAL`.
+  - NeuroForge residual-floor & independent higher-order quadrature-aliasing guard + 3D `adapt_surface_operator_3d_at_test_time` with optional Track 3A `PrePinoConfig` Sobolev preconditioning (`src/piginot/serving/test_time_lora.py`).
+  - `AgentResourceCircuitBreaker` (`src/piginot/harness/circuit_breaker.py`) enforcing pre-assembly 2D/3D sliver/inversion mesh refusal (`PATHOLOGICAL_MESH_REFUSED`), pre-solve Gershgorin conditioning & projected memory checks, per-call wall-time/RSS ceilings (`CALL_RESOURCE_LIMIT`), and a hard epistemic-elevation firewall (`EPISTEMIC_ELEVATION_FORBIDDEN`) across both `FormaMechAgentHarness` and `FormaMechMcpServer`.
+- **Vendor-Neutral `FormaBench` Trust Suite & Elastomer Hypercircle Showcase (`P2-D`):**
+  - 6-axis `FormaBenchRunner` / `FormaBenchLeaderboard` (`src/piginot/benchmarks/formabench.py`, `formamech bench trust`) with RFC 8785 tamper-evident JSON/Markdown output.
+  - Reproducible Flagship Case Study 1 upgrade (`scripts/validate_elastomer_hypercircle_showcase.py`) combining `PANN` + 8-check `admit()` + Tier 1.25 Prager–Synge hypercircle + multi-granularity OOF conformal bounds + `FormaBench`.
+- **Tracks 2–4 Shipped Capabilities:** Real 6-hole rubber FE-DIC (`zenodo.10033038`) & 18-coupon polymer (`zenodo.18617429`) PANN/FEMU validation, model-agnostic `PI-CP` & `formamech qualify external`, Track 3 Pre-PINO Sobolev/L-BFGS & chunked 1M-node surface streaming, Track 4 `STATEFUL_NEURAL` Generalized Standard Materials ($\mathcal{D} \ge 0$), pure-MIT CCD-filtered 3D deformable IPC contact, and zero-copy `BatchedNewtonWarpCoupler`.
+
+### Changed
+
+- **Standards Terminology Alignment (`P1-B`):** Replaced premature `"AS6983"` references with accurate `"draft SAE ARP6983 / EUROCAE ED-324 (non-certified alignment)"` across schemas, docs, UI, and CLI while retaining backward-compatible legacy read-back aliases.
+- Synchronized `pyproject.toml`, `CITATION.cff`, `README.md`, and `docs/limitations.md` to `0.3.0`.
+
+### Fixed
+
+- Removed empty `src/piginot/twin/` directory and fixed missing `cad-parametric-v1` entry-point registration in `scripts/release_smoke.py`.
+
+## [0.2.0.dev0] - 2026-10-15 (Historical Pre-0.3 Development Line)
 
 Development line S19–S29 (`STEPS-v2.0.md`, ADR 0105), forked from `v0.1.0`.
 

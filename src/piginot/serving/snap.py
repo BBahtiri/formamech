@@ -170,6 +170,12 @@ SNAP_SOLVER_MACHINE: Final[StateMachineSpec[SnapSolverState]] = register_state_m
                 "Advance to next cycle in pure classical Newton mode.",
             ),
             TransitionSpec(
+                SnapSolverState.CLASSICAL_STEP,
+                SnapSolverState.COOLDOWN_CLASSICAL,
+                "wall_clock_cooldown_triggered",
+                "Neural wall-clock merit efficiency EMA fell below classical threshold; lock to classical Newton.",
+            ),
+            TransitionSpec(
                 SnapSolverState.COOLDOWN_CLASSICAL,
                 SnapSolverState.CONVERGED,
                 "classical_converged",
@@ -284,6 +290,10 @@ class SnapSolverConfig:
     max_residual_growth_factor: float = 10.0
     admissibility_homotopy_steps: int = 16
     enable_lm_fallback: bool = True
+    enable_wall_clock_gate: bool = True
+    wall_clock_ema_alpha: float = 0.4
+    wall_clock_min_efficiency_ratio: float = 0.5
+    wall_clock_warmup_cycles: int = 1
 
     def __post_init__(self) -> None:
         if type(self.max_cycles) is not int or self.max_cycles < 1:
@@ -335,6 +345,22 @@ class SnapSolverConfig:
             or self.admissibility_homotopy_steps < 0
         ):
             raise ValueError("admissibility_homotopy_steps must be >= 0")
+        if not math.isfinite(self.wall_clock_ema_alpha) or not (
+            0.0 < self.wall_clock_ema_alpha <= 1.0
+        ):
+            raise ValueError("wall_clock_ema_alpha must lie in (0, 1]")
+        if (
+            not math.isfinite(self.wall_clock_min_efficiency_ratio)
+            or self.wall_clock_min_efficiency_ratio < 0.0
+        ):
+            raise ValueError(
+                "wall_clock_min_efficiency_ratio must be finite and nonnegative"
+            )
+        if (
+            type(self.wall_clock_warmup_cycles) is not int
+            or self.wall_clock_warmup_cycles < 1
+        ):
+            raise ValueError("wall_clock_warmup_cycles must be >= 1")
 
     def document(self) -> dict[str, Any]:
         return {
@@ -354,6 +380,12 @@ class SnapSolverConfig:
             "max_residual_growth_factor": float(self.max_residual_growth_factor),
             "admissibility_homotopy_steps": self.admissibility_homotopy_steps,
             "enable_lm_fallback": self.enable_lm_fallback,
+            "enable_wall_clock_gate": self.enable_wall_clock_gate,
+            "wall_clock_ema_alpha": float(self.wall_clock_ema_alpha),
+            "wall_clock_min_efficiency_ratio": float(
+                self.wall_clock_min_efficiency_ratio
+            ),
+            "wall_clock_warmup_cycles": self.wall_clock_warmup_cycles,
         }
 
 
@@ -470,6 +502,9 @@ class SnapSolveReport:
     total_wall_seconds: float
     history: tuple[SnapCycleRecord, ...]
     reason: str
+    wall_clock_cooldown_triggered: bool = False
+    neural_efficiency_ema: float | None = None
+    classical_efficiency_ema: float | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -523,6 +558,19 @@ class SnapSolveReport:
             "total_wall_seconds": float(self.total_wall_seconds),
             "history": [entry.document() for entry in self.history],
             "reason": self.reason,
+            "wall_clock_cooldown_triggered": self.wall_clock_cooldown_triggered,
+            "neural_efficiency_ema": (
+                None
+                if self.neural_efficiency_ema is None
+                or not math.isfinite(self.neural_efficiency_ema)
+                else float(self.neural_efficiency_ema)
+            ),
+            "classical_efficiency_ema": (
+                None
+                if self.classical_efficiency_ema is None
+                or not math.isfinite(self.classical_efficiency_ema)
+                else float(self.classical_efficiency_ema)
+            ),
         }
 
     @property
@@ -700,6 +748,18 @@ def run_snap_solver(
     consecutive_rejections = 0
     lm_steps = 0
     cooldown_active = proposer is None or cfg.max_neural_proposals == 0
+    wall_clock_cooldown = False
+    neural_eff_ema: float | None = None
+    classical_eff_ema: float | None = None
+    wall_clock_cycles_measured = 0
+    ema_alpha = cfg.wall_clock_ema_alpha
+
+    def _merit_value(st: SnapEvalState) -> float:
+        return (
+            st.potential_energy
+            if merit_mode is SnapMeritMode.POTENTIAL_ENERGY
+            else st.residual_norm
+        )
 
     for cycle in range(1, cfg.max_cycles + 1):
         res_before = state.residual_norm
@@ -708,6 +768,9 @@ def run_snap_solver(
             if merit_mode is SnapMeritMode.POTENTIAL_ENERGY
             else None
         )
+        merit_before_neural = _merit_value(state)
+        t_neural_cycle = 0.0
+        merit_drop_neural = 0.0
 
         # Decide whether to run neural proposal on this cycle
         should_propose = (
@@ -746,7 +809,9 @@ def run_snap_solver(
             except Exception as exc:  # noqa: BLE001
                 n_reason = f"proposer-exception:{type(exc).__name__}"
                 d_raw = None
-            t_neural += time.perf_counter() - tp0
+            dt_prop = time.perf_counter() - tp0
+            t_neural += dt_prop
+            t_neural_cycle += dt_prop
 
             d_full: FloatArray | None = None
             slope = 0.0
@@ -803,6 +868,7 @@ def run_snap_solver(
                     trigger="proposal_valid_descent",
                 ).to_state
                 alpha = 1.0
+                t_ls_n0 = time.perf_counter()
                 for _ in range(cfg.max_neural_backtracks):
                     u_trial = adapter.enforce_dirichlet(u + alpha * d_full)
                     max_bc_dev = max(
@@ -837,6 +903,11 @@ def run_snap_solver(
                                 n_reason = "accepted-residual"
                                 break
                     alpha *= 0.5
+                t_neural_cycle += time.perf_counter() - t_ls_n0
+                if n_accepted_here:
+                    merit_drop_neural = max(
+                        0.0, merit_before_neural - _merit_value(state)
+                    )
 
                 if n_accepted_here:
                     neural_accepted += 1
@@ -947,6 +1018,8 @@ def run_snap_solver(
                 ).to_state
 
         # Classical Newton / LM step
+        merit_before_cls = _merit_value(state)
+        t_cls_cycle0 = time.perf_counter()
         tc0 = time.perf_counter()
         d_cls_raw, used_lm, cls_msg = adapter.classical_direction(
             state, enable_lm_fallback=cfg.enable_lm_fallback
@@ -1072,6 +1145,43 @@ def run_snap_solver(
         if used_lm:
             lm_steps += 1
 
+        # Wall-clock merit-efficiency EMA gate (P2-C): lock to pure classical
+        # Newton whenever neural Δmerit/s underperforms classical Δmerit/s.
+        t_cls_cycle = max(time.perf_counter() - t_cls_cycle0, 1.0e-9)
+        merit_drop_cls = max(0.0, merit_before_cls - _merit_value(state))
+        if n_attempted_here:
+            eff_n = merit_drop_neural / max(t_neural_cycle, 1.0e-9)
+            eff_c = merit_drop_cls / t_cls_cycle
+            neural_eff_ema = (
+                eff_n
+                if neural_eff_ema is None
+                else ema_alpha * eff_n + (1.0 - ema_alpha) * neural_eff_ema
+            )
+            classical_eff_ema = (
+                eff_c
+                if classical_eff_ema is None
+                else ema_alpha * eff_c + (1.0 - ema_alpha) * classical_eff_ema
+            )
+            wall_clock_cycles_measured += 1
+            if (
+                cfg.enable_wall_clock_gate
+                and not cooldown_active
+                and wall_clock_cycles_measured >= cfg.wall_clock_warmup_cycles
+                and classical_eff_ema > 0.0
+                and neural_eff_ema
+                < cfg.wall_clock_min_efficiency_ratio * classical_eff_ema
+                and state.residual_norm > cfg.solver_tolerance
+            ):
+                cooldown_active = True
+                wall_clock_cooldown = True
+                if fsm_state is SnapSolverState.CLASSICAL_STEP:
+                    fsm_state = SNAP_SOLVER_MACHINE.require_transition(
+                        fsm_state,
+                        SnapSolverState.COOLDOWN_CLASSICAL,
+                        trigger="wall_clock_cooldown_triggered",
+                        reason="wall-clock-efficiency-cooldown",
+                    ).to_state
+
         history.append(
             SnapCycleRecord(
                 cycle=cycle,
@@ -1131,6 +1241,9 @@ def run_snap_solver(
                     total_wall_seconds=time.perf_counter() - t_start,
                     history=tuple(history),
                     reason="converged",
+                    wall_clock_cooldown_triggered=wall_clock_cooldown,
+                    neural_efficiency_ema=neural_eff_ema,
+                    classical_efficiency_ema=classical_eff_ema,
                 ),
             )
 
@@ -1172,6 +1285,9 @@ def run_snap_solver(
                 f"SNAP did not converge within {cfg.max_cycles} cycles "
                 f"(res={state.residual_norm:.3e})"
             ),
+            wall_clock_cooldown_triggered=wall_clock_cooldown,
+            neural_efficiency_ema=neural_eff_ema,
+            classical_efficiency_ema=classical_eff_ema,
         ),
     )
 

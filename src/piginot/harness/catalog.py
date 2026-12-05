@@ -494,6 +494,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
         if mesh is None:
             raise FileNotFoundError(f"no 3D mesh in workspace {ws_path}")
         ctx.check_dofs(len(mesh.nodes) * 3)
+        ctx.check_mesh_3d(mesh)
         ctx.consume_fem_solves(1)
         ls_cfg = LinearSolverConfig(
             method=LinearSolverMethod(str(args.get("linear_solver", "auto")))
@@ -4098,7 +4099,7 @@ def _register_v9_picp_and_trust_capabilities(reg: CapabilityRegistry) -> None:
             summary="Qualify any external surrogate via PI-CP and emit a 6-layer ASME V&V 10 / VVUQ-70 dossier.",
             description=(
                 "Fits PDE-residual-weighted split conformal prediction (PI-CP), evaluates blind "
-                "holdout coverage, spatial adaptivity (width_cv), AS6983 conservative shifts, "
+                "holdout coverage, spatial adaptivity (width_cv), draft SAE ARP6983 / ED-324 conservative shifts, "
                 "FEM fallback rate, and honest N* economics, and emits a SHA-256 hash-pinned dossier."
             ),
             input_schema={
@@ -4118,6 +4119,8 @@ def _register_v9_picp_and_trust_capabilities(reg: CapabilityRegistry) -> None:
                 "qualify",
                 "external",
                 "vvuq70",
+                "arp6983",
+                "ed324",
                 "as6983",
                 "vv10",
             ),

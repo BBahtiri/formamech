@@ -1,6 +1,6 @@
 # FormaMech v0.6 — Robotics Physics AI & Real-Time Certified Surrogates
 
-FormaMech v0.6 extends the pure-MIT, ASME V&V 10 & AS6983 cryptographically verified
+FormaMech v0.6 extends the pure-MIT, ASME V&V 10 & draft ARP6983/ED-324 cryptographically verified
 solid-mechanics platform into **soft robotics, continuum surgical robots, tactile
 elastomer sensing, nonlinear transient dynamics, and real-time safety-certified
 Model Predictive Control (MPC)**.
@@ -18,9 +18,9 @@ All new modules preserve FormaMech's non-negotiable invariants:
 | Track | Module(s) | Engineering & Robotics Capability |
 | --- | --- | --- |
 | **V6-R1** | `piginot.fem.follower_3d`, `piginot.fem.tendon_3d`, `piginot.objectives.virtual_work_3d` | 3D Nanson's-law follower pressure with exact unsymmetric load stiffness `K_L = -df_ext/du` & polytropic cavity coupling; 3D solid routed-cable FEM with Capstan friction; exact finite-rotation `SE(3)` Cosserat 9-disk continuum backbone solver (disk poses, FBG microstrains, tendon strokes, base 6D wrench); differentiable 3D weak-form virtual-work residual. |
-| **V6-R2** | `piginot.fem.diff_contact_3d`, `piginot.robotics.tactile` | Smooth $C^\infty$ general 3D SDF rigid-indenter contact (`SPHERE`, `FLAT_PUNCH`, `CYLINDER_PIN`, `BOX`, `WEDGE_EDGE`) with exact variational contact Hessian, PSD curvature globalization, Augmented Lagrangian enforcement, regularized Coulomb stick-slip friction, DiffMJX straight-through "Contacts From Distance" (CFD) backward gradients, and `< 2 ms` tactile elastomer taxel surrogate with AS6983 bounds. |
+| **V6-R2** | `piginot.fem.diff_contact_3d`, `piginot.robotics.tactile` | Smooth $C^\infty$ general 3D SDF rigid-indenter contact (`SPHERE`, `FLAT_PUNCH`, `CYLINDER_PIN`, `BOX`, `WEDGE_EDGE`) with exact variational contact Hessian, PSD curvature globalization, Augmented Lagrangian enforcement, regularized Coulomb stick-slip friction, DiffMJX straight-through "Contacts From Distance" (CFD) backward gradients, and `< 2 ms` tactile elastomer taxel surrogate with draft ARP6983/ED-324 bounds. |
 | **V6-R3** | `piginot.fem.nonlinear_dynamics_3d`, `piginot.operators.temporal_bundle_3d`, `piginot.robotics.port_hamiltonian` | Large-deformation 3D `TET4`/`TET10` implicit Newmark-$\beta$ & HHT-$\alpha$ transient dynamics with Rayleigh damping and energy-drift telemetry; TB-Transolver multi-step temporally bundled operator (`TemporallyBundledOperator3D`) with PGRD velocity-residual integration; strictly passive `PortHamiltonianSurrogate` (Cholesky SPD $M^{-1}(q)$, PSD $D(q) \ge 0$, RK4 integration, discrete linearization). |
-| **V6-R4** | `piginot.robotics.mpc`, `piginot.robotics.cbf`, `piginot.export.onnx_export_3d` | `< 10 ms` (`>= 100 Hz` CPU) horizon-condensed box-constrained `CondensedQpMpcController` (adaptive-restart FISTA); AS6983 `ConformalCbfSafetyFilter` governed by registered FSM `CONTROL_SAFETY_MACHINE` (`EVALUATING -> NOMINAL | CBF_MODIFIED | SAFE_HOLD_OOD`); 3D frozen runtime exporter (`export_surface_3d_runtime`, ONNX/TorchScript with strict parity verification and parameter-Jacobian hook). |
+| **V6-R4** | `piginot.robotics.mpc`, `piginot.robotics.cbf`, `piginot.export.onnx_export_3d` | `< 10 ms` (`>= 100 Hz` CPU) horizon-condensed box-constrained `CondensedQpMpcController` (adaptive-restart FISTA); draft ARP6983/ED-324 `ConformalCbfSafetyFilter` governed by registered FSM `CONTROL_SAFETY_MACHINE` (`EVALUATING -> NOMINAL | CBF_MODIFIED | SAFE_HOLD_OOD`); 3D frozen runtime exporter (`export_surface_3d_runtime`, ONNX/TorchScript with strict parity verification and parameter-Jacobian hook). |
 | **V6-R5** | `piginot.operators.surface_operator_3d` | Backward-compatible scaling upgrades on `Surface3DConfig`: Transolver++ adaptive slice temperature (`adaptive_temperature`), AB-UPT anchor subsampling (`anchor_count`), low-rank query compression (`low_rank_query_dim`), and chunked out-of-core decoding (`decode_chunk_size`). |
 | **V6-R6** | `piginot.robotics.bridges`, `piginot.ingest.robotics_streams`, `piginot.benchmarks.external_data`, `piginot.harness.catalog` | Simulator/hardware 6D wrench trace import (`import_simulator_wrench_trace`), MuJoCo MJCF compliance export (`export_mujoco_compliance_plugin`), ROS 2 Humble/Jazzy manifest export (`export_ros2_node_manifest`), multi-rate sensor alignment & leak-free episode splitting (`split_episodes_leak_free` with fail-closed `EpisodeLeakageError`), 13 registered real robotics datasets, and 3 new AI-agent harness capabilities (`fem.solve_follower_pressure_3d`, `fem.solve_tendon_continuum_3d`, `fem.solve_sdf_contact_3d`). |
 
@@ -100,7 +100,7 @@ print(
 )
 ```
 
-### 3. Real-Time Port-Hamiltonian QP-MPC + AS6983 Conformal CBF Safety Filter
+### 3. Real-Time Port-Hamiltonian QP-MPC + draft ARP6983/ED-324 Conformal CBF Safety Filter
 
 ```python
 import numpy as np

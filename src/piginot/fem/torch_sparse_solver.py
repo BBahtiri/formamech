@@ -37,6 +37,51 @@ def is_torch_sla_available() -> bool:
     return True
 
 
+def diagnose_torch_sla() -> dict[str, Any]:
+    """Return actionable runtime & ABI diagnostics for optional ``torch-sla`` backends."""
+    cuda_ok = bool(torch.cuda.is_available())
+    info: dict[str, Any] = {
+        "torch_version": str(torch.__version__),
+        "cuda_available": cuda_ok,
+        "torch_sla_available": False,
+        "cudss_available": False,
+        "amgx_available": False,
+        "active_fallback": "pytorch-block-jacobi-krylov",
+        "license_note": (
+            "torch-sla is Apache-2.0; optional user-installed NVIDIA cuDSS carries a "
+            "proprietary NVIDIA EULA and is never bundled by FormaMech."
+        ),
+    }
+    if not is_torch_sla_available():
+        return info
+    try:
+        tsla = importlib.import_module("torch_sla")
+        info["torch_sla_available"] = True
+        info["torch_sla_version"] = str(getattr(tsla, "__version__", "unknown"))
+        for key, attr in (
+            ("cudss_available", "is_cudss_available"),
+            ("amgx_available", "is_amgx_available"),
+        ):
+            fn = getattr(tsla, attr, None)
+            if callable(fn):
+                try:
+                    info[key] = bool(fn())
+                except Exception:  # noqa: BLE001
+                    info[key] = False
+        if cuda_ok and info["cudss_available"]:
+            info["active_fallback"] = "torch-sla-cudss-auto"
+        elif cuda_ok and info["amgx_available"]:
+            info["active_fallback"] = "torch-sla-amgx-auto"
+        else:
+            info["active_fallback"] = "torch-sla-krylov-or-scipy"
+    except Exception as exc:  # noqa: BLE001
+        info["abi_diagnostic"] = (
+            f"torch_sla import/probe failed ({type(exc).__name__}: {exc}); "
+            "falling back cleanly to pure-PyTorch float64 Krylov."
+        )
+    return info
+
+
 def resolve_torch_device(device: str | torch.device | None) -> torch.device:
     """Resolve requested device string safely (``'auto'`` prefers CUDA if available)."""
     if device is None:
@@ -326,16 +371,53 @@ def _try_torch_sla_solve(
     rtol: float,
     atol: float,
     max_iterations: int,
+    x0: torch.Tensor | None = None,
+    direct_dof_cutoff: int = 150_000,
 ) -> tuple[torch.Tensor, int] | None:
-    """Dispatch to optional ``torch_sla`` when available; return ``None`` on miss."""
+    """Dispatch to optional ``torch_sla`` (direct/AMG/Krylov) when available; return ``None`` on miss."""
     if not is_torch_sla_available():
+        return None
+    if matrix.dtype != torch.float64:
         return None
     try:
         tsla = importlib.import_module("torch_sla")
+        rows = matrix.row_indices()
+        # Prefer SparseTensor backend="auto" (cudss <150k DOFs on CUDA, amgx/cg above, scipy on CPU)
+        sparse_cls = getattr(tsla, "SparseTensor", None)
+        if sparse_cls is not None:
+            st = sparse_cls(
+                matrix.values,
+                rows,
+                matrix.col_indices,
+                (matrix.n_rows, matrix.n_cols),
+            )
+            solve_kwargs: dict[str, Any] = {
+                "atol": atol,
+                "rtol": rtol,
+                "maxiter": max_iterations,
+            }
+            if matrix.device.type == "cuda":
+                solve_kwargs["method"] = (
+                    "cudss"
+                    if matrix.n_rows < direct_dof_cutoff
+                    and callable(getattr(tsla, "is_cudss_available", None))
+                    and bool(tsla.is_cudss_available())
+                    else ("cg" if is_symmetric else "bicgstab")
+                )
+            else:
+                solve_kwargs["method"] = "cg" if is_symmetric else "bicgstab"
+            if x0 is not None and solve_kwargs["method"] in ("cg", "bicgstab"):
+                solve_kwargs["x0"] = x0
+            sol = st.solve(rhs, **solve_kwargs)
+            sol_t = torch.as_tensor(
+                sol, dtype=matrix.dtype, device=matrix.device
+            ).reshape(-1)
+            if sol_t.shape == rhs.shape and bool(torch.isfinite(sol_t).all().item()):
+                return sol_t, 1
+
         spsolve_fn = getattr(tsla, "spsolve", None)
         if spsolve_fn is None:
             return None
-        rows = matrix.row_indices()
         method = "cg" if is_symmetric else "bicgstab"
         sol = spsolve_fn(
             matrix.values,
@@ -426,7 +508,7 @@ def torch_pcg_solve(
             ),
         )
 
-    if prefer_torch_sla and coarse_basis is None and x0 is None:
+    if prefer_torch_sla and coarse_basis is None:
         sla_out = _try_torch_sla_solve(
             matrix,
             b,
@@ -434,6 +516,7 @@ def torch_pcg_solve(
             rtol=rtol,
             atol=atol,
             max_iterations=max_iterations,
+            x0=x0,
         )
         if sla_out is not None:
             sol_s, it_s = sla_out
@@ -925,7 +1008,8 @@ def torch_sparse_solve_adjoint(
         raise ValueError(
             f"rhs must be 1D of length {n_dofs}, got shape {tuple(rhs.shape)}"
         )
-    out: torch.Tensor = _SparseLinearSolveAdjoint.apply(  # type: ignore[no-untyped-call]
+    apply_fn: Any = _SparseLinearSolveAdjoint.apply
+    out: torch.Tensor = apply_fn(
         values,
         rhs,
         crow_indices.to(dtype=torch.int64, device=values.device),

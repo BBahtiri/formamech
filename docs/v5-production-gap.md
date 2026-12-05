@@ -6,7 +6,7 @@ open-source V&V dataset protocols.
 
 ## 1. `<1%`-Overhead 3D UQ, Element-Bound Hotspots & Physics-Regime Guards (V5-1)
 
-- **3D Split-Conformal & AS6983 Conservative Shifted Bounds** (`piginot.bounds.conformal_3d`):
+- **3D Split-Conformal & draft ARP6983/ED-324 Conservative Shifted Bounds** (`piginot.bounds.conformal_3d`):
   Calibrates single-pass latent uncertainty on `DEV` (`n >= 19` for `alpha = 0.05`) and
   emits one-sided conservative bounds protecting against peak stress or displacement
   underprediction, verified via Beta-Binomial holdout checks alongside mean, p90, and

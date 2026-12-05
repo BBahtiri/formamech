@@ -43,6 +43,7 @@ class VerificationTier(enum.StrEnum):
     SURROGATE_ADMISSIBLE = "SURROGATE_ADMISSIBLE"
     CONFORMAL_BOUNDED = "CONFORMAL_BOUNDED"
     DWR_BOUNDED = "DWR_BOUNDED"
+    HYPERCIRCLE_CERTIFIED = "HYPERCIRCLE_CERTIFIED"
     DISCRETE_FEM_VERIFIED = "DISCRETE_FEM_VERIFIED"
 
 
@@ -82,6 +83,14 @@ _EPISTEMIC_SCOPE: Final[dict[VerificationTier, dict[str, bool]]] = {
         "discrete_fem_agreement": True,
         "experimental_validation": False,
     },
+    VerificationTier.HYPERCIRCLE_CERTIFIED: {
+        "syntax_integrity": True,
+        "physics_admissibility": True,
+        "marginal_statistical_coverage": False,
+        "discrete_fem_agreement": True,
+        "deterministic_pde_enclosure": True,
+        "experimental_validation": False,
+    },
     VerificationTier.DISCRETE_FEM_VERIFIED: {
         "syntax_integrity": True,
         "physics_admissibility": True,
@@ -101,6 +110,7 @@ def epistemic_scope(
     scope = dict(_EPISTEMIC_SCOPE[tier])
     if has_conformal_bound and tier in (
         VerificationTier.DWR_BOUNDED,
+        VerificationTier.HYPERCIRCLE_CERTIFIED,
         VerificationTier.DISCRETE_FEM_VERIFIED,
     ):
         scope["marginal_statistical_coverage"] = True
@@ -158,6 +168,7 @@ class TrustReceipt:
     tier0_admissibility: Mapping[str, Any] | None = None
     tier1_conformal: Mapping[str, Any] | None = None
     tier1_dwr: Mapping[str, Any] | None = None
+    tier125_hypercircle: Mapping[str, Any] | None = None
     tier2_fem: Mapping[str, Any] | None = None
     test_time_adaptation: Mapping[str, Any] | None = None
     reason: str = ""
@@ -186,6 +197,7 @@ class TrustReceipt:
             tier0=self.tier0_admissibility,
             tier1_conformal=self.tier1_conformal,
             tier1_dwr=self.tier1_dwr,
+            tier125_hypercircle=self.tier125_hypercircle,
             tier2_fem=self.tier2_fem,
         )
 
@@ -194,6 +206,25 @@ class TrustReceipt:
             isinstance(self.tier1_conformal, Mapping)
             and self.tier1_conformal.get("refused") is False
         )
+        evidence_doc: dict[str, Any] = {
+            "tier0_admissibility": (
+                None
+                if self.tier0_admissibility is None
+                else dict(self.tier0_admissibility)
+            ),
+            "tier1_conformal": (
+                None if self.tier1_conformal is None else dict(self.tier1_conformal)
+            ),
+            "tier1_dwr": (None if self.tier1_dwr is None else dict(self.tier1_dwr)),
+            "tier2_fem": (None if self.tier2_fem is None else dict(self.tier2_fem)),
+            "test_time_adaptation": (
+                None
+                if self.test_time_adaptation is None
+                else dict(self.test_time_adaptation)
+            ),
+        }
+        if self.tier125_hypercircle is not None:
+            evidence_doc["tier125_hypercircle"] = dict(self.tier125_hypercircle)
         return {
             "schema": TRUST_RECEIPT_SCHEMA,
             "mode": self.mode,
@@ -205,23 +236,7 @@ class TrustReceipt:
                 has_conformal_bound=has_conformal,
             ),
             "artifact_digests": self.artifact_digests.document(),
-            "evidence": {
-                "tier0_admissibility": (
-                    None
-                    if self.tier0_admissibility is None
-                    else dict(self.tier0_admissibility)
-                ),
-                "tier1_conformal": (
-                    None if self.tier1_conformal is None else dict(self.tier1_conformal)
-                ),
-                "tier1_dwr": (None if self.tier1_dwr is None else dict(self.tier1_dwr)),
-                "tier2_fem": (None if self.tier2_fem is None else dict(self.tier2_fem)),
-                "test_time_adaptation": (
-                    None
-                    if self.test_time_adaptation is None
-                    else dict(self.test_time_adaptation)
-                ),
-            },
+            "evidence": evidence_doc,
             "reason": self.reason,
         }
 
@@ -249,6 +264,7 @@ def _validate_tier_consistency(
     tier0: Mapping[str, Any] | None,
     tier1_conformal: Mapping[str, Any] | None,
     tier1_dwr: Mapping[str, Any] | None,
+    tier125_hypercircle: Mapping[str, Any] | None = None,
     tier2_fem: Mapping[str, Any] | None,
 ) -> None:
     if tier is VerificationTier.SURROGATE_ADMISSIBLE:
@@ -271,6 +287,17 @@ def _validate_tier_consistency(
     elif tier is VerificationTier.DWR_BOUNDED:
         if not isinstance(tier1_dwr, Mapping) or tier1_dwr.get("verdict") != "OK":
             raise ValueError("DWR_BOUNDED requires tier1_dwr with verdict='OK'")
+    elif tier is VerificationTier.HYPERCIRCLE_CERTIFIED:
+        if (
+            not isinstance(tier125_hypercircle, Mapping)
+            or tier125_hypercircle.get("admissibility_passed") is not True
+            or tier125_hypercircle.get("bound_regime")
+            not in ("EXACT_LINEAR_ELLIPTIC", "NONLINEAR_KANTOROVICH_CERTIFIED")
+        ):
+            raise ValueError(
+                "HYPERCIRCLE_CERTIFIED requires admissible tier125_hypercircle with "
+                "bound_regime in ('EXACT_LINEAR_ELLIPTIC', 'NONLINEAR_KANTOROVICH_CERTIFIED')"
+            )
     elif tier is VerificationTier.DISCRETE_FEM_VERIFIED:
         if not isinstance(tier2_fem, Mapping) or tier2_fem.get("converged") is not True:
             raise ValueError(
@@ -315,6 +342,7 @@ def verify_receipt_document(
                 tier0=evidence.get("tier0_admissibility"),
                 tier1_conformal=evidence.get("tier1_conformal"),
                 tier1_dwr=evidence.get("tier1_dwr"),
+                tier125_hypercircle=evidence.get("tier125_hypercircle"),
                 tier2_fem=evidence.get("tier2_fem"),
             )
         except ValueError as exc:

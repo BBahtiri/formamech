@@ -22,3 +22,9 @@ Use this skill whenever an engineering task requires 2D/3D CAD import, finite-st
 5. **Verify Before Reporting:**
    - Call `governance.verify_session_ledger` (and `governance.verify_receipt` when serving bundles) before presenting final engineering numbers or exported `.vtu`/`.glb`/`.fmu` artifacts.
    - Always state epistemic scope explicitly: numerical FEM verification (`ClaimLevel`) vs. physical coupon validation (`ExperimentalValidationTier`).
+
+## Resource & Epistemic Safety Guards (CloakFEM Circuit-Breaker)
+
+- **Pre-Assembly Mesh Pathology Refusal:** All 3D/2D FEM invocations inspect tetrahedral/triangular signed measure, aspect ratio (`max_mesh_aspect_ratio`), and minimum dihedral angle (`min_dihedral_angle_deg`) before allocating stiffness matrices. On `PATHOLOGICAL_MESH_REFUSED`, coarsen or remesh the geometry rather than retrying the same degenerate mesh.
+- **Per-Call Wall-Time, RSS & Conditioning Ceilings:** Every capability runs under bounded per-call wall-time (`max_call_wall_time_s`), RSS (`max_call_rss_mb`), and sparse conditioning checks (`max_estimated_condition_number`). On `CALL_RESOURCE_LIMIT`, reduce DOFs or split the sweep.
+- **Epistemic Firewall:** Tool calls can **never** pass `claim_level`, `experimental_validation_tier`, or `bypass_*` keys (`EPISTEMIC_ELEVATION_FORBIDDEN`). Verification tiers are strictly solver-computed read-only outputs; physical validation requires running `validate.experimental_vv10` against blind physical coupon holdouts.

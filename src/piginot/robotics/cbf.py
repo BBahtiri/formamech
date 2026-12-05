@@ -1,6 +1,7 @@
-"""AS6983 Conformal Control Barrier Function (CBF) Real-Time Safety Filter (V6-R4).
+"""Draft SAE ARP6983 / ED-324 Conformal Control Barrier Function (CBF) Real-Time Safety Filter (V6-R4).
 
-Translates FormaMech's one-sided AS6983 conservative shifted safety bounds
+Translates FormaMech's one-sided conservative shifted safety bounds (aligned with
+draft SAE ARP6983 / EUROCAE ED-324; non-certified alignment)
 (peak stress, tissue strain, contact force, or joint angle limits) plus OOD
 distance monitoring into a sub-millisecond Control Barrier Function safety
 filter::
@@ -56,7 +57,7 @@ CONTROL_SAFETY_MACHINE: Final[StateMachineSpec[ControlSafetyState]] = (
         StateMachineSpec(
             machine_id="formamech.robotics.conformal_cbf",
             description=(
-                "Real-time AS6983 Conformal CBF safety filter lifecycle: "
+                "Real-time draft ARP6983/ED-324 Conformal CBF safety filter lifecycle: "
                 "EVALUATING -> NOMINAL | CBF_MODIFIED | SAFE_HOLD_OOD."
             ),
             states=tuple(ControlSafetyState),
@@ -93,11 +94,11 @@ CONTROL_SAFETY_MACHINE: Final[StateMachineSpec[ControlSafetyState]] = (
 
 @dataclass(frozen=True, slots=True)
 class ConformalBarrierSpec:
-    """One scalar safety constraint enforced using its AS6983 shifted upper bound."""
+    """One scalar safety constraint enforced using its draft ARP6983/ED-324 shifted upper bound."""
 
     name: str
     safety_limit: float
-    conformal_shift_margin: float  # >= 0 from AS6983 DEV calibration
+    conformal_shift_margin: float  # >= 0 from draft ARP6983/ED-324 DEV calibration
     gamma_cbf: float = 5.0  # discrete/continuous barrier decay rate (1/s)
 
     def __post_init__(self) -> None:
@@ -152,7 +153,7 @@ SafetyEvaluatorFn = Callable[[FloatArray, FloatArray], tuple[dict[str, float], f
 
 
 class ConformalCbfSafetyFilter:
-    """Sub-millisecond AS6983 Conformal Control Barrier Function safety filter."""
+    """Sub-millisecond draft ARP6983/ED-324 Conformal Control Barrier Function safety filter."""
 
     def __init__(
         self,
@@ -254,7 +255,7 @@ class ConformalCbfSafetyFilter:
                 ood_distance=float(max(ood_cur, ood_next)),
                 modified=False,
                 filter_time_ms=(time.perf_counter() - t0) * 1000.0,
-                reason="nominal action satisfies all AS6983 conformal barriers",
+                reason="nominal action satisfies all draft ARP6983/ED-324 conformal barriers",
             )
 
         # Iterative linearized half-space projection (Dykstra / alternating projection)

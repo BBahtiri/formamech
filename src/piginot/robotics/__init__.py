@@ -1,7 +1,7 @@
 """FormaMech v0.6-v0.7 Robotics Physics AI package (pure-MIT).
 
 Provides certified continuum tactile sensing, Port-Hamiltonian reduced dynamics,
-sub-10 ms Condensed QP-MPC, AS6983 Static & Online Adaptive ACP-CQR Conformal
+sub-10 ms Condensed QP-MPC, draft ARP6983/ED-324 Static & Online Adaptive ACP-CQR Conformal
 Control Barrier Function safety filters, infinite-dimensional Operator CLIK,
 energy-residual contact jamming/slip diagnostics, live two-way simulator
 coupling callbacks, and bidirectional simulator/middleware bridges.

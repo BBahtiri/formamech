@@ -79,6 +79,7 @@ def run(expected_version: str, *, base_only: bool = False) -> dict[str, object]:
         "dogbone-v1": "piginot_campaigns.adapters:DOGBONE",
         "notched-v1": "piginot_campaigns.adapters:NOTCHED",
         "cad-fixed-v1": "piginot.cad.adapter:FIXED_CAD",
+        "cad-parametric-v1": "piginot.cad.parametric_adapter:PARAMETRIC_CAD",
     }
     entries = sorted(
         (entry.name, entry.value)

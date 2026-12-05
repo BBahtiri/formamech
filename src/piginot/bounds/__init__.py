@@ -28,8 +28,13 @@ from piginot.bounds.conformal import (
     split_conformal_bound,
 )
 from piginot.bounds.conformal_3d import (
+    ARP6983_ED324_ASSESSMENT_SCHEMA,
+    ARP6983_ED324_STANDARD_REFERENCE,
+    ARP6983_ED324_STANDARD_STATUS,
     AS6983_ASSESSMENT_SCHEMA,
     CONFORMAL_3D_SCHEMA,
+    Arp6983Ed324ConservativeBound,
+    Arp6983Ed324HoldoutCoverageReport,
     As6983ConservativeBound,
     As6983HoldoutCoverageReport,
     Conformal3DAssessment,
@@ -39,9 +44,18 @@ from piginot.bounds.conformal_3d import (
     Conformal3DQoiCalibration,
     PhysicalUnitErrorSummary,
     summarize_physical_errors,
+    verify_arp6983_ed324_holdout_coverage,
     verify_as6983_holdout_coverage,
 )
 from piginot.bounds.gate import GateError, MahalanobisGate
+from piginot.bounds.multigranular import (
+    MULTIGRANULAR_CONFORMAL_SCHEMA,
+    CalibrationProtocol,
+    CaseWiseConformalCalibrator,
+    EpistemicVarianceDecomposition,
+    MultiGranularConformalRecord,
+    MultiGranularHoldoutReport,
+)
 from piginot.bounds.picp import (
     PICP_CALIBRATION_SCHEMA,
     PICP_EVALUATION_SCHEMA,
@@ -64,21 +78,29 @@ from piginot.bounds.record import (
 )
 
 __all__ = (
+    "ARP6983_ED324_ASSESSMENT_SCHEMA",
+    "ARP6983_ED324_STANDARD_REFERENCE",
+    "ARP6983_ED324_STANDARD_STATUS",
     "AS6983_ASSESSMENT_SCHEMA",
     "BOUND_KINDS",
     "CAD_CALIBRATION_MACHINE",
     "CAD_CALIBRATION_SCHEMA",
     "CONFORMAL_3D_SCHEMA",
     "IN_CALIBRATION",
+    "MULTIGRANULAR_CONFORMAL_SCHEMA",
     "OUT_OF_CALIBRATION",
     "PICP_CALIBRATION_SCHEMA",
     "PICP_EVALUATION_SCHEMA",
+    "Arp6983Ed324ConservativeBound",
+    "Arp6983Ed324HoldoutCoverageReport",
     "As6983ConservativeBound",
     "As6983HoldoutCoverageReport",
     "CadCalibrationGateState",
     "CadCalibrationRecord",
     "CalibrationError",
+    "CalibrationProtocol",
     "CalibrationRecord",
+    "CaseWiseConformalCalibrator",
     "ConfirmedCalibration",
     "Conformal3DAssessment",
     "Conformal3DCalibrationRecord",
@@ -86,10 +108,13 @@ __all__ = (
     "Conformal3DDevSample",
     "Conformal3DQoiCalibration",
     "ConformalBound",
+    "EpistemicVarianceDecomposition",
     "FunctionalBandCalibration",
     "GateError",
     "H1Confirmation",
     "MahalanobisGate",
+    "MultiGranularConformalRecord",
+    "MultiGranularHoldoutReport",
     "NoFiniteBound",
     "PhysicalUnitErrorSummary",
     "PhysicsInformedConformalCalibrator",
@@ -110,5 +135,6 @@ __all__ = (
     "spearman_rank_correlation",
     "split_conformal_bound",
     "summarize_physical_errors",
+    "verify_arp6983_ed324_holdout_coverage",
     "verify_as6983_holdout_coverage",
 )

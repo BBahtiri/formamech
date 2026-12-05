@@ -16,6 +16,14 @@ from piginot.contracts.state_machine import (
     InvalidTransitionError,
     StateSnapshot,
 )
+from piginot.harness.circuit_breaker import (
+    AgentResourceCircuitBreaker,
+    CallResourceExhaustedError,
+    EpistemicElevationError,
+    MatrixConditioningAudit,
+    MeshQualityAudit,
+    PathologicalMeshError,
+)
 from piginot.harness.contracts import (
     HARNESS_LEDGER_ENTRY_SCHEMA,
     HARNESS_SESSION_MACHINE,
@@ -39,6 +47,24 @@ def _sha256_doc(doc: object) -> str:
 
 
 def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
+    if isinstance(exc, EpistemicElevationError):
+        return (
+            "EPISTEMIC_ELEVATION_FORBIDDEN",
+            "Remove ClaimLevel/ExperimentalValidationTier override keys; epistemic tiers are strictly solver-computed read-only outputs.",
+            ("discover.describe", "governance.verify_session_ledger"),
+        )
+    if isinstance(exc, PathologicalMeshError):
+        return (
+            "PATHOLOGICAL_MESH_REFUSED",
+            "Remesh or repair sliver/inverted elements (increase mesh size or check CAD geometry) before retrying FEM assembly.",
+            ("cad.generate_sample_3d", "discover.workspace_tree"),
+        )
+    if isinstance(exc, CallResourceExhaustedError):
+        return (
+            "CALL_RESOURCE_LIMIT",
+            "Reduce mesh DOFs/stiffness contrast or split workload within per-call wall-time and RSS ceilings.",
+            ("discover.capabilities", "governance.verify_session_ledger"),
+        )
     if isinstance(exc, SandboxViolationError):
         return (
             "SANDBOX_VIOLATION",
@@ -118,6 +144,18 @@ class HarnessContext:
                 f"mesh requires {n_dofs} DOFs, exceeding max_dofs={self._harness.budget.max_dofs}"
             )
 
+    def check_mesh_3d(self, mesh: Any) -> MeshQualityAudit:
+        """Run pre-assembly CloakFEM 3D mesh pathology & aspect-ratio gate."""
+        return self._harness.circuit_breaker.check_mesh_3d(mesh)
+
+    def check_mesh_2d(self, mesh: Any) -> MeshQualityAudit:
+        """Run pre-assembly CloakFEM 2D mesh pathology & aspect-ratio gate."""
+        return self._harness.circuit_breaker.check_mesh_2d(mesh)
+
+    def check_matrix(self, matrix: Any) -> MatrixConditioningAudit:
+        """Run pre-solve Gershgorin conditioning & projected memory gate."""
+        return self._harness.circuit_breaker.check_matrix(matrix)
+
     def consume_fem_solves(self, count: int) -> None:
         if count < 0:
             raise ValueError("FEM solve count must be nonnegative")
@@ -190,6 +228,7 @@ class FormaMechAgentHarness:
             raise ValueError(f"workspace_root must be a directory: {root}")
         self.workspace_root = root
         self.budget = HarnessBudget() if budget is None else budget
+        self.circuit_breaker = AgentResourceCircuitBreaker(self.budget)
         if registry is None:
             from piginot.harness.catalog import build_default_registry
 
@@ -506,6 +545,7 @@ class FormaMechAgentHarness:
                     f"max_wall_time_s={self.budget.max_wall_time_s:.1f}s"
                 )
 
+            self.circuit_breaker.check_arguments(capability, args)
             validate_json_schema_args(spec.name, spec.input_schema, args)
 
             if self.state is HarnessSessionState.INITIALIZED:
@@ -563,7 +603,11 @@ class FormaMechAgentHarness:
                     ledger_entry_sha256=entry_sha,
                 )
 
-            result = dict(handler(ctx, args))
+            result = dict(
+                self.circuit_breaker.execute_guarded(
+                    capability, lambda: handler(ctx, args)
+                )
+            )
             dt = time.perf_counter() - t0
             self.total_wall_time_s += dt
             receipt = ctx.receipt_sha256

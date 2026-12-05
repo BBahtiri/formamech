@@ -1,0 +1,53 @@
+name: License Audit (Pure-MIT Gate)
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  mit-license-gate:
+    name: Verify zero GPL/AGPL transitive dependencies in core & [all-mit]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Set up Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: "3.11"
+      - name: Install core and [all-mit,verify-lite,trust-sign] extras
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir -e ".[all-mit,verify-lite,trust-sign]" pip-licenses
+      - name: Audit transitive licenses (fail on GPL/AGPL)
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          import subprocess
+          import sys
+
+          raw = subprocess.check_output(
+              [sys.executable, "-m", "piplicenses", "--format=json", "--with-urls"],
+              text=True,
+          )
+          packages = json.loads(raw)
+          forbidden = re.compile(r"\b(A?GPL|GNU General Public|Affero)\b", re.IGNORECASE)
+          violations = []
+          for pkg in packages:
+              lic = str(pkg.get("License", ""))
+              if forbidden.search(lic) and "LGPL" not in lic.upper() and "Lesser" not in lic:
+                  violations.append((pkg["Name"], pkg["Version"], lic))
+              if pkg["Name"].lower() == "gmsh":
+                  violations.append((pkg["Name"], pkg["Version"], "gmsh forbidden in MIT install"))
+
+          print(f"Audited {len(packages)} installed packages.")
+          if violations:
+              for name, ver, lic in violations:
+                  print(f"LICENSE VIOLATION: {name}=={ver} ({lic})", file=sys.stderr)
+              sys.exit(1)
+          print("PASS: Zero GPL/AGPL transitive dependencies detected.")
+          PY

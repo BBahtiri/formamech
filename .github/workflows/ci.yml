@@ -34,7 +34,7 @@ jobs:
       - name: Install development environment
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,geometry,physics,fem,ml,verify,cad,plot]"
+          python -m pip install -e ".[dev,geometry,physics,fem,ml,verify,cad-gpl,plot,ui,mcp]"
       - name: Lint
         run: python -m ruff check .
       - name: Check formatting
@@ -123,7 +123,7 @@ jobs:
       - name: Install the minimum Streamlit release and Chromium
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          python -m pip install -e ".[cad,dev,plot,ui,verify]" "streamlit==1.51.0" "playwright==1.65.2" "uv==0.8.17"
+          python -m pip install -e ".[cad-gpl,dev,plot,ui,verify]" "streamlit==1.51.0" "playwright==1.65.2" "uv==0.8.17"
           python -m playwright install chromium
       - name: Check M2 workbench coverage and Windows browser flows
         run: python -m pytest tests/ui --cov=src/piginot/ui/workbench --cov-fail-under=85
@@ -144,7 +144,7 @@ jobs:
             $wheel = (Get-ChildItem -LiteralPath "$packageDir/$variant" -Filter '*.whl').FullName
             uv venv "$venv"
             $python = Join-Path $venv 'Scripts/python.exe'
-            uv pip install --python "$python" "$wheel[ui,cad,verify,plot]" "streamlit==1.51.0" "playwright==1.65.2" pytest
+            uv pip install --python "$python" "$wheel[ui,cad-gpl,verify,plot]" "streamlit==1.51.0" "playwright==1.65.2" pytest
             & $python -c "import shutil, formamech; from pathlib import Path; assert shutil.which('node') is None; assert Path(formamech.__file__).is_relative_to(Path(r'$venv'))"
             & $python -m pytest -q tests/ui/test_workbench_browser.py -k 'fresh_workbench or picker_keyboard'
           }

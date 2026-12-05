@@ -166,6 +166,11 @@ class HarnessBudget:
     max_training_epochs: int = 400
     max_wall_time_s: float = 1_800.0
     require_qualified_for_export: bool = False
+    max_call_wall_time_s: float = 120.0
+    max_call_rss_mb: int = 4096
+    max_mesh_aspect_ratio: float = 250.0
+    min_dihedral_angle_deg: float = 1.0
+    max_estimated_condition_number: float = 1.0e12
 
     def __post_init__(self) -> None:
         if type(self.max_fem_solves) is not int or self.max_fem_solves < 0:
@@ -176,6 +181,27 @@ class HarnessBudget:
             raise ValueError("max_training_epochs must be an integer >= 0")
         if not math.isfinite(self.max_wall_time_s) or self.max_wall_time_s <= 0.0:
             raise ValueError("max_wall_time_s must be positive and finite")
+        if (
+            not math.isfinite(self.max_call_wall_time_s)
+            or self.max_call_wall_time_s <= 0.0
+        ):
+            raise ValueError("max_call_wall_time_s must be positive and finite")
+        if type(self.max_call_rss_mb) is not int or self.max_call_rss_mb < 64:
+            raise ValueError("max_call_rss_mb must be an integer >= 64")
+        if (
+            not math.isfinite(self.max_mesh_aspect_ratio)
+            or self.max_mesh_aspect_ratio < 1.0
+        ):
+            raise ValueError("max_mesh_aspect_ratio must be finite and >= 1.0")
+        if not math.isfinite(self.min_dihedral_angle_deg) or not (
+            0.0 <= self.min_dihedral_angle_deg < 60.0
+        ):
+            raise ValueError("min_dihedral_angle_deg must lie in [0, 60)")
+        if (
+            not math.isfinite(self.max_estimated_condition_number)
+            or self.max_estimated_condition_number < 1.0
+        ):
+            raise ValueError("max_estimated_condition_number must be finite and >= 1.0")
 
     def document(self) -> dict[str, Any]:
         return {
@@ -184,6 +210,13 @@ class HarnessBudget:
             "max_training_epochs": self.max_training_epochs,
             "max_wall_time_s": float(self.max_wall_time_s),
             "require_qualified_for_export": self.require_qualified_for_export,
+            "max_call_wall_time_s": float(self.max_call_wall_time_s),
+            "max_call_rss_mb": self.max_call_rss_mb,
+            "max_mesh_aspect_ratio": float(self.max_mesh_aspect_ratio),
+            "min_dihedral_angle_deg": float(self.min_dihedral_angle_deg),
+            "max_estimated_condition_number": float(
+                self.max_estimated_condition_number
+            ),
         }
 
     @classmethod
@@ -195,6 +228,13 @@ class HarnessBudget:
             max_wall_time_s=float(doc.get("max_wall_time_s", 1_800.0)),
             require_qualified_for_export=bool(
                 doc.get("require_qualified_for_export", False)
+            ),
+            max_call_wall_time_s=float(doc.get("max_call_wall_time_s", 120.0)),
+            max_call_rss_mb=int(doc.get("max_call_rss_mb", 4096)),
+            max_mesh_aspect_ratio=float(doc.get("max_mesh_aspect_ratio", 250.0)),
+            min_dihedral_angle_deg=float(doc.get("min_dihedral_angle_deg", 1.0)),
+            max_estimated_condition_number=float(
+                doc.get("max_estimated_condition_number", 1.0e12)
             ),
         )
 

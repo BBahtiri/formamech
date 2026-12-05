@@ -23,6 +23,8 @@ nav:
   - User guide: user-guide.md
   - Limitations: limitations.md
   - Epistemic assurance, PI-CP & CLPM: epistemic-assurance.md
+  - Deterministic certification (Tier 1.25): deterministic-certification.md
+  - GPU differentiable FEM backend: gpu-fem-backend.md
   - Examples: examples.md
   - Showcase demo suite: showcase-demos.md
   - Benchmarks: benchmarks.md

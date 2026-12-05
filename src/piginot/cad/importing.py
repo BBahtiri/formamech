@@ -68,7 +68,9 @@ def _backend() -> Any:
         gmsh = __import__("gmsh")
     except (ImportError, OSError) as error:
         raise CadImportError(
-            "dependency", "CAD import requires the cad extra and Gmsh native libraries"
+            "dependency",
+            "In-process OpenCASCADE CAD import requires `formamech[cad-gpl]` "
+            "(GPLv2+ Gmsh) or use `SubprocessGmshMesher` with an external gmsh CLI.",
         ) from error
     return gmsh
 

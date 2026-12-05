@@ -2,17 +2,17 @@
 
 **An open-source, pure-MIT, fail-closed Physics-AI and nonlinear mechanics platform—combining variational neural operators, mathematical error certification, exact FEM fallback, watertight CAD synthesis, real-time robotics control, and an autonomous AI-agent harness.**
 
-[![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![MIT License](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE) [![Development](https://img.shields.io/badge/status-development-orange)](CHANGELOG.md)
+[![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![MIT License](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE) [![Release 0.3.0](https://img.shields.io/badge/release-v0.3.0-0969da)](CHANGELOG.md)
 
 [Core Pillars](#core-pillars) · [Real-World Validation](#real-world-validation--reproducible-studies) · [Installation](#installation) · [Quick Start](#quick-start) · [Showcase Demos](docs/showcase-demos.md) · [Viscoelastic Showcase](#end-to-end-viscoelastic-cad-showcase) · [AI-Agent & MCP Harness](#autonomous-ai-agent--mcp-harness) · [Train & Qualify](#train-and-qualify-on-your-own-cad) · [Capabilities & Guides](#complete-capability--documentation-map) · [Limitations](docs/limitations.md) · [Cite](#how-to-cite)
 
-FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-strain hyperelasticity, viscoelasticity, elastoplasticity, fracture, contact, coupled electro-thermal-mechanical multiphysics, and soft/continuum robotics. Every prediction, adapter, optimized CAD part, and agent action runs inside a deterministic, CPU-accessible, cryptographically auditable verification architecture governed by **ASME V&V 10** epistemic discipline and **SAE AS6983** conservative bounds.
+FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-strain hyperelasticity, viscoelasticity, elastoplasticity, fracture, contact, coupled electro-thermal-mechanical multiphysics, and soft/continuum robotics. Every prediction, adapter, optimized CAD part, and agent action runs inside a deterministic, CPU-accessible, cryptographically auditable verification architecture governed by **ASME V&V 10** epistemic discipline and **draft SAE ARP6983 / EUROCAE ED-324** conservative bounds.
 
 ```mermaid
 flowchart LR
     A["CAD / SimOps / Lab Data<br/>2D/3D STEP · DXF · .inp/.cdb/.bdf/.k · DIC/FOS"] --> B["Physics & Dual Nonlinear FEM<br/>TET10 · ETM · Visco · J2 · Contact · Cosserat"]
     B --> C["Variational Neural Operators<br/>PI-GINOT · Multi-Topology · PANN · 3D LoRA"]
-    C --> D["Fail-Closed Verification Funnel<br/>OOD Gate · DWR Adjoint · AS6983 · SNAP · Exact FEM"]
+    C --> D["Fail-Closed Verification Funnel<br/>OOD Gate · DWR Adjoint · draft ARP6983/ED-324 · SNAP · Exact FEM"]
     D --> E["Certified Outputs<br/>RFC 8785 Receipts · Watertight STEP · kHz Control · MCP / FMU / ROS 2"]
 ```
 
@@ -35,9 +35,9 @@ Every animation below is driven live on CPU by **FormaMech's 3D Neural Operator 
 ## Core Pillars
 
 ### 1. Fail-Closed Verification, OOD Refusal & Exact FEM Fallback
-- **4-tier serving funnel:** **Tier 0** (`~11.6 ms` zero-FEM admissibility: `det F > 0`, exact Dirichlet compliance, `TET4` incompressibility locking refusal at $\nu \ge 0.45$), **Tier 1** (AS6983 conservative split-conformal bounds and live **P4 DWR adjoint** QoI error attribution via one linear adjoint solve), **Tier 1.5** (label-free Test-Time Physics LoRA), and **Tier 2** (**Spectral Warm-Start Repair** rescuing folded `det F < 0` states, **SNAP** safeguarded neural preconditioning, and exact dual-backend FEM fallback with `1.77e-15` cross-backend parity).
+- **5-tier fail-closed serving funnel:** **Tier 0** (`~11.6 ms` zero-FEM admissibility: `det F > 0`, exact Dirichlet compliance, `TET4` incompressibility locking refusal at $\nu \ge 0.45$), **Tier 1** (PI-CP, multi-granularity Laplacian-smoothed case-wise OOF conformal bounds, draft `ARP6983/ED-324` bounds, and live **P4 DWR adjoint** QoI attribution), **Tier 1.25** (**deterministic Prager–Synge hypercircle + IEEE-754 outward-rounded ball quadrature** with finite-strain Newton–Kantorovich contraction, `docs/deterministic-certification.md`), **Tier 1.5** (label-free 2D/3D Test-Time Physics LoRA with Track 3A Pre-PINO Sobolev preconditioning and NeuroForge residual-floor/aliasing guards), and **Tier 2** (**Spectral Warm-Start Repair**, **wall-clock EMA-gated SNAP** safeguarded preconditioning, and exact dual-backend CPU/GPU `TET10` FEM fallback with `<= 1e-12` parity).
 - **Topology & geometry OOD refusal:** `GeometryOODDetector` and `MultiTopologyOODDetector3D` enforce Mahalanobis and topological (`genus` / Euler characteristic) gates, deterministically refusing out-of-distribution geometries before serving.
-- **Cryptographic provenance & governance:** RFC 8785 canonical SHA-256 Trust Receipts, hash-chained `SignedAuditLedger`, tamper-checked `safetensors`, `HITL_SIGNOFF_MACHINE`, fail-closed `--require-qualified` deployment gates, and JSON-LD / ReqIF 1.2 / **EU AI Act Annex IV** exports.
+- **Cryptographic provenance, Sigstore signing & CloakFEM MCP defense:** RFC 8785 canonical SHA-256 Trust Receipts (`VerificationTier.HYPERCIRCLE_CERTIFIED`), optional Sigstore / DSSE bundle signing (`formamech bundle sign`, `formamech-verify`), hash-chained `SignedAuditLedger`, CloakFEM pre-assembly mesh-pathology/conditioning/RSS circuit-breaker + hard epistemic-elevation firewall, `HITL_SIGNOFF_MACHINE`, fail-closed `--require-qualified` gates, and JSON-LD / ReqIF 1.2 / **EU AI Act Annex IV** exports.
 
 ### 2. ASME V&V 10 Epistemic Honesty & Physical Lab-Test Reduction
 - **Strict epistemic separation:** Numerical verification (`ClaimLevel`, capped at `HOLDOUT_VERIFIED` in the byte-frozen verification status module) is tracked strictly orthogonally to physical experimental validation (`ExperimentalValidationTier`). Newly compiled candidates default to `NOT_VERIFIED` until formally qualified.
@@ -82,7 +82,7 @@ All validation runners are pure-MIT scripts that fetch and SHA-256-verify public
 
 | Study | Open-Source Dataset (`CC0-1.0` / `CC-BY-4.0`) | 3D Physics & Scale | Key Verified Result | Epistemic Scope |
 | :--- | :--- | :--- | :--- | :--- |
-| **Study 1 — 3D Multiphysics CHT** | `UARK-NED3/ColdPlate-CFD-2000sims` | `55,242`-node 3D dual-chip liquid-cooled cold plate | **`4.81 K`** 3D RMSE (**`R² = 0.9829`**), **`0.014 Pa`** $\Delta p$ MAE, **`0.13%`** 1st-Law residual, **`277 ms`** CPU, **AS6983 `5/5` PASS** | Numerical verification vs. blind 3D CFD (`experimental_validation = False`) |
+| **Study 1 — 3D Multiphysics CHT** | `UARK-NED3/ColdPlate-CFD-2000sims` | `55,242`-node 3D dual-chip liquid-cooled cold plate | **`4.81 K`** 3D RMSE (**`R² = 0.9829`**), **`0.014 Pa`** $\Delta p$ MAE, **`0.13%`** 1st-Law residual, **`277 ms`** CPU, **draft ARP6983/ED-324 `5/5` PASS** | Numerical verification vs. blind 3D CFD (`experimental_validation = False`) |
 | **Study 2 — Cross-Geometry 3D Mechanics** | `AgentFEM-Bracket-Elasticity` & `Pipe-Components` | Unified `832K`-param `MultiTopologyOperator3D` across **3 CAD families** *(zero family IDs)* | Unseen brackets **`5.24%`**, elbows **`2.09%`**, pipes **`1.84%`**; **`0.0 mm`** clamp err; **`100%` OOD refusal (`7/7`)**; **`5.2 s`** 3D LoRA on `3.2 m` elbows | Numerical verification vs. blind 3D FEM (`experimental_validation = False`) |
 | **Study 3 — 3D Structural Digital Twin** | `SUM4Re` FOS Steel Beam (`Zenodo 22686007`) | `4,551`-node (`13,653`-DOF) `TET10` reclaimed `IPE 200` crane beam, trained on **0 lab labels** | **`1.44 ms` (`694 Hz`, `3,287×` speedup)**; blind on **`21,327` real FOS samples**: **`10.71 µε` RMSE (`R² = 0.9750`)**, `0.92 kN` inverse loads, uncovers `97.5 → 264.2 MPa` hidden pin surge | Dual separation: numerical `HOLDOUT_VERIFIED` + strictly blind physical FOS validation |
 | **Study 4 — 3D Phase-Field Fracture Warm-Start** | `CARPIUC` Mortar Fracture (`Zenodo 3233491`) | 3D AT2 Miehe spectral-split fracture vs. 6 RILEM physical coupons | Unseen Bažant $G_{f0}$: **`-22.3%`** Miehe Newton solves, **`-67.2%`** at snap-through, **`1.33×` exact wall speedup** with zero-approximation parity; **`901×`** 50-sample MC UQ | Zero-approximation `SINGLE_POINT_VERIFIED` parity + transparent physical coupon comparison |
@@ -93,12 +93,12 @@ All validation runners are pure-MIT scripts that fetch and SHA-256-verify public
 
 | Study | Real Hardware Dataset(s) | Core FormaMech Capabilities | Key Verified Result | Speed & Certification |
 | :--- | :--- | :--- | :--- | :--- |
-| **R1 — Tactile Elastomer** | `feats-gelsight-mini` STEP + `glowtact` (`3,997` CNC probes) | 3D `TET10` SDF contact FEM, DiffMJX CFD, V&V 10 hybrid, active test planner | Blind RMSE **`0.687 N`** (**70%** cut vs. raw FEM), **`39.7%` fewer CNC probes** (`14` vs. `23.2`) | **`1.26 ms` (`796 Hz`)** · V&V 10 `VALIDATED` · AS6983 CERTIFIED |
-| **R2 — Continuum Robot** | `crl-ctcr-pose` (`100k` EM `SE(3)` poses) + Gotelli 9-disk | Leak-free episode split, finite-rotation `SE(3)` Cosserat & solid Capstan tendons, FBG inverse | Blind (`5,000` poses): **`0.710 mm`** 3D tip RMSE; FBG inverse **`0.0003 N`** under `4 µε` noise | **`0.53 ms` (`1,898 Hz`)** · AS6983 CERTIFIED (`0.986 mm`) |
+| **R1 — Tactile Elastomer** | `feats-gelsight-mini` STEP + `glowtact` (`3,997` CNC probes) | 3D `TET10` SDF contact FEM, DiffMJX CFD, V&V 10 hybrid, active test planner | Blind RMSE **`0.687 N`** (**70%** cut vs. raw FEM), **`39.7%` fewer CNC probes** (`14` vs. `23.2`) | **`1.26 ms` (`796 Hz`)** · V&V 10 `VALIDATED` · draft ARP6983/ED-324 aligned |
+| **R2 — Continuum Robot** | `crl-ctcr-pose` (`100k` EM `SE(3)` poses) + Gotelli 9-disk | Leak-free episode split, finite-rotation `SE(3)` Cosserat & solid Capstan tendons, FBG inverse | Blind (`5,000` poses): **`0.710 mm`** 3D tip RMSE; FBG inverse **`0.0003 N`** under `4 µε` noise | **`0.53 ms` (`1,898 Hz`)** · draft ARP6983/ED-324 aligned (`0.986 mm`) |
 | **R3 → R3-v2 — Soft Pneumatic & ACP-CQR** | Pneumatic Hysteresis (`240k` samples) + Joshi & Paik + `SPONGE` *(Tier B)* | 3D `TET10` Prony+Mullins follower-pressure FEM ($\dot{\mathcal{D}} \ge 0$), passive PHNN, QP-MPC + online `ACP-CQR` CBF | Blind Cycle-4 RMSE cut **`51.7%`** (`0.512 → 0.247 mm`); Joshi upgraded **`REJECTED → VALIDATED`**; **`0` CBF violations** (vs. `63` unfiltered) & `-33.5%` braking gap | **`0.47 ms` (`2,118 Hz` CPU)** · `5/5` PASS · V&V 10 `VALIDATED` |
-| **R4 → R8 — Surgical Brain Tissue** | Human Brain 1–7 (`182` specimens, 7 donors, `85.9–434 Pa`) + liver phantom | Ultra-soft kPa 3D `TET10` FEM, `V7-R3` 2-probe online `PanoConstitutiveIdentifier`, tumor localization | Unseen donors: RMSE slashed **`90.45%` (`210.5 → 20.11 Pa`**, hybrid **`13.73 Pa`**), upgraded **`REJECTED → VALIDATED`**, **`100%` AS6983**; tumor localized to **`0.09 mm`** | **`0.46 ms`** 2-probe ID · `4/4` PASS |
+| **R4 → R8 — Surgical Brain Tissue** | Human Brain 1–7 (`182` specimens, 7 donors, `85.9–434 Pa`) + liver phantom | Ultra-soft kPa 3D `TET10` FEM, `V7-R3` 2-probe online `PanoConstitutiveIdentifier`, tumor localization | Unseen donors: RMSE slashed **`90.45%` (`210.5 → 20.11 Pa`**, hybrid **`13.73 Pa`**), upgraded **`REJECTED → VALIDATED`**, **`100%` draft ARP6983/ED-324**; tumor localized to **`0.09 mm`** | **`0.46 ms`** 2-probe ID · `4/4` PASS |
 | **R5 → R5-v2 — NIST Assembly Co-Design** | `REASSEMBLE` NIST Task Board #1 (`428,683` 30 Hz Franka frames, 45 episodes) | `V7-R4` 36D Port-Hamiltonian power-residual jamming guard + FEM-certified 3D SIMP + watertight STEP | Blind episode jamming **AUROC `0.619 → 0.908`**, Recall **`80.0%`**, FPR **`9.96%`**; **FEM-certified** 3D finger + **watertight STEP** (`0` open edges) + MJCF / ROS 2 | **`0.019 ms` / seg** · `3/3` PASS · `CERTIFIED` |
-| **R6 — Dynamic Tactile Slip** | Meta Sparsh TacBench (`102,628` frames, *Tier C eval-only*) | Coupled 3D `TET10` normal+shear contact FEM + Coulomb friction-cone slip estimator | Blind (`19,727` frames): 3-axis force RMSE **`0.0451 N`**, slip **AUROC `0.9998`**, AS6983 **`95.18%`** | **`0.42 ms` (`2,376 Hz` CPU)** · `4/4` PASS |
+| **R6 — Dynamic Tactile Slip** | Meta Sparsh TacBench (`102,628` frames, *Tier C eval-only*) | Coupled 3D `TET10` normal+shear contact FEM + Coulomb friction-cone slip estimator | Blind (`19,727` frames): 3-axis force RMSE **`0.0451 N`**, slip **AUROC `0.9998`**, draft ARP6983/ED-324 **`95.18%`** | **`0.42 ms` (`2,376 Hz` CPU)** · `4/4` PASS |
 | **R7 — Real-to-Sim Two-Way Coupling** | `PhysCoRe` & `PhysTwin` (8 real RGB-D deformable episodes) | 3D `TET10` Prony+Mullins calibration + `LiveSimulatorCoupler` zero-copy C-ABI | Blind 3D Chamfer **`3.635 mm`** (`-34.1%` vs. elastic); C-ABI parity **`0.0` exact**, `stop_grad` verified | **`4.79 ms` / step** · `3/3` PASS |
 | **R9 — Closed-Loop Continuum CLIK** | Gotelli 9-disk 2-section 5-DOF Nitinol + `CRL-CTCR` | `OperatorClikController` + nullspace obstacle repulsion + `ACP-CQR` CBF | Closed-loop 3D figure-8 RMSE **`0.231 mm`**, **`0` collisions** (`15.02 mm` min clearance) | **`0.99 ms` (`1,015 Hz` CPU)** · `3/3` PASS |
 | **R10 — Adversarial Stress & 1M Scaling** | Injected `det F <= 0`, `96%` crush, `100×` bursts, cross-domain OOD, `10k → 1M` meshes | `V7-R6` `Surface3DEnergyOperator` (AB-UPT + Transolver++ + LRQ) + fail-closed guards | **`5/5` (`100%`)** adversarial FEM refusal; **`20/20` (`100%`)** severe OOD refusal (`0%` false); **`1M` nodes in `831.4 ms` (`454.6 MB` RSS)**, TorchScript diff **`0.0`** | **Chunk drift `2.79e-9`** · `4/4` PASS |
@@ -107,7 +107,7 @@ All validation runners are pure-MIT scripts that fetch and SHA-256-verify public
 
 ## Installation
 
-Use **Python 3.11, 3.12, or 3.13** and Git. FormaMech is currently installed from source (`0.2.0.dev0`) until a package-index release is published; the repository checkout also provides shipped bundles and runnable examples.
+Use **Python 3.11, 3.12, or 3.13** and Git (`v0.3.0`). FormaMech enforces a strict pure-MIT/permissive default installation firewall ([THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)) — the GPLv2+ Python `gmsh` package is isolated behind an explicit opt-in `[cad-gpl]` extra, while MIT-safe external CLI meshing (`SubprocessGmshMesher`) and full pure-MIT verification/FEM/GPU stacks install cleanly via `[all-mit]`.
 
 ```bash
 git clone https://github.com/BBahtiri/formamech.git
@@ -130,21 +130,24 @@ source .venv/bin/activate
 Install the extras matching your workflow:
 
 ```bash
-# Full CAD import, nonlinear FEM, training, verification & plotting (recommended)
-python -m pip install -e ".[cad,verify,plot]"
+# Full pure-MIT/permissive stack (FEM, ML, verification, plotting, MCP, export — zero GPL wheels)
+python -m pip install -e ".[all-mit]"
 formamech --version
+formamech doctor --check-mesher
 ```
 
-| Extra | Purpose |
-| :--- | :--- |
-| `.` (base) | Contracts, metadata-only planning, RFC 8785 receipts |
-| `.[runtime]` | Lightweight bundle prediction (`numpy`, `torch`, `safetensors`) — no CAD/FEM stack required |
-| `.[cad,verify,plot]` | OpenCASCADE STEP/DXF import (`gmsh`, `ezdxf`), dual FEM (`torch-fem`, `scikit-fem`), training, qualification & plots |
-| `.[ui]` | Interactive 2D & 3D WebGL Workbench (`streamlit`, `plotly`) |
-| `.[mcp]` | Model Context Protocol (MCP 2024-11-05) server for autonomous AI agents |
-| `.[export,scale]` | ONNX Runtime export (`onnx`, `onnxruntime`) and AMG iterative solver scaling (`pyamg`) |
+| Extra | Purpose | License Tier |
+| :--- | :--- | :---: |
+| `.` (base) | Contracts, metadata-only planning, RFC 8785 receipts, `formamech-verify` CLI | Pure MIT |
+| `.[verify-lite]` | Lightweight Trust Receipt, PI-CP, Prager–Synge & bundle verification (`numpy`, `scipy`) — no PyTorch/CAD | Permissive |
+| `.[runtime]` | Lightweight bundle prediction (`numpy`, `torch`, `safetensors`) — no CAD/FEM stack | Permissive |
+| `.[all-mit]` | Full permissive stack: DXF/mesh I/O, dual CPU/GPU `TET10` FEM, PANN/GSM/Pre-PINO, Tier 1.25 hypercircle, MCP, `FormaBench`, plots | Permissive |
+| `.[gpu-fem]` | Optional `torch-sla` CUDA/AMG sparse acceleration for device-resident `torch-sla-3d` backend ([GPU FEM guide](docs/gpu-fem-backend.md)) | Apache-2.0 |
+| `.[trust-sign]` | Optional Sigstore OIDC keyless DSSE bundle signing (`model-signing>=1.1.1`) | Apache-2.0 |
+| `.[ui]` | Interactive 2D & 3D WebGL Workbench (`streamlit`, `plotly`) | Permissive |
+| `.[cad-gpl]` | **Explicit opt-in** in-process Python `gmsh` OpenCASCADE bindings (GPLv2+ with exception; isolated from `[cad]` and `[all-mit]`) | GPLv2+ (opt-in) |
 
-*On Linux, the Gmsh CAD backend may require the system GLU library (`libglu1-mesa` on Ubuntu/Debian); see the [CAD setup guide](docs/campaigns/own-cad-workflow.md#import-and-inspect). If you previously installed the older `piginot` distribution, use a fresh virtual environment.*
+*For MIT-safe STEP meshing without installing GPL Python bindings, place a system `gmsh` binary on `PATH` (`formamech doctor --check-mesher`) or use `SubprocessGmshMesher`. On Linux, `gmsh` may require `libglu1-mesa`. If you previously installed the older `piginot` distribution, use a fresh virtual environment.*
 
 ---
 
@@ -345,10 +348,12 @@ formamech ingest --help
 | **Parametric CAD & 3D** | `PCAD` / `3D` | `TopologyStabilityGuard`, `GeometryOODDetector`, OpenCASCADE 3D `TET10` FEM, $O(N \cdot S)$ `Surface3DEnergyOperator` (`165.4×` lug speedup, `N* = 59`) | [Parametric CAD](docs/parametric_cad.md) · [3D Workflow](docs/workflow_3d.md) |
 | **3D Scaling & Interop** | `v0.3` | `pcg-amg`/`gmres-ilu` sparse solvers, neural coarse-space deflation, GPU compute governance, 3D assemblies/contact, modal & thermo-mechanics, VTU/PVD/glTF export | [v0.3 Capabilities](docs/v3-capabilities.md) |
 | **Agent Harness & 3D Prod** | `v0.4` | 18-tool MCP server, `formamech agent`, external solver oracles (`ccx`, Abaqus, MAPDL, DOLFINx), shipped 3D foundation checkpoint, shells/beams, eigen/Riks buckling, dynamics, fatigue & AT2 fracture, 3D SIMP/FFD, fleet & continual qualification | [v0.4 Agent Harness](docs/v4-agent-harness.md) |
-| **Production Trust & ETM** | `v0.5` | `< 1%`-overhead 3D AS6983 UQ, element-bound hotspots (NAFEMS `LE10`), physics-regime guards, ASME V&V 10 hybrid grounding & active test planner, SimOps fabric, DfM + watertight B-Rep STEP + GD&T, EU AI Act Annex IV & HITL signoff, 3D ETM multiphysics (NAFEMS `T1/T3/T4/LE11`) | [v0.5 Production Gap](docs/v5-production-gap.md) |
+| **Production Trust & ETM** | `v0.5` | `< 1%`-overhead 3D draft ARP6983/ED-324 UQ, element-bound hotspots (NAFEMS `LE10`), physics-regime guards, ASME V&V 10 hybrid grounding & active test planner, SimOps fabric, DfM + watertight B-Rep STEP + GD&T, EU AI Act Annex IV & HITL signoff, 3D ETM multiphysics (NAFEMS `T1/T3/T4/LE11`) | [v0.5 Production Gap](docs/v5-production-gap.md) |
 | **Robotics & Control** | `v0.6`–`v0.7` | 3D SDF contact + DiffMJX CFD, `SE(3)` Cosserat & solid Capstan tendons, 3D Prony+Mullins follower-pressure FEM, passive PHNN QP-MPC + online `ACP-CQR` CBF, operator CLIK, 2-probe `PANO` tissue ID, C-ABI live two-way coupling, `1M`-node CPU scaling | [v0.6 Robotics](docs/v6-robotics.md) · [v0.7 Robotics](docs/v7-robotics.md) · [Studies R1–R10](docs/robotics-studies.md) |
-| **Safeguarded Preconditioning** | `SNAP` | Multilevel nonlinear neural preconditioning with exact Dirichlet compliance, `det F > 0`, Armijo/residual merit safeguards & adaptive Newton cooldown | [SNAP Guide](docs/snap_preconditioning.md) |
-| **Neural Materials & FEMU** | `PANN` | Finite-strain Polyconvex Augmented Neural Networks (`W(I)=0`, `P(I)=0`, elliptic everywhere) + adaptive POD + ESCW hyperreduced FEMU with exact reduced adjoints | [Neural FEMU Guide](docs/neural_femu.md) |
+| **Safeguarded Preconditioning** | `SNAP` / `v0.3` | Multilevel nonlinear neural preconditioning with exact Dirichlet compliance, `det F > 0`, Armijo/residual merit safeguards & wall-clock merit-efficiency EMA cooldown | [SNAP Guide](docs/snap_preconditioning.md) |
+| **Deterministic Certification** | `Tier 1.25` / `v0.3` | Prager–Synge hypercircle + IEEE-754 outward-rounded ball quadrature (`PragerSyngeCertifier`, optional `python-flint`), Airy stress potential, Newton–Kantorovich finite-strain contraction & `VerificationTier.HYPERCIRCLE_CERTIFIED` | [Deterministic Certification](docs/deterministic-certification.md) |
+| **GPU FEM & `torch-sla-3d`** | `P2-B` / `v0.3` | Device-resident pure-PyTorch `TET10`/`TET4` float64 assembly (`<= 1e-12` parity), matrix-free tangent matvec, multiplicative `F = F_m F_th F_ch` swelling seam & `torch-sla` direct/AMG/CG + `O(1)` adjoints | [GPU FEM Backend](docs/gpu-fem-backend.md) |
+| **Neural Materials, GSM & IPC** | `Tracks 2–4` / `v0.3` | Finite-strain `PANN` (`W(I)=0`, `P(I)=0`, elliptic everywhere) + real 6-hole rubber/18-coupon validation, `STATEFUL_NEURAL` GSM ($\mathcal{D} \ge 0$), pure-MIT 3D CCD-filtered IPC contact, `BatchedNewtonWarpCoupler` & `FormaBench` (`formamech bench trust`) | [Neural FEMU Guide](docs/neural_femu.md) · [Real-World Validation](docs/real-world-validation.md) |
 
 ### Material Models
 
@@ -382,7 +387,7 @@ If FormaMech contributes to your research, cite the software and record the exac
   author  = {Bahtiri, Betim},
   title   = {{FormaMech}},
   year    = {2026},
-  version = {0.2.0.dev0},
+  version = {0.3.0},
   url     = {https://github.com/BBahtiri/formamech}
 }
 ```
@@ -404,7 +409,7 @@ python -m pytest --cov=src/formamech --cov=src/piginot --cov-fail-under=90
 
 ## License and Attribution
 
-FormaMech is licensed under the [MIT License](LICENSE). Adapted components and optional dependencies retain their own licences; see [upstream sources](docs/adr/upstream-sources.md).
+FormaMech is licensed under the [MIT License](LICENSE). Third-party dependency license boundaries and the GPLv2+ `[cad-gpl]` isolation firewall are documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and [upstream sources](docs/adr/upstream-sources.md).
 
 FormaMech does not claim a faithful reproduction of GNOT or GINO, nor of GINOT. The shipped DogBone and notched bundles use this project's energy-form operator:
 

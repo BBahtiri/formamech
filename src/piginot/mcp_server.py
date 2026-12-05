@@ -403,6 +403,9 @@ class FormaMechMcpServer:
         args = {} if arguments is None else arguments
         if not isinstance(args, Mapping):
             raise TypeError("tool arguments must be a JSON object")
+        from piginot.harness.circuit_breaker import reject_epistemic_override_args
+
+        reject_epistemic_override_args(args, capability=spec.name)
         _validate_tool_arguments(spec.name, spec.input_schema, args)
         return spec.handler(args)
 

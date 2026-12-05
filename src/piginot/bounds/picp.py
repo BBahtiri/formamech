@@ -16,7 +16,8 @@ yielding locally adaptive two-sided prediction bands
         f_\\theta(x) + q_{1-\\alpha}(1 + \\lambda R(x)/r_{\\text{scale}})
     \\right]
 
-and conservative AS6983 one-sided upper shifts protecting against peak
+and conservative one-sided upper shifts (aligned with draft SAE ARP6983 /
+EUROCAE ED-324; non-certified alignment) protecting against peak
 underprediction, plus automatic fail-closed FEM fallback triggers when the
 calibrated half-width exceeds a declared tolerance or when an out-of-distribution
 (OOD) detector flags violation of the exchangeability assumption.

@@ -25,6 +25,7 @@ from formamech.ui import (
     validate_boundaries_against_preview,
 )
 
+import formamech
 from piginot.contracts import Unit
 from piginot.ui.workbench.job_runner import JobRecord
 from piginot.ui.workbench.state import canonical_settings_bytes
@@ -198,7 +199,7 @@ def test_job_runner_lifecycle_poll_logs_and_cancel(tmp_path: Path) -> None:
     assert final.state == "SUCCEEDED"
     assert final.exit_code == 0
     assert final.latest_checkpoint_step == 10
-    assert "0.2.0" in runner.read_log_tail(rec.job_id)
+    assert formamech.__version__ in runner.read_log_tail(rec.job_id)
     assert len(runner.list_jobs()) == 1
 
     # JobRecord round-trip and validation

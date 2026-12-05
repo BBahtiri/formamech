@@ -10,6 +10,16 @@ from piginot.benchmarks.external_data import (
     prepare_dataset_cache,
     resolve_dataset_spec,
 )
+from piginot.benchmarks.formabench import (
+    FORMABENCH_CANDIDATE_SCHEMA,
+    FORMABENCH_SCHEMA,
+    FormaBenchCandidate,
+    FormaBenchLeaderboard,
+    FormaBenchModelResult,
+    FormaBenchRunner,
+    run_builtin_formabench_suite,
+    verify_formabench_leaderboard,
+)
 from piginot.benchmarks.industry_suite import (
     INDUSTRY_BENCHMARK_SCHEMA,
     BcShiftStressResult,
@@ -29,11 +39,17 @@ __all__ = (
     "BENCHMARK_REPORT_SCHEMA",
     "DATASET_REGISTRY",
     "EXTERNAL_DATASET_MANIFEST_SCHEMA",
+    "FORMABENCH_CANDIDATE_SCHEMA",
+    "FORMABENCH_SCHEMA",
     "INDUSTRY_BENCHMARK_SCHEMA",
     "BcShiftStressResult",
     "BenchmarkProfile",
     "BenchmarkReport3D",
     "ExternalDatasetSpec",
+    "FormaBenchCandidate",
+    "FormaBenchLeaderboard",
+    "FormaBenchModelResult",
+    "FormaBenchRunner",
     "IndustryBenchmarkConfig",
     "IndustryBenchmarkReport",
     "LicenseTier",
@@ -43,5 +59,7 @@ __all__ = (
     "prepare_dataset_cache",
     "resolve_dataset_spec",
     "run_benchmark_suite_3d",
+    "run_builtin_formabench_suite",
     "run_industry_benchmark_suite",
+    "verify_formabench_leaderboard",
 )

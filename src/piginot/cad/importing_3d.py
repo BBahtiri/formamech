@@ -47,7 +47,8 @@ def _gmsh_module() -> Any:
     except (ImportError, OSError) as exc:
         raise CadImportError(
             "dependency",
-            "3D CAD import requires formamech[cad] and Gmsh OpenCASCADE libraries",
+            "In-process 3D OpenCASCADE CAD import requires `formamech[cad-gpl]` "
+            "(GPLv2+ Gmsh), or use `SubprocessGmshMesher` with an external gmsh CLI.",
         ) from exc
 
 
