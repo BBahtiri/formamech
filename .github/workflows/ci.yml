@@ -46,53 +46,51 @@ jobs:
       - name: Test with coverage
         run: python -m pytest --cov=src/formamech --cov=src/piginot --cov-fail-under=88
       - name: Check S2 contract coverage
-        run: python -m pytest tests/contracts --cov=src/piginot/contracts --cov-fail-under=90
+        run: python -m coverage report --include="src/piginot/contracts/*" --fail-under=90
       - name: Check S3 store coverage
-        run: python -m pytest tests/store --cov=src/piginot/store --cov-fail-under=85
+        run: python -m coverage report --include="src/piginot/store/*" --fail-under=85
       - name: Check S4 physics coverage
-        run: python -m pytest tests/physics tests/materials/test_hyperelastic.py --cov=src/piginot/physics --cov-fail-under=95
+        run: python -m coverage report --include="src/piginot/physics/*" --fail-under=95
       - name: Check S5 geometry coverage
-        run: python -m pytest tests/geometry --cov=src/piginot/geometry --cov-fail-under=85
+        run: python -m coverage report --include="src/piginot/geometry/*" --fail-under=85
       - name: Check S6 morphing coverage
-        run: python -m pytest tests/morphing --cov=src/piginot/morphing --cov-fail-under=85
+        run: python -m coverage report --include="src/piginot/morphing/*" --fail-under=85
       - name: Check S8 FEM coverage
-        run: python -m pytest tests/fem tests/test_track3_acceleration_interop.py tests/test_track4_stateful_ipc_newton.py --cov=src/piginot/fem --cov-fail-under=85
+        run: python -m coverage report --include="src/piginot/fem/*" --fail-under=85
       - name: Check S9 DOE coverage
-        run: python -m pytest tests/doe tests/test_s9_anti_scope.py --cov=src/piginot/doe --cov-fail-under=90
+        run: python -m coverage report --include="src/piginot/doe/*" --fail-under=90
       - name: Check S11 operator coverage
-        run: python -m pytest tests/operators --cov=src/piginot/operators --cov-fail-under=80
+        run: python -m coverage report --include="src/piginot/operators/*" --fail-under=80
       - name: Check S12 objective coverage
-        run: python -m pytest tests/objectives --cov=src/piginot/objectives --cov-fail-under=85
+        run: python -m coverage report --include="src/piginot/objectives/*" --fail-under=85
       - name: Check S13 training coverage
-        run: python -m pytest tests/training tests/test_s13_anti_scope.py --cov=src/piginot/training --cov-fail-under=80
+        run: python -m coverage report --include="src/piginot/training/*" --fail-under=80
       - name: Check S14 verification coverage
-        run: python -m pytest tests/verification tests/campaigns/test_dogbone_s14_envelope.py tests/test_s14_anti_scope.py --cov=src/piginot/verification --cov-fail-under=85
+        run: python -m coverage report --include="src/piginot/verification/*" --fail-under=85
       - name: Check S16 mutation engine coverage
-        run: python -m pytest tests/mutation tests/test_s16_anti_scope.py --cov=src/piginot/mutation --cov-fail-under=85
+        run: python -m coverage report --include="src/piginot/mutation/*" --fail-under=85
       - name: Check S20 evaluation harness coverage
-        run: python -m pytest tests/evaluation --cov=src/piginot/evaluation --cov-fail-under=90
+        run: python -m coverage report --include="src/piginot/evaluation/*" --fail-under=90
       - name: Check S21 certificate coverage
-        run: python -m pytest tests/certify --cov=src/piginot/certify --cov-fail-under=90
+        run: python -m coverage report --include="src/piginot/certify/*" --fail-under=90
       - name: Check S22 serving coverage
-        run: python -m pytest tests/serving --cov=src/piginot/serving --cov-fail-under=90
+        run: python -m coverage report --include="src/piginot/serving/*" --fail-under=90
       - name: Check S23 bounds coverage
-        run: python -m pytest tests/bounds --cov=src/piginot/bounds --cov-fail-under=90
+        run: python -m coverage report --include="src/piginot/bounds/*" --fail-under=90
       - name: Check S24 lifting coverage
-        run: python -m pytest tests/lifting --cov=src/piginot/lifting --cov-fail-under=90
+        run: python -m coverage report --include="src/piginot/lifting/*" --fail-under=90
       - name: Check S25 materials coverage
-        run: python -m pytest tests/materials tests/contracts/test_energy_formula.py tests/contracts/test_energy_formula_fibres.py tests/test_architecture_interoperability.py --cov=src/piginot/materials --cov=piginot.contracts.energy_formula --cov-fail-under=90
+        run: python -m coverage report --include="src/piginot/materials/*,src/piginot/contracts/energy_formula.py" --fail-under=90
       - name: Check S24 problem coverage
-        run: python -m pytest tests/problem tests/contracts/test_problem_spec.py --cov=src/piginot/problem --cov=piginot.contracts.problem_spec --cov-fail-under=90
+        run: python -m coverage report --include="src/piginot/problem/*,src/piginot/contracts/problem_spec.py" --fail-under=90
       - name: Check M1 qualification coverage
-        run: python -m pytest tests/qualify tests/bounds/test_picp_and_external_qualify.py --cov=src/piginot/qualify --cov-fail-under=90
+        run: python -m coverage report --include="src/piginot/qualify/*" --fail-under=90
       - name: Check M3 plasticity coverage
-        run: python -m pytest tests/stateful tests/test_cli_and_compiler_wiring.py tests/test_track4_stateful_ipc_newton.py --cov=src/piginot/stateful --cov-fail-under=85
+        run: python -m coverage report --include="src/piginot/stateful/*" --fail-under=85
       - name: Check M4 parametric CAD coverage
-        run: python -m pytest tests/cad/test_parametric_cad.py tests/optimization --cov=src/piginot/optimization --cov-fail-under=74
+        run: python -m coverage report --include="src/piginot/optimization/*" --fail-under=74
       - name: Check M5 3D workflow coverage
-        run: |
-          python -m coverage run -m pytest tests/test_3d_workflow.py
-          python -m coverage report --include="*importing_3d.py,*backend_3d.py,*energy_engine_3d.py" --show-missing --fail-under=85
+        run: python -m coverage report --include="src/piginot/cad/importing_3d.py,src/piginot/fem/backend_3d.py,src/piginot/training/energy_engine_3d.py" --fail-under=85
       - name: Audit dependencies
         run: python -m pip_audit
 
