@@ -97,7 +97,7 @@ def _load_real_bracket_stress_ensemble() -> tuple[
 
     # Deterministic fallback when external dataset cache is absent (e.g. clean CI)
     rng = np.random.default_rng(202601)
-    n_total = 120
+    n_total = 320
     n_nodes = 256
     x = np.linspace(0.0, 1.0, n_nodes)
     hotspot = 1.0 + 2.2 * np.exp(-((x - 0.18) ** 2) / 0.015)
