@@ -61,7 +61,7 @@ def test_primary_cli_and_subcommand_help_use_formamech(capsys):
     cli = importlib.import_module("formamech.cli")
     assert cli.build_parser().prog == "formamech"
     for arguments, expected in (
-        (["--version"], "formamech 0.3.0"),
+        (["--version"], "formamech 0.4.0"),
         (["compile", "--help"], "usage: formamech compile"),
         (["cad", "--help"], "usage: formamech cad"),
     ):
@@ -135,7 +135,7 @@ def test_module_cli_executes_under_the_new_name():
             text=True,
         )
         assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == "formamech 0.3.0"
+        assert result.stdout.strip() == "formamech 0.4.0"
 
 
 @pytest.mark.parametrize("first", ["formamech", "piginot"])

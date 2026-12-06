@@ -31,7 +31,7 @@ deployment:
 | **Pure-MIT Packaging & Gmsh GPLv2+ Firewall** | **Verified (`v0.3.0` CI Gate)** | Root `THIRD_PARTY_LICENSES.md`: `[all-mit]` and `[verify-lite]` contain zero GPL/AGPL dependencies; GPLv2+ `gmsh` isolated into opt-in `[cad-gpl]`; MIT-safe `SubprocessGmshMesher` + `CadKernelProtocol` seam | Porting the internal `gmsh.model.occ` solid-construction helpers to LGPL/Apache `build123d`/`cadquery-ocp` + `netgen` is deferred to Phase 3 (`v0.4.0`); live STEP meshing without `[cad-gpl]` requires a user-supplied `gmsh` binary on `PATH` |
 | **Regulatory Certification (FDA, EASA, FAA, ISO 26262)** | **Explicitly Out of Scope** | Emits traceable RFC 8785 / EU AI Act Annex IV / ReqIF 1.2 / ASME-aligned evidence bundles | **Non-claim:** FormaMech never grants regulatory certification or authority sign-off |
 
-*Limitations Sign-Off Renewal:* Reviewed and renewed for the **`v0.3.0`** consolidation release (`2026-12-04`) covering all Phase 1–2 and Tracks 2–4 capabilities above.
+*Limitations Sign-Off Renewal:* Reviewed and renewed for the **`v0.4.0`** FormaMech 2.0 release (`2026-12-06`) covering all Phase 0–3 capabilities alongside the v0.3.0 baseline.
 
 ---
 

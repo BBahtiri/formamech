@@ -2,7 +2,7 @@
 
 **An open-source, pure-MIT, fail-closed Physics-AI and nonlinear mechanics platform—combining variational neural operators, mathematical error certification, exact FEM fallback, watertight CAD synthesis, real-time robotics control, and an autonomous AI-agent harness.**
 
-[![PyPI](https://img.shields.io/pypi/v/formamech?color=1648c7)](https://pypi.org/project/formamech/) [![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![MIT License](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE) [![Release 0.3.0](https://img.shields.io/badge/release-v0.3.0-0969da)](CHANGELOG.md)
+[![PyPI](https://img.shields.io/pypi/v/formamech?color=1648c7)](https://pypi.org/project/formamech/) [![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![MIT License](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE) [![Release 0.4.0](https://img.shields.io/badge/release-v0.4.0-0969da)](CHANGELOG.md)
 
 [Core Pillars](#core-pillars) · [Real-World Validation](#real-world-validation--reproducible-studies) · [Installation](#installation) · [Quick Start](#quick-start) · [Showcase Demos](docs/showcase-demos.md) · [Viscoelastic Showcase](#end-to-end-viscoelastic-cad-showcase) · [AI-Agent & MCP Harness](#autonomous-ai-agent--mcp-harness) · [Train & Qualify](#train-and-qualify-on-your-own-cad) · [Capabilities & Guides](#complete-capability--documentation-map) · [Limitations](docs/limitations.md) · [Cite](#how-to-cite)
 
@@ -520,7 +520,7 @@ If FormaMech contributes to your research, cite the software and record the exac
   author  = {Bahtiri, Betim},
   title   = {{FormaMech}},
   year    = {2026},
-  version = {0.3.0},
+  version = {0.4.0},
   url     = {https://github.com/BBahtiri/formamech}
 }
 ```

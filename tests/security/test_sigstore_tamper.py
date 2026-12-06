@@ -107,7 +107,7 @@ def test_cli_doctor_and_bundle_sign_verify(
     rc_doc = cli.main(["doctor", "--check-mesher"])
     assert rc_doc == 0
     doc = json.loads(capsys.readouterr().out)
-    assert doc["version"] == "0.3.0"
+    assert doc["version"] == "0.4.0"
     assert doc["mesher"]["schema"] == "formamech.mesher-environment-v1"
 
     # Also test CLI bundle sign + verify roundtrip on a real repo bundle copy

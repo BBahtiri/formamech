@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "formamech"
-version = "0.3.0"
+version = "0.4.0"
 description = "Pure-MIT core & fail-closed Physics-AI platform: variational neural operators, deterministic PDE certification, nonlinear 2D/3D FEM, ASME V&V 10 validation, real-time robotics control, and sandboxed MCP agent harness"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

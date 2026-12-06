@@ -4,6 +4,32 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-06
+
+FormaMech 2.0 architecture release delivering Phases 0–3 across all six layers (`L0–L5`): universal `.fmb` v2.0 proof-carrying containers, whole-field NFCP + 3D CRE, 5-primitive Sensitivity MCP Oracle + Streamable HTTP transport, standalone WebGPU Studio, SE(3)-invariant Canonical Region Graph + CANTO NURBS + Maxwell $H(\mathrm{div})$ stress head, unified `L0/L1/L2` Continuous Precision Dial + HINTS/FPNO + ADR-204 immutable continual loop, zero-FEM EUCLID + Bayesian PANN discovery, heap-free C99 / native FMI 3.0 / eFMI edge export, 1 kHz HOCBF + globally $C^2$ smooth contact, Federated FormaHub CLI, and optional Reduced-Basis IBP/CROWN plugin.
+
+### Added
+
+- **Phase 0 — Architectural Spine (`W0.1–W0.6`):**
+  - Universal `.fmb` v2.0 container (`src/piginot/bundle/fmb_v2.py`) with ZIP/directory/OCI layouts, RFC 8785 digests, and lossless v1 readback (`src/piginot/bundle/compat.py`).
+  - Unified JSON-LD `CredibilityPassport` (`src/piginot/certify/passport.py`, `formamech-verify passport`) integrating ASME V&V 10/40, EU AI Act Annex IV, and ReqIF 1.2 exports.
+  - Pure-MIT/LGPL `[cad-occ]` OpenCASCADE STEP kernel seam (`src/piginot/cad/ocp_kernel.py`), modularized `src/piginot/harness/domains/`, lazy 9-plane `formamech.domains` facade, and `ShowcasePack` dual-purpose open-data runner contract.
+- **Phase 1 — Wedge & Viral Proof (`W1.1–W1.4`):**
+  - Whole-domain Banach sup-norm Normalized Functional Conformal Prediction (`src/piginot/bounds/nfcp.py`) and 3D Prager–Synge CRE bridge (`src/piginot/certify/hypercircle_3d_bridge.py`).
+  - 5-Primitive Sensitivity MCP Oracle (`src/piginot/mcp/oracle_profile.py`, `brep_sensitivity.py`) and stateless Streamable HTTP transport (`src/piginot/mcp/http_transport.py`, `formamech mcp serve --profile oracle --transport http`).
+  - WebGPU `.fmb` ONNX exporter (`src/piginot/export/webgpu_export.py`) and zero-install standalone `frontend/webgpu-studio/` SPA (`SubtleCrypto` local SHA-256 verification, ONNX Runtime Web, Three.js WebGPU/WebGL2).
+- **Phase 2 — Core Technical Leap (`W2.1–W2.5`):**
+  - SE(3)-invariant Canonical Region Graph (`src/piginot/cad/crg.py`, `ocp_nurbs.py`) with co-analytic face merging, stable `CanonicalFaceID` digests, and exact Cox–de Boor NURBS patches.
+  - Energy-Form CANTO NURBS operator (`src/piginot/operators/canto_nurbs.py`), identically divergence-free Maxwell $H(\mathrm{div})$ stress head (`src/piginot/operators/dual_stress_head.py`), and FEM-free trainer (`src/piginot/training/canto_engine.py`).
+  - Unified `L0/L1/L2` Continuous Precision Dial (`src/piginot/serving/dial.py`), symmetric two-level V-cycle HINTS/FPNO preconditioner (`src/piginot/serving/fpno_hints.py`), and ADR-204 immutable shadow continual buffer (`src/piginot/serving/shadow_buffer.py`).
+  - Zero-FEM EUCLID weak-form DIC discovery (`src/piginot/validation/euclid_weak.py`), S25 symbolic distillation (`src/piginot/materials/symbolic_distill.py`), and polyconvex-preserving Bayesian PANN Laplace posterior & next-lab-test recommender (`src/piginot/materials/bayesian_pann.py`).
+- **Phase 3 — Ecosystem Standard (`W3.1–W3.5`):**
+  - Deterministic heap-free ISO C99 edge runtime emitter (`src/piginot/export/c99_codegen.py`), native FMI 3.0 `.fmu` exporter with Clocks/Event Mode/directional derivatives (`src/piginot/export/fmi3_native.py`), and eFMI MCU container (`src/piginot/export/efmi_export.py`).
+  - Relative-degree-2 Conformal HOCBF + `BucklingRegimeGuard` (`src/piginot/robotics/hocbf.py`) and globally $C^2$-smooth separating-hyperplane contact with DLPack export (`src/piginot/fem/smooth_gap_contact.py`).
+  - Federated FormaHub catalog, OCI/HF puller, and `formamech hub` CLI (`src/piginot/hub/`, `.github/workflows/formahub-verify.yml`).
+  - Isolated optional MIT Reduced-Basis IBP/CROWN verifier plugin (`plugins/formamech-crown/`, ADR-205).
+  - Reproducible dual-purpose open-data validation & showcase gates across Phases 0–3 (`benchmarks/phase_suites/phase_{0,1,2,3}/`).
+
 ## [0.3.0] - 2026-12-04
 
 Consolidation, licensing compliance, deterministic certification, GPU FEM, and operational hardening release consolidating the `v0.3`–`v0.7` 3D/multiphysics/robotics/agent tracks, Tracks 2–4 real-world validation & stateful/IPC/Warp couplers, and Phase 1–2 strategic upgrades.

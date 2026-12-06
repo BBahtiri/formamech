@@ -254,7 +254,7 @@ def test_main_reports_bad_provenance_as_json(
     monkeypatch.setattr(
         installation[2], "require_clean_implementation_identity", corrupt
     )
-    assert smoke.main(["--expect-version", "0.3.0", *mode]) == 1
+    assert smoke.main(["--expect-version", "0.4.0", *mode]) == 1
     result = json.loads(capsys.readouterr().out)
     assert result["passed"] is False
     assert "changed installed bytes" in result["error"]
