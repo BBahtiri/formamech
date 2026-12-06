@@ -126,3 +126,41 @@ def test_snap_wall_clock_gate_allows_fast_accurate_proposer() -> None:
     doc = rep.document()
     assert doc["wall_clock_cooldown_triggered"] is False
     assert len(rep.report_sha256) == 64
+
+
+def test_snap_config_validation_and_acceleration_policy_resolution() -> None:
+    import pytest
+
+    from piginot.serving.snap import (
+        SnapMode,
+        SolverAccelerationPolicy,
+        resolve_snap_config,
+    )
+
+    # Validation guards on SnapSolverConfig
+    for bad_kwargs in (
+        {"max_neural_backtracks": 0},
+        {"max_classical_backtracks": 0},
+        {"max_consecutive_rejections": 0},
+        {"max_neural_proposals": -1},
+        {"neural_frequency": 0},
+        {"stop_neural_below_residual": -1.0},
+        {"max_residual_growth_factor": 0.5},
+        {"admissibility_homotopy_steps": -1},
+        {"wall_clock_ema_alpha": 0.0},
+        {"wall_clock_min_efficiency_ratio": -0.1},
+    ):
+        with pytest.raises(ValueError):
+            SnapSolverConfig(**bad_kwargs)  # type: ignore[arg-type]
+
+    # SolverAccelerationPolicy & resolve_snap_config branches
+    pol_auto = SolverAccelerationPolicy(snap_mode="auto", spectral_repair=True)  # type: ignore[arg-type]
+    assert pol_auto.resolve_snap(has_proposer=True) is not None
+    assert pol_auto.resolve_snap(has_proposer=False) is None
+    assert resolve_snap_config(pol_auto, has_proposer=True) is not None
+    assert resolve_snap_config(SnapMode.OFF, has_proposer=True) is None
+    assert resolve_snap_config("on", has_proposer=False) is not None
+    with pytest.raises(TypeError):
+        SolverAccelerationPolicy(snap_config="bad")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        SolverAccelerationPolicy(spectral_repair="yes")  # type: ignore[arg-type]

@@ -178,7 +178,12 @@ def _read_meshio_msh_counts(msh_path: Path, dim: Literal[2, 3]) -> tuple[int, in
         raise CadImportError(
             "dependency", "Reading .msh files requires `formamech[cad]` (`meshio`)."
         ) from exc
-    raw = meshio.read(msh_path, file_format="gmsh")
+    try:
+        raw = meshio.read(msh_path, file_format="gmsh")
+    except (Exception, SystemExit) as exc:
+        raise CadImportError(
+            "mesh", f"failed to read Gmsh .msh file {msh_path}: {exc}"
+        ) from exc
     n_nodes = int(len(raw.points))
     target_prefixes = ("tetra",) if dim == 3 else ("triangle",)
     n_cells = sum(
@@ -204,7 +209,12 @@ def load_3d_msh_via_meshio(
             "Ingesting 3D .msh files requires `formamech[cad]` (`meshio`).",
         ) from exc
 
-    raw: Any = meshio.read(msh_path, file_format="gmsh")
+    try:
+        raw: Any = meshio.read(msh_path, file_format="gmsh")
+    except (Exception, SystemExit) as exc:
+        raise CadImportError(
+            "mesh", f"failed to read 3D Gmsh .msh file {msh_path}: {exc}"
+        ) from exc
     pts = np.asarray(raw.points, dtype=np.float64)
     if pts.ndim != 2 or pts.shape[1] != 3:
         raise CadImportError("mesh", f"expected 3D points (N, 3), got {pts.shape}")
@@ -355,17 +365,28 @@ class SubprocessGmshMesher:
         with tempfile.TemporaryDirectory(dir=dst_msh.parent) as tmp_dir:
             geo_path = Path(tmp_dir) / "driver.geo"
             escaped_step = src_step.as_posix().replace('"', '\\"')
-            geo_lines = [
-                'SetFactory("OpenCASCADE");',
-                'Geometry.OCCTargetUnit = "MM";',
-                f'ShapeFromFile("{escaped_step}");',
-                f"Mesh.CharacteristicLengthMin = {float(mesh_size_mm):.12g};",
-                f"Mesh.CharacteristicLengthMax = {float(mesh_size_mm):.12g};",
-                f"Mesh.ElementOrder = {int(order)};",
-                f"Mesh.RandomSeed = {int(seed)};",
-                "Mesh.MshFileVersion = 4.1;",
-                "Mesh.Binary = 0;",
-            ]
+            if src_step.suffix.lower() == ".geo":
+                geo_lines = [
+                    f'Merge "{escaped_step}";',
+                    f"Mesh.CharacteristicLengthMin = {float(mesh_size_mm):.12g};",
+                    f"Mesh.CharacteristicLengthMax = {float(mesh_size_mm):.12g};",
+                    f"Mesh.ElementOrder = {int(order)};",
+                    f"Mesh.RandomSeed = {int(seed)};",
+                    "Mesh.MshFileVersion = 4.1;",
+                    "Mesh.Binary = 0;",
+                ]
+            else:
+                geo_lines = [
+                    'SetFactory("OpenCASCADE");',
+                    'Geometry.OCCTargetUnit = "MM";',
+                    f'ShapeFromFile("{escaped_step}");',
+                    f"Mesh.CharacteristicLengthMin = {float(mesh_size_mm):.12g};",
+                    f"Mesh.CharacteristicLengthMax = {float(mesh_size_mm):.12g};",
+                    f"Mesh.ElementOrder = {int(order)};",
+                    f"Mesh.RandomSeed = {int(seed)};",
+                    "Mesh.MshFileVersion = 4.1;",
+                    "Mesh.Binary = 0;",
+                ]
             geo_path.write_text("\n".join(geo_lines) + "\n", encoding="utf-8")
 
             cmd = [

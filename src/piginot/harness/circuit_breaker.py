@@ -60,6 +60,25 @@ FORBIDDEN_EPISTEMIC_KEYS: Final[frozenset[str]] = frozenset(
     }
 )
 
+# Read-only verifier tools inspect serialized Trust Receipts / Dossiers whose
+# schema legitimately carries solver-computed epistemic fields. Inside ONLY
+# those named document-input keys, the three read-only schema field names are
+# permitted (all override/bypass keys remain strictly forbidden everywhere).
+_READ_ONLY_VERIFIER_DOCUMENT_KEYS: Final[Mapping[str, frozenset[str]]] = {
+    "verify_receipt": frozenset({"receipt"}),
+    "governance.verify_receipt": frozenset({"receipt"}),
+    "verify_external_dossier": frozenset({"dossier", "receipt"}),
+    "governance.verify_external_dossier": frozenset({"dossier", "receipt"}),
+    "qualify.verify_external_dossier": frozenset({"dossier", "receipt"}),
+}
+_READ_ONLY_SCHEMA_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "claim_level",
+        "experimental_validation_tier",
+        "validation_tier",
+    }
+)
+
 T = TypeVar("T")
 
 
@@ -192,26 +211,34 @@ def reject_epistemic_override_args(
     capability: str = "",
 ) -> None:
     """Recursively reject any tool argument attempting to set/elevate epistemic claims."""
+    allowed_doc_roots = _READ_ONLY_VERIFIER_DOCUMENT_KEYS.get(
+        capability.strip().lower(), frozenset()
+    )
 
-    def _walk(obj: Any, path: str) -> None:
+    def _walk(obj: Any, path: str, *, in_verified_doc: bool) -> None:
         if isinstance(obj, Mapping):
             for raw_k, val in obj.items():
                 key_str = str(raw_k)
                 norm = key_str.strip().lower()
                 cur_path = f"{path}.{key_str}" if path else key_str
-                if norm in FORBIDDEN_EPISTEMIC_KEYS:
+                if norm in FORBIDDEN_EPISTEMIC_KEYS and not (
+                    in_verified_doc and norm in _READ_ONLY_SCHEMA_FIELDS
+                ):
                     raise EpistemicElevationError(
                         f"tool call {capability!r} attempted to supply forbidden "
                         f"epistemic override key {cur_path!r}; ClaimLevel and "
                         "ExperimentalValidationTier are strictly solver-computed "
                         "read-only outputs and cannot be set by an AI agent"
                     )
-                _walk(val, cur_path)
+                child_in_doc = in_verified_doc or (
+                    path == "" and norm in allowed_doc_roots
+                )
+                _walk(val, cur_path, in_verified_doc=child_in_doc)
         elif isinstance(obj, (list, tuple)):
             for idx, item in enumerate(obj):
-                _walk(item, f"{path}[{idx}]")
+                _walk(item, f"{path}[{idx}]", in_verified_doc=in_verified_doc)
 
-    _walk(arguments, "")
+    _walk(arguments, "", in_verified_doc=False)
 
 
 def audit_mesh_3d_pathology(

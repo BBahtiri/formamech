@@ -170,3 +170,196 @@ def test_airy_stress_potential_and_newton_kantorovich_contraction() -> None:
     assert regime_est is BoundRegime.TANGENT_LINEARIZED_ESTIMATE
     assert h_bad.upper >= 0.5
     assert r_bad is None
+
+
+def test_equilibrated_flux_reconstructors_2d_3d_dual_and_validation() -> None:
+    import pytest
+
+    from piginot.certify.hypercircle import certify_hypercircle
+
+    # 2D linear temperature T(x, y) = 2x - 3y on unit square split into 2 triangles
+    pts2 = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], dtype=np.float64)
+    tris = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int64)
+    t2 = 2.0 * pts2[:, 0] - 3.0 * pts2[:, 1]
+    q2 = EquilibratedFluxReconstructor.reconstruct_2d_scalar_flux(
+        pts2, tris, t2, conductivity=10.0, source_per_cell=np.zeros(2)
+    )
+    assert q2.shape == (2, 1, 2)
+    assert np.allclose(q2[:, 0, :], np.array([[-20.0, 30.0], [-20.0, 30.0]]))
+
+    # 3D linear temperature T(x, y, z) = x + 2y - z on single regular tetrahedron
+    pts3 = np.array(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+    tets = np.array([[0, 1, 2, 3]], dtype=np.int64)
+    t3 = pts3[:, 0] + 2.0 * pts3[:, 1] - pts3[:, 2]
+    q3 = EquilibratedFluxReconstructor.reconstruct_3d_scalar_flux(
+        pts3, tets, t3, conductivity=np.array([5.0])
+    )
+    assert q3.shape == (1, 1, 3)
+    assert np.allclose(q3[0, 0], np.array([-5.0, -10.0, 5.0]))
+
+    # Non-self-adjoint dual scalar elliptic certification via unified certify_hypercircle
+    w = np.array([0.5, 0.5], dtype=np.float64)
+    g_u = np.array([[2.0, -3.0], [2.0, -3.0]], dtype=np.float64)
+    q_h = np.array([[-19.8, 29.9], [-20.1, 30.2]], dtype=np.float64)
+    g_z = np.array([[1.0, 0.5], [1.0, 0.5]], dtype=np.float64)
+    q_d = np.array([[-9.9, -5.1], [-10.1, -4.9]], dtype=np.float64)
+    b_sc = certify_hypercircle(
+        kind="scalar_elliptic",
+        quad_weights=w,
+        grad_u_hat=g_u,
+        flux_hat=q_h,
+        conductivity=10.0,
+        qoi_primal_value=1.0,
+        grad_z_hat=g_z,
+        dual_flux_hat=q_d,
+    )
+    assert b_sc.admissibility.passed and b_sc.qoi_lower_ball <= b_sc.qoi_upper_ball
+
+    # 3D dual elasticity with per-point compliance (N_q, 6, 6) + plane_strain compliance
+    s3d = isotropic_compliance_voigt(1000.0, 0.3, mode="3d")
+    s_ps = isotropic_compliance_voigt(1000.0, 0.3, mode="plane_strain")
+    assert s3d.shape == (6, 6) and s_ps.shape == (3, 3)
+    sp6 = np.ones((2, 6), dtype=np.float64)
+    se6 = sp6 * 0.99
+    b_el = certify_hypercircle(
+        kind="elasticity",
+        quad_weights=w,
+        primal_stress_voigt=sp6,
+        equilibrated_stress_voigt=se6,
+        compliance_matrix_voigt=np.broadcast_to(s3d[None, :, :], (2, 6, 6)).copy(),
+        qoi_primal_value=5.0,
+        dual_primal_stress_voigt=sp6 * 0.5,
+        dual_equilibrated_stress_voigt=se6 * 0.5,
+    )
+    assert b_el.problem_kind == "linear_elasticity_3d"
+    assert b_el.admissibility.passed
+
+    # verify_deterministic_bound_document error checks
+    ok_non_map, _ = verify_deterministic_bound_document("not-a-dict")  # type: ignore[arg-type]
+    assert not ok_non_map
+    bad_doc = dict(b_el.document())
+    bad_doc["schema"] = "wrong"
+    bad_doc["bound_regime"] = "UNKNOWN"
+    bad_doc["qoi_lower_ball"] = 10.0
+    bad_doc["qoi_upper_ball"] = 1.0
+    bad_doc["receipt_sha256"] = "short"
+    ok_bad, errs = verify_deterministic_bound_document(bad_doc)
+    assert not ok_bad and len(errs) >= 4
+    bad_doc2 = dict(b_el.document())
+    bad_doc2["qoi_lower_ball"] = "nan"
+    ok_bad2, errs2 = verify_deterministic_bound_document(bad_doc2)
+    assert not ok_bad2 and any("finite numbers" in e for e in errs2)
+
+    # Kantorovich zero-step & trust-ball-exceeded & invalid branches
+    reg_z, _, r_z = check_newton_kantorovich_contraction(
+        newton_step_norm=0.0,
+        inv_tangent_norm_bound=0.0,
+        tangent_lipschitz_bound=0.0,
+        trust_ball_radius=0.1,
+    )
+    assert reg_z is BoundRegime.NONLINEAR_KANTOROVICH_CERTIFIED and r_z == 0.0
+    reg_tb, _, r_tb = check_newton_kantorovich_contraction(
+        newton_step_norm=0.05,
+        inv_tangent_norm_bound=1.0,
+        tangent_lipschitz_bound=1.0,
+        trust_ball_radius=1.0e-4,
+    )
+    assert reg_tb is BoundRegime.TANGENT_LINEARIZED_ESTIMATE and r_tb is None
+
+    # Input validation errors
+    with pytest.raises(ValueError):
+        EquilibratedFluxReconstructor.reconstruct_symmetric_stress_from_airy(
+            np.zeros((2, 2))
+        )
+    with pytest.raises(ValueError):
+        PragerSyngeCertifier.certify_scalar_elliptic(
+            quad_weights=w,
+            grad_u_hat=g_u[:1],
+            flux_hat=q_h,
+            conductivity=1.0,
+            qoi_primal_value=0.0,
+        )
+    with pytest.raises(ValueError):
+        PragerSyngeCertifier.certify_scalar_elliptic(
+            quad_weights=-w,
+            grad_u_hat=g_u,
+            flux_hat=q_h,
+            conductivity=1.0,
+            qoi_primal_value=0.0,
+        )
+    with pytest.raises(ValueError):
+        PragerSyngeCertifier.certify_scalar_elliptic(
+            quad_weights=w,
+            grad_u_hat=g_u,
+            flux_hat=q_h,
+            conductivity=-1.0,
+            qoi_primal_value=0.0,
+        )
+    with pytest.raises(ValueError):
+        PragerSyngeCertifier.certify_scalar_elliptic(
+            quad_weights=w,
+            grad_u_hat=g_u,
+            flux_hat=q_h,
+            conductivity=1.0,
+            qoi_primal_value=0.0,
+            grad_z_hat=g_z[:1],
+            dual_flux_hat=q_d,
+        )
+    with pytest.raises(ValueError):
+        PragerSyngeCertifier.certify_elasticity(
+            quad_weights=w,
+            primal_stress_voigt=sp6[:1],
+            equilibrated_stress_voigt=se6,
+            compliance_matrix_voigt=s3d,
+            qoi_primal_value=0.0,
+        )
+    with pytest.raises(ValueError):
+        PragerSyngeCertifier.certify_elasticity(
+            quad_weights=w,
+            primal_stress_voigt=np.ones((2, 4)),
+            equilibrated_stress_voigt=np.ones((2, 4)),
+            compliance_matrix_voigt=np.eye(4),
+            qoi_primal_value=0.0,
+        )
+    with pytest.raises(ValueError):
+        PragerSyngeCertifier.certify_elasticity(
+            quad_weights=-w,
+            primal_stress_voigt=sp6,
+            equilibrated_stress_voigt=se6,
+            compliance_matrix_voigt=s3d,
+            qoi_primal_value=0.0,
+        )
+    with pytest.raises(ValueError):
+        PragerSyngeCertifier.certify_elasticity(
+            quad_weights=w,
+            primal_stress_voigt=sp6,
+            equilibrated_stress_voigt=se6,
+            compliance_matrix_voigt=np.eye(3),
+            qoi_primal_value=0.0,
+        )
+    with pytest.raises(ValueError):
+        PragerSyngeCertifier.certify_elasticity(
+            quad_weights=w,
+            primal_stress_voigt=sp6,
+            equilibrated_stress_voigt=se6,
+            compliance_matrix_voigt=s3d,
+            qoi_primal_value=0.0,
+            dual_primal_stress_voigt=sp6[:1],
+            dual_equilibrated_stress_voigt=se6,
+        )
+    with pytest.raises(ValueError):
+        check_newton_kantorovich_contraction(
+            newton_step_norm=-1.0,
+            inv_tangent_norm_bound=1.0,
+            tangent_lipschitz_bound=1.0,
+            trust_ball_radius=1.0,
+        )
+    with pytest.raises(ValueError):
+        isotropic_compliance_voigt(-1.0, 0.3)
+    with pytest.raises(ValueError):
+        isotropic_compliance_voigt(100.0, 0.3, mode="bad")
+    with pytest.raises(ValueError):
+        certify_hypercircle(kind="unknown")

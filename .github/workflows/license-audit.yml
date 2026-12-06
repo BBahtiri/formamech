@@ -21,30 +21,65 @@ jobs:
       - name: Install core and [all-mit,verify-lite,trust-sign] extras
         run: |
           python -m pip install --upgrade pip
-          python -m pip install --no-cache-dir -e ".[all-mit,verify-lite,trust-sign]" pip-licenses
+          python -m pip install --no-cache-dir -e ".[all-mit,verify-lite,trust-sign]"
       - name: Audit transitive licenses (fail on GPL/AGPL)
         run: |
           python - <<'PY'
-          import json
+          import importlib.metadata as md
           import re
-          import subprocess
           import sys
 
-          raw = subprocess.check_output(
-              [sys.executable, "-m", "piplicenses", "--format=json", "--with-urls"],
-              text=True,
+          # Inspect structured SPDX License-Expression and Trove Classifiers first,
+          # falling back to free-text License only when structured metadata is absent.
+          # This strictly blocks any GPL/AGPL dependency (e.g. gmsh) without false
+          # positives on PSF/MIT/BSD packages (e.g. matplotlib quoting FreeType's
+          # dual-license FTL OR GPLv2 prose inside its full-text License field).
+          forbidden = re.compile(
+              r"\b(A?GPL(?:v?\d)?|GNU General Public|Affero)\b", re.IGNORECASE
           )
-          packages = json.loads(raw)
-          forbidden = re.compile(r"\b(A?GPL|GNU General Public|Affero)\b", re.IGNORECASE)
+          permissive_dual = re.compile(
+              r"\bOR\b.*\b(MIT|BSD|Apache|PSF|FTL|ISC|Zlib|FreeType)\b"
+              r"|\b(MIT|BSD|Apache|PSF|FTL|ISC|Zlib|FreeType)\b.*\bOR\b",
+              re.IGNORECASE,
+          )
           violations = []
-          for pkg in packages:
-              lic = str(pkg.get("License", ""))
-              if forbidden.search(lic) and "LGPL" not in lic.upper() and "Lesser" not in lic:
-                  violations.append((pkg["Name"], pkg["Version"], lic))
-              if pkg["Name"].lower() == "gmsh":
-                  violations.append((pkg["Name"], pkg["Version"], "gmsh forbidden in MIT install"))
+          audited = 0
+          for dist in sorted(
+              md.distributions(), key=lambda d: (d.metadata.get("Name") or "").lower()
+          ):
+              audited += 1
+              name = dist.metadata.get("Name") or "<unknown>"
+              ver = dist.version
+              if name.lower() == "gmsh":
+                  violations.append((name, ver, "gmsh forbidden in pure-MIT install"))
+                  continue
+              expr = (dist.metadata.get("License-Expression") or "").strip()
+              clfs = [
+                  c
+                  for c in (dist.metadata.get_all("Classifier") or [])
+                  if c.startswith("License ::")
+              ]
+              raw_lic = (dist.metadata.get("License") or "").strip()
 
-          print(f"Audited {len(packages)} installed packages.")
+              candidates: list[str]
+              if expr:
+                  candidates = [expr]
+              elif clfs:
+                  candidates = clfs
+              else:
+                  candidates = [raw_lic] if raw_lic else []
+
+              for text in candidates:
+                  if (
+                      forbidden.search(text)
+                      and "LGPL" not in text.upper()
+                      and "LESSER" not in text.upper()
+                      and not permissive_dual.search(text)
+                  ):
+                      violations.append((name, ver, text[:200]))
+                      break
+
+          print(f"Audited {audited} installed distributions (structured metadata + fallback).")
           if violations:
               for name, ver, lic in violations:
                   print(f"LICENSE VIOLATION: {name}=={ver} ({lic})", file=sys.stderr)

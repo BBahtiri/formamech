@@ -85,3 +85,78 @@ def test_multigranular_oof_casewise_coverage_and_width_across_10_seeds() -> None
     assert mean_width_ratio <= 0.70, f"width ratio {mean_width_ratio:.3f} > 0.70"
     # Laplacian smoothness cuts local scale variation >= 50%
     assert mean_jump_cut >= 50.0, f"scale jump cut {mean_jump_cut:.1f}% < 50%"
+
+
+def test_multigranular_split_protocol_1d_predict_and_validation_guards() -> None:
+    import pytest
+
+    rng = np.random.default_rng(123)
+    yt, yp, _ = _synthetic_heteroscedastic_fields(rng, 10, 12)
+
+    ep_full = EpistemicVarianceDecomposition.from_samples(
+        seed_predictions=[yp, yp + 0.02],
+        mesh_level_predictions=[yp, yp + 0.01],
+        fold_predictions=[yp, yp - 0.015],
+    )
+    assert ep_full.total_epistemic_variance > 0.0
+    assert (
+        ep_full.document()["total_epistemic_variance"]
+        == ep_full.total_epistemic_variance
+    )
+    with pytest.raises(ValueError):
+        EpistemicVarianceDecomposition(-1.0, 0.0, 0.0)
+
+    # Split protocol with default chain edges (mesh_edges=None) and constant field
+    rec = CaseWiseConformalCalibrator.fit(
+        yt,
+        yp,
+        alpha=0.1,
+        beta=0.0,
+        smoothness_weight=0.0,
+        protocol="split_casewise_v1",
+        epistemic_decomposition=ep_full,
+    )
+    lo1, hi1, hw1 = rec.predict_intervals(yp[0])
+    assert lo1.shape == (12,) and hi1.shape == (12,) and np.all(hw1 > 0.0)
+    rep = rec.evaluate_holdout(yt, yp)
+    assert rep.document()["calibration_protocol"] == "split_casewise_v1"
+
+    # Zero-variation scale_jump_reduction_pct branch (+ single-node chain edge path)
+    const_y = np.ones((10, 5), dtype=np.float64)
+    rec_const = CaseWiseConformalCalibrator.fit(
+        const_y, const_y, protocol="split_casewise_v1"
+    )
+    assert rec_const.scale_jump_reduction_pct == 0.0
+    single_y = np.ones((10, 1), dtype=np.float64)
+    rec_single = CaseWiseConformalCalibrator.fit(
+        single_y, single_y, protocol="split_casewise_v1"
+    )
+    assert rec_single.scale_jump_reduction_pct == 0.0
+
+    # Validation error branches
+    with pytest.raises(ValueError):
+        rec.predict_intervals(np.zeros(3))
+    with pytest.raises(ValueError):
+        rec.predict_intervals(np.zeros((2, 3)))
+    with pytest.raises(ValueError):
+        rec.predict_intervals(np.zeros((2, 2, 2)))
+    with pytest.raises(ValueError):
+        rec.evaluate_holdout(yp[0], yp[0])
+    with pytest.raises(ValueError):
+        MultiGranularConformalRecord.from_document({"schema": "bad"})
+    bad_proto = rec.document()
+    bad_proto["calibration_protocol"] = "bad_proto"
+    with pytest.raises(ValueError):
+        MultiGranularConformalRecord.from_document(bad_proto)
+    with pytest.raises(ValueError):
+        CaseWiseConformalCalibrator.fit(yp[0], yp[0])
+    with pytest.raises(ValueError):
+        CaseWiseConformalCalibrator.fit(yt[:1], yp[:1])
+    with pytest.raises(ValueError):
+        CaseWiseConformalCalibrator.fit(yt, yp, alpha=1.5)
+    with pytest.raises(ValueError):
+        CaseWiseConformalCalibrator.fit(yt, yp, beta=1.0)
+    with pytest.raises(ValueError):
+        CaseWiseConformalCalibrator.fit(yt, yp, smoothness_weight=-1.0)
+    with pytest.raises(ValueError):
+        CaseWiseConformalCalibrator.fit(yt, yp, epsilon=0.0)

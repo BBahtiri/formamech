@@ -176,3 +176,15 @@ def test_the_sampled_deformations_and_helpers() -> None:
         admit(neo_hookean(), stretch_range=(1.1, 1.5))
     with pytest.raises(KeyError):
         admit(neo_hookean(), samples=10).check("fem")
+
+
+def test_closure_counts_exact_zero_grid_hit_as_single_root() -> None:
+    """When F_2d = I hits exact P33 = 0 at log(F33) = 0, closure must count 1 root, not 2."""
+    from piginot.materials.admission import MaterialKernel, check_closure
+
+    kernel = MaterialKernel(neo_hookean())
+    identity_2d = torch.eye(2, dtype=torch.float64)[None]
+    result, f33 = check_closure(kernel, identity_2d, shear=1.0)
+    assert result.passed is True
+    assert result.detail["unique_increasing_root"] == 1
+    assert f33 is not None and float(f33[0]) == pytest.approx(1.0, abs=1e-12)

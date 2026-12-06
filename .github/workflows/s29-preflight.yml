@@ -90,7 +90,6 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: ${{ runner.temp }}
     steps:
       - name: Set up Python
         uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
@@ -102,6 +101,7 @@ jobs:
           name: s29-preflight-inputs
           path: ${{ runner.temp }}/s29-input
       - name: Verify the build-job manifest and every artifact byte
+        working-directory: ${{ runner.temp }}
         env:
           EXPECTED_MANIFEST_SHA256: ${{ needs.build.outputs.manifest_sha256 }}
         run: |
@@ -121,6 +121,7 @@ jobs:
               assert hashlib.sha256(path.read_bytes()).hexdigest() == expected["sha256"]
           PY
       - name: Install only the wheel and its base dependencies outside a checkout
+        working-directory: ${{ runner.temp }}
         run: |
           python -m venv "$RUNNER_TEMP/s29-base"
           if [ -x "$RUNNER_TEMP/s29-base/bin/python" ]; then
@@ -135,10 +136,12 @@ jobs:
           echo "RELEASE_COMMAND=$command" >> "$GITHUB_ENV"
           mkdir "$RUNNER_TEMP/s29-results"
       - name: Verify installed base metadata without numerical imports
+        working-directory: ${{ runner.temp }}
         run: |
           version=$(python -c "import json, os; from pathlib import Path; print(json.loads((Path(os.environ['RUNNER_TEMP'])/'s29-input/build.json').read_bytes())['version'])")
           "$RELEASE_PYTHON" -I "$RUNNER_TEMP/s29-input/tools/release_smoke.py" --expect-version "$version" --base-only | tee "$RUNNER_TEMP/s29-results/smoke.json"
       - name: Prepare public tutorial inputs and inspect its plan
+        working-directory: ${{ runner.temp }}
         run: |
           "$RELEASE_PYTHON" -I "$RUNNER_TEMP/s29-input/tutorial/prepare.py" --output "$RUNNER_TEMP/s29-user-material"
           "$RELEASE_COMMAND" compile --spec "$RUNNER_TEMP/s29-user-material/problem.json" --config "$RUNNER_TEMP/s29-user-material/config.json" --output "$RUNNER_TEMP/s29-plan" --plan-only

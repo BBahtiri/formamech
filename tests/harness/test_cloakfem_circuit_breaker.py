@@ -191,6 +191,33 @@ def test_epistemic_elevation_firewall_blocks_harness_and_mcp(tmp_path: Path) -> 
     with pytest.raises(EpistemicElevationError):
         cb.check_arguments("fem.solve_3d_solid", {"force_verified": True})
 
+    # Read-only verifier tools may inspect serialized Trust Receipts carrying
+    # claim_level/validation_tier inside the `receipt` document payload, while
+    # top-level claim_level and any override/bypass keys remain strictly blocked.
+    cb.check_arguments(
+        "verify_receipt",
+        {
+            "receipt": {
+                "claim_level": "HOLDOUT_VERIFIED",
+                "validation_tier": "UNVALIDATED",
+            }
+        },
+    )
+    cb.check_arguments(
+        "governance.verify_receipt",
+        {"receipt": {"claim_level": "NOT_VERIFIED"}},
+    )
+    with pytest.raises(EpistemicElevationError):
+        cb.check_arguments(
+            "verify_receipt",
+            {"claim_level": "HOLDOUT_VERIFIED", "receipt": {}},
+        )
+    with pytest.raises(EpistemicElevationError):
+        cb.check_arguments(
+            "verify_receipt",
+            {"receipt": {"bypass_verification": True}},
+        )
+
 
 class _DummyMesh:
     nodes = np.array(

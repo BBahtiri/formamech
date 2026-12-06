@@ -156,3 +156,83 @@ def test_v4_1_api_server_hardening_auth_limits_strict_json_and_corrupt_ledger(
     parsed = json.loads(body_ver.decode("utf-8"))
     assert parsed["verified"] is False
     assert parsed["metrics"]["corrupt_lines"] == 1
+
+
+def test_signed_audit_ledger_edge_cases_and_recovery(tmp_path: Path) -> None:
+    import pytest
+
+    from piginot.contracts.errors import ContractValidationError
+
+    # Missing file behaviors
+    missing = SignedAuditLedger(tmp_path / "empty_ledger.jsonl")
+    assert missing.read_entries() == []
+    assert missing.query_fallbacks() == []
+    assert missing.verify_chain() == (True, ())
+    assert missing.metrics_summary()["total_events"] == 0
+
+    with pytest.raises(ValueError, match="latency_s"):
+        missing.append(
+            event_kind=AuditEventKind.PREDICT,
+            bundle_name="b",
+            mode="fast",
+            verdict="IN_DOMAIN",
+            inputs={},
+            latency_s=-0.1,
+        )
+
+    # Append prediction + FEM_FALLBACK + OOD_REFUSED, then read_entries & metrics_summary
+    missing.append(
+        event_kind=AuditEventKind.PREDICT,
+        bundle_name="b",
+        mode="fast",
+        verdict="IN_DOMAIN",
+        inputs={"x": 1.0},
+        latency_s=0.05,
+    )
+    missing.append(
+        event_kind=AuditEventKind.FEM_FALLBACK,
+        bundle_name="b",
+        mode="certified",
+        verdict="FEM_FALLBACK",
+        inputs={"x": 2.0},
+        latency_s=0.12,
+    )
+    entries = missing.read_entries()
+    assert len(entries) == 2
+    assert len(missing.query_fallbacks()) == 1
+    metrics = missing.metrics_summary()
+    assert metrics["total_events"] == 2 and metrics["fem_fallbacks"] == 1
+
+    # Blank/corrupt/non-object lines & prev_sha256 mismatch
+    corrupt_path = tmp_path / "corrupt_mix.jsonl"
+    corrupt_path.write_text(
+        "\n[1, 2, 3]\n{bad\n"
+        + json.dumps({"prev_sha256": "wrong", "entry_sha256": "also_wrong"})
+        + "\n",
+        encoding="utf-8",
+    )
+    corrupt_ledger = SignedAuditLedger(corrupt_path)
+    ok_c, errs_c = corrupt_ledger.verify_chain()
+    assert not ok_c and len(errs_c) >= 3
+    assert corrupt_ledger.query_fallbacks() == []
+    m_c = corrupt_ledger.metrics_summary()
+    assert m_c["corrupt_lines"] == 2 and m_c["total_events"] == 1
+    with pytest.raises(ContractValidationError):
+        SignedAuditLedger(tmp_path / "arr_only.jsonl").path.write_text(
+            "[1, 2]\n", encoding="utf-8"
+        )
+        SignedAuditLedger(tmp_path / "arr_only.jsonl").read_entries()
+
+    # Empty whitespace-only file tail recovery
+    ws_path = tmp_path / "whitespace.jsonl"
+    ws_path.write_text("   \n", encoding="utf-8")
+    ws_ledger = SignedAuditLedger(ws_path)
+    assert ws_ledger.verify_chain() == (True, ())
+
+    # Invalid UTF-8 bytes recovery
+    bin_path = tmp_path / "invalid_utf8.jsonl"
+    bin_path.write_bytes(b"\xff\xfe\xfd")
+    bin_ledger = SignedAuditLedger(bin_path)
+    assert bin_ledger.verify_chain()[0] is False
+    assert bin_ledger.query_fallbacks() == []
+    assert bin_ledger.metrics_summary()["corrupt_lines"] == 1

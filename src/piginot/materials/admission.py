@@ -475,8 +475,24 @@ def check_closure(
             continue
         steps = values[1:] - values[:-1]
         increasing[row] = bool((steps > 0).all())
-        signs = torch.sign(values)
-        roots[row] = int((signs[1:] != signs[:-1]).sum())
+        nz = torch.sign(values[values != 0])
+        sign_changes = int((nz[1:] != nz[:-1]).sum()) if nz.numel() >= 2 else 0
+        if bool((values == 0).any()):
+            if nz.numel() == 0:
+                roots[row] = int(values.numel())
+            else:
+                extra_zeros = 0
+                n_vals = int(values.numel())
+                for idx in range(n_vals):
+                    if float(values[idx].item()) != 0.0:
+                        continue
+                    left = float(values[idx - 1].item()) if idx > 0 else 0.0
+                    right = float(values[idx + 1].item()) if idx + 1 < n_vals else 0.0
+                    if not (left * right < 0.0):
+                        extra_zeros += 1
+                roots[row] = sign_changes + extra_zeros
+        else:
+            roots[row] = sign_changes
     try:
         f33 = kernel.closure(deformation_2d)
         stress = kernel.stress(_embed(deformation_2d, f33))

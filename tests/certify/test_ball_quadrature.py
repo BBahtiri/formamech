@@ -51,3 +51,51 @@ def test_ball_division_by_zero_enclosing_interval_raises() -> None:
     zero_box = BallArray.from_bounds(np.array([-1.0e-9]), np.array([1.0e-9]))
     with pytest.raises(ZeroDivisionError):
         _ = a / zero_box
+
+
+def test_ball_scalar_and_array_arithmetic_and_validation_guards() -> None:
+    from piginot.certify.ball_quadrature import BallScalar, is_flint_available
+
+    assert isinstance(is_flint_available(), bool)
+
+    s = BallScalar(lower=1.0, upper=2.0, midpoint=1.5, radius=0.5)
+    assert s.contains(1.5)
+    assert not s.contains(2.5)
+    assert s.document()["midpoint"] == 1.5
+
+    with pytest.raises(ValueError, match="finite"):
+        BallScalar(lower=float("nan"), upper=1.0, midpoint=0.5, radius=0.5)
+    with pytest.raises(ValueError, match="invalid BallScalar"):
+        BallScalar(lower=2.0, upper=1.0, midpoint=1.5, radius=0.5)
+    with pytest.raises(ValueError, match="nonnegative"):
+        BallScalar(lower=1.0, upper=2.0, midpoint=1.5, radius=-0.1)
+
+    with pytest.raises(ValueError, match="shape"):
+        BallArray(np.zeros(2), np.zeros(3))
+    with pytest.raises(ValueError, match="finite"):
+        BallArray(np.array([float("inf")]), np.array([0.0]))
+    with pytest.raises(ValueError, match="nonnegative"):
+        BallArray(np.array([1.0]), np.array([-1.0]))
+    with pytest.raises(ValueError, match="lower <= upper"):
+        BallArray.from_bounds(np.array([2.0]), np.array([1.0]))
+
+    x = BallArray.exact(np.array([4.0, 9.0]))
+    assert x.shape == (2,)
+    r_add = 2.0 + x
+    r_sub = 10.0 - x
+    r_mul = 3.0 * x
+    assert np.all(r_add.lower <= np.array([6.0, 11.0]))
+    assert np.all(r_add.upper >= np.array([6.0, 11.0]))
+    assert np.all(r_sub.lower <= np.array([6.0, 1.0]))
+    assert np.all(r_sub.upper >= np.array([6.0, 1.0]))
+    assert np.all(r_mul.lower <= np.array([12.0, 27.0]))
+    assert np.all(r_mul.upper >= np.array([12.0, 27.0]))
+
+    sq = x.sqrt()
+    assert np.all(sq.lower <= np.array([2.0, 3.0]))
+    assert np.all(sq.upper >= np.array([2.0, 3.0]))
+    with pytest.raises(ValueError, match="upper bound >= 0"):
+        BallArray.exact(np.array([-1.0])).sqrt()
+
+    empty_sum = BallArray.exact(np.array([], dtype=np.float64)).sum_scalar()
+    assert empty_sum.midpoint == 0.0 and empty_sum.radius == 0.0
