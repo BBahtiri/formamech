@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling>=1.27,<1.30"]
+build-backend = "hatchling.build"
+
+[project]
+name = "formamech-crown"
+version = "0.1.0.dev0"
+description = "Optional MIT Reduced-Basis IBP/CROWN Parametric Envelope Verifier Plugin for FormaMech (ADR-205)"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = "MIT"
+dependencies = [
+  "numpy>=1.26",
+  "torch>=2.2",
+]
+
+[project.entry-points."formamech.certify.plugins"]
+crown_reduced_basis = "formamech_crown.verifier:verify_reduced_basis_crown"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/formamech_crown"]

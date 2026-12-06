@@ -2944,6 +2944,10 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     doctor.add_argument("--gmsh-bin", type=str, default=None)
     doctor.set_defaults(handler=_doctor)
 
+    from piginot.hub.cli import register_hub_subparser
+
+    register_hub_subparser(subparsers)
+
     family = subparsers.add_parser("family", help="campaign family commands")
     family_commands = family.add_subparsers(dest="family_command", required=True)
     _campaign_parser(family_commands, "compile", "family compile")

@@ -66,7 +66,7 @@ def from_dlpack_zero_copy(buffer: Any) -> torch.Tensor:
     """
     if isinstance(buffer, torch.Tensor):
         return buffer
-    if hasattr(buffer, "__dlpack__"):
+    if hasattr(buffer, "__dlpack__") or type(buffer).__name__ == "PyCapsule":
         from torch.utils.dlpack import from_dlpack
 
         out_dl: torch.Tensor = from_dlpack(buffer)

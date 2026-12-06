@@ -264,9 +264,41 @@ certify: Final = LazyDomainPlane(
 
 deploy: Final = LazyDomainPlane(
     plane_name="deploy",
-    description="Production exports (WebGPU .fmb, ONNX, FMI 3.0, VTU) and certified deformable robotics control & DLPack bridges.",
-    backing_modules=("piginot.export", "piginot.robotics"),
+    description="Production exports (C99, native FMI 3.0, eFMI, WebGPU .fmb, ONNX, VTU), HOCBF/smooth contact robotics & federated FormaHub.",
+    backing_modules=("piginot.export", "piginot.robotics", "piginot.hub"),
     symbol_map=(
+        (
+            "emit_c99_edge_runtime",
+            "piginot.export.c99_codegen",
+            "emit_c99_edge_runtime",
+        ),
+        (
+            "export_native_fmi3_fmu",
+            "piginot.export.fmi3_native",
+            "export_native_fmi3_fmu",
+        ),
+        (
+            "export_efmi_container",
+            "piginot.export.efmi_export",
+            "export_efmi_container",
+        ),
+        (
+            "HigherOrderCbfSafetyFilter",
+            "piginot.robotics.hocbf",
+            "HigherOrderCbfSafetyFilter",
+        ),
+        ("BucklingRegimeGuard", "piginot.robotics.hocbf", "BucklingRegimeGuard"),
+        (
+            "smooth_separating_hyperplane_contact",
+            "piginot.fem.smooth_gap_contact",
+            "smooth_separating_hyperplane_contact",
+        ),
+        (
+            "publish_fmb_to_hub_index",
+            "piginot.hub.registry",
+            "publish_fmb_to_hub_index",
+        ),
+        ("pull_hub_entry", "piginot.hub.oci_hf", "pull_hub_entry"),
         (
             "export_fmb_for_webgpu",
             "piginot.export.webgpu_export",
