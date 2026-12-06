@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from piginot.benchmarks.external_data import DATASET_REGISTRY, LicenseTier
 from piginot.bundle import verify_fmb
 from piginot.certify.passport import verify_credibility_passport_document
 from piginot.contracts.canonical import canonical_json_bytes
@@ -168,6 +167,8 @@ def check_datasets_tier_a_clean(
     dataset_ids: Sequence[str],
 ) -> tuple[bool, tuple[str, ...]]:
     """Enforce ADR-206 Tier-A commercial-clean dataset policy for published `.fmb` weights."""
+    from piginot.benchmarks.external_data import DATASET_REGISTRY, LicenseTier
+
     issues: list[str] = []
     for ds_id in dataset_ids:
         spec = DATASET_REGISTRY.get(ds_id)

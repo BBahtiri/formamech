@@ -7,15 +7,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-from piginot.hub.oci_hf import pull_hub_entry
-from piginot.hub.registry import (
-    load_hub_index,
-    publish_fmb_to_hub_index,
-    render_formahub_explorer_html,
-    search_hub_index,
-    verify_hub_entry_artifact,
-)
-
 
 def _emit_json(doc: Any) -> None:
     print(json.dumps(doc, indent=2, sort_keys=True))
@@ -83,6 +74,8 @@ def register_hub_subparser(subparsers: Any) -> None:
 
 
 def handle_hub_search(args: argparse.Namespace) -> int:
+    from piginot.hub.registry import load_hub_index, search_hub_index
+
     idx = load_hub_index(args.index)
     hits = search_hub_index(
         idx, query=args.query, domain=args.domain, artifact_kind=args.kind
@@ -92,6 +85,9 @@ def handle_hub_search(args: argparse.Namespace) -> int:
 
 
 def handle_hub_pull(args: argparse.Namespace) -> int:
+    from piginot.hub.oci_hf import pull_hub_entry
+    from piginot.hub.registry import load_hub_index
+
     idx = load_hub_index(args.index)
     try:
         res = pull_hub_entry(
@@ -112,6 +108,8 @@ def handle_hub_pull(args: argparse.Namespace) -> int:
 
 
 def handle_hub_verify(args: argparse.Namespace) -> int:
+    from piginot.hub.registry import load_hub_index, verify_hub_entry_artifact
+
     idx = load_hub_index(args.index)
     matches = [e for e in idx.entries if e.entry_id == args.entry_id]
     if not matches:
@@ -123,6 +121,8 @@ def handle_hub_verify(args: argparse.Namespace) -> int:
 
 
 def handle_hub_publish(args: argparse.Namespace) -> int:
+    from piginot.hub.registry import publish_fmb_to_hub_index
+
     ds_ids = [s.strip() for s in str(args.datasets).split(",") if s.strip()]
     try:
         entry = publish_fmb_to_hub_index(
@@ -144,6 +144,8 @@ def handle_hub_publish(args: argparse.Namespace) -> int:
 
 
 def handle_hub_render_explorer(args: argparse.Namespace) -> int:
+    from piginot.hub.registry import load_hub_index, render_formahub_explorer_html
+
     idx = load_hub_index(args.index)
     html_text = render_formahub_explorer_html(idx, webgpu_base_url=args.webgpu_url)
     out = Path(args.output)
