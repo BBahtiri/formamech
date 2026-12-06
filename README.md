@@ -2,7 +2,7 @@
 
 **An open-source, pure-MIT, fail-closed Physics-AI and nonlinear mechanics platform—combining variational neural operators, mathematical error certification, exact FEM fallback, watertight CAD synthesis, real-time robotics control, and an autonomous AI-agent harness.**
 
-[![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![MIT License](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE) [![Release 0.3.0](https://img.shields.io/badge/release-v0.3.0-0969da)](CHANGELOG.md)
+[![PyPI](https://img.shields.io/pypi/v/formamech?color=1648c7)](https://pypi.org/project/formamech/) [![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![MIT License](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE) [![Release 0.3.0](https://img.shields.io/badge/release-v0.3.0-0969da)](CHANGELOG.md)
 
 [Core Pillars](#core-pillars) · [Real-World Validation](#real-world-validation--reproducible-studies) · [Installation](#installation) · [Quick Start](#quick-start) · [Showcase Demos](docs/showcase-demos.md) · [Viscoelastic Showcase](#end-to-end-viscoelastic-cad-showcase) · [AI-Agent & MCP Harness](#autonomous-ai-agent--mcp-harness) · [Train & Qualify](#train-and-qualify-on-your-own-cad) · [Capabilities & Guides](#complete-capability--documentation-map) · [Limitations](docs/limitations.md) · [Cite](#how-to-cite)
 
@@ -107,45 +107,66 @@ All validation runners are pure-MIT scripts that fetch and SHA-256-verify public
 
 ## Installation
 
-Use **Python 3.11, 3.12, or 3.13** and Git (`v0.3.0`). FormaMech enforces a strict pure-MIT/permissive default installation firewall ([THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)) — the GPLv2+ Python `gmsh` package is isolated behind an explicit opt-in `[cad-gpl]` extra, while MIT-safe external CLI meshing (`SubprocessGmshMesher`) and full pure-MIT verification/FEM/GPU stacks install cleanly via `[all-mit]`.
+FormaMech is available on **PyPI** (`pip install formamech`) for **Python 3.11, 3.12, or 3.13**. FormaMech enforces a strict pure-MIT/permissive default installation firewall ([THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)) — the GPLv2+ Python `gmsh` package is isolated behind an explicit opt-in `[cad-gpl]` extra, while pure-MIT/LGPL OpenCASCADE STEP CAD (`[cad-occ]` via `build123d`), MIT-safe external CLI meshing (`SubprocessGmshMesher`), and the full verification/FEM/MCP/export stack install cleanly via `[all-mit]`.
 
-```bash
-git clone https://github.com/BBahtiri/formamech.git
-cd formamech
-python -m venv .venv
-```
+### Option A — Install from PyPI (Recommended for Running FormaMech Locally)
 
-Activate the virtual environment:
+Create and activate a virtual environment first:
 
 ```bash
 # Linux / macOS
+python -m venv .venv
 source .venv/bin/activate
 ```
 
 ```powershell
 # Windows PowerShell
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-Install the extras matching your workflow:
+Install the full pure-MIT stack (or a lightweight subset matching your workflow):
 
 ```bash
-# Full pure-MIT/permissive stack (FEM, ML, verification, plotting, MCP, export — zero GPL wheels)
+# Full pure-MIT/permissive stack (FEM, ML, verification, NFCP/CRE, plotting, MCP, ONNX/WebGPU export — zero GPL wheels)
+pip install "formamech[all-mit]"
+
+# Optional add-ons:
+pip install "formamech[all-mit,cad-occ]"    # Add pure-MIT/LGPL OpenCASCADE STEP CAD kernel (build123d / OCP)
+pip install "formamech[all-mit,ui]"         # Add interactive Streamlit + 3D WebGL Workbench
+pip install "formamech[verify-lite]"        # Lightweight .fmb & Credibility Passport verifier only (no PyTorch/CAD)
+pip install "formamech[runtime]"            # Lightweight inference runtime only (numpy + torch + safetensors)
+
+# Verify your local installation
+formamech --version
+formamech doctor --check-mesher
+```
+
+### Option B — Install from Source (Examples, Phase 0–3 Showcases & WebGPU Studio)
+
+Clone the repository if you want to run the shipped example bundles, Phase 0–3 open-data validation suites, or build the standalone WebGPU Studio locally:
+
+```bash
+git clone https://github.com/BBahtiri/formamech.git
+cd formamech
+python -m venv .venv
+# Activate .venv (see above), then:
 python -m pip install -e ".[all-mit]"
 formamech --version
 formamech doctor --check-mesher
 ```
 
-| Extra | Purpose | License Tier |
+| Extra (`pip install "formamech[...]"`) | Purpose | License Tier |
 | :--- | :--- | :---: |
-| `.` (base) | Contracts, metadata-only planning, RFC 8785 receipts, `formamech-verify` CLI | Pure MIT |
-| `.[verify-lite]` | Lightweight Trust Receipt, PI-CP, Prager–Synge & bundle verification (`numpy`, `scipy`) — no PyTorch/CAD | Permissive |
-| `.[runtime]` | Lightweight bundle prediction (`numpy`, `torch`, `safetensors`) — no CAD/FEM stack | Permissive |
-| `.[all-mit]` | Full permissive stack: DXF/mesh I/O, dual CPU/GPU `TET10` FEM, PANN/GSM/Pre-PINO, Tier 1.25 hypercircle, MCP, `FormaBench`, plots | Permissive |
-| `.[gpu-fem]` | Optional `torch-sla` CUDA/AMG sparse acceleration for device-resident `torch-sla-3d` backend ([GPU FEM guide](docs/gpu-fem-backend.md)) | Apache-2.0 |
-| `.[trust-sign]` | Optional Sigstore OIDC keyless DSSE bundle signing (`model-signing>=1.1.1`) | Apache-2.0 |
-| `.[ui]` | Interactive 2D & 3D WebGL Workbench (`streamlit`, `plotly`) | Permissive |
-| `.[cad-gpl]` | **Explicit opt-in** in-process Python `gmsh` OpenCASCADE bindings (GPLv2+ with exception; isolated from `[cad]` and `[all-mit]`) | GPLv2+ (opt-in) |
+| `formamech` (base) | Contracts, `.fmb` v2.0 & RFC 8785 receipts, Credibility Passports, `formamech-verify` CLI | Pure MIT |
+| `formamech[verify-lite]` | Lightweight Trust Receipt, NFCP/PI-CP, Prager–Synge & `.fmb` verification (`numpy`) — no PyTorch/CAD | Permissive |
+| `formamech[runtime]` | Lightweight bundle prediction (`numpy`, `torch`, `safetensors`) — no CAD/FEM stack | Permissive |
+| `formamech[all-mit]` | Full permissive stack: DXF/mesh I/O, dual CPU/GPU `TET10` FEM, CANTO/PANN/GSM/EUCLID, `L0/L1/L2` Precision Dial, C99/FMI 3.0/eFMI, HOCBF, FormaHub, MCP, ONNX/WebGPU export, `FormaBench` | Permissive |
+| `formamech[cad-occ]` | OpenCASCADE STEP B-Rep CAD & Canonical Region Graph NURBS extraction (`build123d` / OCP) | Apache-2.0 / LGPL |
+| `formamech[gpu-fem]` | Optional `torch-sla` CUDA/AMG sparse acceleration for device-resident `torch-sla-3d` backend ([GPU FEM guide](docs/gpu-fem-backend.md)) | Apache-2.0 |
+| `formamech[trust-sign]` | Optional Sigstore OIDC keyless DSSE bundle signing (`model-signing>=1.1.1`) | Apache-2.0 |
+| `formamech[ui]` | Interactive 2D & 3D WebGL Workbench (`streamlit`, `plotly`) | Permissive |
+| `formamech[cad-gpl]` | **Explicit opt-in** in-process Python `gmsh` OpenCASCADE bindings (GPLv2+ with exception; isolated from `[cad]` and `[all-mit]`) | GPLv2+ (opt-in) |
 
 *For MIT-safe STEP meshing without installing GPL Python bindings, place a system `gmsh` binary on `PATH` (`formamech doctor --check-mesher`) or use `SubprocessGmshMesher`. On Linux, `gmsh` may require `libglu1-mesa`. If you previously installed the older `piginot` distribution, use a fresh virtual environment.*
 
@@ -210,6 +231,49 @@ python -m pip install -e ".[cad,verify,plot,mcp]"
 python -m examples.showcase_demos --demo all --output .formamech-runs/showcase-demos
 ```
 
+### 4. Run FormaMech 2.0 Locally (Python API, Credibility Passports, FormaHub & WebGPU Studio)
+
+Explore the lazy 9-plane Python API (`formamech.domains`), verify `.fmb` v2.0 Credibility Passports, pull verified twins via FormaHub, or launch the zero-upload WebGPU Physics Lab locally:
+
+```python
+from formamech import domains
+
+# Inspect available lazy planes without eagerly importing heavy FEM/ML stacks
+print([plane.plane_name for plane in domains.ALL_PLANES])
+# ['core', 'cad', 'physics', 'discovery', 'operators', 'solvers', 'certify', 'deploy', 'mcp']
+
+# Example: resolve any symbol lazily (e.g. PrecisionDialEngine, EUCLID, C99 exporter, CRG)
+PrecisionDialEngine = domains.solvers.PrecisionDialEngine
+discover_euclid = domains.discovery.discover_constitutive_euclid_weak
+emit_c99 = domains.deploy.emit_c99_edge_runtime
+```
+
+```bash
+# Verify any .fmb v2.0 archive or Credibility Passport and render an interactive HTML Credibility Card
+formamech-verify passport path/to/model.fmb --html passport_card.html
+
+# Search, pull, verify, and render a static HTML explorer for a federated FormaHub catalog
+formamech hub search --index formahub-index.json --query lug
+formamech hub pull lug-3d-ti64 --index formahub-index.json
+formamech hub render-explorer --index formahub-index.json --output formahub_explorer.html
+
+# Run the reproducible Phase 0–3 open-data validation & showcase gates (from source checkout)
+python -m benchmarks.phase_suites.phase_0.run_phase0_spine --output-dir .formamech-runs/phase0_showcase
+python -m benchmarks.phase_suites.phase_1.run_phase1_gate --output-dir .formamech-runs/phase1_showcase
+python -m benchmarks.phase_suites.phase_2.run_phase2_gate --output-dir .formamech-runs/phase2_showcase
+python -m benchmarks.phase_suites.phase_3.run_phase3_gate --output-dir .formamech-runs/phase3_showcase
+```
+
+Launch the standalone **WebGPU Studio** locally (requires Node.js 20+; 100% client-side `SubtleCrypto` `.fmb` verification + Three.js WebGPU/WebGL2 + ONNX Runtime Web):
+
+```bash
+cd frontend/webgpu-studio
+npm install
+npm run build
+npm run preview -- --host 127.0.0.1 --port 4173
+# Open http://127.0.0.1:4173/ and drag-and-drop any local .fmb file (0 bytes uploaded)
+```
+
 ---
 
 ## End-to-End Viscoelastic CAD Showcase
@@ -247,18 +311,86 @@ See the [full 6-stage walkthrough, plots, and API guide](examples/viscoelastic_c
 
 ## Autonomous AI-Agent & MCP Harness
 
-FormaMech exposes its full capability catalog through a sandboxed, budget-guarded, hash-chained harness designed for direct autonomous AI-agent operation ([AGENTS.md](AGENTS.md), [v0.4 Agent Harness Guide](docs/v4-agent-harness.md)).
+FormaMech exposes its verified physics, B-Rep sensitivity, discovery, export, and audit stack through a sandboxed, CloakFEM budget-guarded, hash-chained harness designed for direct autonomous AI-agent operation ([AGENTS.md](AGENTS.md), [v0.4 Agent Harness Guide](docs/v4-agent-harness.md)).
 
-### Option A — Model Context Protocol (`MCP 2024-11-05` over stdio)
+### Option A — Model Context Protocol (`MCP`, `stdio` & Stateless Streamable HTTP)
+
+Install FormaMech with MCP support from PyPI:
 
 ```bash
-python -m pip install -e ".[cad,verify,mcp]"
-formamech mcp serve --workspace .formamech-runs/agent-study --max-dofs 150000
+pip install "formamech[all-mit]"
 ```
 
-- **18 Tools:** progressive discovery (`discover_capabilities`, `describe_capability`, `invoke_capability`, `session_status`, `describe_state_machines`) plus direct CAD, FEM, optimization, and verification tools.
-- **6 Resources:** `formamech://capabilities`, `formamech://state-machines`, `formamech://session/status`, `formamech://session/ledger`, `formamech://workspace/tree`, `formamech://artifact/{relpath}`.
-- **5 Prompts:** `cad-to-verified-surrogate`, `multiphysics-3d-audit`, `experimental-vv10-calibration`, `generative-lightweighting`, `diagnose-refusal-or-ood`.
+Choose the **tool profile** matching your AI agent:
+- **`--profile oracle` (Recommended for AI CAD & Engineering Agents):** Clean **5-primitive Sensitivity MCP Oracle** composable with `build123d-mcp` / `freecad-mcp`:
+  1. `verify_cad_physics` — Import STEP/CRG, evaluate certified `L0` NFCP/CRE (or auto-escalate OOD / `HIGH` risk tier to exact `L1` 3D FEM), and return a signed Credibility Passport + hotspot `CanonicalFaceID`.
+  2. `compute_brep_sensitivities` — Compute ranked face- and feature-level structural gradients ($\partial \sigma_{\max}/\partial \theta_k$, $\partial C / \partial \theta_k$) so the CAD agent knows *which* fillet, rib, or wall to modify instead of guessing blindly.
+  3. `discover_material_from_test` — Run zero-FEM EUCLID / PANN discovery + active next-lab-test recommendation under strict ASME V&V 10 separation.
+  4. `export_qualified_twin` — Export parity-verified `webgpu` / `fmi3` / `c99` / `efmi` runtimes strictly gated by qualification status (`--require-qualified`).
+  5. `audit_credibility_passport` — Verify RFC 8785 + DSSE signatures and emit an ASME V&V 40 / EU AI Act Annex IV sign-off dossier.
+- **`--profile full`:** Legacy 18-tool progressive discovery catalog (`discover_capabilities`, `describe_capability`, `invoke_capability`, `session_status`, `describe_state_machines`, plus direct CAD/FEM/optimization/verification tools), 6 read-only resources (`formamech://capabilities`, `formamech://state-machines`, `formamech://session/status`, `formamech://session/ledger`, `formamech://workspace/tree`, `formamech://artifact/{relpath}`), and 5 engineering prompts.
+- **`--profile combined`:** Exposes both the 5-primitive Sensitivity Oracle and the full progressive catalog simultaneously.
+
+#### 1. Connect via `stdio` (Claude Code, Claude Desktop, Cursor, Windsurf, Codex)
+
+Start locally or verify the server starts cleanly:
+
+```bash
+formamech mcp serve --profile oracle --workspace ./formamech-workspace --max-dofs 150000
+```
+
+**Claude Code (one command):**
+
+```bash
+claude mcp add formamech -- formamech mcp serve --profile oracle --workspace ./formamech-workspace --max-dofs 150000
+```
+
+**Cursor / Claude Desktop / Generic MCP Client (`mcp.json` / `claude_desktop_config.json`):**
+
+```json
+{
+  "mcpServers": {
+    "formamech": {
+      "command": "formamech",
+      "args": [
+        "mcp",
+        "serve",
+        "--profile",
+        "oracle",
+        "--workspace",
+        "/absolute/path/to/formamech-workspace",
+        "--max-dofs",
+        "150000",
+        "--max-fem-solves",
+        "16"
+      ]
+    }
+  }
+}
+```
+
+> **Tip:** If you installed FormaMech inside a virtual environment that is not on your global `PATH`, set `"command"` to the full path of the venv executable (e.g. `"/path/to/.venv/bin/formamech"` on Linux/macOS or `"C:\\path\\to\\.venv\\Scripts\\formamech.exe"` on Windows). Pass `--require-qualified` to fail-closed any prediction lacking a verified qualification manifest.
+
+#### 2. Connect via Stateless Streamable HTTP (Multi-Agent / CI / Remote Clients)
+
+```bash
+formamech mcp serve \
+  --profile oracle \
+  --transport http \
+  --host 127.0.0.1 \
+  --port 8765 \
+  --workspace ./formamech-workspace \
+  --max-dofs 150000
+```
+
+Quick smoke test against the running HTTP endpoint:
+
+```bash
+curl -s http://127.0.0.1:8765/health
+curl -s http://127.0.0.1:8765/mcp \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
 
 ### Option B — Machine-Readable Agent CLI & LLM Tool Schema Exporters
 
@@ -354,6 +486,7 @@ formamech ingest --help
 | **Deterministic Certification** | `Tier 1.25` / `v0.3` | Prager–Synge hypercircle + IEEE-754 outward-rounded ball quadrature (`PragerSyngeCertifier`, optional `python-flint`), Airy stress potential, Newton–Kantorovich finite-strain contraction & `VerificationTier.HYPERCIRCLE_CERTIFIED` | [Deterministic Certification](docs/deterministic-certification.md) |
 | **GPU FEM & `torch-sla-3d`** | `P2-B` / `v0.3` | Device-resident pure-PyTorch `TET10`/`TET4` float64 assembly (`<= 1e-12` parity), matrix-free tangent matvec, multiplicative `F = F_m F_th F_ch` swelling seam & `torch-sla` direct/AMG/CG + `O(1)` adjoints | [GPU FEM Backend](docs/gpu-fem-backend.md) |
 | **Neural Materials, GSM & IPC** | `Tracks 2–4` / `v0.3` | Finite-strain `PANN` (`W(I)=0`, `P(I)=0`, elliptic everywhere) + real 6-hole rubber/18-coupon validation, `STATEFUL_NEURAL` GSM ($\mathcal{D} \ge 0$), pure-MIT 3D CCD-filtered IPC contact, `BatchedNewtonWarpCoupler` & `FormaBench` (`formamech bench trust`) | [Neural FEMU Guide](docs/neural_femu.md) · [Real-World Validation](docs/real-world-validation.md) |
+| **FormaMech 2.0 Architecture** | `Phases 0–3` | Universal `.fmb` v2.0 + JSON-LD Credibility Passport, whole-field NFCP + 3D CRE, 5-Primitive Sensitivity MCP (`stdio` + Streamable HTTP), standalone WebGPU Studio, SE(3) Canonical Region Graph + CANTO NURBS + Maxwell $H(\mathrm{div})$ stress head, `L0/L1/L2` Precision Dial + HINTS/FPNO + ADR-204 immutable loop, zero-FEM EUCLID + Bayesian PANN, heap-free C99 / native FMI 3.0 / eFMI, 1 kHz HOCBF + globally $C^2$ smooth contact, Federated FormaHub CLI, & optional Reduced-Basis CROWN plugin (`plugins/formamech-crown/`) | [Phase 0–3 Suites](benchmarks/phase_suites/) · [WebGPU Studio](frontend/webgpu-studio/) · [CROWN Plugin](plugins/formamech-crown/README.md) |
 
 ### Material Models
 
