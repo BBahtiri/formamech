@@ -5,25 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 from piginot.certify.certificate import Certificate, CertificateVerdict
-from piginot.certify.passport import (
-    CREDIBILITY_PASSPORT_JSONLD_CONTEXT,
-    CREDIBILITY_PASSPORT_SCHEMA,
-    CREDIBILITY_PASSPORT_TYPE,
-    NON_REGULATORY_DISCLAIMER,
-    AsmeVv10Evidence,
-    ConformalEvidence,
-    ContextOfUseSpec,
-    CredibilityPassport,
-    DecisionConsequence,
-    DeterministicCreEvidence,
-    ModelInfluence,
-    ModelRiskTier,
-    compute_model_risk_tier,
-    load_passport_from_path,
-    render_passport_html,
-    render_passport_markdown,
-    verify_credibility_passport_document,
-)
 from piginot.certify.receipt import (
     TRUST_RECEIPT_SCHEMA,
     ArtifactDigests,
@@ -47,6 +28,44 @@ from piginot.certify.trust_report import (
 )
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "CREDIBILITY_PASSPORT_JSONLD_CONTEXT": (
+        "piginot.certify.passport",
+        "CREDIBILITY_PASSPORT_JSONLD_CONTEXT",
+    ),
+    "CREDIBILITY_PASSPORT_SCHEMA": (
+        "piginot.certify.passport",
+        "CREDIBILITY_PASSPORT_SCHEMA",
+    ),
+    "CREDIBILITY_PASSPORT_TYPE": (
+        "piginot.certify.passport",
+        "CREDIBILITY_PASSPORT_TYPE",
+    ),
+    "NON_REGULATORY_DISCLAIMER": (
+        "piginot.certify.passport",
+        "NON_REGULATORY_DISCLAIMER",
+    ),
+    "AsmeVv10Evidence": ("piginot.certify.passport", "AsmeVv10Evidence"),
+    "ConformalEvidence": ("piginot.certify.passport", "ConformalEvidence"),
+    "ContextOfUseSpec": ("piginot.certify.passport", "ContextOfUseSpec"),
+    "CredibilityPassport": ("piginot.certify.passport", "CredibilityPassport"),
+    "DecisionConsequence": ("piginot.certify.passport", "DecisionConsequence"),
+    "DeterministicCreEvidence": (
+        "piginot.certify.passport",
+        "DeterministicCreEvidence",
+    ),
+    "ModelInfluence": ("piginot.certify.passport", "ModelInfluence"),
+    "ModelRiskTier": ("piginot.certify.passport", "ModelRiskTier"),
+    "compute_model_risk_tier": ("piginot.certify.passport", "compute_model_risk_tier"),
+    "load_passport_from_path": ("piginot.certify.passport", "load_passport_from_path"),
+    "render_passport_html": ("piginot.certify.passport", "render_passport_html"),
+    "render_passport_markdown": (
+        "piginot.certify.passport",
+        "render_passport_markdown",
+    ),
+    "verify_credibility_passport_document": (
+        "piginot.certify.passport",
+        "verify_credibility_passport_document",
+    ),
     "AdmissibilityThresholds": (
         "piginot.certify.admissibility",
         "AdmissibilityThresholds",
