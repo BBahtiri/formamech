@@ -64,6 +64,18 @@ cad: Final = LazyDomainPlane(
     backing_modules=("piginot.cad", "piginot.geometry", "piginot.morphing"),
     symbol_map=(
         ("BRepSolidInspection", "piginot.cad.kernel_protocol", "BRepSolidInspection"),
+        ("CanonicalRegionGraph", "piginot.cad.crg", "CanonicalRegionGraph"),
+        (
+            "build_crg_from_brep_inspection",
+            "piginot.cad.crg",
+            "build_crg_from_brep_inspection",
+        ),
+        ("build_crg_from_mesh3d", "piginot.cad.crg", "build_crg_from_mesh3d"),
+        (
+            "build_crg_from_step_file",
+            "piginot.cad.ocp_nurbs",
+            "build_crg_from_step_file",
+        ),
         ("Build123dOcpKernel", "piginot.cad.ocp_kernel", "Build123dOcpKernel"),
         ("CadKernelProtocol", "piginot.cad.kernel_protocol", "CadKernelProtocol"),
         (
@@ -107,6 +119,26 @@ physics: Final = LazyDomainPlane(
             "StatefulNeuralMaterial",
         ),
         ("admit", "piginot.materials.admission", "admit"),
+        (
+            "BayesianPannPosterior",
+            "piginot.materials.bayesian_pann",
+            "BayesianPannPosterior",
+        ),
+        (
+            "fit_bayesian_pann_laplace",
+            "piginot.materials.bayesian_pann",
+            "fit_bayesian_pann_laplace",
+        ),
+        (
+            "recommend_next_lab_test",
+            "piginot.materials.bayesian_pann",
+            "recommend_next_lab_test",
+        ),
+        (
+            "distill_pann_to_symbolic_yeoh",
+            "piginot.materials.symbolic_distill",
+            "distill_pann_to_symbolic_yeoh",
+        ),
     ),
 )
 
@@ -119,6 +151,11 @@ discovery: Final = LazyDomainPlane(
             "discover_neural_material_femu",
             "piginot.validation.femu_hyperreduced",
             "discover_neural_material_femu",
+        ),
+        (
+            "discover_constitutive_euclid_weak",
+            "piginot.validation.euclid_weak",
+            "discover_constitutive_euclid_weak",
         ),
         (
             "ground_simulation_with_experiments",
@@ -145,6 +182,17 @@ operators: Final = LazyDomainPlane(
         ),
         ("Surface3DConfig", "piginot.operators.surface_operator_3d", "Surface3DConfig"),
         (
+            "CantoNurbsEnergyOperator",
+            "piginot.operators.canto_nurbs",
+            "CantoNurbsEnergyOperator",
+        ),
+        ("CantoNurbsConfig", "piginot.operators.canto_nurbs", "CantoNurbsConfig"),
+        (
+            "MaxwellHDivStressHead",
+            "piginot.operators.dual_stress_head",
+            "MaxwellHDivStressHead",
+        ),
+        (
             "GeometryOODDetector3D",
             "piginot.operators.geometry_3d",
             "GeometryOODDetector3D",
@@ -160,6 +208,14 @@ solvers: Final = LazyDomainPlane(
         ("TorchFemBackend3D", "piginot.fem.backend_3d", "TorchFemBackend3D"),
         ("TorchGpuFemBackend3D", "piginot.fem.gpu_assembly_3d", "TorchGpuFemBackend3D"),
         ("run_snap_solver", "piginot.serving.snap", "run_snap_solver"),
+        ("PrecisionDialEngine", "piginot.serving.dial", "PrecisionDialEngine"),
+        ("DialLevel", "piginot.serving.dial", "DialLevel"),
+        ("solve_hints_pcg", "piginot.serving.fpno_hints", "solve_hints_pcg"),
+        (
+            "ShadowCorrectionBuffer",
+            "piginot.serving.shadow_buffer",
+            "ShadowCorrectionBuffer",
+        ),
         ("serve", "piginot.serving.hybrid", "serve"),
     ),
 )
