@@ -176,6 +176,16 @@ certify: Final = LazyDomainPlane(
     symbol_map=(
         ("CredibilityPassport", "piginot.certify.passport", "CredibilityPassport"),
         (
+            "NormalizedFunctionalConformalCalibrator",
+            "piginot.bounds.nfcp",
+            "NormalizedFunctionalConformalCalibrator",
+        ),
+        (
+            "certify_3d_elasticity_cre",
+            "piginot.certify.hypercircle_3d_bridge",
+            "certify_3d_elasticity_cre",
+        ),
+        (
             "verify_credibility_passport_document",
             "piginot.certify.passport",
             "verify_credibility_passport_document",
@@ -198,9 +208,19 @@ certify: Final = LazyDomainPlane(
 
 deploy: Final = LazyDomainPlane(
     plane_name="deploy",
-    description="Production exports (ONNX, FMI 3.0, VTU) and certified deformable robotics control & DLPack bridges.",
+    description="Production exports (WebGPU .fmb, ONNX, FMI 3.0, VTU) and certified deformable robotics control & DLPack bridges.",
     backing_modules=("piginot.export", "piginot.robotics"),
     symbol_map=(
+        (
+            "export_fmb_for_webgpu",
+            "piginot.export.webgpu_export",
+            "export_fmb_for_webgpu",
+        ),
+        (
+            "build_webgpu_fmb_bundle",
+            "piginot.export.webgpu_export",
+            "build_webgpu_fmb_bundle",
+        ),
         (
             "export_surface_3d_runtime",
             "piginot.export.onnx_export_3d",
@@ -216,10 +236,22 @@ deploy: Final = LazyDomainPlane(
 
 mcp: Final = LazyDomainPlane(
     plane_name="mcp",
-    description="Sandboxed MCP server, modular Agent Harness & CloakFEM resource circuit breaker.",
-    backing_modules=("piginot.mcp_server", "piginot.harness"),
+    description="Sandboxed MCP server (full + 5-primitive Sensitivity Oracle + Streamable HTTP), Agent Harness & CloakFEM circuit breaker.",
+    backing_modules=("piginot.mcp_server", "piginot.mcp", "piginot.harness"),
     symbol_map=(
         ("FormaMechMcpServer", "piginot.mcp_server", "FormaMechMcpServer"),
+        ("ORACLE_TOOL_NAMES", "piginot.mcp.oracle_profile", "ORACLE_TOOL_NAMES"),
+        (
+            "compute_3d_face_sensitivities",
+            "piginot.mcp.brep_sensitivity",
+            "compute_3d_face_sensitivities",
+        ),
+        (
+            "create_mcp_http_server",
+            "piginot.mcp.http_transport",
+            "create_mcp_http_server",
+        ),
+        ("serve_mcp_http", "piginot.mcp.http_transport", "serve_mcp_http"),
         ("FormaMechAgentHarness", "piginot.harness", "FormaMechAgentHarness"),
         ("build_default_registry", "piginot.harness.catalog", "build_default_registry"),
     ),

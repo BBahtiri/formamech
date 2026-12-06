@@ -1177,12 +1177,23 @@ def _mcp(args: argparse.Namespace) -> int:
             max_dof_limit=int(args.max_dofs),
             max_fem_solves=int(getattr(args, "max_fem_solves", 16)),
             require_qualified=bool(getattr(args, "require_qualified", False)),
+            profile=str(getattr(args, "profile", "full")),
         )
     except ValueError as exc:
         print(f"{_program(args)} mcp: {exc}", file=sys.stderr)
         return EXIT_ERROR
     if args.mcp_command == "list-tools":
         _emit({"tools": server.list_tools()}, args.output)
+        return EXIT_OK
+    transport = str(getattr(args, "transport", "stdio"))
+    if transport == "http":
+        from piginot.mcp.http_transport import serve_mcp_http
+
+        serve_mcp_http(
+            server,
+            host=str(getattr(args, "host", "127.0.0.1")),
+            port=int(getattr(args, "port", 8765)),
+        )
         return EXIT_OK
     server.serve_stdio()
     return EXIT_OK
@@ -2537,11 +2548,25 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     )
     mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)
     mcp_serve = mcp_commands.add_parser(
-        "serve", help="serve JSON-RPC 2.0 MCP tools over stdio"
+        "serve", help="serve JSON-RPC 2.0 MCP tools over stdio or Streamable HTTP"
     )
     mcp_serve.add_argument("--workspace", type=Path, default=Path("."))
     mcp_serve.add_argument("--max-dofs", type=int, default=100_000)
     mcp_serve.add_argument("--max-fem-solves", type=int, default=16)
+    mcp_serve.add_argument(
+        "--profile",
+        choices=("full", "oracle", "combined"),
+        default="full",
+        help="tool profile: legacy 'full', 5-primitive 'oracle', or 'combined'",
+    )
+    mcp_serve.add_argument(
+        "--transport",
+        choices=("stdio", "http"),
+        default="stdio",
+        help="MCP transport protocol (stdio or stateless Streamable HTTP)",
+    )
+    mcp_serve.add_argument("--host", type=str, default="127.0.0.1")
+    mcp_serve.add_argument("--port", type=int, default=8765)
     mcp_serve.add_argument(
         "--require-qualified",
         action="store_true",
@@ -2553,6 +2578,11 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     )
     mcp_list.add_argument("--workspace", type=Path, default=Path("."))
     mcp_list.add_argument("--max-dofs", type=int, default=100_000)
+    mcp_list.add_argument(
+        "--profile",
+        choices=("full", "oracle", "combined"),
+        default="full",
+    )
     mcp_list.add_argument("--output", type=Path, default=None)
     mcp_list.set_defaults(handler=_mcp)
 

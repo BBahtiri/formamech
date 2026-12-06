@@ -134,6 +134,18 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     ),
     "RegimeFlag": ("piginot.certify.regime_guards", "RegimeFlag"),
     "RegimeGuardVerdict": ("piginot.certify.regime_guards", "RegimeGuardVerdict"),
+    "CRE_3D_BRIDGE_SCHEMA": (
+        "piginot.certify.hypercircle_3d_bridge",
+        "CRE_3D_BRIDGE_SCHEMA",
+    ),
+    "Cre3DCertificationResult": (
+        "piginot.certify.hypercircle_3d_bridge",
+        "Cre3DCertificationResult",
+    ),
+    "certify_3d_elasticity_cre": (
+        "piginot.certify.hypercircle_3d_bridge",
+        "certify_3d_elasticity_cre",
+    ),
     "compute_bc_layout_descriptor_3d": (
         "piginot.certify.regime_guards",
         "compute_bc_layout_descriptor_3d",
@@ -189,6 +201,7 @@ __all__ = (
     "CREDIBILITY_PASSPORT_JSONLD_CONTEXT",
     "CREDIBILITY_PASSPORT_SCHEMA",
     "CREDIBILITY_PASSPORT_TYPE",
+    "CRE_3D_BRIDGE_SCHEMA",
     "NON_REGULATORY_DISCLAIMER",
     "SUPPORTED_QOI_KINDS",
     "TRUST_RECEIPT_SCHEMA",
@@ -209,6 +222,7 @@ __all__ = (
     "ConformalEvidence",
     "ContactGapPairSpec",
     "ContextOfUseSpec",
+    "Cre3DCertificationResult",
     "CredibilityPassport",
     "DecisionConsequence",
     "DeterministicCreEvidence",
@@ -246,6 +260,7 @@ __all__ = (
     "VerificationTier",
     "build_cad_trust_report",
     "certify",
+    "certify_3d_elasticity_cre",
     "certify_hypercircle",
     "certify_with_correction",
     "check_newton_kantorovich_contraction",

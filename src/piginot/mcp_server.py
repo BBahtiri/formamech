@@ -184,6 +184,9 @@ def _validate_tool_arguments(
         elif expected_type == "object":
             if not isinstance(value, Mapping):
                 raise TypeError(f"argument {key!r} must be a JSON object")
+        elif expected_type == "array":
+            if not isinstance(value, list):
+                raise TypeError(f"argument {key!r} must be a JSON array")
         elif expected_type == "boolean":
             if not isinstance(value, bool):
                 raise TypeError(f"argument {key!r} must be a boolean")
@@ -270,6 +273,7 @@ class FormaMechMcpServer:
         max_fem_solves: int = 16,
         require_qualified: bool = False,
         strict_lifecycle: bool = False,
+        profile: str = "full",
     ) -> None:
         root = Path(workspace_root).resolve()
         if not root.exists() or not root.is_dir():
@@ -282,11 +286,16 @@ class FormaMechMcpServer:
             raise TypeError("require_qualified must be boolean")
         if not isinstance(strict_lifecycle, bool):
             raise TypeError("strict_lifecycle must be boolean")
+        if profile not in ("full", "oracle", "combined"):
+            raise ValueError(
+                f"profile must be 'full', 'oracle', or 'combined', got {profile!r}"
+            )
         self.workspace_root = root
         self.max_dof_limit = max_dof_limit
         self.max_fem_solves = max_fem_solves
         self.require_qualified = require_qualified
         self.strict_lifecycle = strict_lifecycle
+        self.profile = profile
         self._session_state: McpSessionState = McpSessionState.UNINITIALIZED
         self._transition_history: list[TransitionRecord[McpSessionState]] = []
         self._workflow = AgentWorkflowTracker(
@@ -297,9 +306,17 @@ class FormaMechMcpServer:
             )
         )
         self._harness: Any = None
-        self._tools: dict[str, McpToolSpec] = {
-            spec.name: spec for spec in self._build_tools()
-        }
+        if profile == "oracle":
+            from piginot.mcp.oracle_profile import build_oracle_tool_specs
+
+            built_specs = build_oracle_tool_specs(self)
+        elif profile == "combined":
+            from piginot.mcp.oracle_profile import build_oracle_tool_specs
+
+            built_specs = (*self._build_tools(), *build_oracle_tool_specs(self))
+        else:
+            built_specs = self._build_tools()
+        self._tools: dict[str, McpToolSpec] = {spec.name: spec for spec in built_specs}
 
     @property
     def harness(self) -> Any:
@@ -1027,7 +1044,10 @@ class FormaMechMcpServer:
             )
             enforce_deployment_gate(bpath, mpath)
         bundle = load_bundle(bpath)
-        dof_estimate = len(bundle.reference_mesh.nodes) * 2
+        node_dim = (
+            len(bundle.reference_mesh.nodes[0]) if bundle.reference_mesh.nodes else 2
+        )
+        dof_estimate = len(bundle.reference_mesh.nodes) * node_dim
         if dof_estimate > self.max_dof_limit:
             raise ResourceLimitError(
                 f"bundle mesh requires ~{dof_estimate} DOFs, exceeding "
@@ -1124,7 +1144,10 @@ class FormaMechMcpServer:
             enforce_deployment_gate(bpath, mpath)
         ppath = self.resolve_path(str(args["problem_path"]))
         bundle = load_bundle(bpath)
-        dof_estimate = len(bundle.reference_mesh.nodes) * 2
+        node_dim = (
+            len(bundle.reference_mesh.nodes[0]) if bundle.reference_mesh.nodes else 2
+        )
+        dof_estimate = len(bundle.reference_mesh.nodes) * node_dim
         if dof_estimate > self.max_dof_limit:
             raise ResourceLimitError(
                 f"bundle mesh requires ~{dof_estimate} DOFs, exceeding "

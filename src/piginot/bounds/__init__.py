@@ -56,6 +56,14 @@ from piginot.bounds.multigranular import (
     MultiGranularConformalRecord,
     MultiGranularHoldoutReport,
 )
+from piginot.bounds.nfcp import (
+    NFCP_CALIBRATION_SCHEMA,
+    NFCP_EVALUATION_SCHEMA,
+    NfcpCalibrationRecord,
+    NfcpFieldPrediction,
+    NfcpHoldoutReport,
+    NormalizedFunctionalConformalCalibrator,
+)
 from piginot.bounds.picp import (
     PICP_CALIBRATION_SCHEMA,
     PICP_EVALUATION_SCHEMA,
@@ -88,6 +96,8 @@ __all__ = (
     "CONFORMAL_3D_SCHEMA",
     "IN_CALIBRATION",
     "MULTIGRANULAR_CONFORMAL_SCHEMA",
+    "NFCP_CALIBRATION_SCHEMA",
+    "NFCP_EVALUATION_SCHEMA",
     "OUT_OF_CALIBRATION",
     "PICP_CALIBRATION_SCHEMA",
     "PICP_EVALUATION_SCHEMA",
@@ -115,7 +125,11 @@ __all__ = (
     "MahalanobisGate",
     "MultiGranularConformalRecord",
     "MultiGranularHoldoutReport",
+    "NfcpCalibrationRecord",
+    "NfcpFieldPrediction",
+    "NfcpHoldoutReport",
     "NoFiniteBound",
+    "NormalizedFunctionalConformalCalibrator",
     "PhysicalUnitErrorSummary",
     "PhysicsInformedConformalCalibrator",
     "PicpCalibrationRecord",

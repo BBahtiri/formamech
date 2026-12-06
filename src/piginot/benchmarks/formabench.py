@@ -82,6 +82,8 @@ class FormaBenchCandidate:
     fem_seconds: float | None = None
     inference_seconds: float | None = None
     dof_count: int | None = None
+    nfcp_simultaneous_coverage: float | None = None
+    nfcp_peak_coverage: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +126,8 @@ class FormaBenchModelResult:
     # Composite pass/trust summary
     axes_passed: int
     axes_total: int
+    nfcp_simultaneous_coverage: float | None = None
+    nfcp_peak_coverage: float | None = None
 
     def document(self) -> dict[str, Any]:
         def _opt_f(v: float | None) -> float | None:
@@ -141,6 +145,8 @@ class FormaBenchModelResult:
                 "beta_binomial_passed": self.picp_beta_binomial_passed,
                 "mean_interval_width": float(self.picp_mean_interval_width),
                 "fallback_rate": float(self.picp_fallback_rate),
+                "nfcp_simultaneous_coverage": _opt_f(self.nfcp_simultaneous_coverage),
+                "nfcp_peak_coverage": _opt_f(self.nfcp_peak_coverage),
             },
             "axis2_hypercircle": {
                 "certified": self.hypercircle_certified,
@@ -445,6 +451,8 @@ class FormaBenchRunner:
             speedup_vs_fem=speedup,
             axes_passed=sum(1 for f in axes_flags if f),
             axes_total=len(axes_flags),
+            nfcp_simultaneous_coverage=candidate.nfcp_simultaneous_coverage,
+            nfcp_peak_coverage=candidate.nfcp_peak_coverage,
         )
 
     def run(
