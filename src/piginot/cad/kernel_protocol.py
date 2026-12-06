@@ -25,6 +25,7 @@ from piginot.contracts.canonical import canonical_json_bytes
 
 SUBPROCESS_MESH_RECEIPT_SCHEMA: Final = "formamech.subprocess-mesh-receipt-v1"
 MESHER_ENVIRONMENT_SCHEMA: Final = "formamech.mesher-environment-v1"
+BREP_INSPECTION_SCHEMA: Final = "formamech.brep-inspection-v1"
 
 IsolationMode = Literal[
     "in_process_mit",
@@ -143,9 +144,82 @@ class ExternalMesherProtocol(Protocol):
     ) -> SubprocessMeshReceipt: ...
 
 
+@dataclass(frozen=True, slots=True)
+class BRepFaceDescriptor:
+    """Backend-agnostic analytic B-Rep face metadata extracted from a STEP solid."""
+
+    face_index: int
+    surface_kind: str
+    area_mm2: float
+    centroid_mm: tuple[float, float, float]
+    normal_mm: tuple[float, float, float]
+    bbox_min_mm: tuple[float, float, float]
+    bbox_max_mm: tuple[float, float, float]
+    label: str = ""
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "face_index": self.face_index,
+            "surface_kind": self.surface_kind,
+            "area_mm2": float(self.area_mm2),
+            "centroid_mm": [float(v) for v in self.centroid_mm],
+            "normal_mm": [float(v) for v in self.normal_mm],
+            "bbox_min_mm": [float(v) for v in self.bbox_min_mm],
+            "bbox_max_mm": [float(v) for v in self.bbox_max_mm],
+            "label": self.label,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class BRepSolidInspection:
+    """Auditable RFC 8785 B-Rep inspection record independent of CAD kernel."""
+
+    kernel_id: str
+    license_spdx: str
+    isolation_mode: IsolationMode
+    step_path: str
+    step_sha256: str
+    solid_count: int
+    face_count: int
+    edge_count: int
+    vertex_count: int
+    volume_mm3: float
+    surface_area_mm2: float
+    center_of_mass_mm: tuple[float, float, float]
+    bbox_min_mm: tuple[float, float, float]
+    bbox_max_mm: tuple[float, float, float]
+    is_valid_manifold: bool
+    faces: tuple[BRepFaceDescriptor, ...]
+
+    @property
+    def receipt_sha256(self) -> str:
+        return _sha256_doc(self.document())
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "schema": BREP_INSPECTION_SCHEMA,
+            "kernel_id": self.kernel_id,
+            "license_spdx": self.license_spdx,
+            "isolation_mode": self.isolation_mode,
+            "step_path": self.step_path,
+            "step_sha256": self.step_sha256,
+            "solid_count": self.solid_count,
+            "face_count": self.face_count,
+            "edge_count": self.edge_count,
+            "vertex_count": self.vertex_count,
+            "volume_mm3": float(self.volume_mm3),
+            "surface_area_mm2": float(self.surface_area_mm2),
+            "center_of_mass_mm": [float(v) for v in self.center_of_mass_mm],
+            "bbox_min_mm": [float(v) for v in self.bbox_min_mm],
+            "bbox_max_mm": [float(v) for v in self.bbox_max_mm],
+            "is_valid_manifold": self.is_valid_manifold,
+            "faces": [f.document() for f in self.faces],
+        }
+
+
 @runtime_checkable
 class CadKernelProtocol(Protocol):
-    """Contract for B-Rep CAD construction/inspection backends (Phase 3 seam)."""
+    """Contract for B-Rep CAD construction/inspection backends (ADR-201)."""
 
     @property
     def kernel_id(self) -> str: ...
@@ -164,10 +238,15 @@ class CadKernelProtocol(Protocol):
         parameters: dict[str, float] | None = None,
     ) -> Path: ...
 
+    def inspect_step_solid(self, step_path: Path) -> BRepSolidInspection: ...
+
 
 __all__ = (
+    "BREP_INSPECTION_SCHEMA",
     "MESHER_ENVIRONMENT_SCHEMA",
     "SUBPROCESS_MESH_RECEIPT_SCHEMA",
+    "BRepFaceDescriptor",
+    "BRepSolidInspection",
     "CadKernelProtocol",
     "ExternalMesherProtocol",
     "IsolationMode",

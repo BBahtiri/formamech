@@ -1,0 +1,1210 @@
+"""Surrogate serving, optimization, ingestion, export, generative design, fleet, and continual qualification capabilities."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
+
+import numpy as np
+
+from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.registry import CapabilityRegistry
+from piginot.harness.session import HarnessContext
+
+
+def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) -> None:
+    def _inspect_bundle(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.bundle import inspect as inspect_bundle
+        from piginot.bundle import load_bundle
+
+        bpath = ctx.resolve_path(str(args["bundle_path"]))
+        return dict(inspect_bundle(load_bundle(bpath)))
+
+    reg.register(
+        CapabilitySpec(
+            name="surrogate.inspect_bundle",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Inspect a verified bundle manifest, parameter envelope, claim level, and QoIs.",
+            description="Verifies SHA-256 integrity of the bundle and reports envelope bounds.",
+            input_schema={
+                "type": "object",
+                "required": ["bundle_path"],
+                "properties": {"bundle_path": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("bundle", "inspect"),
+        ),
+        _inspect_bundle,
+    )
+
+    def _predict_verified(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.bundle import load_bundle
+        from piginot.bundle.problem import PortableProblem
+        from piginot.cli import parse_request
+        from piginot.serving import ServingMode, load_recipe, serve
+
+        bpath = ctx.resolve_path(str(args["bundle_path"]))
+        bundle = load_bundle(bpath)
+        ctx.check_dofs(len(bundle.reference_mesh.nodes) * 2)
+        mode = ServingMode(str(args.get("mode", "certified")))
+        if mode is ServingMode.EXACT:
+            ctx.consume_fem_solves(1)
+        parsed_inputs, parsed_queries = parse_request({"inputs": dict(args["inputs"])})
+        is_portable = isinstance(
+            getattr(bundle.model, "problem", None), PortableProblem
+        )
+        recipe = (
+            load_recipe(bundle, bpath)
+            if (mode is not ServingMode.FAST and not is_portable)
+            else None
+        )
+        snap_mode = str(args.get("snap_mode", "auto"))
+        served = serve(
+            bundle,
+            parsed_inputs,
+            cast("Sequence[Sequence[float]] | None", parsed_queries),
+            mode=mode,
+            recipe=recipe,
+            corrected=mode is not ServingMode.FAST,
+            snap_mode=snap_mode,
+            emit_receipt=True,
+        )
+        doc = served.document()
+        if isinstance(doc.get("trust_receipt_sha256"), str):
+            ctx.set_receipt(doc["trust_receipt_sha256"])
+        return {
+            "mode": doc["mode"],
+            "serving_path": doc["path"],
+            "snap_mode": snap_mode,
+            "verdict": doc["prediction"]["verdict"],
+            "qois": doc["prediction"].get("qois", []),
+            "trust_receipt": doc.get("trust_receipt"),
+            "trust_receipt_sha256": doc.get("trust_receipt_sha256"),
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="surrogate.predict_verified",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Serve a 3-tier verified prediction (fast/certified/exact) with RFC 8785 Trust Receipt.",
+            description="Enforces envelope bounds, Tier 0 det(F)>0 admissibility, optional SNAP preconditioning, and Trust Receipt signing.",
+            input_schema={
+                "type": "object",
+                "required": ["bundle_path", "inputs"],
+                "properties": {
+                    "bundle_path": {"type": "string"},
+                    "inputs": {"type": "object"},
+                    "mode": {
+                        "type": "string",
+                        "enum": ["fast", "certified", "exact"],
+                        "default": "certified",
+                    },
+                    "snap_mode": {
+                        "type": "string",
+                        "enum": ["auto", "on", "off"],
+                        "default": "auto",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SURROGATE,
+            tags=("serve", "predict", "receipt", "snap"),
+        ),
+        _predict_verified,
+    )
+
+    def _train_p3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        import torch
+
+        from piginot.cad.parametric_3d import (
+            default_holed_block_3d_spec,
+            sample_parametric_cad_3d_doe,
+        )
+        from piginot.materials import load_material_artifact
+        from piginot.operators.geometry_3d import SURFACE_3D_GALE_FEATURE_DIM
+        from piginot.operators.surface_operator_3d import Surface3DConfig
+        from piginot.training.parametric_3d_engine import (
+            Parametric3DPhysicsConfig,
+            Parametric3DTrainingConfig,
+            save_parametric_3d_bundle,
+            train_parametric_3d_operator,
+        )
+
+        epochs = int(args.get("epochs", 10))
+        count = int(args.get("train_count", 3))
+        use_fem = bool(args.get("use_fem_supervision", False))
+        ctx.consume_training_epochs(epochs)
+        if use_fem:
+            ctx.consume_fem_solves(count)
+        spec = default_holed_block_3d_spec(
+            mesh_size_mm=float(args.get("mesh_size_mm", 8.5))
+        )
+        doe = sample_parametric_cad_3d_doe(spec, count=count, seed_offset=1)
+
+        traction_vec = (float(args.get("traction_x_mpa", 0.35)), 0.0, 0.0)
+        mat_art_raw = args.get("material_artifact")
+        use_active_mat = bool(args.get("use_active_material", True))
+        if (
+            not (isinstance(mat_art_raw, str) and mat_art_raw.strip())
+            and use_active_mat
+        ):
+            active_art = ctx.state_kv.get("active_material_artifact")
+            if isinstance(active_art, str) and active_art.strip():
+                mat_art_raw = active_art
+
+        if isinstance(mat_art_raw, str) and mat_art_raw.strip():
+            mat_spec, _ = load_material_artifact(ctx.resolve_path(mat_art_raw))
+            physics = Parametric3DPhysicsConfig.from_material_spec(
+                mat_spec,
+                traction_mpa=traction_vec,
+                load_steps=1,
+            )
+        else:
+            physics = Parametric3DPhysicsConfig(
+                youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 15.0)),
+                poisson_ratio=float(args.get("poisson_ratio", 0.35)),
+                traction_mpa=traction_vec,
+                load_steps=1,
+            )
+        bundle = train_parametric_3d_operator(
+            spec,
+            physics,
+            doe.instances,
+            operator_config=Surface3DConfig(
+                parameter_dim=len(spec.parameters),
+                surface_feature_dim=SURFACE_3D_GALE_FEATURE_DIM,
+                hidden_dim=24,
+                slice_count=4,
+                num_blocks=1,
+                num_heads=2,
+            ),
+            training_config=Parametric3DTrainingConfig(
+                epochs=epochs,
+                quadrature_subsample=32,
+                use_fem_supervision=use_fem,
+                seed=int(args.get("seed", 0)),
+            ),
+            dtype=torch.float32,
+        )
+        out_dir = ctx.resolve_path(str(args.get("output_dir", "parametric_3d_bundle")))
+        manifest = save_parametric_3d_bundle(bundle, out_dir)
+        ctx.record_artifact(out_dir / "bundle.json")
+        ctx.record_artifact(out_dir / "weights.safetensors")
+        if (out_dir / "neural_material.safetensors").is_file():
+            ctx.record_artifact(out_dir / "neural_material.safetensors")
+        rel_out = ctx.relative_path(out_dir)
+        ctx.state_kv["active_parametric_bundle_3d"] = rel_out
+        ctx.set_receipt(bundle.bundle_hash)
+        return {
+            "bundle_dir": rel_out,
+            "bundle_hash": bundle.bundle_hash,
+            "material_model": bundle.physics.material_model,
+            "embedded_neural_material": "neural_material_file" in manifest,
+            "train_count": bundle.train_count,
+            "final_loss": bundle.loss_history[-1] if bundle.loss_history else None,
+            "claim_level": bundle.claim_level,
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="surrogate.train_parametric_3d",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Train and persist a geometry-generalizing 3D parametric Surface3DEnergyOperator.",
+            description=(
+                "Trains a 16-channel GALE 3D operator + GeometryOODDetector3D across a 3D DOE, "
+                "automatically inheriting and embedding any active admitted PANN material."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "output_dir": {"type": "string", "default": "parametric_3d_bundle"},
+                    "material_artifact": {"type": "string"},
+                    "use_active_material": {"type": "boolean", "default": True},
+                    "train_count": {"type": "integer", "minimum": 2, "maximum": 32},
+                    "epochs": {"type": "integer", "minimum": 1, "maximum": 200},
+                    "mesh_size_mm": {"type": "number", "minimum": 2.0, "maximum": 30.0},
+                    "use_fem_supervision": {"type": "boolean", "default": False},
+                    "youngs_modulus_mpa": {
+                        "type": "number",
+                        "minimum": 1.0,
+                        "maximum": 10000.0,
+                    },
+                    "poisson_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.49,
+                    },
+                    "traction_x_mpa": {"type": "number"},
+                    "seed": {"type": "integer", "minimum": 0},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.TRAINING_JOB,
+            tags=("surrogate", "3d", "parametric", "train", "pann"),
+        ),
+        _train_p3d,
+    )
+
+    def _predict_p3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.training.parametric_3d_engine import (
+            load_parametric_3d_bundle,
+            predict_parametric_3d,
+        )
+
+        raw_bdir = args.get(
+            "bundle_dir", ctx.state_kv.get("active_parametric_bundle_3d")
+        )
+        if not isinstance(raw_bdir, str) or not raw_bdir.strip():
+            raise FileNotFoundError(
+                "no bundle_dir provided and no active_parametric_bundle_3d in session"
+            )
+        bdir = ctx.resolve_path(raw_bdir)
+        mode = str(args.get("mode", "fast"))
+        snap_mode = str(args.get("snap_mode", "auto"))
+        if mode in ("certified", "exact"):
+            ctx.consume_fem_solves(1)
+        bundle = load_parametric_3d_bundle(bdir)
+        params = {str(k): float(v) for k, v in dict(args["parameters"]).items()}
+        rep = predict_parametric_3d(
+            bundle,
+            params,
+            mode=cast(Any, mode),
+            snap_mode=snap_mode,
+        )
+        ctx.set_receipt(rep.report_hash)
+        snap_stats = (
+            None
+            if rep.fem_result is None or rep.fem_result.snap_stats is None
+            else dict(rep.fem_result.snap_stats)
+        )
+        return {
+            **rep.document(),
+            "material_model": bundle.physics.material_model,
+            "snap_mode": snap_mode,
+            "snap_stats": snap_stats,
+            "report_hash": rep.report_hash,
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="surrogate.predict_parametric_3d",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Predict (or OOD-refuse) an unseen 3D parametric CAD variant.",
+            description=(
+                "Supports fast, certified, and SNAP-accelerated exact TET10 FEM verification "
+                "with automatic cross-process PANN material reload."
+            ),
+            input_schema={
+                "type": "object",
+                "required": ["parameters"],
+                "properties": {
+                    "bundle_dir": {"type": "string"},
+                    "parameters": {"type": "object"},
+                    "mode": {
+                        "type": "string",
+                        "enum": ["fast", "certified", "exact"],
+                        "default": "fast",
+                    },
+                    "snap_mode": {
+                        "type": "string",
+                        "enum": ["auto", "on", "off"],
+                        "default": "auto",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SURROGATE,
+            tags=("surrogate", "3d", "parametric", "ood", "snap"),
+        ),
+        _predict_p3d,
+    )
+
+    def _ingest_archive(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.ui.workbench_3d.vv10_panel import run_cae_ingest_summary
+
+        arch = ctx.resolve_path(str(args["archive_dir"]))
+        return run_cae_ingest_summary(arch)
+
+    reg.register(
+        CapabilitySpec(
+            name="ingest.screen_cae_archive",
+            domain=CapabilityDomain.INGEST_VALIDATE,
+            summary="Screen external CAE archives (VTU/XDMF/CalculiX) for duplicates, det(F), & outliers.",
+            description="Produces a deterministic screening report and leak-free TRAIN/DEV/HOLDOUT split.",
+            input_schema={
+                "type": "object",
+                "required": ["archive_dir"],
+                "properties": {"archive_dir": {"type": "string"}},
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("ingest", "cae", "screening"),
+        ),
+        _ingest_archive,
+    )
+
+    def _validate_vv10(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.ui.workbench_3d.vv10_panel import run_vv10_calibration_summary
+
+        ds_path = ctx.resolve_path(str(args["dataset_path"]))
+        return run_vv10_calibration_summary(
+            ds_path, u_num_mpa=float(args.get("u_num_mpa", 0.05))
+        )
+
+    reg.register(
+        CapabilitySpec(
+            name="validate.experimental_vv10",
+            domain=CapabilityDomain.INGEST_VALIDATE,
+            summary="Run differentiable inverse material calibration & ASME V&V 10 validation budget.",
+            description="Emits orthogonal ExperimentalValidationTier without mutating S14 ClaimLevel.",
+            input_schema={
+                "type": "object",
+                "required": ["dataset_path"],
+                "properties": {
+                    "dataset_path": {"type": "string"},
+                    "u_num_mpa": {"type": "number", "minimum": 0.0},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.TRAINING_JOB,
+            tags=("validation", "vv10", "inverse"),
+        ),
+        _validate_vv10,
+    )
+
+    def _export_3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.export.vtu_export import export_deformed_glb, export_fields_to_vtu
+        from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
+
+        ws_path = ctx.resolve_path(
+            str(
+                args.get(
+                    "workspace_dir", ctx.state_kv.get("last_3d_workspace", "study_3d")
+                )
+            )
+        )
+        out_path = ctx.resolve_path(str(args["output_path"]))
+        fmt = str(args.get("format", "vtu"))
+        ws = Workbench3DWorkspace(ws_path)
+        mesh = ws.load_mesh()
+        if mesh is None:
+            raise FileNotFoundError(f"no 3D mesh in workspace {ws_path}")
+        npz = ws.results_dir / "latest_fem_3d.npz"
+        disp = None
+        vm = None
+        if npz.is_file():
+            data = np.load(npz)
+            disp = np.asarray(data["nodal_displacement"], dtype=np.float64)
+            vm = np.asarray(data["nodal_von_mises_mpa"], dtype=np.float64)
+
+        if fmt == "glb":
+            rep = export_deformed_glb(
+                mesh, out_path, displacement=disp, scalar_field=vm
+            )
+            sha = str(rep["file_sha256"])
+        else:
+            pfields: dict[str, Any] = {}
+            if disp is not None:
+                pfields["displacement_mm"] = disp
+            if vm is not None:
+                pfields["von_mises_mpa"] = vm
+            vrep = export_fields_to_vtu(mesh, out_path, point_fields=pfields or None)
+            rep = vrep.document()
+            sha = vrep.file_sha256
+
+        ctx.record_artifact(out_path)
+        ctx.set_receipt(sha)
+        return {**rep, "output_path": ctx.relative_path(out_path)}
+
+    reg.register(
+        CapabilitySpec(
+            name="export.vtu_or_glb_3d",
+            domain=CapabilityDomain.EXPORT,
+            summary="Export a 3D workspace mesh and solved fields to ParaView .vtu or glTF 2.0 .glb.",
+            description="Writes content-hashed 3D visualization files strictly inside the workspace.",
+            input_schema={
+                "type": "object",
+                "required": ["output_path"],
+                "properties": {
+                    "workspace_dir": {"type": "string"},
+                    "output_path": {"type": "string"},
+                    "format": {
+                        "type": "string",
+                        "enum": ["vtu", "glb"],
+                        "default": "vtu",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("export", "vtu", "glb", "paraview"),
+        ),
+        _export_3d,
+    )
+
+    def _export_fmu(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.export import export_bundle_to_fmu
+
+        bpath = ctx.resolve_path(str(args["bundle_path"]))
+        out_path = ctx.resolve_path(str(args["output_path"]))
+        res = export_bundle_to_fmu(bpath, out_path)
+        sha = hashlib.sha256(out_path.read_bytes()).hexdigest()
+        ctx.record_artifact(out_path)
+        ctx.set_receipt(sha)
+        return {
+            "fmu_path": ctx.relative_path(out_path),
+            "fmu_sha256": sha,
+            "bundle_manifest_sha256": res.bundle_manifest_sha256,
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="export.fmu",
+            domain=CapabilityDomain.EXPORT,
+            summary="Package a verified bundle as an FMI 3.0 Co-Simulation .fmu archive.",
+            description="Emits a standards-compliant FMI 3.0 FMU with embedded envelope guards.",
+            input_schema={
+                "type": "object",
+                "required": ["bundle_path", "output_path"],
+                "properties": {
+                    "bundle_path": {"type": "string"},
+                    "output_path": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("export", "fmu", "fmi3"),
+        ),
+        _export_fmu,
+    )
+
+    def _verify_receipt(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.certify import verify_receipt_document
+
+        obj = args.get("receipt")
+        if obj is None:
+            rpath = ctx.resolve_path(str(args["receipt_path"]))
+            obj = json.loads(rpath.read_text(encoding="utf-8"))
+        ok, errs = verify_receipt_document(obj)
+        return {"verified": ok, "errors": list(errs)}
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.verify_receipt",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Independently verify an RFC 8785 Trust Receipt SHA-256 and epistemic scope.",
+            description="Catches any byte or claim-level tampering in Trust Receipts.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "receipt": {"type": "object"},
+                    "receipt_path": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("governance", "receipt", "verify"),
+        ),
+        _verify_receipt,
+    )
+
+    def _verify_ledger(
+        ctx: HarnessContext, _args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        ok, errs = ctx.harness.verify_ledger()
+        return {
+            "session_id": ctx.harness.session_id,
+            "verified": ok,
+            "entry_count": len(ctx.harness.read_ledger()),
+            "errors": list(errs),
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.verify_session_ledger",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Verify the SHA-256 hash chain of the current AI-agent session ledger.",
+            description="Confirms zero retroactive tampering across all recorded tool calls and receipts.",
+            input_schema={
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("governance", "ledger", "audit"),
+        ),
+        _verify_ledger,
+    )
+
+    def _run_bench(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.benchmarks import run_benchmark_suite_3d
+
+        ctx.consume_fem_solves(4)
+        wdir = ctx.resolve_path(str(args.get("workdir", "bench_3d")))
+        rep = run_benchmark_suite_3d(
+            wdir, profile=cast(Any, str(args.get("profile", "quick")))
+        )
+        md_path = wdir / "benchmark-report.md"
+        md_path.write_text(rep.to_markdown(), encoding="utf-8")
+        ctx.record_artifact(md_path)
+        ctx.set_receipt(rep.report_hash)
+        return {
+            **rep.document(),
+            "report_hash": rep.report_hash,
+            "markdown_path": ctx.relative_path(md_path),
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.run_benchmarks_3d",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Run reproducible B1-B4 3D solver scaling, foundation LoRA, OOD & parity benchmarks.",
+            description="Emits a content-hashed JSON + Markdown credibility report.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "profile": {
+                        "type": "string",
+                        "enum": ["quick", "full"],
+                        "default": "quick",
+                    },
+                    "workdir": {"type": "string", "default": "bench_3d"},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=4,
+            tags=("benchmarks", "3d", "scaling", "foundation"),
+        ),
+        _run_bench,
+    )
+
+    def _adapt_foundation(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.contracts import MaterialSpec, Quantity, Unit
+        from piginot.operators.low_rank_adapter_3d import LowRankAdapter3DConfig
+        from piginot.training.foundation_pretrain import (
+            adapt_foundation_to_3d_part,
+            default_foundation_checkpoint_dir,
+        )
+        from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
+
+        ws_path = ctx.resolve_path(
+            str(
+                args.get(
+                    "workspace_dir", ctx.state_kv.get("last_3d_workspace", "study_3d")
+                )
+            )
+        )
+        ws = Workbench3DWorkspace(ws_path)
+        mesh = ws.load_mesh()
+        preview = ws.load_preview()
+        if mesh is None or preview is None:
+            raise FileNotFoundError(f"no 3D mesh in workspace {ws_path}")
+        steps = int(args.get("steps", 6))
+        ctx.consume_training_epochs(steps)
+        ckpt_dir = (
+            ctx.resolve_path(str(args["checkpoint_dir"]))
+            if args.get("checkpoint_dir")
+            else default_foundation_checkpoint_dir()
+        )
+        bbox = preview["bbox_classification"]
+        mat = MaterialSpec(
+            name="lora-3d-nh",
+            model="compressible_neo_hookean",
+            properties={
+                "elastic_modulus": Quantity(
+                    float(args.get("youngs_modulus_mpa", 100.0)), Unit.MPA
+                ).to_canonical(),
+                "poisson_ratio": Quantity(
+                    float(args.get("poisson_ratio", 0.30)), Unit.ONE
+                ).to_canonical(),
+            },
+        )
+        _, res = adapt_foundation_to_3d_part(
+            ckpt_dir,
+            mesh=mesh,
+            material=mat,
+            clamped_face_tags=tuple(bbox["x_min"]),
+            loaded_face_tags=tuple(bbox["x_max"]),
+            adapter_config=LowRankAdapter3DConfig(
+                rank=int(args.get("rank", 4)),
+                max_steps=steps,
+                from_scratch_reference_steps=max(100, steps * 10),
+                allow_ood_adaptation=True,
+            ),
+        )
+        return res.document()
+
+    reg.register(
+        CapabilitySpec(
+            name="surrogate.adapt_foundation_lora_3d",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Adapt the shipped struct3d-base-v1 foundation checkpoint to a 3D part via 3D LoRA.",
+            description="Freezes base weights and trains <=10% LoRA parameters label-free on 3D energy.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "workspace_dir": {"type": "string"},
+                    "checkpoint_dir": {"type": "string"},
+                    "rank": {"type": "integer", "minimum": 1, "maximum": 16},
+                    "steps": {"type": "integer", "minimum": 1, "maximum": 50},
+                    "youngs_modulus_mpa": {
+                        "type": "number",
+                        "minimum": 1.0,
+                        "maximum": 10000.0,
+                    },
+                    "poisson_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.49,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.TRAINING_JOB,
+            tags=("foundation", "lora", "3d", "transfer"),
+        ),
+        _adapt_foundation,
+    )
+
+
+def _register_v4_generative_capabilities(reg: CapabilityRegistry) -> None:
+    """Register V4-4 multi-topology OOD, 3D SIMP topology opt, and FFD shape opt."""
+
+    def _run_topology_simp_3d(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from piginot.fem.backend_3d import DirichletBC3D, TractionBC3D
+        from piginot.geometry.mesh3d import make_brick_tet4_mesh
+        from piginot.optimization.topology_opt_3d import (
+            TopologyOpt3DConfig,
+            optimize_3d_topology_simp,
+        )
+
+        mesh = make_brick_tet4_mesh(
+            float(args.get("lx_mm", 24.0)),
+            float(args.get("ly_mm", 12.0)),
+            float(args.get("lz_mm", 6.0)),
+            nx=int(args.get("nx", 4)),
+            ny=int(args.get("ny", 2)),
+            nz=int(args.get("nz", 1)),
+        )
+        ctx.check_dofs(len(mesh.nodes) * 3)
+        ctx.consume_fem_solves(1)
+        cfg = TopologyOpt3DConfig(
+            volume_fraction=float(args.get("volume_fraction", 0.55)),
+            penalization=float(args.get("penalization", 3.0)),
+            filter_radius_mm=float(args.get("filter_radius_mm", 5.0)),
+            max_iterations=int(args.get("max_iterations", 12)),
+            threshold_density=float(args.get("threshold_density", 0.35)),
+            youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 1000.0)),
+            poisson_ratio=float(args.get("poisson_ratio", 0.30)),
+        )
+        res = optimize_3d_topology_simp(
+            mesh,
+            dirichlet_bcs=(
+                DirichletBC3D("clamp", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
+            ),
+            traction_bcs=(
+                TractionBC3D(
+                    "shear",
+                    ("x_max",),
+                    (0.0, float(args.get("traction_y_mpa", -1.0)), 0.0),
+                ),
+            ),
+            config=cfg,
+        )
+        ctx.set_receipt(res.receipt_sha256)
+        doc = res.document()
+        if args.get("output_dir"):
+            out_dir = ctx.resolve_path(str(args["output_dir"]))
+            out_dir.mkdir(parents=True, exist_ok=True)
+            npz_path = out_dir / "simp_3d_result.npz"
+            np.savez_compressed(
+                npz_path,
+                nodes=np.asarray(mesh.nodes, dtype=np.float64),
+                cells=np.asarray(mesh.cells, dtype=np.int64),
+                element_densities=res.element_densities,
+                solid_element_mask=res.solid_element_mask,
+                compliance_history=np.asarray(res.compliance_history, dtype=np.float64),
+            )
+            ctx.record_artifact(npz_path)
+            doc["artifact_npz"] = ctx.relative_path(npz_path)
+        return doc
+
+    reg.register(
+        CapabilitySpec(
+            name="optimize.topology_simp_3d",
+            domain=CapabilityDomain.OPTIMIZE,
+            summary="Run verified 3D SIMP topology optimization with mandatory final FEM check.",
+            description=(
+                "Density-based 3D SIMP with cone filter, Heaviside projection, exact adjoint "
+                "sensitivities, and fail-closed final exact 3D FEM certification."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "lx_mm": {"type": "number", "minimum": 2.0},
+                    "ly_mm": {"type": "number", "minimum": 2.0},
+                    "lz_mm": {"type": "number", "minimum": 1.0},
+                    "nx": {"type": "integer", "minimum": 2, "maximum": 12},
+                    "ny": {"type": "integer", "minimum": 1, "maximum": 8},
+                    "nz": {"type": "integer", "minimum": 1, "maximum": 6},
+                    "volume_fraction": {
+                        "type": "number",
+                        "minimum": 0.1,
+                        "maximum": 0.95,
+                    },
+                    "penalization": {"type": "number", "minimum": 1.0, "maximum": 5.0},
+                    "filter_radius_mm": {"type": "number", "minimum": 0.0},
+                    "max_iterations": {"type": "integer", "minimum": 1, "maximum": 60},
+                    "threshold_density": {
+                        "type": "number",
+                        "minimum": 0.05,
+                        "maximum": 0.99,
+                    },
+                    "youngs_modulus_mpa": {"type": "number", "minimum": 1.0},
+                    "poisson_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.49,
+                    },
+                    "traction_y_mpa": {"type": "number"},
+                    "output_dir": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=1,
+            tags=("topology-optimization", "simp", "generative", "3d"),
+        ),
+        _run_topology_simp_3d,
+    )
+
+    def _run_ffd_shape_3d(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from piginot.contracts import MaterialSpec, Quantity, Unit
+        from piginot.fem.backend_3d import DirichletBC3D, TractionBC3D
+        from piginot.geometry.mesh3d import make_brick_tet4_mesh
+        from piginot.optimization.ffd_shape_opt_3d import optimize_3d_ffd_shape
+
+        mesh = make_brick_tet4_mesh(
+            float(args.get("lx_mm", 20.0)),
+            float(args.get("ly_mm", 8.0)),
+            float(args.get("lz_mm", 8.0)),
+            nx=int(args.get("nx", 3)),
+            ny=int(args.get("ny", 1)),
+            nz=int(args.get("nz", 1)),
+        )
+        ctx.check_dofs(len(mesh.nodes) * 3)
+        ctx.consume_fem_solves(1)
+        mat = MaterialSpec(
+            name="ffd-nh",
+            model="compressible_neo_hookean",
+            properties={
+                "elastic_modulus": Quantity(
+                    float(args.get("youngs_modulus_mpa", 100.0)), Unit.MPA
+                ).to_canonical(),
+                "poisson_ratio": Quantity(
+                    float(args.get("poisson_ratio", 0.30)), Unit.ONE
+                ).to_canonical(),
+            },
+        )
+        res = optimize_3d_ffd_shape(
+            mesh,
+            mat,
+            dirichlet_bcs=(
+                DirichletBC3D("clamp", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
+            ),
+            traction_bcs=(
+                TractionBC3D(
+                    "load",
+                    ("x_max",),
+                    (float(args.get("traction_x_mpa", 0.4)), 0.0, 0.0),
+                ),
+            ),
+            max_displacement_limit_mm=float(
+                args.get("max_displacement_limit_mm", 0.25)
+            ),
+            iterations=int(args.get("iterations", 4)),
+        )
+        ctx.set_receipt(res.receipt_sha256)
+        doc = res.document()
+        if args.get("output_dir"):
+            out_dir = ctx.resolve_path(str(args["output_dir"]))
+            out_dir.mkdir(parents=True, exist_ok=True)
+            npz_path = out_dir / "ffd_3d_result.npz"
+            np.savez_compressed(
+                npz_path,
+                initial_nodes=np.asarray(mesh.nodes, dtype=np.float64),
+                optimized_nodes=np.asarray(res.optimized_mesh.nodes, dtype=np.float64),
+                cells=np.asarray(mesh.cells, dtype=np.int64),
+                surface_triangles=np.asarray(mesh.surface_triangles, dtype=np.int64),
+                delta_control_mm=res.delta_control_mm,
+            )
+            ctx.record_artifact(npz_path)
+            doc["artifact_npz"] = ctx.relative_path(npz_path)
+        return doc
+
+    reg.register(
+        CapabilitySpec(
+            name="optimize.ffd_shape_3d",
+            domain=CapabilityDomain.OPTIMIZE,
+            summary="Optimize 3D solid shape via Bernstein FFD cage with det J > 0 & FEM guard.",
+            description="Minimizes 3D mass via Free-Form Deformation subject to FEM displacement bound.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "lx_mm": {"type": "number", "minimum": 2.0},
+                    "ly_mm": {"type": "number", "minimum": 2.0},
+                    "lz_mm": {"type": "number", "minimum": 2.0},
+                    "nx": {"type": "integer", "minimum": 1, "maximum": 8},
+                    "ny": {"type": "integer", "minimum": 1, "maximum": 4},
+                    "nz": {"type": "integer", "minimum": 1, "maximum": 4},
+                    "youngs_modulus_mpa": {
+                        "type": "number",
+                        "minimum": 1.0,
+                        "maximum": 10000.0,
+                    },
+                    "poisson_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.49,
+                    },
+                    "traction_x_mpa": {"type": "number"},
+                    "max_displacement_limit_mm": {"type": "number", "minimum": 1.0e-5},
+                    "iterations": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "output_dir": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=1,
+            tags=("ffd", "shape-optimization", "generative", "3d"),
+        ),
+        _run_ffd_shape_3d,
+    )
+
+
+def _register_v4_fleet_continual_capabilities(reg: CapabilityRegistry) -> None:
+    """Register V4-5 distributed fleet execution and continual qualification status."""
+
+    def _fleet_submit_3d(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from piginot.training.fleet import (
+            FleetTaskSpec,
+            KubernetesJobFleet,
+            LocalMultiprocessFleet,
+            SlurmScriptFleet,
+            WorkerBackend,
+        )
+
+        backend_kind = str(args.get("backend", "local-threads"))
+        job_id = str(args.get("job_id", "fleet-3d-batch"))
+        raw_tasks = args.get("tasks", [{"lx_mm": 18.0}, {"lx_mm": 22.0}])
+        tasks = [
+            FleetTaskSpec(task_id=f"t{i:03d}", payload=dict(item))
+            for i, item in enumerate(raw_tasks)
+        ]
+        if backend_kind in ("local-threads", "local-multiprocess"):
+            ctx.consume_fem_solves(len(tasks))
+        workdir = ctx.resolve_path(str(args.get("workdir", "fleet-jobs")))
+        backend: WorkerBackend
+        if backend_kind == "slurm":
+            backend = SlurmScriptFleet()
+        elif backend_kind == "kubernetes":
+            backend = KubernetesJobFleet()
+        elif backend_kind == "local-multiprocess":
+            backend = LocalMultiprocessFleet(
+                max_workers=int(args.get("max_workers", 2)), use_threads=False
+            )
+        else:
+            backend = LocalMultiprocessFleet(
+                max_workers=int(args.get("max_workers", 2)), use_threads=True
+            )
+        rep = backend.submit_batch(job_id, tasks, workdir=workdir)
+        return rep.document()
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.fleet_submit_3d",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Dispatch a batch of 3D FEM tasks to Local, Slurm, or Kubernetes fleet workers.",
+            description="Orchestrates parallel local solves or emits deterministic Slurm/K8s manifests.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "backend": {
+                        "type": "string",
+                        "enum": [
+                            "local-threads",
+                            "local-multiprocess",
+                            "slurm",
+                            "kubernetes",
+                        ],
+                    },
+                    "job_id": {"type": "string"},
+                    "workdir": {"type": "string"},
+                    "max_workers": {"type": "integer", "minimum": 1, "maximum": 16},
+                    "tasks": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "minItems": 1,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=2,
+            tags=("fleet", "slurm", "kubernetes", "parallel", "3d"),
+        ),
+        _fleet_submit_3d,
+    )
+
+    def _continual_status(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from piginot.serving.audit_ledger import SignedAuditLedger
+        from piginot.store.dataset_3d import ShardedMeshDataset3D
+
+        ledger_p = ctx.resolve_path(str(args.get("ledger_path", "audit-ledger.jsonl")))
+        ds_p = ctx.resolve_path(str(args.get("dataset_dir", "dataset-3d")))
+        ledger = SignedAuditLedger(ledger_p)
+        ds = ShardedMeshDataset3D(ds_p)
+        chain_valid, chain_errors = ledger.verify_chain()
+        return {
+            "ledger_valid": chain_valid,
+            "ledger_errors": list(chain_errors),
+            "ledger_entry_count": len(ledger.read_entries()),
+            "fallback_count": len(ledger.query_fallbacks()),
+            "dataset": ds.summary(),
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.continual_status",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Inspect SignedAuditLedger integrity, fallback backlog & sharded 3D dataset status.",
+            description="Reports continual qualification readiness and hash-chain verification.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "ledger_path": {"type": "string"},
+                    "dataset_dir": {"type": "string"},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("continual", "clpm", "audit-ledger", "dataset-3d"),
+        ),
+        _continual_status,
+    )
+
+    def _continual_query_fallbacks(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from piginot.serving.audit_ledger import SignedAuditLedger
+
+        ledger_p = ctx.resolve_path(str(args.get("ledger_path", "audit-ledger.jsonl")))
+        limit = int(args.get("limit", 50))
+        min_trigger = int(args.get("min_fallbacks_to_trigger", 1))
+        ledger = SignedAuditLedger(ledger_p)
+        chain_valid, chain_errors = ledger.verify_chain()
+        if not chain_valid:
+            return {
+                "ledger_valid": False,
+                "ledger_errors": list(chain_errors),
+                "fallback_count": 0,
+                "ready_for_cycle": False,
+                "fallbacks": [],
+            }
+        fallbacks = ledger.query_fallbacks()
+        selected = fallbacks[-limit:] if limit > 0 else []
+        return {
+            "ledger_valid": True,
+            "ledger_errors": [],
+            "fallback_count": len(fallbacks),
+            "min_fallbacks_to_trigger": min_trigger,
+            "ready_for_cycle": len(fallbacks) >= min_trigger,
+            "fallbacks": [dict(entry) for entry in selected],
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.continual_query_fallbacks",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Verify SignedAuditLedger chain and inspect queued FEM_FALLBACK / OOD_REFUSED events.",
+            description=(
+                "Read-only CLPM preflight inspecting hash-chain integrity and listing "
+                "fallback/OOD events eligible to trigger a continual qualification cycle."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "ledger_path": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+                    "min_fallbacks_to_trigger": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("continual", "clpm", "fallbacks", "ood", "audit-ledger"),
+        ),
+        _continual_query_fallbacks,
+    )
+
+    def _continual_run_cycle(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        from piginot.contracts.canonical import strict_json_loads
+        from piginot.training.continual_clpm import (
+            ContinualQualificationConfig,
+            run_continual_cycle_from_spec,
+        )
+
+        ctx.consume_training_epochs(1)
+        cycle_id = str(args["cycle_id"])
+        active_dir = ctx.resolve_path(str(args["active_checkpoint_dir"]))
+        ledger_p = ctx.resolve_path(str(args.get("ledger_path", "audit-ledger.jsonl")))
+        ds_p = ctx.resolve_path(str(args.get("dataset_dir", "dataset-3d")))
+        wd_p = ctx.resolve_path(str(args.get("workdir", "clpm-workdir")))
+
+        fb_ds_arg = args.get("fallback_dataset_dir")
+        fb_json_arg = args.get("solved_fallbacks_path")
+        fb_ds_p = None if fb_ds_arg is None else ctx.resolve_path(str(fb_ds_arg))
+        fb_json_p = None if fb_json_arg is None else ctx.resolve_path(str(fb_json_arg))
+
+        cand_arg = args.get("shadow_candidate_dir")
+        cand_p = None if cand_arg is None else ctx.resolve_path(str(cand_arg))
+
+        hitl_arg = args.get("hitl_signoff_path")
+        hitl_p = None if hitl_arg is None else ctx.resolve_path(str(hitl_arg))
+
+        eval_inline = args.get("shadow_evaluation")
+        eval_path_arg = args.get("shadow_evaluation_path")
+        if (eval_inline is None) == (eval_path_arg is None):
+            raise ValueError(
+                "provide exactly one of shadow_evaluation or shadow_evaluation_path"
+            )
+        if eval_path_arg is not None:
+            eval_p = ctx.resolve_path(str(eval_path_arg))
+            loaded_eval = strict_json_loads(eval_p.read_text(encoding="utf-8"))
+            if not isinstance(loaded_eval, Mapping):
+                raise ValueError("shadow_evaluation_path must contain a JSON object")
+            shadow_eval: Mapping[str, Any] = loaded_eval
+        else:
+            assert isinstance(eval_inline, Mapping)
+            shadow_eval = eval_inline
+
+        cfg = ContinualQualificationConfig(
+            min_fallbacks_to_trigger=int(args.get("min_fallbacks_to_trigger", 1)),
+            max_holdout_regression_tol=float(
+                args.get("max_holdout_regression_tol", 1.0e-6)
+            ),
+            max_allowed_holdout_error=float(
+                args.get("max_allowed_holdout_error", 0.25)
+            ),
+            require_fallback_improvement=bool(
+                args.get("require_fallback_improvement", True)
+            ),
+            replay_max_records=int(args.get("replay_max_records", 64)),
+            require_hitl_signoff=bool(args.get("require_hitl_signoff", False)),
+        )
+        res = run_continual_cycle_from_spec(
+            cycle_id=cycle_id,
+            active_checkpoint_dir=active_dir,
+            ledger_path=ledger_p,
+            dataset_dir=ds_p,
+            workdir=wd_p,
+            shadow_evaluation=shadow_eval,
+            fallback_dataset_dir=fb_ds_p,
+            solved_fallbacks_path=fb_json_p,
+            shadow_candidate_dir=cand_p,
+            hitl_signoff_path=hitl_p,
+            config=cfg,
+        )
+        ctx.set_receipt(res.receipt_sha256)
+        pointer_p = wd_p / "active-checkpoint.json"
+        if pointer_p.is_file():
+            ctx.record_artifact(pointer_p)
+        doc = res.document()
+        doc["state_history"] = [snap.state.value for snap in res.state_history]
+        return doc
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.continual_run_cycle",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Execute one fail-closed Continual Qualification Loop (CLPM) cycle with shadow gating.",
+            description=(
+                "Verifies SignedAuditLedger integrity, checks ShardedMeshDataset3D split leakage, "
+                "curates replay-protected batches, evaluates shadow vs. active metrics on frozen blind "
+                "HOLDOUT + fallbacks, enforces optional HITL signoff, and atomically promotes or rolls back."
+            ),
+            input_schema={
+                "type": "object",
+                "required": ["cycle_id", "active_checkpoint_dir"],
+                "properties": {
+                    "cycle_id": {"type": "string"},
+                    "active_checkpoint_dir": {"type": "string"},
+                    "ledger_path": {"type": "string"},
+                    "dataset_dir": {"type": "string"},
+                    "workdir": {"type": "string"},
+                    "fallback_dataset_dir": {"type": "string"},
+                    "solved_fallbacks_path": {"type": "string"},
+                    "shadow_candidate_dir": {"type": "string"},
+                    "shadow_evaluation": {"type": "object"},
+                    "shadow_evaluation_path": {"type": "string"},
+                    "hitl_signoff_path": {"type": "string"},
+                    "min_fallbacks_to_trigger": {"type": "integer", "minimum": 1},
+                    "max_holdout_regression_tol": {"type": "number", "minimum": 0.0},
+                    "max_allowed_holdout_error": {"type": "number", "minimum": 0.0},
+                    "require_fallback_improvement": {"type": "boolean"},
+                    "replay_max_records": {"type": "integer", "minimum": 1},
+                    "require_hitl_signoff": {"type": "boolean"},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.TRAINING_JOB,
+            tags=(
+                "continual",
+                "clpm",
+                "promotion",
+                "rollback",
+                "hitl",
+                "audit-ledger",
+            ),
+        ),
+        _continual_run_cycle,
+    )
+
+
+def register_capabilities(reg: CapabilityRegistry) -> None:
+    """Register all surrogate_governance capabilities into ``reg``."""
+    _register_surrogate_opt_ingest_export_governance(reg)
+    _register_v4_generative_capabilities(reg)
+    _register_v4_fleet_continual_capabilities(reg)
+
+
+__all__ = ("register_capabilities",)

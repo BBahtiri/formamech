@@ -24,6 +24,7 @@ _FACADE_EXPORTS = frozenset(
         "solve_3d",
         "verify_bundle",
         "verify_external_dossier",
+        "verify_passport",
         "verify_receipt",
     }
 )
@@ -49,5 +50,6 @@ __all__ = (
     "solve_3d",
     "verify_bundle",
     "verify_external_dossier",
+    "verify_passport",
     "verify_receipt",
 )

@@ -453,14 +453,13 @@ def import_cad_3d(
         gmsh.finalize()
 
 
-def generate_3d_box_step(
+def _generate_3d_box_step_gmsh(
     destination: Path | str,
     *,
     lx: float = 20.0,
     ly: float = 10.0,
     lz: float = 10.0,
 ) -> Path:
-    """Generate a 3D rectangular prism STEP solid for uniaxial patch tests."""
     dest = Path(destination).resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     gmsh = _gmsh_module()
@@ -476,7 +475,23 @@ def generate_3d_box_step(
     return dest
 
 
-def generate_3d_l_bracket_step(
+def generate_3d_box_step(
+    destination: Path | str,
+    *,
+    lx: float = 20.0,
+    ly: float = 10.0,
+    lz: float = 10.0,
+) -> Path:
+    """Generate a 3D rectangular prism STEP solid via ``CadKernelProtocol``."""
+    from piginot.cad.ocp_kernel import resolve_cad_kernel
+
+    kernel = resolve_cad_kernel()
+    return kernel.export_primitive_step(
+        "box", Path(destination), parameters={"lx": lx, "ly": ly, "lz": lz}
+    )
+
+
+def _generate_3d_l_bracket_step_gmsh(
     destination: Path | str,
     *,
     arm_x: float = 36.0,
@@ -485,7 +500,6 @@ def generate_3d_l_bracket_step(
     depth: float = 12.0,
     hole_radius: float = 3.2,
 ) -> Path:
-    """Generate a 3D cantilevered L-bracket STEP solid with a through-hole."""
     dest = Path(destination).resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     gmsh = _gmsh_module()
@@ -509,7 +523,33 @@ def generate_3d_l_bracket_step(
     return dest
 
 
-def generate_3d_mounting_lug_step(
+def generate_3d_l_bracket_step(
+    destination: Path | str,
+    *,
+    arm_x: float = 36.0,
+    arm_y: float = 28.0,
+    thickness: float = 10.0,
+    depth: float = 12.0,
+    hole_radius: float = 3.2,
+) -> Path:
+    """Generate a 3D cantilevered L-bracket STEP solid via ``CadKernelProtocol``."""
+    from piginot.cad.ocp_kernel import resolve_cad_kernel
+
+    kernel = resolve_cad_kernel()
+    return kernel.export_primitive_step(
+        "l-bracket",
+        Path(destination),
+        parameters={
+            "arm_x": arm_x,
+            "arm_y": arm_y,
+            "thickness": thickness,
+            "depth": depth,
+            "hole_radius": hole_radius,
+        },
+    )
+
+
+def _generate_3d_mounting_lug_step_gmsh(
     destination: Path | str,
     *,
     base_lx: float = 42.0,
@@ -521,11 +561,6 @@ def generate_3d_mounting_lug_step(
     bore_radius: float = 4.5,
     bolt_radius: float = 2.4,
 ) -> Path:
-    """Generate a complex 3D industrial mounting lug / clevis STEP solid.
-
-    Features a rectangular mounting flange with two symmetric vertical bolt
-    holes fused to a rounded upright clevis boss with a horizontal through-bore.
-    """
     dest = Path(destination).resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     gmsh = _gmsh_module()
@@ -583,6 +618,44 @@ def generate_3d_mounting_lug_step(
     finally:
         gmsh.finalize()
     return dest
+
+
+def generate_3d_mounting_lug_step(
+    destination: Path | str,
+    *,
+    base_lx: float = 42.0,
+    base_ly: float = 22.0,
+    base_lz: float = 7.0,
+    boss_height: float = 16.0,
+    boss_radius: float = 9.0,
+    boss_thickness: float = 10.0,
+    bore_radius: float = 4.5,
+    bolt_radius: float = 2.4,
+) -> Path:
+    """Generate a complex 3D industrial mounting lug / clevis STEP solid.
+
+    Features a rectangular mounting flange with two symmetric vertical bolt
+    holes fused to a rounded upright clevis boss with a horizontal through-bore.
+    Dispatches through :class:`~piginot.cad.kernel_protocol.CadKernelProtocol`
+    (preferring GPL-free ``[cad-occ]`` ``Build123dOcpKernel`` when installed).
+    """
+    from piginot.cad.ocp_kernel import resolve_cad_kernel
+
+    kernel = resolve_cad_kernel()
+    return kernel.export_primitive_step(
+        "mounting-lug",
+        Path(destination),
+        parameters={
+            "base_lx": base_lx,
+            "base_ly": base_ly,
+            "base_lz": base_lz,
+            "boss_height": boss_height,
+            "boss_radius": boss_radius,
+            "boss_thickness": boss_thickness,
+            "bore_radius": bore_radius,
+            "bolt_radius": bolt_radius,
+        },
+    )
 
 
 def prepare_geometry_3d(

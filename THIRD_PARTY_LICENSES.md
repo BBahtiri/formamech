@@ -47,6 +47,7 @@ or PSF-compatible licenses. Zero GPL or AGPL packages are permitted in these ext
 
 | Extra / Plugin | Dependency & License (SPDX) | Scope & Migration Status |
 | :--- | :--- | :--- |
-| `formamech[cad-gpl]` | `gmsh` (`GPL-2.0-or-later`) | Explicit opt-in for legacy in-process `gmsh.model.occ` B-Rep workflows during Stage 1. Phase 3 migrates all 10 OCC modules behind `CadKernelProtocol` to Apache-2.0 `build123d` + dynamically linked LGPL-2.1 `cadquery-ocp` (OCCT exception) + `netgen-mesher`. |
+| `formamech[cad-occ]` | `build123d` (`Apache-2.0`) + `cadquery-ocp` (`LGPL-2.1-only` with OCCT exception) | Primary GPL-free B-Rep STEP inspection & solid synthesis kernel behind `CadKernelProtocol` (`Build123dOcpKernel`, ADR-201). Audited in CI for zero GPL/AGPL transitive wheels (`license-audit.yml`). |
+| `formamech[cad-gpl]` | `gmsh` (`GPL-2.0-or-later`) | Explicit opt-in legacy fallback for in-process `gmsh.model.occ` workflows (`GmshOccOptInKernel`). Never installed by default or by `[all-mit]` / `[cad-occ]`. |
 | `plugins/formamech-dolfinx` | `dolfinx` (`LGPL-3.0-or-later`) | Strictly isolated out-of-core optional reference oracle plugin; never imported by core `formamech` or `piginot`. |
 | User-installed NVIDIA `cuDSS` (optional) | Proprietary NVIDIA EULA | Never declared, vendored, or bundled in FormaMech wheels; dynamically detected at runtime only if explicitly installed by the end user. |

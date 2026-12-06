@@ -19,6 +19,7 @@ _OWN_MODULES = frozenset(
         "formamech._compat",
         "formamech.api",
         "formamech.cli",
+        "formamech.domains",
         "formamech.verify_cli",
         "formamech.__main__",
     }

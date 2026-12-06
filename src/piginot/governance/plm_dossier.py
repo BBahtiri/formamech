@@ -380,6 +380,65 @@ def verify_plm_compliance_package(output_dir: Path | str) -> dict[str, Any]:
     }
 
 
+def plm_package_to_credibility_passport(
+    package: DesignPopulationPackage,
+    *,
+    artifact_version: str = "1.0.0",
+    question_of_interest: str = "Structural admissibility and stress compliance of promoted CAD design",
+    model_influence: str = "MEDIUM",
+    decision_consequence: str = "MEDIUM",
+    verification_tier: str = "DISCRETE_FEM_VERIFIED",
+    asme_vv10: Any | None = None,
+    limitations: tuple[str, ...] | None = None,
+) -> Any:
+    """Bridge a :class:`DesignPopulationPackage` into a unified :class:`CredibilityPassport`."""
+    from piginot.certify.passport import (
+        ContextOfUseSpec,
+        CredibilityPassport,
+        DecisionConsequence,
+        ModelInfluence,
+    )
+    from piginot.certify.receipt import VerificationTier
+    from piginot.validation.contracts import ExperimentalValidationTier
+
+    lim = limitations or (
+        f"Operational design domain bounded to: {package.operational_design_domain}",
+        "Numerical verification proves agreement with the declared discrete FEM model only.",
+    )
+    digests: dict[str, str] = {
+        "training_archive_sha256": package.training_archive_sha256,
+        "plm_package_sha256": _sha256_doc(package.document()),
+    }
+    if package.promoted_brep_step_sha256 is not None:
+        digests["promoted_brep_step_sha256"] = package.promoted_brep_step_sha256
+
+    return CredibilityPassport(
+        passport_id=f"passport-{package.package_id}",
+        artifact_name=package.surrogate_model_id,
+        artifact_version=artifact_version,
+        context_of_use=ContextOfUseSpec(
+            intended_use=package.intended_purpose,
+            question_of_interest=question_of_interest,
+            operational_envelope=package.operational_design_domain,
+            model_influence=ModelInfluence(model_influence),
+            decision_consequence=DecisionConsequence(decision_consequence),
+        ),
+        numerical_claim_level=package.numerical_claim_level,
+        verification_tier=VerificationTier(verification_tier),
+        experimental_validation_tier=ExperimentalValidationTier(
+            package.experimental_validation_tier
+        ),
+        limitations=lim,
+        provenance_digests=digests,
+        asme_vv10=asme_vv10,
+        compliance_standards=package.compliance_standards,
+        metadata={
+            "promoted_variant_id": package.promoted_variant_id,
+            "variant_count": str(len(package.variants)),
+        },
+    )
+
+
 __all__ = (
     "EU_AI_ACT_ANNEX_IV_VERSION",
     "PLM_POPULATION_PACKAGE_SCHEMA",
@@ -387,5 +446,6 @@ __all__ = (
     "DesignVariantSummary",
     "PlmExportResult",
     "export_plm_compliance_package",
+    "plm_package_to_credibility_passport",
     "verify_plm_compliance_package",
 )

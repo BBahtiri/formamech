@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from piginot.bundle.manifest import verify_bundle
+from piginot.bundle.compat import verify_any_bundle
 from piginot.contracts.canonical import canonical_json_bytes, strict_json_loads
 
 BUNDLE_SIGNATURE_SCHEMA: Final = "formamech.bundle-sigstore-sidecar-v1"
@@ -104,32 +104,35 @@ def sign_bundle_directory(
 ) -> Path:
     """Verify ``bundle_dir`` integrity and emit an adjacent DSSE signature sidecar."""
     root = Path(bundle_dir).resolve()
-    manifest, _ = verify_bundle(root)
+    summary, contents = verify_any_bundle(root)
     sig_path = (
         default_signature_path(root)
         if output_sig_path is None
         else Path(output_sig_path).resolve()
     )
-    if sig_path.is_relative_to(root):
+    if root.is_dir() and sig_path.is_relative_to(root):
         raise ValueError(
             "signature sidecar must reside outside the immutable bundle directory "
             f"(got {sig_path} inside {root})"
         )
 
     build_sha = _build_identity_digest()
+    file_digests = {
+        k: hashlib.sha256(v).hexdigest() for k, v in sorted(contents.items())
+    }
     statement: dict[str, Any] = {
         "_type": "https://in-toto.io/Statement/v1",
         "subject": [
             {
-                "name": manifest.name,
-                "digest": {"sha256": manifest.manifest_sha256},
+                "name": summary.name,
+                "digest": {"sha256": summary.manifest_sha256},
             }
         ],
         "predicateType": "https://formamech.dev/provenance/bundle/v1",
         "predicate": {
-            "bundle_format": manifest.format,
-            "claim_level": manifest.claim_level,
-            "file_digests": {k: v.sha256 for k, v in sorted(manifest.files.items())},
+            "bundle_format": summary.format_version.value,
+            "claim_level": summary.claim_level,
+            "file_digests": file_digests,
             "build_identity_sha256": build_sha,
             "signed_utc": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "signer_identity": signer_identity,
@@ -204,12 +207,15 @@ def verify_bundle_signature(
     errors: list[str] = []
 
     manifest_sha: str | None = None
+    expected_file_digests: dict[str, str] | None = None
     try:
-        manifest, _ = verify_bundle(root)
-        manifest_sha = manifest.manifest_sha256
+        summary, contents = verify_any_bundle(root)
+        manifest_sha = summary.manifest_sha256
+        expected_file_digests = {
+            k: hashlib.sha256(v).hexdigest() for k, v in sorted(contents.items())
+        }
     except Exception as exc:  # noqa: BLE001
         errors.append(f"bundle integrity check failed: {exc}")
-        manifest = None
 
     if not sig_path.is_file():
         errors.append(f"signature sidecar missing: {sig_path}")
@@ -284,10 +290,9 @@ def verify_bundle_signature(
         )
 
     # Verify per-file digests recorded in predicate match current manifest
-    if manifest is not None and isinstance(predicate, dict):
+    if expected_file_digests is not None and isinstance(predicate, dict):
         signed_files = predicate.get("file_digests")
-        expected_files = {k: v.sha256 for k, v in sorted(manifest.files.items())}
-        if signed_files != expected_files:
+        if signed_files != expected_file_digests:
             errors.append("signed file_digests do not match verified bundle files")
 
     # Enforce pinned OIDC identity / provider whenever requested

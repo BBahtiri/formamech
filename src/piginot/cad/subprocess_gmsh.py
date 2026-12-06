@@ -111,19 +111,25 @@ def diagnose_mesher_environment(
     ocp_ok = _is_importable("OCP")
 
     notes: list[str] = []
+    if build123d_ok and ocp_ok:
+        notes.append(
+            "GPL-free B-Rep kernel `build123d-ocp` (Apache-2.0 + dynamically linked LGPL-2.1 OCP) detected."
+        )
     if gmsh_bin and meshio_ok:
         recommended = "subprocess-gmsh-cli"
         notes.append(
             f"MIT-safe external Gmsh CLI detected at {gmsh_bin} (version {gmsh_ver or 'unknown'})."
         )
+    elif build123d_ok and ocp_ok:
+        recommended = "build123d-ocp"
     elif netgen_ok:
         recommended = "netgen-lgpl-dynamic"
         notes.append("Dynamically linked LGPL-2.1 netgen package detected.")
     else:
         recommended = "none-installed"
         notes.append(
-            "Install an external `gmsh` executable on PATH for MIT-safe subprocess meshing "
-            "(or opt into `pip install formamech[cad-gpl]` for GPLv2+ in-process OCC workflows)."
+            "Install `pip install formamech[cad-occ]` (Apache-2.0 build123d + LGPL-2.1 OCP) or place an external "
+            "`gmsh` executable on PATH for MIT-safe subprocess meshing."
         )
 
     if in_proc_gmsh:

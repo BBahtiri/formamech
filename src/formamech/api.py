@@ -103,15 +103,19 @@ def verify_bundle(
     identity_provider: str | None = None,
     public_key_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Verify bundle manifest integrity and optional OpenSSF Sigstore/key signature."""
-    from piginot.bundle import verify_bundle as _verify_bundle
+    """Verify v1 or ``.fmb`` v2 bundle integrity and optional Sigstore/key signature."""
+    from piginot.bundle import verify_any_bundle
 
-    manifest, _ = _verify_bundle(Path(bundle_dir))
+    summary, _ = verify_any_bundle(Path(bundle_dir))
     result: dict[str, Any] = {
         "bundle": str(bundle_dir),
+        "format_version": summary.format_version.value,
+        "artifact_kind": summary.artifact_kind,
         "manifest_verified": True,
-        "manifest_sha256": manifest.manifest_sha256,
-        "claim_level": manifest.claim_level,
+        "manifest_sha256": summary.manifest_sha256,
+        "claim_level": summary.claim_level,
+        "experimental_validation_tier": summary.experimental_validation_tier,
+        "has_passport": summary.has_passport,
         "signature_verified": None,
     }
     if signature_path is not None:
@@ -129,6 +133,27 @@ def verify_bundle(
     return result
 
 
+def verify_passport(path: Path | str) -> dict[str, Any]:
+    """Load and verify a JSON-LD Credibility Passport from a file or ``.fmb`` bundle."""
+    from piginot.certify.passport import (
+        load_passport_from_path,
+        verify_credibility_passport_document,
+    )
+
+    doc = load_passport_from_path(Path(path))
+    ok, errors = verify_credibility_passport_document(doc)
+    return {
+        "verified": ok,
+        "errors": list(errors),
+        "passport_id": doc.get("passport_id"),
+        "artifact_name": doc.get("artifact_name"),
+        "passport_sha256": doc.get("passport_sha256"),
+        "epistemic_posture": doc.get("epistemic_posture"),
+        "context_of_use": doc.get("context_of_use"),
+        "passport": doc,
+    }
+
+
 __all__: Sequence[str] = (
     "certify_hypercircle",
     "diagnose_environment",
@@ -138,5 +163,6 @@ __all__: Sequence[str] = (
     "solve_3d",
     "verify_bundle",
     "verify_external_dossier",
+    "verify_passport",
     "verify_receipt",
 )

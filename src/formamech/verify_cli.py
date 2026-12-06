@@ -82,6 +82,26 @@ def build_parser() -> argparse.ArgumentParser:
         "bound_json", type=Path, help="deterministic_pde_bound_v1 JSON path"
     )
 
+    pp = sub.add_parser(
+        "passport",
+        help="verify a JSON-LD Credibility Passport (or .fmb bundle) and optionally render HTML/Markdown",
+    )
+    pp.add_argument(
+        "target", type=Path, help="passport.jsonld file or .fmb v2 bundle path"
+    )
+    pp.add_argument(
+        "--html",
+        type=Path,
+        default=None,
+        help="write interactive browser-verifiable HTML Credibility Card to path",
+    )
+    pp.add_argument(
+        "--markdown",
+        type=Path,
+        default=None,
+        help="write ASME V&V 10/40 Markdown Credibility Dossier to path",
+    )
+
     return parser
 
 
@@ -147,6 +167,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         ok, errors = verify_deterministic_bound_document(raw)
         _print_json({"verified": ok, "errors": list(errors)})
         return 0 if ok else 1
+
+    if args.command == "passport":
+        from formamech.api import verify_passport
+        from piginot.certify.passport import (
+            render_passport_html,
+            render_passport_markdown,
+        )
+
+        try:
+            res = verify_passport(args.target)
+        except Exception as exc:  # noqa: BLE001
+            _print_json({"verified": False, "error": str(exc)})
+            return 1
+        doc = res["passport"]
+        rendered: dict[str, str] = {}
+        if args.html is not None:
+            out_html = Path(args.html)
+            out_html.parent.mkdir(parents=True, exist_ok=True)
+            out_html.write_text(render_passport_html(doc), encoding="utf-8")
+            rendered["html_path"] = str(out_html)
+        if args.markdown is not None:
+            out_md = Path(args.markdown)
+            out_md.parent.mkdir(parents=True, exist_ok=True)
+            out_md.write_text(render_passport_markdown(doc), encoding="utf-8")
+            rendered["markdown_path"] = str(out_md)
+        summary_out = {k: v for k, v in res.items() if k != "passport"}
+        summary_out.update(rendered)
+        _print_json(summary_out)
+        return 0 if bool(res["verified"]) else 1
 
     parser.print_help(sys.stderr)
     return 2

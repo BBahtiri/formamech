@@ -50,6 +50,7 @@ fem = [
 ]
 geometry = ["meshio>=5.3.5,<6", "numpy>=1.26,<2.3"]
 cad = ["ezdxf>=1.4.5,<2", "meshio>=5.3.5,<6", "numpy>=1.26,<2.3"]
+cad-occ = ["build123d>=0.8,<1", "ezdxf>=1.4.5,<2", "meshio>=5.3.5,<6", "numpy>=1.26,<2.3"]
 cad-gpl = ["gmsh>=4.15.2,<5", "ezdxf>=1.4.5,<2", "meshio>=5.3.5,<6", "numpy>=1.26,<2.3"]
 physics = ["torch>=2.6,<3"]
 ml = ["torch>=2.6,<3", "safetensors>=0.8,<1"]
