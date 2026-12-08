@@ -111,6 +111,11 @@ def _sha256_doc(doc: object) -> str:
     return hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
 
 
+def _finite_or_none(value: float) -> float | None:
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
 @dataclass(frozen=True, slots=True)
 class Parametric3DPhysicsConfig:
     """Declarative material & traction specification for a 3D parametric CAD family."""
@@ -1432,6 +1437,9 @@ class Parametric3DQualificationReport:
     max_displacement_rel_l2: float
     reason: str
     physical_unit_errors: Mapping[str, PhysicalUnitErrorSummary] | None = None
+    # The acceptance limit the mean error was judged against, so a pass can be
+    # read for what it is (a claim at 25% is not a claim at 50%).
+    mean_error_limit: float | None = None
 
     @property
     def manifest_hash(self) -> str:
@@ -1446,10 +1454,14 @@ class Parametric3DQualificationReport:
             "holdout_count": self.holdout_count,
             "ood_probe_count": self.ood_probe_count,
             "ood_refusal_rate": float(self.ood_refusal_rate),
-            "mean_displacement_rel_l2": float(self.mean_displacement_rel_l2),
-            "max_displacement_rel_l2": float(self.max_displacement_rel_l2),
+            # A holdout that could not be evaluated has no error to report; canonical
+            # JSON cannot carry inf, so it is recorded as null (and ``passed`` is false).
+            "mean_displacement_rel_l2": _finite_or_none(self.mean_displacement_rel_l2),
+            "max_displacement_rel_l2": _finite_or_none(self.max_displacement_rel_l2),
             "reason": self.reason,
         }
+        if self.mean_error_limit is not None:
+            doc["mean_error_limit"] = float(self.mean_error_limit)
         if self.physical_unit_errors is not None:
             doc["physical_unit_errors"] = {
                 k: v.document() for k, v in sorted(self.physical_unit_errors.items())
@@ -1493,6 +1505,7 @@ def qualify_parametric_3d_bundle(
                 mean_displacement_rel_l2=float("inf"),
                 max_displacement_rel_l2=float("inf"),
                 reason=f"in-envelope holdout {inst.instance_id} failed: {rep.reason}",
+                mean_error_limit=max_mean_displacement_rel_l2,
             )
         errs.append(rep.displacement_rel_l2_error)
         if (
@@ -1558,6 +1571,7 @@ def qualify_parametric_3d_bundle(
         max_displacement_rel_l2=max_err,
         reason=reason,
         physical_unit_errors=phys_errs if phys_errs else None,
+        mean_error_limit=max_mean_displacement_rel_l2,
     )
 
 

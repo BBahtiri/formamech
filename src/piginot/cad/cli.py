@@ -340,6 +340,11 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
             max_mean_displacement_rel_l2=float(args.max_disp_error),
         )
         doc = {**q_rep.document(), "manifest_hash": q_rep.manifest_hash}
+        # Beside the bundle, so `export fmu`, the harness and the Workbench all see
+        # the claim this run earned (a failed run is recorded too).
+        from piginot.training.parametric_3d_bundle_info import write_qualification
+
+        write_qualification(Path(args.bundle), q_rep.document())
         if args.output is not None:
             Path(args.output).parent.mkdir(parents=True, exist_ok=True)
             Path(args.output).write_bytes(canonical_json_bytes(doc) + b"\n")

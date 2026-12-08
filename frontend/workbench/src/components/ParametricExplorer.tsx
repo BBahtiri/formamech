@@ -1,14 +1,12 @@
-import { useQueries } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, api } from "../api/client";
-import type { Envelope, ParametricBundle } from "../api/types";
+import type { Envelope } from "../api/types";
 import { Button, Card, EmptyState, Spinner } from "../kit";
-import { useProject, useSession } from "../lib/queries";
+import { useParametricBundles } from "../lib/bundles";
+import { BundleQualification, claimOf, useQualification } from "./BundleQualification";
 import { JobCard } from "./JobCard";
 import { PredictionResult } from "./PredictionResult";
-import { useQueryClient } from "@tanstack/react-query";
-
-const PARAMETRIC_SCHEMA = "formamech.parametric-3d-bundle-v1";
 
 const MODES = [
   ["fast", "Fast", "Surrogate only. Instant, but not verified."],
@@ -18,35 +16,20 @@ const MODES = [
 
 type Mode = (typeof MODES)[number][0];
 
-const manifestPath = (dir: string) => (dir === "." ? "bundle.json" : `${dir}/bundle.json`);
-
 /** Drag the design parameters of a trained surrogate and see the prediction with its trust tier. */
 export function ParametricExplorer() {
   const qc = useQueryClient();
-  const bundles = useProject().data?.bundles ?? [];
-  const active = useSession().data?.snapshot.metadata.active_parametric_bundle_3d ?? null;
-  const manifests = useQueries({
-    queries: bundles.map((dir) => ({
-      queryKey: ["bundle-manifest", dir],
-      queryFn: () => api.artifactJson<ParametricBundle>(manifestPath(dir)),
-      retry: false,
-    })),
-  });
-  const parametric = useMemo(
-    () =>
-      bundles
-        .map((dir, i) => ({ dir, manifest: manifests[i]?.data }))
-        .filter((b): b is { dir: string; manifest: ParametricBundle } => b.manifest?.schema === PARAMETRIC_SCHEMA),
-    [bundles, manifests],
-  );
+  const { bundles: parametric, loading, preferred } = useParametricBundles();
 
   const [dir, setDir] = useState("");
   useEffect(() => {
     if (parametric.some((b) => b.dir === dir)) return;
-    const preferred = parametric.find((b) => active && (b.dir === active || active.startsWith(`${b.dir}/`)));
-    setDir((preferred ?? parametric[0])?.dir ?? "");
-  }, [parametric, dir, active]);
+    setDir(preferred);
+  }, [parametric, dir, preferred]);
   const current = parametric.find((b) => b.dir === dir);
+  // A prediction's receipt carries the claim the bundle was saved with (always
+  // not verified); the claim it has since earned lives in its qualification report.
+  const earned = claimOf(useQualification(dir, current?.manifest.bundle_hash ?? "").data);
 
   const [values, setValues] = useState<Record<string, number>>({});
   useEffect(() => {
@@ -82,7 +65,7 @@ export function ParametricExplorer() {
     }
   };
 
-  if (bundles.length > 0 && manifests.some((m) => m.isLoading)) return <Spinner />;
+  if (loading) return <Spinner />;
   if (!current) {
     return (
       <EmptyState
@@ -164,8 +147,9 @@ export function ParametricExplorer() {
             {error}
           </div>
         ) : null}
-        {env ? <PredictionResult env={env} /> : null}
-        {jobId ? <JobCard jobId={jobId} renderResult={(e) => <PredictionResult env={e} />} /> : null}
+        {env ? <PredictionResult env={env} claim={earned} /> : null}
+        {jobId ? <JobCard jobId={jobId} renderResult={(e) => <PredictionResult env={e} claim={earned} />} /> : null}
+        <BundleQualification dir={dir} bundleHash={current.manifest.bundle_hash} />
       </div>
     </Card>
   );

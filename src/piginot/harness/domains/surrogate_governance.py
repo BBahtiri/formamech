@@ -10,6 +10,7 @@ from typing import Any, cast
 import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.domains.bundle_3d import register_bundle_3d_capabilities
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
@@ -20,8 +21,14 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
     ) -> Mapping[str, Any]:
         from piginot.bundle import inspect as inspect_bundle
         from piginot.bundle import load_bundle
+        from piginot.training.parametric_3d_bundle_info import (
+            inspect_parametric_3d_bundle,
+            is_parametric_3d_bundle,
+        )
 
         bpath = ctx.resolve_path(str(args["bundle_path"]))
+        if is_parametric_3d_bundle(bpath):
+            return inspect_parametric_3d_bundle(bpath)
         return dict(inspect_bundle(load_bundle(bpath)))
 
     reg.register(
@@ -29,7 +36,11 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             name="surrogate.inspect_bundle",
             domain=CapabilityDomain.SURROGATE,
             summary="Inspect a verified bundle manifest, parameter envelope, claim level, and QoIs.",
-            description="Verifies SHA-256 integrity of the bundle and reports envelope bounds.",
+            description=(
+                "Verifies SHA-256 integrity of the bundle and reports envelope bounds. "
+                "Accepts both 2D verified bundles and parametric 3D bundle directories "
+                "(for 3D it also reports the earned claim from qualification.json)."
+            ),
             input_schema={
                 "type": "object",
                 "required": ["bundle_path"],
@@ -454,10 +465,32 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
     )
 
     def _export_fmu(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-        from piginot.export import export_bundle_to_fmu
+        from piginot.export import (
+            Parametric3DFmuInstance,
+            export_bundle_to_fmu,
+            export_parametric_3d_to_fmu,
+        )
+        from piginot.training.parametric_3d_bundle_info import is_parametric_3d_bundle
 
         bpath = ctx.resolve_path(str(args["bundle_path"]))
         out_path = ctx.resolve_path(str(args["output_path"]))
+        if is_parametric_3d_bundle(bpath):
+            res3 = export_parametric_3d_to_fmu(bpath, out_path)
+            sha3 = hashlib.sha256(out_path.read_bytes()).hexdigest()
+            ctx.record_artifact(out_path)
+            ctx.set_receipt(sha3)
+            # Re-open the archive: checks every embedded digest and reads the claim back.
+            claim = str(Parametric3DFmuInstance(out_path).manifest["claim_level"])
+            return {
+                "fmu_path": ctx.relative_path(out_path),
+                "fmu_sha256": sha3,
+                "bundle_manifest_sha256": res3.bundle_manifest_sha256,
+                "format": "parametric-3d",
+                "embeds_bundle": True,
+                "claim_level": claim,
+                "inputs": list(res3.input_variables),
+                "outputs": list(res3.output_variables),
+            }
         res = export_bundle_to_fmu(bpath, out_path)
         sha = hashlib.sha256(out_path.read_bytes()).hexdigest()
         ctx.record_artifact(out_path)
@@ -473,7 +506,11 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             name="export.fmu",
             domain=CapabilityDomain.EXPORT,
             summary="Package a verified bundle as an FMI 3.0 Co-Simulation .fmu archive.",
-            description="Emits a standards-compliant FMI 3.0 FMU with embedded envelope guards.",
+            description=(
+                "Emits an FMI 3.0 FMU with embedded envelope guards. A 2D verified bundle "
+                "is referenced by path; a parametric 3D bundle directory is embedded in "
+                "the archive together with its qualification report, if one exists."
+            ),
             input_schema={
                 "type": "object",
                 "required": ["bundle_path", "output_path"],
@@ -1355,6 +1392,7 @@ def _register_run2_amortized_identification(reg: CapabilityRegistry) -> None:
 def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all surrogate_governance capabilities into ``reg``."""
     _register_surrogate_opt_ingest_export_governance(reg)
+    register_bundle_3d_capabilities(reg)
     _register_run2_reuse_economics(reg)
     _register_run2_amortized_identification(reg)
     _register_v4_generative_capabilities(reg)

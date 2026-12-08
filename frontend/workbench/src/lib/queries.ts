@@ -51,7 +51,7 @@ export function useJobCompletionSync(): void {
       seen.current.set(j.id, j.state);
     }
     if (changed) {
-      for (const key of ["project", "measurements", "fields", "files", "session", "ledger"]) void qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["project", "measurements", "fields", "files", "session", "ledger", "qualification"]) void qc.invalidateQueries({ queryKey: [key] });
     }
   }, [jobs, qc]);
 }

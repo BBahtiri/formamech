@@ -1469,11 +1469,60 @@ def _qualify(args: argparse.Namespace) -> int:
     return EXIT_OK if run_res.qualified else EXIT_SCIENTIFIC_REFUSED
 
 
+def _export_parametric_3d_fmu(args: argparse.Namespace) -> int:
+    """Export a parametric 3D bundle directory as an FMU that embeds the bundle.
+
+    ``--require-qualified`` demands the held-out qualification written by
+    ``formamech cad parametric-3d qualify`` (or ``surrogate.qualify_parametric_3d``)
+    beside the bundle; the 2D deployment-gate manifest does not apply to 3D bundles.
+    """
+    from piginot.export import export_parametric_3d_to_fmu
+    from piginot.training.parametric_3d_bundle_info import (
+        read_qualification,
+        verified_claim_level,
+    )
+    from piginot.training.parametric_3d_engine import load_parametric_3d_bundle
+
+    if getattr(args, "include_onnx", False):
+        print(
+            f"{_program(args)} export: --include-onnx is not available for "
+            "parametric 3D bundles",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    try:
+        if getattr(args, "require_qualified", False):
+            bundle_hash = load_parametric_3d_bundle(args.bundle).bundle_hash
+            doc, why = read_qualification(args.bundle, bundle_hash=bundle_hash)
+            if verified_claim_level(doc) == "NOT_VERIFIED":
+                print(
+                    f"{_program(args)} export: this 3D bundle has not passed "
+                    f"qualification ({why or 'the report did not pass'}); run "
+                    "'cad parametric-3d qualify' first or drop --require-qualified",
+                    file=sys.stderr,
+                )
+                return EXIT_REFUSED
+        res = export_parametric_3d_to_fmu(
+            args.bundle, args.output, model_name=args.model_name
+        )
+        _emit(res.document(), None)
+        return EXIT_OK
+    except (OSError, ValueError) as exc:
+        print(f"{_program(args)} export: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
 def _export(args: argparse.Namespace) -> int:
     """Export a verified FormaMech bundle to ONNX or FMI 3.0 Co-Simulation FMU."""
     from piginot.bundle import BundleIntegrityError
     from piginot.export import export_bundle_to_fmu, export_bundle_to_onnx
     from piginot.serving.hybrid import MissingExtraError
+
+    if args.export_command == "fmu":
+        from piginot.training.parametric_3d_bundle_info import is_parametric_3d_bundle
+
+        if is_parametric_3d_bundle(args.bundle):
+            return _export_parametric_3d_fmu(args)
 
     if getattr(args, "require_qualified", False):
         from piginot.qualify import DeploymentGateError, enforce_deployment_gate

@@ -74,7 +74,7 @@ export function OodGauge({ distance, threshold }: { distance: number; threshold:
   );
 }
 
-export function PredictionResult({ env }: { env: Envelope }) {
+export function PredictionResult({ env, claim }: { env: Envelope; claim?: string }) {
   if (!env.ok || !env.result || env.dry_run) return null;
   const p = env.result as unknown as ParametricPrediction;
   if (!p.serving_path) return null;
@@ -86,7 +86,9 @@ export function PredictionResult({ env }: { env: Envelope }) {
         <div className="row spread">
           <div className="row">
             <StatusBadge tone={tone}>{servingLabel(p)}</StatusBadge>
-            <span className="muted">claim: {p.claim_level.toLowerCase().replace(/_/g, " ")}</span>
+            <span className="muted" title={claim ? "From this surrogate's qualification report" : undefined}>
+              claim: {(claim ?? p.claim_level).toLowerCase().replace(/_/g, " ")}
+            </span>
             <span className="muted mono">{p.serving_path}</span>
             <ReceiptChip sha={p.trust_receipt_sha256} />
           </div>

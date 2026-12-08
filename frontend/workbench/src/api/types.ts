@@ -183,6 +183,7 @@ export interface SessionMetadata {
 
 export interface ParametricBundle {
   schema: string;
+  bundle_hash: string;
   claim_level: string;
   train_count: number;
   training_mode: string;
@@ -195,6 +196,22 @@ export interface ParametricBundle {
   };
   physics: { youngs_modulus_mpa: number; poisson_ratio: number };
   ood_detector: { threshold: number };
+}
+
+/** qualification.json: what a parametric 3D bundle earned against held-out FEM solves. */
+export interface ParametricQualification {
+  schema: string;
+  bundle_hash: string;
+  passed: boolean;
+  granted_claim_level: string;
+  holdout_count: number;
+  ood_probe_count: number;
+  ood_refusal_rate: number;
+  /** null when a held-out design could not be evaluated at all. */
+  mean_displacement_rel_l2: number | null;
+  max_displacement_rel_l2: number | null;
+  mean_error_limit?: number;
+  reason: string;
 }
 
 export interface OodReport {
