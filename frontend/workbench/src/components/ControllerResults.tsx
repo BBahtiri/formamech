@@ -335,9 +335,9 @@ export function SlipView({ sweep }: { sweep: SlipSweep }) {
           </Card>
           <Card>
             <Stat
-              label="Grip margin at the largest shear"
-              value={`${Math.round(sweep.grip_margin_at_max_shear * 100)}%`}
-              hint={sweep.grip_margin_at_max_shear < 0 ? "negative: past the limit" : "room left before slip"}
+              label="Friction margin at the largest shear"
+              value={`${Math.round(sweep.friction_margin_at_max_shear * 100)}%`}
+              hint={sweep.friction_margin_at_max_shear < 0 ? "negative: past the limit" : "room left before slip"}
             />
           </Card>
           <Card>

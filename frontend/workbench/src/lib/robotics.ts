@@ -60,7 +60,7 @@ export interface SlipSweep {
   tangential_force_n: number[];
   slip_onset_shear_mm: number | null;
   slipping_at_max_shear: boolean;
-  grip_margin_at_max_shear: number;
+  friction_margin_at_max_shear: number;
   taxel_grid: [number, number];
   taxel_normal_force_n: number[][];
   taxel_slip_ratio: number[][];

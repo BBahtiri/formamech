@@ -1,6 +1,6 @@
 """Slip onset of an elastomer tactile pad under growing shear.
 
-A gripper holds an object while the load on it changes. The question the controller needs
+A robot hand holds an object while the load on it changes. The question the controller needs
 answered is how far the contact can be sheared before part of it starts to slip. This sweeps the
 shear of a rigid probe pressed into the pad, solves the finite-strain contact FEM at each step and
 reports, for every taxel, the ratio of tangential force to the Coulomb limit ``mu * |Fn|``. A ratio
@@ -91,7 +91,7 @@ def tactile_slip_sweep(
         "tangential_force_n": tangential,
         "slip_onset_shear_mm": onset,
         "slipping_at_max_shear": slip[-1] >= 1.0,
-        "grip_margin_at_max_shear": float(1.0 - slip[-1]),
+        "friction_margin_at_max_shear": float(1.0 - slip[-1]),
         "taxel_grid": [int(forces.shape[0]), int(forces.shape[1])],
         "taxel_normal_force_n": fn.tolist(),
         "taxel_slip_ratio": ratio.tolist(),

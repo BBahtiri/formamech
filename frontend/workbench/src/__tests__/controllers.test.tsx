@@ -78,7 +78,7 @@ const sweep = (over: Partial<SlipSweep> = {}): SlipSweep => ({
   tangential_force_n: [0.1, 0.5, 0.9, 1.3],
   slip_onset_shear_mm: 0.74,
   slipping_at_max_shear: true,
-  grip_margin_at_max_shear: -0.53,
+  friction_margin_at_max_shear: -0.53,
   taxel_grid: [2, 2],
   taxel_normal_force_n: [[0, 0.5], [0.4, 0]],
   taxel_slip_ratio: [[0, 0.5], [1.2, 0]],
@@ -140,7 +140,7 @@ describe("controller results", () => {
   });
 
   it("says plainly when no slip happens in the range", () => {
-    wrap(<SlipView sweep={sweep({ slip_onset_shear_mm: null, slipping_at_max_shear: false, grip_margin_at_max_shear: 0.4 })} />);
+    wrap(<SlipView sweep={sweep({ slip_onset_shear_mm: null, slipping_at_max_shear: false, friction_margin_at_max_shear: 0.4 })} />);
     expect(screen.getByText("no slip in this range")).toBeInTheDocument();
     expect(screen.getByText("not reached")).toBeInTheDocument();
   });
