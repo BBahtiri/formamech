@@ -88,12 +88,16 @@ def steer_tendon_arm(
         inner_radius_mm=float(inner_radius_mm),
     )
     model = _cached(make_cosserat_backbone_shape_model(spec))
-    q = np.asarray(start_tensions_n, dtype=np.float64).reshape(TENDON_COUNT)
+    q: NDArray[np.float64] = np.asarray(start_tensions_n, dtype=np.float64).reshape(
+        TENDON_COUNT
+    )
     if np.any(q < 0.0) or np.any(q > max_tension_n):
         raise ValueError("start_tensions_n must lie between 0 and max_tension_n")
 
     if target_tip_mm is not None:
-        target = np.asarray(target_tip_mm, dtype=np.float64).reshape(3)
+        target: NDArray[np.float64] = np.asarray(
+            target_tip_mm, dtype=np.float64
+        ).reshape(3)
         target_source = "position"
     else:
         reach = np.asarray(

@@ -12,6 +12,7 @@ import {
 } from "../components/ControllerResults";
 import { SafetyExplorer } from "../components/SafetyExplorer";
 import { SoftRobotCards } from "../components/SoftRobotCards";
+import { Tabs } from "../kit";
 import { PageView } from "./PageView";
 
 const CONTROLLERS = [
@@ -31,19 +32,12 @@ function Controllers() {
   return (
     <section className="stack">
       <h2>Controllers</h2>
-      <div className="row" role="tablist" aria-label="Controllers">
-        {CONTROLLERS.map((c) => (
-          <button
-            key={c.id}
-            role="tab"
-            aria-selected={c.id === id}
-            className={`chip ${c.id === id ? "chip-active" : ""}`}
-            onClick={() => setParams({ controller: c.id }, { replace: true })}
-          >
-            {c.label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        label="Controllers"
+        tabs={CONTROLLERS}
+        value={id}
+        onChange={(next) => setParams({ controller: next }, { replace: true })}
+      >
       <p className="muted">{current.detail}</p>
 
       {id === "mpc" ? (
@@ -150,6 +144,7 @@ function Controllers() {
           view={(r) => (isWrenchTrace(r) ? <WrenchTraceView trace={r} /> : null)}
         />
       ) : null}
+      </Tabs>
     </section>
   );
 }

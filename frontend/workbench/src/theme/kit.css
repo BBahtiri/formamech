@@ -8,7 +8,7 @@
 }
 .btn:disabled { color: var(--ink-tertiary); cursor: not-allowed; }
 .btn-primary { background: var(--accent); color: var(--on-accent); }
-.btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn-primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
 .btn-primary:active:not(:disabled) { background: var(--accent-pressed); }
 .btn-primary:disabled { background: var(--surface-3); }
 .btn-secondary { background: var(--surface-1); border-color: var(--hairline); }
@@ -58,6 +58,7 @@ a.card:hover, .card-interactive:hover { background: var(--surface-2); border-col
   padding: var(--space-6); border: 1px dashed var(--hairline-strong);
   border-radius: var(--radius-lg); background: var(--surface-1);
 }
+.empty h2, h2.h-card { font-size: 15px; font-weight: 500; letter-spacing: -0.1px; }
 
 .banner {
   display: flex; gap: var(--space-3); padding: var(--space-3) var(--space-4);

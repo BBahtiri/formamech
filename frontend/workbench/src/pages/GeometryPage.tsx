@@ -109,7 +109,7 @@ export function GeometryPage() {
           <Card>
             <div className="stack">
               <h3>2D bracket</h3>
-              <span className="muted">The planar demo part for the 2D plane-stress flow.</span>
+              <span className="muted">The planar demo part of the 2D plane-stress flow. That flow, with boundary picking, compile and qualify, is in the classic interface: run formamech ui --legacy.</span>
               <Button
                 disabled={busy}
                 onClick={() =>

@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { api } from "../api/client";
 
@@ -33,25 +33,33 @@ export const useJob = (id: string | null) =>
     refetchInterval: (q) => (q.state.data && isTerminal(q.state.data.state) ? false : 1500),
   });
 
+const PROJECT_VIEWS = ["jobs", "project", "measurements", "fields", "files", "session", "ledger", "qualification"];
+
+/** Refresh every view that is derived from the project (new geometry, results, timings, ledger entries). */
+export function refreshProjectViews(qc: QueryClient): void {
+  for (const key of PROJECT_VIEWS) void qc.invalidateQueries({ queryKey: [key] });
+}
+
 /**
- * When a job reaches a terminal state the project changed (new geometry,
- * results, measured timings, ledger entries), so every view derived from it
- * is refreshed. Mounted once in the shell.
+ * When a job reaches a terminal state the project changed, so every view
+ * derived from it is refreshed. Mounted once in the shell. A job first seen
+ * already finished (it ended between two polls of the job list) counts too,
+ * once the first list has been read.
  */
 export function useJobCompletionSync(): void {
   const qc = useQueryClient();
   const jobs = useJobs().data;
   const seen = useRef<Map<string, string>>(new Map());
+  const primed = useRef(false);
   useEffect(() => {
     if (!jobs) return;
     let changed = false;
     for (const j of jobs) {
       const before = seen.current.get(j.id);
-      if (before !== j.state && isTerminal(j.state) && before !== undefined) changed = true;
+      if (primed.current && before !== j.state && isTerminal(j.state)) changed = true;
       seen.current.set(j.id, j.state);
     }
-    if (changed) {
-      for (const key of ["project", "measurements", "fields", "files", "session", "ledger", "qualification"]) void qc.invalidateQueries({ queryKey: [key] });
-    }
+    primed.current = true;
+    if (changed) refreshProjectViews(qc);
   }, [jobs, qc]);
 }

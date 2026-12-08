@@ -20,7 +20,7 @@ export function Preflight() {
           <Card key={c.id}>
             <div className="row spread">
               <div className="stack" style={{ gap: 4 }}>
-                <h3>{c.label}</h3>
+                <h2 className="h-card">{c.label}</h2>
                 <span className="muted">Licence: {c.license}</span>
                 {c.fix ? <code>{c.fix}</code> : null}
               </div>

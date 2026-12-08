@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { Envelope } from "../api/types";
 import { Card, Spinner, StatusBadge } from "../kit";
-import { isTerminal, useJob } from "../lib/queries";
+import { isTerminal, refreshProjectViews, useJob } from "../lib/queries";
 import { jobTone } from "../pages/Jobs";
 import { ResultView } from "../pages/ResultView";
 
@@ -14,9 +15,14 @@ export function JobCard({
   jobId: string;
   renderResult?: (env: Envelope) => ReactNode;
 }) {
+  const qc = useQueryClient();
   const { data: job } = useJob(jobId);
+  const done = job !== undefined && isTerminal(job.state);
+  // A finished job changed the project; refresh what is derived from it right away.
+  useEffect(() => {
+    if (done) refreshProjectViews(qc);
+  }, [done, qc]);
   if (!job) return <Spinner />;
-  const done = isTerminal(job.state);
   return (
     <div className="stack">
       <Card>

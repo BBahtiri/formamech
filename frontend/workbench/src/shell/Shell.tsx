@@ -1,8 +1,22 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Button, Kbd, StatusBadge } from "../kit";
 import { useMode } from "../lib/mode";
 import { useCapabilities, useJobCompletionSync, useJobs, usePages, useProject } from "../lib/queries";
 import { Palette } from "./Palette";
+
+/** Browser tab title for a route, so history and tab lists say where you are. */
+export function routeTitle(pathname: string, pages: { id: string; title: string }[]): string {
+  const page = /^\/p\/([^/]+)/.exec(pathname)?.[1];
+  const known = page ? pages.find((p) => p.id === page)?.title : undefined;
+  let part = "Home";
+  if (known) part = known;
+  else if (pathname.startsWith("/c/")) part = decodeURIComponent(pathname.slice(3));
+  else if (pathname.startsWith("/jobs")) part = "Jobs";
+  else if (pathname === "/all") part = "All capabilities";
+  else if (pathname === "/preflight") part = "Preflight";
+  return `${part} · FormaMech`;
+}
 
 const GROUP_ORDER = ["Build", "Learn", "Design", "Trust", "Robotics", "Deliver", "Help"];
 
@@ -13,12 +27,27 @@ export function Shell() {
   const caps = useCapabilities().data ?? [];
   const project = useProject().data;
   const jobs = useJobs().data ?? [];
+  const { pathname } = useLocation();
+  const main = useRef<HTMLElement>(null);
+  const first = useRef(true);
+  const pageList = usePages().data;
+  useEffect(() => {
+    document.title = routeTitle(pathname, pageList ?? []);
+  }, [pathname, pageList]);
+  useEffect(() => {
+    // After a navigation, move focus to the content so keyboard and screen-reader users start there.
+    if (first.current) first.current = false;
+    else main.current?.focus({ preventScroll: true });
+  }, [pathname]);
   const active = jobs.filter((j) => j.state === "RUNNING" || j.state === "PENDING");
   const counts = new Map<string, number>();
   for (const c of caps) if (c.page) counts.set(c.page, (counts.get(c.page) ?? 0) + 1);
 
   return (
     <div className="app">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
       <nav className="rail" aria-label="Workbench">
         <div className="rail-brand">
           <span className="rail-mark" aria-hidden />
@@ -90,7 +119,7 @@ export function Shell() {
             </Button>
           </div>
         </header>
-        <main className="content">
+        <main className="content" id="main" tabIndex={-1} ref={main}>
           <Outlet />
         </main>
       </div>

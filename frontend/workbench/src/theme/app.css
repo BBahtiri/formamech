@@ -14,7 +14,7 @@
 }
 .rail-link:hover { background: var(--surface-1); color: var(--ink); }
 .rail-link.active { background: var(--surface-2); color: var(--ink); }
-.rail-count { font: 400 11px var(--font-mono); color: var(--ink-tertiary); }
+.rail-count { font: 400 11px var(--font-mono); color: var(--ink-subtle); }
 .rail-foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-2); }
 
 .main { min-width: 0; display: flex; flex-direction: column; }
@@ -63,7 +63,23 @@
 @media (max-width: 1024px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 768px) {
   .app { grid-template-columns: 1fr; }
-  .rail { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--hairline); }
-  .grid-3, .grid-4 { grid-template-columns: 1fr; }
+  /* The navigation becomes one scrollable strip so it does not push the content down the screen. */
+  .rail {
+    position: sticky; top: 0; z-index: 6; height: auto; border-right: 0; border-bottom: 1px solid var(--hairline);
+    flex-direction: row; align-items: center; gap: var(--space-2); overflow-x: auto; overflow-y: hidden;
+    padding: var(--space-2) var(--space-3); white-space: nowrap;
+  }
+  .rail-brand { padding: 0 var(--space-2) 0 0; flex: none; }
+  .rail-group, .rail-foot { flex-direction: row; align-items: center; margin-top: 0; gap: 2px; flex: none; }
+  .rail-group .eyebrow, .rail-count { display: none; }
+  .rail-link { flex: none; gap: var(--space-2); }
+  .topbar { position: static; height: auto; min-height: var(--topbar-height); flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-4); }
+  .topbar-left .mono, .topbar-right .muted:not(a) { display: none; }
+  .grid-3 { grid-template-columns: 1fr; }
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
   .content { padding: var(--space-4); }
+  .bar-row { grid-template-columns: 1fr; gap: var(--space-1); }
+  .bar-value { text-align: left; }
+  .rjsf .array-item { flex-wrap: wrap; }
+  .table { display: block; overflow-x: auto; }
 }

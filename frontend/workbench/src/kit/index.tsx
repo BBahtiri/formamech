@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useId, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 
 type ButtonVariant = "primary" | "secondary" | "tertiary";
 
@@ -61,7 +61,7 @@ export function EmptyState({
 }) {
   return (
     <div className="empty">
-      <h3>{title}</h3>
+      <h2>{title}</h2>
       {detail ? <p className="muted">{detail}</p> : null}
       {action}
     </div>
@@ -141,5 +141,67 @@ export function Bar({
       </div>
       <span className="bar-value mono">{display}</span>
     </div>
+  );
+}
+
+/**
+ * Tabs with the keyboard behaviour people expect: one tab stop for the list, arrow keys and Home/End
+ * move between tabs, and the panel is labelled by the selected tab.
+ */
+export function Tabs<T extends string>({
+  label,
+  tabs,
+  value,
+  onChange,
+  children,
+}: {
+  label: string;
+  tabs: readonly { id: T; label: string }[];
+  value: T;
+  onChange: (id: T) => void;
+  children: ReactNode;
+}) {
+  const base = useId();
+  const tabId = (id: string) => `${base}-tab-${id}`;
+  const panelId = `${base}-panel`;
+  const move = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = tabs.length - 1;
+    const target =
+      e.key === "ArrowRight" ? (index + 1) % tabs.length
+      : e.key === "ArrowLeft" ? (index + last) % tabs.length
+      : e.key === "Home" ? 0
+      : e.key === "End" ? last
+      : null;
+    if (target === null) return;
+    e.preventDefault();
+    const next = tabs[target];
+    if (!next) return;
+    onChange(next.id);
+    document.getElementById(tabId(next.id))?.focus();
+  };
+  return (
+    <>
+      <div className="row" role="tablist" aria-label={label}>
+        {tabs.map((t, i) => (
+          <button
+            key={t.id}
+            id={tabId(t.id)}
+            type="button"
+            role="tab"
+            aria-selected={t.id === value}
+            aria-controls={panelId}
+            tabIndex={t.id === value ? 0 : -1}
+            className={`chip ${t.id === value ? "chip-active" : ""}`}
+            onClick={() => onChange(t.id)}
+            onKeyDown={(e) => move(e, i)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={panelId} aria-labelledby={tabId(value)} className="stack">
+        {children}
+      </div>
+    </>
   );
 }

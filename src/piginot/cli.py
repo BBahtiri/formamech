@@ -1207,13 +1207,16 @@ def _workbench(args: argparse.Namespace) -> int:
     import importlib.util
     import webbrowser
 
-    if (
-        importlib.util.find_spec("fastapi") is None
-        or importlib.util.find_spec("uvicorn") is None
-    ):
+    missing = [
+        name
+        for name in ("fastapi", "uvicorn", "numpy", "torch")
+        if importlib.util.find_spec(name) is None
+    ]
+    if missing:
         print(
-            f"{_program(args)} workbench: needs the optional extra "
-            "(pip install 'formamech[workbench]')",
+            f"{_program(args)} workbench: missing {', '.join(missing)}. The Workbench "
+            "serves the full capability harness, so install the extras together "
+            "(pip install 'formamech[verify,workbench]')",
             file=sys.stderr,
         )
         return EXIT_ERROR

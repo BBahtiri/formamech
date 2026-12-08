@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button, Card } from "../kit";
+import { Button, Card, Tabs } from "../kit";
 import {
   GroundingView,
   PicpView,
@@ -150,19 +150,12 @@ export function ValidatePage() {
           <HowClaimsAreEarned />
           <section className="stack">
             <h2>What do you have?</h2>
-            <div className="row" role="tablist" aria-label="What do you have">
-              {TOOLS.map((t) => (
-                <button
-                  key={t.id}
-                  role="tab"
-                  aria-selected={t.id === tool}
-                  className={`chip ${t.id === tool ? "chip-active" : ""}`}
-                  onClick={() => setParams({ tool: t.id }, { replace: true })}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
+            <Tabs
+              label="What do you have"
+              tabs={TOOLS}
+              value={tool}
+              onChange={(id) => setParams({ tool: id }, { replace: true })}
+            >
             <p className="muted">{current.detail}</p>
 
             {tool === "tests" ? (
@@ -244,6 +237,7 @@ export function ValidatePage() {
             ) : null}
 
             {tool === "archive" ? <ArchiveTool /> : null}
+            </Tabs>
           </section>
           <h2>All validate capabilities</h2>
         </>

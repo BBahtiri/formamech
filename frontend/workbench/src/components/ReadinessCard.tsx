@@ -20,7 +20,7 @@ export function ReadinessCard({ heading = "Release readiness" }: { heading?: str
     <Card featured>
       <div className="stack">
         <div className="row spread">
-          <h3 style={{ margin: 0 }}>{heading}</h3>
+          <h2 className="h-card" style={{ margin: 0 }}>{heading}</h2>
           <StatusBadge tone={ready ? "ok" : "fallback"}>{ready ? "ready to release" : "not ready yet"}</StatusBadge>
         </div>
         <div className="stack" style={{ gap: 8 }}>

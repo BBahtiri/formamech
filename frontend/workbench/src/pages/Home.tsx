@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { Button, Card, EmptyState, EpistemicBanner, Stat, StatusBadge } from "../kit";
 import { useCapabilities, useJobs, usePages, useProject } from "../lib/queries";
+import { GuidedStart } from "../components/GuidedStart";
 import { jobTone } from "./Jobs";
 
 export function Home() {
@@ -34,7 +35,9 @@ export function Home() {
         </Card>
       </div>
 
-      {next ? (
+      {project && project.results.length === 0 ? <GuidedStart project={project} /> : null}
+
+      {next && !(project && project.results.length === 0) ? (
         <EmptyState
           title={`Next: ${next.title}`}
           detail={next.detail}
