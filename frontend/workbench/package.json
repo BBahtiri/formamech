@@ -1,0 +1,39 @@
+{
+  "name": "formamech-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FormaMech Workbench: project-centred React app over the capability API",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.0",
+    "@fontsource-variable/jetbrains-mono": "^5.2.0",
+    "@rjsf/core": "^6.11.1",
+    "@rjsf/utils": "^6.11.1",
+    "@rjsf/validator-ajv8": "^6.11.1",
+    "@tanstack/react-query": "^5.108.7",
+    "cmdk": "^1.1.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.9.0",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.0.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  }
+}

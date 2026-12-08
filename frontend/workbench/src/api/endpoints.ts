@@ -1,0 +1,28 @@
+/**
+ * Every API path the app calls. A Python contract test (tests/workbench_api/
+ * test_frontend_contract.py) checks each one exists in the server's OpenAPI
+ * document, so a backend rename breaks CI instead of a page.
+ */
+export const ENDPOINTS = {
+  pages: "/api/v1/pages",
+  capabilities: "/api/v1/capabilities",
+  capability: "/api/v1/capabilities/{name}",
+  invoke: "/api/v1/capabilities/{name}/invoke",
+  jobs: "/api/v1/jobs",
+  job: "/api/v1/jobs/{job_id}",
+  jobCancel: "/api/v1/jobs/{job_id}/cancel",
+  jobEvents: "/api/v1/jobs/{job_id}/events",
+  project: "/api/v1/project",
+  uploads: "/api/v1/project/uploads/{filename}",
+  artifact: "/api/v1/project/artifacts/{path}",
+  ledger: "/api/v1/ledger",
+  ledgerVerify: "/api/v1/ledger/verify",
+  session: "/api/v1/session",
+  doctor: "/api/v1/doctor",
+} as const;
+
+export function fill(template: string, params: Record<string, string>): string {
+  return template.replace(/\{(\w+)\}/g, (_, key: string) =>
+    encodeURIComponent(params[key] ?? ""),
+  );
+}

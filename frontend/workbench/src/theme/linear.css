@@ -1,0 +1,99 @@
+/*
+ * Linear theme for the FormaMech Workbench.
+ * Source: the Linear DESIGN.md from VoltAgent/awesome-design-md (reference
+ * material, adapted). Components use ONLY these semantic variables, never hex
+ * values, so another theme is a new file with the same variable names.
+ * Values marked "extension" are not defined by the Linear file.
+ */
+@font-face {
+  font-family: "Inter";
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+:root[data-theme="linear"] {
+  --font-sans: "Inter", "SF Pro Display", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 9999px;
+  --rail-width: 232px;
+  --topbar-height: 56px;
+}
+
+/* Dark is the default mode (canvas is never pure black). */
+:root[data-theme="linear"][data-mode="dark"] {
+  --canvas: #010102;
+  --surface-1: #0f1011;
+  --surface-2: #141516;
+  --surface-3: #18191a;
+  --surface-4: #191a1b;
+  --hairline: #23252a;
+  --hairline-strong: #34343a;
+  --hairline-tertiary: #3e3e44;
+  --ink: #f7f8f8;
+  --ink-muted: #d0d6e0;
+  --ink-subtle: #8a8f98;
+  --ink-tertiary: #62666d;
+  --accent: #5e6ad2;
+  --accent-hover: #828fff;
+  --accent-pressed: #5e69d1;
+  --on-accent: #ffffff;
+  --accent-tint: rgba(94, 106, 210, 0.16);
+  --success: #27a644;
+  --success-tint: rgba(39, 166, 68, 0.16);
+  --warning: #d9a03f; /* extension */
+  --warning-tint: rgba(217, 160, 63, 0.16); /* extension */
+  --danger: #e5484d; /* extension */
+  --danger-tint: rgba(229, 72, 77, 0.16); /* extension */
+  --overlay: rgba(0, 0, 0, 0.6);
+  --focus-ring: rgba(94, 105, 209, 0.5);
+}
+
+/* Light variant derived from Linear's inverse surfaces (extension). */
+:root[data-theme="linear"][data-mode="light"] {
+  --canvas: #ffffff;
+  --surface-1: #f5f6f6;
+  --surface-2: #eeeff0;
+  --surface-3: #e7e9ea;
+  --surface-4: #e0e2e4;
+  --hairline: #e1e3e5;
+  --hairline-strong: #cdd0d4;
+  --hairline-tertiary: #babec4;
+  --ink: #0b0c0d;
+  --ink-muted: #33373d;
+  --ink-subtle: #656a73;
+  --ink-tertiary: #959aa3;
+  --accent: #5e6ad2;
+  --accent-hover: #4c58bf;
+  --accent-pressed: #414cab;
+  --on-accent: #ffffff;
+  --accent-tint: rgba(94, 106, 210, 0.12);
+  --success: #1f8a38;
+  --success-tint: rgba(31, 138, 56, 0.12);
+  --warning: #a8741a;
+  --warning-tint: rgba(168, 116, 26, 0.14);
+  --danger: #c5282d;
+  --danger-tint: rgba(197, 40, 45, 0.1);
+  --overlay: rgba(0, 0, 0, 0.35);
+  --focus-ring: rgba(94, 105, 209, 0.45);
+}

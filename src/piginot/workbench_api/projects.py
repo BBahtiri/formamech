@@ -1,0 +1,183 @@
+"""Project service: one view over today's separate 2D and 3D workspace folders.
+
+A project is a workspace directory. ``<root>/.formamech-workbench/project.json``
+holds the name and creation time; everything else (geometry, bundles, receipts,
+the audit ledger, legacy 2D/3D state) is discovered by scanning, so existing
+workspaces created by the Streamlit Workbench, the CLI or the MCP server open
+without migration and without being modified.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
+
+PROJECT_SCHEMA: Final = "formamech.workbench-project-v1"
+META_DIR: Final = ".formamech-workbench"
+_GEOMETRY_SUFFIXES: Final = {".step", ".stp", ".dxf", ".brep"}
+_SKIP_DIRS: Final = {
+    META_DIR,
+    ".formamech-agent",
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+}
+_MAX_SCAN_FILES: Final = 5000
+
+
+def _utc_now() -> str:
+    return datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _walk(root: Path, max_depth: int = 4) -> list[Path]:
+    """Bounded, symlink-safe file walk under ``root``."""
+    out: list[Path] = []
+    stack: list[tuple[Path, int]] = [(root, 0)]
+    while stack and len(out) < _MAX_SCAN_FILES:
+        directory, depth = stack.pop()
+        try:
+            entries = sorted(directory.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_symlink():
+                continue
+            if entry.is_dir():
+                if entry.name in _SKIP_DIRS or depth + 1 > max_depth:
+                    continue
+                stack.append((entry, depth + 1))
+            elif entry.is_file():
+                out.append(entry)
+    return out
+
+
+class ProjectStore:
+    """Read-mostly project view over a workspace directory."""
+
+    def __init__(self, root: Path | str) -> None:
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.meta_dir = self.root / META_DIR
+        self.meta_path = self.meta_dir / "project.json"
+
+    def _read_meta(self) -> dict[str, Any]:
+        if self.meta_path.is_file():
+            try:
+                raw = json.loads(self.meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raw = {}
+            if isinstance(raw, dict):
+                return raw
+        return {}
+
+    def ensure(self, name: str | None = None) -> dict[str, Any]:
+        """Create ``project.json`` on first use and return it."""
+        meta = self._read_meta()
+        if meta.get("schema") == PROJECT_SCHEMA:
+            return meta
+        self.meta_dir.mkdir(parents=True, exist_ok=True)
+        meta = {
+            "schema": PROJECT_SCHEMA,
+            "name": name or self.root.name,
+            "created_at": _utc_now(),
+        }
+        self.meta_path.write_text(
+            json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        return meta
+
+    def rename(self, name: str) -> dict[str, Any]:
+        clean = name.strip()
+        if not clean or len(clean) > 120:
+            raise ValueError("project name must be 1-120 characters")
+        meta = self.ensure()
+        meta["name"] = clean
+        self.meta_path.write_text(
+            json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        return meta
+
+    def describe(self) -> dict[str, Any]:
+        """Scan the workspace and return the project document."""
+        meta = self._read_meta()
+        files = _walk(self.root)
+        rel = [(p, p.relative_to(self.root).as_posix()) for p in files]
+
+        geometry = [
+            {"path": r, "kind": p.suffix.lower().lstrip("."), "bytes": p.stat().st_size}
+            for p, r in rel
+            if p.suffix.lower() in _GEOMETRY_SUFFIXES
+        ]
+        bundles = sorted(
+            {
+                p.parent.relative_to(self.root).as_posix() or "."
+                for p, _ in rel
+                if p.name == "bundle.json"
+            }
+        )
+        receipts = [r for _, r in rel if "receipt" in Path(r).name.lower()]
+        receipts = [r for r in receipts if r.endswith(".json")]
+
+        ledger = self.root / "audit-ledger.jsonl"
+        harness_ledger = self.root / ".formamech-agent" / "ledger.jsonl"
+        legacy_2d = (self.root / "physics.json").is_file() or (
+            self.root / "geometry"
+        ).is_dir()
+        legacy_3d = (self.root / "state_3d.json").is_file() or (
+            self.root / "geometry_3d"
+        ).is_dir()
+        jobs_dir = self.meta_dir / "jobs"
+        job_count = len(list(jobs_dir.glob("*/job.json"))) if jobs_dir.is_dir() else 0
+
+        return {
+            "schema": PROJECT_SCHEMA,
+            "name": str(meta.get("name") or self.root.name),
+            "created_at": meta.get("created_at"),
+            "root": str(self.root),
+            "geometry": geometry,
+            "bundles": bundles,
+            "receipts": receipts[:200],
+            "ledger": {
+                "serving": ledger.is_file(),
+                "harness": harness_ledger.is_file(),
+            },
+            "legacy": {"two_d": legacy_2d, "three_d": legacy_3d},
+            "job_count": job_count,
+            "next_action": _next_action(
+                has_geometry=bool(geometry) or legacy_2d or legacy_3d,
+                has_bundle=bool(bundles),
+                has_receipt=bool(receipts),
+            ),
+        }
+
+
+def _next_action(
+    *, has_geometry: bool, has_bundle: bool, has_receipt: bool
+) -> dict[str, str]:
+    """One recommended next step, shown on the Home page."""
+    if not has_geometry:
+        return {
+            "page": "geometry",
+            "title": "Add geometry",
+            "detail": "Generate a sample part or import a STEP/DXF file.",
+        }
+    if not has_bundle:
+        return {
+            "page": "surrogate",
+            "title": "Train or load a surrogate",
+            "detail": "A qualified surrogate answers new designs in milliseconds.",
+        }
+    if not has_receipt:
+        return {
+            "page": "certify",
+            "title": "Verify a prediction",
+            "detail": "Run a certified prediction to get a trust receipt.",
+        }
+    return {
+        "page": "deliver",
+        "title": "Export your results",
+        "detail": "Download STEP, field data, FMU or the evidence package.",
+    }

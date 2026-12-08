@@ -1,0 +1,140 @@
+import { ENDPOINTS, fill } from "./endpoints";
+import type {
+  CapabilityDoc,
+  CapabilitySummary,
+  Doctor,
+  Envelope,
+  Job,
+  PageInfo,
+  Project,
+} from "./types";
+
+const TOKEN_KEY = "formamech-workbench-token";
+
+/**
+ * The server prints a URL like http://localhost:8765/#token=... The token stays
+ * in the URL fragment (never sent to the server), is moved into sessionStorage
+ * and removed from the address bar.
+ */
+export function captureToken(): string | null {
+  const match = /[#&]token=([^&]+)/.exec(window.location.hash);
+  if (match?.[1]) {
+    sessionStorage.setItem(TOKEN_KEY, decodeURIComponent(match[1]));
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  }
+  return sessionStorage.getItem(TOKEN_KEY);
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly body?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+function headers(extra?: Record<string, string>): Record<string, string> {
+  const token = sessionStorage.getItem(TOKEN_KEY);
+  return { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extra };
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: headers(body === undefined ? undefined : { "Content-Type": "application/json" }),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let parsed: unknown = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = text;
+  }
+  if (!res.ok) {
+    const detail = (parsed as { detail?: { error?: string; message?: string } } | null)?.detail;
+    throw new ApiError(
+      res.status,
+      detail?.error ?? `http_${res.status}`,
+      detail?.message ?? res.statusText,
+      parsed,
+    );
+  }
+  return parsed as T;
+}
+
+export const api = {
+  pages: () => request<PageInfo[]>("GET", ENDPOINTS.pages),
+  capabilities: () => request<CapabilitySummary[]>("GET", ENDPOINTS.capabilities),
+  capability: (name: string) =>
+    request<CapabilityDoc>("GET", fill(ENDPOINTS.capability, { name })),
+  /** Synchronous run. A refusal (HTTP 422) still carries a full envelope. */
+  async invoke(name: string, args: Record<string, unknown>, dryRun: boolean): Promise<Envelope> {
+    try {
+      return await request<Envelope>("POST", fill(ENDPOINTS.invoke, { name }), {
+        arguments: args,
+        dry_run: dryRun,
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 422 && err.body && typeof err.body === "object") {
+        return err.body as Envelope;
+      }
+      throw err;
+    }
+  },
+  submitJob: (capability: string, args: Record<string, unknown>, dryRun: boolean) =>
+    request<Job>("POST", ENDPOINTS.jobs, { capability, arguments: args, dry_run: dryRun }),
+  jobs: () => request<Job[]>("GET", ENDPOINTS.jobs),
+  job: (id: string) => request<Job>("GET", fill(ENDPOINTS.job, { job_id: id })),
+  cancelJob: (id: string) => request<Job>("POST", fill(ENDPOINTS.jobCancel, { job_id: id })),
+  project: () => request<Project>("GET", ENDPOINTS.project),
+  doctor: () => request<Doctor>("GET", ENDPOINTS.doctor),
+  artifactUrl: (path: string) =>
+    ENDPOINTS.artifact.replace("{path}", path.split("/").map(encodeURIComponent).join("/")),
+  /** Authenticated download (plain links cannot send the session token). */
+  async downloadArtifact(path: string): Promise<void> {
+    const res = await fetch(api.artifactUrl(path), { headers: headers() });
+    if (!res.ok) throw new ApiError(res.status, `http_${res.status}`, res.statusText);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = path.split("/").pop() ?? "artifact";
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+};
+
+/** Opens the job event stream. EventSource cannot send headers, so use fetch. */
+export async function streamJob(
+  id: string,
+  onState: (job: Job) => void,
+  onLog: (text: string) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const res = await fetch(fill(ENDPOINTS.jobEvents, { job_id: id }), {
+    headers: headers(),
+    signal,
+  });
+  if (!res.ok || !res.body) return;
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    buffer += value;
+    let idx = buffer.indexOf("\n\n");
+    while (idx >= 0) {
+      const block = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      const event = /^event: (.+)$/m.exec(block)?.[1];
+      const data = /^data: (.*)$/m.exec(block)?.[1];
+      if (event === "state" && data) onState(JSON.parse(data) as Job);
+      if (event === "log" && data) onLog(JSON.parse(data) as string);
+      if (event === "done") return;
+      idx = buffer.indexOf("\n\n");
+    }
+  }
+}

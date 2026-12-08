@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (Workbench v2, in progress)
+
+- **React Workbench foundation** (`frontend/workbench`, served by the new `formamech workbench` command, optional `[workbench]` extra): Linear-based design tokens (dark default, light variant), UI kit, project-centred navigation, command palette (Ctrl/Cmd+K), jobs, preflight page, and a schema-driven form for every harness capability with cost chips and the epistemic scope on each result.
+- **Workbench API** (`src/piginot/workbench_api`, FastAPI): capability catalogue and invocation over the same harness as the CLI and MCP server, serial background jobs with live log streaming and cancel, project scan that opens existing 2D/3D workspaces without migration, size-capped uploads, confined artifact downloads, ledger read and verify, and a dependency preflight. Loopback binding, per-session token, Host-header allow-list.
+- `tests/workbench_api/test_pages_coverage.py` fails when a registered capability has no Workbench page.
+
 ### Added (Run #2, continued)
 
 - `AmortizedPannOperator` and `train_amortized_operator`: one forward pass from DIC frames and reactions to an admissible polyconvex material. Reachable as the `identify.amortized_material` harness capability (CLI, MCP, tool export) and as Showcase tab 7; checkpoints use `save_amortized_operator` / `load_amortized_operator`. Measured on the EUCLID Isihara dataset (synthetic FEM with DIC noise): blind stress error 4.9% against 27.5% for the untrained template; claims stay `UNVALIDATED`.

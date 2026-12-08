@@ -1167,6 +1167,85 @@ def _ui(args: argparse.Namespace) -> int:
     return int(completed.returncode)
 
 
+def _workbench(args: argparse.Namespace) -> int:
+    """Serve the React Workbench and its HTTP API (needs the [workbench] extra)."""
+    import importlib.util
+    import webbrowser
+
+    if (
+        importlib.util.find_spec("fastapi") is None
+        or importlib.util.find_spec("uvicorn") is None
+    ):
+        print(
+            f"{_program(args)} workbench: needs the optional extra "
+            "(pip install 'formamech[workbench]')",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    import uvicorn
+
+    from piginot.harness import HarnessBudget
+    from piginot.workbench_api.app import create_app
+    from piginot.workbench_api.security import new_session_token
+
+    host = str(args.host)
+    loopback = host in ("127.0.0.1", "localhost", "::1")
+    if args.no_auth and not loopback:
+        print(
+            f"{_program(args)} workbench: --no-auth is only allowed on loopback",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    token = None if args.no_auth else new_session_token()
+    static_dir = args.static_dir
+    if static_dir is None:
+        import formamech
+
+        static_dir = Path(formamech.__file__).resolve().parent / "_workbench_assets"
+    allowed = ["127.0.0.1", "localhost", "[::1]", *args.allow_host]
+    if not loopback:
+        allowed.append(host)
+    app = create_app(
+        args.workspace,
+        token=token,
+        static_dir=static_dir,
+        allowed_hosts=tuple(allowed),
+        budget=HarnessBudget(
+            max_fem_solves=int(args.max_fem_solves), max_dofs=int(args.max_dofs)
+        ),
+    )
+    shown_host = "localhost" if loopback else host
+    url = f"http://{shown_host}:{int(args.port)}/"
+    if token is not None:
+        url += f"#token={token}"
+    has_ui = (Path(static_dir) / "index.html").is_file()
+    print(
+        json.dumps(
+            {
+                "status": "listening",
+                "url": url,
+                "workspace": str(Path(args.workspace).resolve()),
+                "app_bundle": has_ui,
+            },
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+    if not has_ui:
+        print(
+            "note: the Workbench app bundle is not built; the API is available at "
+            "/api/v1 (build it with `npm run build` in frontend/workbench)",
+            file=sys.stderr,
+        )
+    if not args.no_open and has_ui:
+        webbrowser.open(url)
+    try:
+        uvicorn.run(app, host=host, port=int(args.port), log_level="warning")
+    except KeyboardInterrupt:
+        return EXIT_OK
+    return EXIT_OK
+
+
 def _mcp(args: argparse.Namespace) -> int:
     """Run or inspect the FormaMech Model Context Protocol (MCP) server."""
     from piginot.mcp_server import FormaMechMcpServer
@@ -2541,6 +2620,35 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     ui.add_argument("--port", type=int, default=8501)
     ui.add_argument("--headless", action="store_true")
     ui.set_defaults(handler=_ui)
+
+    wb = subparsers.add_parser(
+        "workbench",
+        help="serve the React Workbench and its HTTP API (needs [workbench] extra)",
+    )
+    wb.add_argument(
+        "--workspace",
+        type=Path,
+        default=Path(".formamech-runs/workbench/demo-project"),
+        help="project directory (default: .formamech-runs/workbench/demo-project)",
+    )
+    wb.add_argument("--host", default="127.0.0.1")
+    wb.add_argument("--port", type=int, default=8765)
+    wb.add_argument("--no-open", action="store_true", help="do not open a browser")
+    wb.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="disable the session token (loopback only; for local development)",
+    )
+    wb.add_argument(
+        "--allow-host",
+        action="append",
+        default=[],
+        help="additional Host header value to accept (repeatable)",
+    )
+    wb.add_argument("--static-dir", type=Path, default=None)
+    wb.add_argument("--max-fem-solves", type=int, default=32)
+    wb.add_argument("--max-dofs", type=int, default=150_000)
+    wb.set_defaults(handler=_workbench)
 
     mcp = subparsers.add_parser(
         "mcp",

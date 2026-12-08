@@ -1,0 +1,111 @@
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+
+type ButtonVariant = "primary" | "secondary" | "tertiary";
+
+export function Button({
+  variant = "secondary",
+  className = "",
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }) {
+  return <button className={`btn btn-${variant} ${className}`.trim()} {...rest} />;
+}
+
+export function Card({
+  featured = false,
+  className = "",
+  children,
+}: {
+  featured?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`card ${featured ? "card-featured" : ""} ${className}`.trim()}>{children}</div>
+  );
+}
+
+/** Trust states map to verification tiers; colour carries meaning only here. */
+export type Tone =
+  | "ok"
+  | "certified"
+  | "heldout"
+  | "fallback"
+  | "refused"
+  | "unverified"
+  | "running"
+  | "neutral";
+
+export function StatusBadge({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
+  return <span className={`badge badge-${tone}`}>{children}</span>;
+}
+
+export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
+  return (
+    <div className="stat">
+      <span className="stat-value">{value}</span>
+      <span className="stat-label">{label}</span>
+      {hint ? <span className="stat-label">{hint}</span> : null}
+    </div>
+  );
+}
+
+/** One sentence and exactly one next action. */
+export function EmptyState({
+  title,
+  detail,
+  action,
+}: {
+  title: string;
+  detail?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="empty">
+      <h3>{title}</h3>
+      {detail ? <p className="muted">{detail}</p> : null}
+      {action}
+    </div>
+  );
+}
+
+const COST_LABEL: Record<string, string> = {
+  ZERO_SOLVE: "no solve",
+  SURROGATE: "surrogate",
+  SOLVER_ORACLE: "FEM solve",
+  TRAINING_JOB: "training job",
+};
+
+/** Shows what running a capability costs, before the user runs it. */
+export function CostChip({ cost }: { cost: string }) {
+  return (
+    <span className={`chip chip-cost-${cost}`} title={`Cost class: ${cost}`}>
+      {COST_LABEL[cost] ?? cost}
+    </span>
+  );
+}
+
+export function EpistemicBanner({ children }: { children: ReactNode }) {
+  return (
+    <div className="banner" role="note">
+      <span className="eyebrow">Scope</span>
+      <span>{children}</span>
+    </div>
+  );
+}
+
+export function ReceiptChip({ sha }: { sha: string | null | undefined }) {
+  if (!sha) return null;
+  return (
+    <span className="chip" title={sha}>
+      receipt {sha.slice(0, 12)}
+    </span>
+  );
+}
+
+export function Spinner({ label = "Loading" }: { label?: string }) {
+  return <span className="spinner" role="status" aria-label={label} />;
+}
+
+export function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="kbd">{children}</kbd>;
+}
