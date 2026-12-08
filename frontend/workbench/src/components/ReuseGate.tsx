@@ -198,7 +198,7 @@ export function ReuseGate() {
               <Card key={name}>
                 <Stat
                   label={`${OPTION_LABEL[name] ?? name} pays off after`}
-                  value={`${Math.ceil(v as number).toLocaleString()} queries`}
+                  value={`${Math.ceil(v as number).toLocaleString()} ${Math.ceil(v as number) === 1 ? "query" : "queries"}`}
                 />
               </Card>
             ))}

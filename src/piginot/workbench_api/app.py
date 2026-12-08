@@ -51,6 +51,8 @@ _UPLOAD_SUFFIXES = frozenset(
         ".bdf",
         ".k",
         ".npz",
+        ".pt",
+        ".pth",
         ".vtu",
         ".xdmf",
         ".csv",
@@ -368,6 +370,11 @@ def create_app(
             return str(registry.describe(name).get("cost_class", ""))
 
         return measure_costs(harness.read_ledger(), cost_class_of)
+
+    @app.get(f"{API_PREFIX}/project/files", dependencies=[api])
+    def project_files(suffix: str = "", limit: int = 500) -> list[dict[str, Any]]:
+        """Project files, optionally filtered by comma-separated suffixes."""
+        return project.list_files(suffix.split(","), limit)
 
     @app.get(f"{API_PREFIX}/project/fields", dependencies=[api])
     def fields(path: str) -> dict[str, Any]:

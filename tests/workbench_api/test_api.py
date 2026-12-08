@@ -230,3 +230,32 @@ def test_fields_endpoint_returns_arrays_and_confines_paths(client: TestClient) -
         f"{API_PREFIX}/project/fields", params={"path": "a.txt"}, headers=AUTH
     )
     assert notnpz.status_code == 404
+
+
+def test_project_files_lists_filters_and_hides_metadata(
+    client: TestClient, tmp_path: Path
+) -> None:
+    root = tmp_path / "ws"
+    (root / "data").mkdir()
+    (root / "data" / "obs.npz").write_bytes(b"x")
+    (root / "data" / "op.pt").write_bytes(b"x")
+    (root / "notes.txt").write_text("hi")
+    (root / ".formamech-agent").mkdir()
+    (root / ".formamech-agent" / "secret.pt").write_bytes(b"x")
+    everything = client.get(f"{API_PREFIX}/project/files", headers=AUTH).json()
+    paths = {r["path"] for r in everything}
+    assert {"data/obs.npz", "data/op.pt", "notes.txt"} <= paths
+    assert not any(p.startswith(".formamech-agent") for p in paths)
+    only = client.get(
+        f"{API_PREFIX}/project/files", headers=AUTH, params={"suffix": ".pt, .pth"}
+    ).json()
+    assert [r["path"] for r in only] == ["data/op.pt"]
+    assert client.get(f"{API_PREFIX}/project/files").status_code == 401
+
+
+def test_upload_accepts_torch_checkpoints(client: TestClient, tmp_path: Path) -> None:
+    res = client.put(
+        f"{API_PREFIX}/project/uploads/op.pt", headers=AUTH, content=b"weights"
+    )
+    assert res.status_code == 200, res.text
+    assert (tmp_path / "ws" / res.json()["path"]).read_bytes() == b"weights"

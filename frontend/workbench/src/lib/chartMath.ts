@@ -71,3 +71,25 @@ export const OPTION_LABEL: Record<string, string> = {
   retrain: "Retrain surrogate",
   test_time_lora: "LoRA adapt",
 };
+
+/** Linear map from a data domain to a pixel range. */
+export function linearScale(domain: [number, number], range: [number, number]): Scale {
+  const span = domain[1] - domain[0] || 1;
+  const fn = ((v: number) => range[0] + ((v - domain[0]) / span) * (range[1] - range[0])) as Scale;
+  fn.domain = domain;
+  return fn;
+}
+
+/** Round tick values (1, 2, 5 times a power of ten) covering [min, max]. */
+export function niceTicks(min: number, max: number, count = 5): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return [min];
+  const raw = (max - min) / Math.max(count, 1);
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+  const out: number[] = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) {
+    out.push(Number(v.toPrecision(12)));
+  }
+  return out;
+}

@@ -10,6 +10,7 @@ without migration and without being modified.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -99,6 +100,30 @@ class ProjectStore:
             json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
         return meta
+
+    def list_files(
+        self, suffixes: Sequence[str] = (), limit: int = 500
+    ) -> list[dict[str, Any]]:
+        """Project files (relative paths) filtered by suffix, newest first.
+
+        Feeds the path pickers in capability forms; never leaves the root and
+        skips the Workbench and harness metadata folders.
+        """
+        wanted = {("." + s.strip().lower().lstrip(".")) for s in suffixes if s.strip()}
+        rows: list[dict[str, Any]] = []
+        for p in _walk(self.root):
+            if wanted and p.suffix.lower() not in wanted:
+                continue
+            stat = p.stat()
+            rows.append(
+                {
+                    "path": p.relative_to(self.root).as_posix(),
+                    "bytes": stat.st_size,
+                    "mtime": stat.st_mtime,
+                }
+            )
+        rows.sort(key=lambda r: float(r["mtime"]), reverse=True)
+        return rows[: max(1, min(limit, 2000))]
 
     def describe(self) -> dict[str, Any]:
         """Scan the workspace and return the project document."""

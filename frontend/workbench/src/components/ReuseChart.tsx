@@ -40,7 +40,7 @@ export function ReuseChart({ curves, expectedQueries }: { curves: ReuseCurves; e
       viewBox={`0 0 ${W} ${H}`}
       role="img"
       aria-label="Total cost of each option against the number of queries"
-      style={{ width: "100%", height: "auto", display: "block" }}
+      style={{ width: "100%", maxWidth: 900, height: "auto", display: "block" }}
     >
       {runs.map((r) => {
         const x0 = sx(queries[r.from] as number);

@@ -7,6 +7,7 @@ import { ApiError, api } from "../api/client";
 import type { CapabilityDoc, Envelope, Job } from "../api/types";
 import { Button, Spinner } from "../kit";
 import { runsAsJob } from "../lib/run";
+import { ProjectFileWidget, pathUiSchema } from "./ProjectFileWidget";
 
 // Capability schemas are authored for agents; keep unknown keywords non-fatal.
 const validator = customizeValidator({ ajvOptionsOverrides: { strict: false } });
@@ -40,7 +41,8 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, runLabel }: Ru
         return;
       }
       const env = await api.invoke(cap.name, formData, intent === "dry");
-      void qc.invalidateQueries({ queryKey: ["project"] });
+      for (const key of ["project", "session", "files", "measurements"])
+        void qc.invalidateQueries({ queryKey: [key] });
       onResult?.(env);
     } catch (err) {
       setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err));
@@ -55,6 +57,8 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, runLabel }: Ru
         <Form
           schema={cap.input_schema as RJSFSchema}
           validator={validator}
+          widgets={{ ProjectFile: ProjectFileWidget }}
+          uiSchema={pathUiSchema(cap.input_schema)}
           formData={formData}
           onChange={(e) => setFormData((e.formData ?? {}) as Record<string, unknown>)}
           onSubmit={() => void submit()}

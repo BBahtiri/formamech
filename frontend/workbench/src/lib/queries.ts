@@ -15,6 +15,9 @@ export const useJobs = () =>
     refetchInterval: (q) =>
       q.state.data?.some((j) => j.state === "RUNNING" || j.state === "PENDING") ? 1500 : 10_000,
   });
+export const useFiles = (suffixes: string[] = []) =>
+  useQuery({ queryKey: ["files", suffixes.join(",")], queryFn: () => api.files(suffixes) });
+export const useSession = () => useQuery({ queryKey: ["session"], queryFn: api.session });
 export const useDoctor = () => useQuery({ queryKey: ["doctor"], queryFn: api.doctor });
 
 const TERMINAL = ["SUCCEEDED", "REFUSED", "FAILED", "CANCELLED"];
@@ -47,7 +50,7 @@ export function useJobCompletionSync(): void {
       seen.current.set(j.id, j.state);
     }
     if (changed) {
-      for (const key of ["project", "measurements", "fields"]) void qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["project", "measurements", "fields", "files", "session"]) void qc.invalidateQueries({ queryKey: [key] });
     }
   }, [jobs, qc]);
 }

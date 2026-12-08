@@ -55,6 +55,35 @@ def test_measure_costs_uses_median_of_successful_runs() -> None:
     assert out["lora_adapt_seconds"] is None
 
 
+def test_certified_and_exact_predictions_are_not_counted_as_inference() -> None:
+    entries = [
+        {
+            "capability": "surrogate.predict_parametric_3d",
+            "ok": True,
+            "wall_time_s": 0.1,
+            "arguments": {"mode": "fast"},
+        },
+        {
+            "capability": "surrogate.predict_parametric_3d",
+            "ok": True,
+            "wall_time_s": 2.5,
+            "arguments": {"mode": "certified"},
+        },
+        {
+            "capability": "surrogate.predict_parametric_3d",
+            "ok": True,
+            "wall_time_s": 9.0,
+            "arguments": {"mode": "exact"},
+        },
+    ]
+    out = measure_costs(entries, lambda n: "SURROGATE")
+    assert out["inference_seconds"] == {
+        "value": 0.1,
+        "runs": 1,
+        "capability": "surrogate.predict_parametric_3d",
+    }
+
+
 def test_reuse_curves_cross_and_agree_with_the_capability_model() -> None:
     out = reuse_curves(COSTS, revision="parameter_shift", expected_queries=500)
     assert out["winner"][-1] != "fem_only"  # retraining pays off at high volume

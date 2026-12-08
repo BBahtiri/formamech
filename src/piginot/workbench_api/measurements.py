@@ -19,6 +19,13 @@ _ROLES: dict[str, Callable[[str, str], bool]] = {
 }
 
 
+def _is_pure_inference(entry: Mapping[str, Any]) -> bool:
+    """Certified and exact predictions include a FEM solve, so they are not inference."""
+    args = entry.get("arguments")
+    mode = args.get("mode") if isinstance(args, Mapping) else None
+    return mode in (None, "fast")
+
+
 def measure_costs(
     entries: Iterable[Mapping[str, Any]],
     cost_class_of: Callable[[str], str],
@@ -37,6 +44,8 @@ def measure_costs(
             continue
         cost = cost_class_of(name)
         for role, matches in _ROLES.items():
+            if role == "inference_seconds" and not _is_pure_inference(entry):
+                continue
             if matches(name, cost):
                 samples[role].append((wall, name))
     out: dict[str, dict[str, Any] | None] = {}

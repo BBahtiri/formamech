@@ -15,6 +15,10 @@ All notable changes to this project are recorded here. The format follows
 - **Analysis page:** pick the physics (structural or multiphysics, with plain names), run it as a job, and see the nodal fields (von Mises, displacement) on the part with a colour legend, wireframe and exaggerated deformation. Results older than the geometry are flagged as stale.
 - **Revision reuse gate:** live log-log cost curves (solve with FEM, retrain, LoRA adapt) over expected queries, break-even points, and timings pre-filled from this project's own ledger (marked measured or default). "Record this decision" invokes `governance.decide_reuse`, so the chart and the ledger entry come from the same function.
 - Jobs refresh every dependent view on completion; the top bar shows running jobs, stale results and the suggested next step. New API routes: `GET /api/v1/project/measurements`, `GET /api/v1/project/fields`, `POST /api/v1/reuse/curves`.
+- **Material page:** shows the active material and its admission state, and runs `identify.amortized_material` from a form. The result shows the admissibility checks (stress-free, frame-indifferent, finite), the uniaxial stress-stretch curve and the UNVALIDATED claim level, with the epistemic note.
+- **Surrogate page:** a parametric explorer for trained bundles. Sliders are built from the bundle's own parameter ranges, with Fast, Certified and Exact modes and a trust banner that matches the serving path (surrogate only, checked against FEM, exact, or refused with a distance-to-training gauge). Training runs as a job from the same page. The session's FEM and epoch budgets are visible.
+- **Path fields everywhere:** every `*_path` field in a capability form now suggests files already in the project and offers an upload (new `GET /api/v1/project/files`; `.pt` and `.pth` uploads are accepted, loaded with `weights_only=True`).
+- Reuse-gate timings only count fast predictions as inference, so certified and exact runs (which include a FEM solve) no longer skew it.
 
 ### Added (Run #2, continued)
 

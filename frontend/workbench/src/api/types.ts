@@ -153,3 +153,88 @@ export interface FieldSet {
   path: string;
   fields: Record<string, FieldArray>;
 }
+
+export interface ProjectFile {
+  path: string;
+  bytes: number;
+  mtime: number;
+}
+
+export interface SessionInfo {
+  session_id: string;
+  snapshot: { metadata: SessionMetadata };
+  budget: Record<string, unknown>;
+  busy_job: string | null;
+}
+
+export interface SessionMetadata {
+  active_material_artifact: string | null;
+  active_material_model: string | null;
+  active_material_admitted: boolean | null;
+  active_parametric_bundle_3d: string | null;
+  fem_solves_used: number;
+  fem_solves_remaining: number;
+  max_fem_solves: number;
+  training_epochs_used: number;
+  training_epochs_remaining: number;
+  max_training_epochs: number;
+  [key: string]: unknown;
+}
+
+export interface ParametricBundle {
+  schema: string;
+  claim_level: string;
+  train_count: number;
+  training_mode: string;
+  spec: {
+    name: string;
+    template_name: string;
+    unit: string;
+    parameters: { name: string; lower: number; upper: number; initial: number; unit: string }[];
+    fixed_constants: Record<string, number>;
+  };
+  physics: { youngs_modulus_mpa: number; poisson_ratio: number };
+  ood_detector: { threshold: number };
+}
+
+export interface OodReport {
+  status: string;
+  accepted: boolean;
+  mahalanobis_distance: number;
+  threshold: number;
+  reason: string;
+}
+
+export interface ParametricPrediction {
+  parameters: Record<string, number>;
+  mode: "fast" | "certified" | "exact";
+  accepted: boolean;
+  ood_report: OodReport;
+  volume_mm3: number | null;
+  max_displacement_mm: number | null;
+  peak_von_mises_mpa: number | null;
+  compliance_n_mm: number | null;
+  min_det_f: number | null;
+  displacement_rel_l2_error: number | null;
+  wall_time_s: number;
+  claim_level: string;
+  serving_path: string;
+  escalated: boolean;
+  reason: string;
+  trust_receipt_sha256: string | null;
+}
+
+export interface MaterialIdentification {
+  claim_level: string;
+  inference_ms: number;
+  theta_size: number;
+  theta_sha256: string;
+  checks: {
+    stress_free_reference_max_abs_mpa: number;
+    objectivity_rel_error: number;
+    all_finite: boolean;
+  };
+  uniaxial_response: { stretch: number[]; nominal_stress_mpa: number[] };
+  material_state_path?: string;
+  epistemic_note: string;
+}

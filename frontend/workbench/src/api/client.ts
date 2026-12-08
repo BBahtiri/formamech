@@ -11,6 +11,8 @@ import type {
   ReuseCurves,
   PageInfo,
   Project,
+  ProjectFile,
+  SessionInfo,
 } from "./types";
 
 const TOKEN_KEY = "formamech-workbench-token";
@@ -96,6 +98,12 @@ export const api = {
   cancelJob: (id: string) => request<Job>("POST", fill(ENDPOINTS.jobCancel, { job_id: id })),
   project: () => request<Project>("GET", ENDPOINTS.project),
   doctor: () => request<Doctor>("GET", ENDPOINTS.doctor),
+  files: (suffixes: string[] = []) =>
+    request<ProjectFile[]>(
+      "GET",
+      `${ENDPOINTS.files}${suffixes.length ? `?suffix=${encodeURIComponent(suffixes.join(","))}` : ""}`,
+    ),
+  session: () => request<SessionInfo>("GET", ENDPOINTS.session),
   measurements: () => request<Measurements>("GET", ENDPOINTS.measurements),
   fields: (path: string) =>
     request<FieldSet>("GET", `${ENDPOINTS.fields}?path=${encodeURIComponent(path)}`),
