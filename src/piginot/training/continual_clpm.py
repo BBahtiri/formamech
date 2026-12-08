@@ -56,6 +56,13 @@ from piginot.store.dataset_3d import (
     ShardedRecord3D,
     SplitLeakageError,
 )
+from piginot.verification.amortization import (
+    ReuseCosts,
+    ReuseDecision,
+    ReuseOption,
+    RevisionKind,
+    reuse_decision,
+)
 
 CONTINUAL_LOOP_SCHEMA: Final = "formamech.continual-clpm-v1"
 
@@ -160,6 +167,9 @@ class ContinualQualificationConfig:
     require_fallback_improvement: bool = True
     replay_max_records: int = 64
     require_hitl_signoff: bool = False
+    reuse_costs: ReuseCosts | None = None
+    expected_queries: float | None = None
+    revision: RevisionKind = RevisionKind.PARAMETER_SHIFT
 
     def __post_init__(self) -> None:
         if (
@@ -179,6 +189,10 @@ class ContinualQualificationConfig:
             raise ValueError("max_allowed_holdout_error must be finite and > 0")
         if type(self.replay_max_records) is not int or self.replay_max_records < 1:
             raise ValueError("replay_max_records must be an integer >= 1")
+        if (self.reuse_costs is None) != (self.expected_queries is None):
+            raise ValueError(
+                "reuse_costs and expected_queries must be set together (break-even gate)"
+            )
 
 
 def _safe_metric_json(val: float) -> float | None:
@@ -228,8 +242,15 @@ class ContinualCycleResult:
     receipt_sha256: str
     reason: str
     wall_time_s: float
+    reuse_decision: ReuseDecision | None = None
 
     def document(self) -> dict[str, Any]:
+        doc = self._base_document()
+        if self.reuse_decision is not None:
+            doc["reuse_decision"] = self.reuse_decision.document()
+        return doc
+
+    def _base_document(self) -> dict[str, Any]:
         return {
             "schema": CONTINUAL_LOOP_SCHEMA,
             "cycle_id": self.cycle_id,
@@ -291,6 +312,7 @@ class ContinualQualificationLoop:
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.pointer_path = self.workdir / "active-checkpoint.json"
         self.config = ContinualQualificationConfig() if config is None else config
+        self._cycle_reuse: ReuseDecision | None = None
         if not self.pointer_path.is_file():
             self._write_pointer(self.active_checkpoint_dir, cycle_id="bootstrap")
 
@@ -343,6 +365,7 @@ class ContinualQualificationLoop:
                 f"invalid cycle_id {cycle_id!r}; must match {_CYCLE_ID_RE.pattern!r}"
             )
         t0 = time.perf_counter()
+        self._cycle_reuse = None
         state = ContinualLoopState.OBSERVING
         hist: list[StateSnapshot[ContinualLoopState]] = [
             CONTINUAL_LOOP_MACHINE.snapshot(state)
@@ -446,6 +469,33 @@ class ContinualQualificationLoop:
             raise FileExistsError(
                 f"shadow checkpoint directory already exists for cycle_id {cycle_id!r}: {shadow_dir}"
             )
+
+        # 2b) Break-even revision gate: refuse to adapt when exact FEM is cheaper
+        decision: ReuseDecision | None = None
+        if (
+            self.config.reuse_costs is not None
+            and self.config.expected_queries is not None
+        ):
+            decision = reuse_decision(
+                self.config.reuse_costs,
+                revision=self.config.revision,
+                expected_queries=self.config.expected_queries,
+            )
+            self._cycle_reuse = decision
+            if decision.option is not ReuseOption.RETRAIN:
+                return self._rollback(
+                    cycle_id=cycle_id,
+                    state=state,
+                    hist=hist,
+                    active_dir=active_dir,
+                    shadow_dir=None,
+                    ingested=0,
+                    replay_count=len(replay_batch),
+                    metrics=None,
+                    reason=f"BREAK_EVEN_NOT_MET: {decision.reason}",
+                    t0=t0,
+                    reuse=decision,
+                )
 
         # 3) Adapt isolated shadow checkpoint (active checkpoint stays untouched!)
         CONTINUAL_LOOP_MACHINE.require_transition(state, ContinualLoopState.ADAPTING)
@@ -640,6 +690,7 @@ class ContinualQualificationLoop:
             receipt_sha256=receipt,
             reason=reason,
             wall_time_s=time.perf_counter() - t0,
+            reuse_decision=decision,
         )
 
     def _rollback(
@@ -656,7 +707,10 @@ class ContinualQualificationLoop:
         reason: str,
         t0: float,
         log_to_ledger: bool = True,
+        reuse: ReuseDecision | None = None,
     ) -> ContinualCycleResult:
+        if reuse is None:
+            reuse = self._cycle_reuse
         # Clean up rejected shadow checkpoint directory so failed runs leave no debris
         if (
             shadow_dir is not None
@@ -677,6 +731,7 @@ class ContinualQualificationLoop:
                     "promoted": False,
                     "active_checkpoint_dir": str(active_dir),
                     "reason": reason,
+                    **({} if reuse is None else {"reuse_decision": reuse.document()}),
                 }
             )
         ).hexdigest()
@@ -704,6 +759,7 @@ class ContinualQualificationLoop:
             receipt_sha256=receipt,
             reason=reason,
             wall_time_s=time.perf_counter() - t0,
+            reuse_decision=reuse,
         )
 
 

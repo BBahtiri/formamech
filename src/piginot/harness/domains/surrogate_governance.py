@@ -1200,9 +1200,91 @@ def _register_v4_fleet_continual_capabilities(reg: CapabilityRegistry) -> None:
     )
 
 
+def _register_run2_reuse_economics(reg: CapabilityRegistry) -> None:
+    """Break-even reuse decision: serve, test-time LoRA, retrain, or exact FEM."""
+
+    def _decide_reuse(
+        _ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.verification.amortization import (
+            ReuseCosts,
+            RevisionKind,
+            reuse_decision,
+        )
+
+        decision = reuse_decision(
+            ReuseCosts(**dict(args["costs"])),
+            revision=RevisionKind(str(args.get("revision", "parameter_shift"))),
+            expected_queries=float(args["expected_queries"]),
+        )
+        doc = decision.document()
+        doc["adapt_allowed"] = decision.adapt_allowed
+        return doc
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.decide_reuse",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Decide whether to serve, adapt (LoRA), retrain, or fall back to exact FEM after a revision.",
+            description=(
+                "Break-even reuse economics: totals the cost of each path for the expected remaining "
+                "query count after a parameter, boundary-operator or geometry change and returns the "
+                "cheapest option plus each path's break-even query count. Ties resolve to exact FEM. "
+                "Pass the same object as `reuse_gate` to any training capability to enforce it."
+            ),
+            input_schema={
+                "type": "object",
+                "required": ["costs", "expected_queries"],
+                "properties": {
+                    "costs": {
+                        "type": "object",
+                        "required": [
+                            "fem_seconds",
+                            "inference_seconds",
+                            "lora_adapt_seconds",
+                            "retrain_seconds",
+                        ],
+                        "properties": {
+                            "fem_seconds": {"type": "number", "exclusiveMinimum": 0},
+                            "inference_seconds": {
+                                "type": "number",
+                                "exclusiveMinimum": 0,
+                            },
+                            "lora_adapt_seconds": {"type": "number", "minimum": 0},
+                            "retrain_seconds": {"type": "number", "minimum": 0},
+                            "recalibration_cases": {"type": "integer", "minimum": 0},
+                            "lora_rollback_probability": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1,
+                            },
+                        },
+                        "additionalProperties": False,
+                    },
+                    "expected_queries": {"type": "number", "minimum": 0},
+                    "revision": {
+                        "type": "string",
+                        "enum": [
+                            "none",
+                            "parameter_shift",
+                            "boundary_operator_change",
+                            "geometry_change",
+                        ],
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("break-even", "economics", "reuse", "lora", "qualification", "run2"),
+        ),
+        _decide_reuse,
+    )
+
+
 def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all surrogate_governance capabilities into ``reg``."""
     _register_surrogate_opt_ingest_export_governance(reg)
+    _register_run2_reuse_economics(reg)
     _register_v4_generative_capabilities(reg)
     _register_v4_fleet_continual_capabilities(reg)
 

@@ -99,6 +99,7 @@ class DesignPopulationPackage:
     promoted_brep_step_sha256: str | None = None
     gdt_robustness_passed: bool | None = None
     break_even_n_star: float | None = None
+    reuse_decision: Mapping[str, Any] | None = None
     regime_guards_enabled: tuple[str, ...] = (
         "bc_layout_ood",
         "yield_onset",
@@ -137,6 +138,13 @@ class DesignPopulationPackage:
         return sum(1 for v in self.variants if not v.feasible)
 
     def document(self) -> dict[str, Any]:
+        doc = self._core_document()
+        if self.reuse_decision is not None:
+            # Additive: omitted when unset so legacy package hashes stay bit-identical.
+            doc["lineage"]["reuse_decision"] = dict(self.reuse_decision)
+        return doc
+
+    def _core_document(self) -> dict[str, Any]:
         return {
             "@context": {
                 "@vocab": "https://formamech.org/schema/plm/v1#",

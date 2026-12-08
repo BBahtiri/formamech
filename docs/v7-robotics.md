@@ -143,3 +143,26 @@ All six v0.7 modules are validated end-to-end across **7 real-data & stress-test
 (`R3-v2`, `R5-v2`, and `R6`–`R10`)** passing **26 / 26** target gates — documented with
 D3.js + custom SVG figures and live animations in
 [Real-Data Robotics Validation Studies (R1–R10)](robotics-studies.md).
+
+## Derivative-free rollout safety filter
+
+`piginot.robotics.rollout_cbf.RolloutCbfSafetyFilter` complements the conformal,
+adaptive and high-order CBFs, which need a barrier gradient or a control-affine
+model. At contact transitions neither is reliable, so this filter uses only
+forward rollouts: candidate first controls are rolled out under a backup policy
+and `N` bounded disturbance samples (for example unknown payload mass), the worst
+case failure margin is the implicit barrier value, a small convex program
+interpolates between candidates, and the interpolated control is **verified by a
+further rollout**. If nothing verifies, it returns the backup action
+(`SAFE_HOLD_OOD`).
+
+Guarantees hold for the disturbance samples supplied, not for the whole
+uncertainty set. Draw samples from calibrated bounds (for example ACP-CQR
+margins) to inherit calibration. The filter is an independent implementation of
+the idea in Sim2CBF (arXiv:2611.22954) and has not been checked against the
+authors' reported numbers.
+
+Use it with your own simulator through `make_stepwise_rollout(step_fn, backup_policy)`,
+or try the built-in scenarios from `control.filter_rollout_cbf` (MCP / CLI) or the
+Workbench "Contact Safety Filter" tab.
+

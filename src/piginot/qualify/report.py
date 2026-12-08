@@ -115,6 +115,18 @@ def render_qualification_report_markdown(manifest: QualificationManifest) -> str
                 "",
             ]
         )
+        reuse = amort.get("reuse_decision")
+        if isinstance(reuse, dict):
+            lines.extend(
+                [
+                    "### Reuse decision after revision",
+                    "",
+                    f"- Revision: `{reuse.get('revision')}`, expected queries: "
+                    f"`{_fmt_float(reuse.get('expected_queries'))}`",
+                    f"- Cheapest option: `{reuse.get('option')}` ({reuse.get('reason')})",
+                    "",
+                ]
+            )
 
     lines.extend(["## Limitations", "", manifest.limitations, ""])
     return "\n".join(lines)

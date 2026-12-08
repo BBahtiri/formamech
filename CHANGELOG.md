@@ -4,6 +4,14 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Break-even revision gate:** `ReuseCosts`, `RevisionKind`, `reuse_decision()` in `src/piginot/verification/amortization.py` pick the cheapest of serve, test-time LoRA, retrain, or exact FEM for the expected remaining query count (ties go to FEM). Enforced in `ContinualQualificationLoop` (`BREAK_EVEN_NOT_MET`), `adapt_*_at_test_time(reuse=...)`, and any `TRAINING_JOB` harness capability via an optional `reuse_gate` argument. New capability `governance.decide_reuse` (MCP, CLI, OpenAI/Anthropic/Gemini tool export). Decision is recorded in receipts, the PLM dossier (`DesignPopulationPackage.reuse_decision`) and the qualification report. All additions are opt-in; legacy receipts and dossier hashes are unchanged.
+- **Derivative-free rollout safety filter:** `RolloutCbfSafetyFilter` (`src/piginot/robotics/rollout_cbf.py`), a Sim2CBF-style filter that needs only forward rollouts under a backup policy and bounded disturbance samples, verifies the control it emits, and fails closed to the backup action. Returns the standard `CbfFilterResult`. Built-in `block_wall` and `stick_slip_wall` scenarios, capability `control.filter_rollout_cbf`.
+- **Workbench:** "Revision Reuse Gate" and "Contact Safety Filter" tabs in the Showcase explorer (`src/piginot/ui/workbench_3d/run2_panels.py`).
+
 ## [0.4.0] - 2026-12-06
 
 FormaMech 2.0 architecture release delivering Phases 0–3 across all six layers (`L0–L5`): universal `.fmb` v2.0 proof-carrying containers, whole-field NFCP + 3D CRE, 5-primitive Sensitivity MCP Oracle + Streamable HTTP transport, standalone WebGPU Studio, SE(3)-invariant Canonical Region Graph + CANTO NURBS + Maxwell $H(\mathrm{div})$ stress head, unified `L0/L1/L2` Continuous Precision Dial + HINTS/FPNO + ADR-204 immutable continual loop, zero-FEM EUCLID + Bayesian PANN discovery, heap-free C99 / native FMI 3.0 / eFMI edge export, 1 kHz HOCBF + globally $C^2$ smooth contact, Federated FormaHub CLI, and optional Reduced-Basis IBP/CROWN plugin.

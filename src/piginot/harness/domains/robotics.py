@@ -439,10 +439,98 @@ def _register_v7_robotics_capabilities(reg: CapabilityRegistry) -> None:
     )
 
 
+def _register_run2_robotics_capabilities(reg: CapabilityRegistry) -> None:
+    """Rollout (Sim2CBF-style) safety filter, runnable from MCP / CLI / UI."""
+
+    def _filter_rollout_cbf(
+        _ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.robotics.rollout_cbf_scenarios import (
+            build_scenario_filter,
+            simulate_closed_loop,
+        )
+
+        scenario = str(args.get("scenario", "block_wall"))
+        urange = tuple(float(v) for v in args.get("uncertainty_range", [0.8, 1.2]))
+        if len(urange) != 2 or not urange[0] <= urange[1]:
+            raise ValueError("uncertainty_range must be [low, high] with low <= high")
+        state = [float(v) for v in args.get("state", [0.2, 0.5])]
+        u_nominal = float(args.get("u_nominal", 3.0))
+        filt = build_scenario_filter(
+            scenario,
+            uncertainty_range=(urange[0], urange[1]),
+            horizon=int(args.get("horizon", 30)),
+            num_candidates=int(args.get("num_candidates", 16)),
+            seed=int(args.get("seed", 0)),
+        )
+        import numpy as np
+
+        decision = filt.filter_action(np.array(state), np.array([u_nominal])).document()
+        out: dict[str, Any] = {"decision": decision}
+        if args.get("simulate_steps"):
+            truth = float(args.get("true_uncertainty", 0.5 * (urange[0] + urange[1])))
+            out["closed_loop"] = simulate_closed_loop(
+                scenario,
+                x0=(state[0], state[1]),
+                true_uncertainty=truth,
+                steps=int(args["simulate_steps"]),
+                u_nominal=u_nominal,
+                uncertainty_range=(urange[0], urange[1]),
+                seed=int(args.get("seed", 0)),
+            )
+        return out
+
+    reg.register(
+        CapabilitySpec(
+            name="control.filter_rollout_cbf",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Derivative-free rollout safety filter for contact-rich control under bounded uncertainty.",
+            description=(
+                "Sim2CBF-style filter: evaluates candidate controls by forward rollouts under a backup "
+                "policy and N disturbance samples, interpolates, then verifies by rollout (fail-closed "
+                "to the backup action). Built-in scenarios: block_wall (unknown mass), stick_slip_wall "
+                "(non-smooth friction). Set simulate_steps to also return a closed-loop trajectory."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "scenario": {
+                        "type": "string",
+                        "enum": ["block_wall", "stick_slip_wall"],
+                    },
+                    "state": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "minItems": 2,
+                        "maxItems": 2,
+                    },
+                    "u_nominal": {"type": "number"},
+                    "uncertainty_range": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "minItems": 2,
+                        "maxItems": 2,
+                    },
+                    "true_uncertainty": {"type": "number"},
+                    "horizon": {"type": "integer", "minimum": 1, "maximum": 200},
+                    "num_candidates": {"type": "integer", "minimum": 3, "maximum": 256},
+                    "simulate_steps": {"type": "integer", "minimum": 1, "maximum": 400},
+                    "seed": {"type": "integer"},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("robotics", "cbf", "safety", "contact", "derivative-free", "run2"),
+        ),
+        _filter_rollout_cbf,
+    )
+
+
 def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all robotics capabilities into ``reg``."""
     _register_v6_robotics_capabilities(reg)
     _register_v7_robotics_capabilities(reg)
+    _register_run2_robotics_capabilities(reg)
 
 
 __all__ = ("register_capabilities",)
