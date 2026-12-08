@@ -43,8 +43,12 @@ def _formamech_tip_dz() -> float:
             request_id="newton-cantilever",
             mesh=mesh,
             material=mat,
-            dirichlet_bcs=(DirichletBC3D("clamp", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),),
-            traction_bcs=(TractionBC3D("tip", ("x_max",), (0.0, 0.0, TIP_TRACTION_MPA)),),
+            dirichlet_bcs=(
+                DirichletBC3D("clamp", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
+            ),
+            traction_bcs=(
+                TractionBC3D("tip", ("x_max",), (0.0, 0.0, TIP_TRACTION_MPA)),
+            ),
             load_steps=2,
         )
     )
@@ -74,7 +78,9 @@ def test_newton_cantilever_matches_timoshenko_beam() -> None:
     nodes = np.asarray(mesh.nodes, dtype=np.float64)
     tets = np.asarray(mesh.cells, dtype=np.int64)
     clamp = np.flatnonzero(np.isclose(nodes[:, 0], 0.0))
-    step = NewtonObjectStep(nodes, tets, youngs_mpa=E_MPA, poisson=NU, damping=5.0, fixed_nodes=clamp)
+    step = NewtonObjectStep(
+        nodes, tets, youngs_mpa=E_MPA, poisson=NU, damping=5.0, fixed_nodes=clamp
+    )
     f = torch.from_numpy(_tip_nodal_forces(nodes, tets))[None]
     x = torch.from_numpy(nodes)[None].clone()
     for _ in range(1500):  # heavily damped pseudo-time march to the static solution

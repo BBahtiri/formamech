@@ -9,8 +9,13 @@ Newton and Warp are Apache-2.0; this plugin is MIT. It is a separate distributio
 
 ```python
 from piginot.robotics.newton_warp_bridge import run_batched_newton_rollout
-summary = run_batched_newton_rollout(nodes_mm, tool_traj_mm, object_step_fn="newton",
-                                     object_step_kwargs={"tets": tets, "youngs_mpa": 0.5, "poisson": 0.3})
+
+summary = run_batched_newton_rollout(
+    nodes_mm,
+    tool_traj_mm,
+    object_step_fn="newton",
+    object_step_kwargs={"tets": tets, "youngs_mpa": 0.5, "poisson": 0.3},
+)
 ```
 
 FormaMech uses mm and N, Newton uses SI; the conversion lives in `object_step.py`.

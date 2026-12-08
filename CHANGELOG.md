@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (Run #2, continued)
+
+- `AmortizedPannOperator` and `train_amortized_operator`: one forward pass from DIC frames and reactions to an admissible polyconvex material. Library-only so far (no harness capability or Workbench panel yet). Measured on the EUCLID Isihara dataset (synthetic FEM with DIC noise): blind stress error 4.9% against 27.5% for the untrained template; claims stay `UNVALIDATED`.
+- `plugins/formamech-newton`: Newton soft-body `object_step_fn` backend, validated against Timoshenko beam theory (within 12%). FormaMech's TET4 reference runs stiffer than both on the same mesh.
+
 ### Added
 
 - **Break-even revision gate:** `ReuseCosts`, `RevisionKind`, `reuse_decision()` in `src/piginot/verification/amortization.py` pick the cheapest of serve, test-time LoRA, retrain, or exact FEM for the expected remaining query count (ties go to FEM). Enforced in `ContinualQualificationLoop` (`BREAK_EVEN_NOT_MET`), `adapt_*_at_test_time(reuse=...)`, and any `TRAINING_JOB` harness capability via an optional `reuse_gate` argument. New capability `governance.decide_reuse` (MCP, CLI, OpenAI/Anthropic/Gemini tool export). Decision is recorded in receipts, the PLM dossier (`DesignPopulationPackage.reuse_decision`) and the qualification report. All additions are opt-in; legacy receipts and dossier hashes are unchanged.

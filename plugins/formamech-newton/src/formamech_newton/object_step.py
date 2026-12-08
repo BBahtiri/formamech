@@ -56,7 +56,9 @@ class NewtonObjectStep:
         self.nodes_mm = np.asarray(nodes_mm, dtype=np.float64)
         self.tets = np.asarray(tets, dtype=np.int64)
         if self.tets.ndim != 2 or self.tets.shape[1] != 4:
-            raise ValueError("tets must have shape (E, 4); reduce TET10 to corner nodes first")
+            raise ValueError(
+                "tets must have shape (E, 4); reduce TET10 to corner nodes first"
+            )
         self.batch = int(batch)
         self.n_nodes = int(self.nodes_mm.shape[0])
         self.fixed = tuple(int(i) for i in fixed_nodes)
@@ -127,14 +129,18 @@ class NewtonObjectStep:
         h = dt / sub
         q = cur_nodes.detach().cpu().numpy().reshape(-1, 3) * MM_TO_M
         f = nodal_f.detach().cpu().numpy().reshape(-1, 3)
-        self._s_in.particle_q.assign(wp.array(q.astype(np.float32), dtype=wp.vec3, device=self.device))
+        self._s_in.particle_q.assign(
+            wp.array(q.astype(np.float32), dtype=wp.vec3, device=self.device)
+        )
         force = wp.array(f.astype(np.float32), dtype=wp.vec3, device=self.device)
         for _ in range(sub):
             self._s_in.clear_forces()
             self._s_in.particle_f.assign(force)
             self.solver.step(self._s_in, self._s_out, self._control, None, h)
             self._s_in, self._s_out = self._s_out, self._s_in
-        out = self._s_in.particle_q.numpy().reshape(self.batch, self.n_nodes, 3) / MM_TO_M
+        out = (
+            self._s_in.particle_q.numpy().reshape(self.batch, self.n_nodes, 3) / MM_TO_M
+        )
         return torch.from_numpy(out).to(device=cur_nodes.device, dtype=cur_nodes.dtype)
 
     def positions_mm(self) -> np.ndarray:
