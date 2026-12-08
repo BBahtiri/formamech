@@ -19,6 +19,7 @@ const DesignPage = lazy(() => import("./pages/DesignPage").then((m) => ({ defaul
 const CertifyPage = lazy(() => import("./pages/CertifyPage").then((m) => ({ default: m.CertifyPage })));
 const DeliverPage = lazy(() => import("./pages/DeliverPage").then((m) => ({ default: m.DeliverPage })));
 const RoboticsPage = lazy(() => import("./pages/RoboticsPage").then((m) => ({ default: m.RoboticsPage })));
+const ValidatePage = lazy(() => import("./pages/ValidatePage").then((m) => ({ default: m.ValidatePage })));
 const AnalysisPage = lazy(() => import("./pages/AnalysisPage").then((m) => ({ default: m.AnalysisPage })));
 
 export function App() {
@@ -32,6 +33,7 @@ export function App() {
           <Route path="p/design" element={<DesignPage />} />
           <Route path="p/certify" element={<CertifyPage />} />
           <Route path="p/deliver" element={<DeliverPage />} />
+          <Route path="p/validate" element={<ValidatePage />} />
           <Route path="p/robotics" element={<RoboticsPage />} />
           <Route path="p/material" element={<MaterialPage />} />
           <Route path="p/surrogate" element={<SurrogatePage />} />

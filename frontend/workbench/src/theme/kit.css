@@ -99,3 +99,13 @@ pre.json {
 
 button.chip { cursor: pointer; background: transparent; font: inherit; }
 .chip-active { border-color: var(--accent); color: var(--ink); }
+
+.bar-row { display: grid; grid-template-columns: minmax(120px, 200px) 1fr minmax(70px, auto); gap: var(--space-3); align-items: center; }
+.bar-label { color: var(--ink-muted); font-size: 13px; }
+.bar-value { text-align: right; font-size: 13px; }
+.bar-track { position: relative; height: 8px; border-radius: var(--radius-pill); background: var(--surface-3); }
+.bar-fill { height: 100%; border-radius: var(--radius-pill); background: var(--ink-subtle); }
+.bar-ok { background: var(--success); }
+.bar-warn { background: var(--warning); }
+.bar-bad { background: var(--danger); }
+.bar-marker { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); border-radius: 1px; }

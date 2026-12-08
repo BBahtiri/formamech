@@ -11,6 +11,9 @@ const HINTS: Record<string, { suffixes: string[]; bundle?: boolean }> = {
   observation_path: { suffixes: [".npz"] },
   step_path: { suffixes: [".step", ".stp"] },
   observations_path: { suffixes: [".npz", ".csv", ".json"] },
+  dataset_json: { suffixes: [".json"] },
+  dataset_path: { suffixes: [".json"] },
+  input_path: { suffixes: [".json"] },
   bundle_path: { suffixes: [], bundle: true },
   bundle_dir: { suffixes: [], bundle: true },
 };

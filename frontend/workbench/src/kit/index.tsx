@@ -109,3 +109,37 @@ export function Spinner({ label = "Loading" }: { label?: string }) {
 export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="kbd">{children}</kbd>;
 }
+
+/** Horizontal comparison bar. Use it for a value against a limit, never as decoration. */
+export function Bar({
+  label,
+  value,
+  max,
+  display,
+  tone = "neutral",
+  marker,
+}: {
+  label: string;
+  value: number;
+  max: number;
+  display: string;
+  tone?: "neutral" | "ok" | "warn" | "bad";
+  /** A limit drawn as a tick on the track, on the same scale as the value. */
+  marker?: { at: number; label: string };
+}) {
+  const pct = (v: number) => `${Math.max(0, Math.min(100, (v / (max || 1)) * 100))}%`;
+  return (
+    <div className="bar-row">
+      <span className="bar-label">{label}</span>
+      <div
+        className="bar-track"
+        role="img"
+        aria-label={`${label}: ${display}${marker ? `, ${marker.label}` : ""}`}
+      >
+        <div className={`bar-fill bar-${tone}`} style={{ width: pct(value) }} />
+        {marker ? <div className="bar-marker" style={{ left: pct(marker.at) }} title={marker.label} /> : null}
+      </div>
+      <span className="bar-value mono">{display}</span>
+    </div>
+  );
+}

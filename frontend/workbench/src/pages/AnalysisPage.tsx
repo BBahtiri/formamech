@@ -87,7 +87,7 @@ export function ConvergenceNotice({ env }: { env: Envelope }) {
   );
 }
 
-function Runner({ name }: { name: string }) {
+function Runner({ name, prefill }: { name: string; prefill?: Record<string, unknown> }) {
   const { data: cap } = useCapability(name);
   const [jobId, setJobId] = useState<string | null>(null);
   const [env, setEnv] = useState<Envelope | null>(null);
@@ -100,9 +100,9 @@ function Runner({ name }: { name: string }) {
       </div>
       <p className="muted">{cap.summary}</p>
       <CapabilityRunner
-        key={cap.name}
+        key={`${cap.name}:${JSON.stringify(prefill ?? {})}`}
         cap={cap}
-        initial={PRESETS[cap.name]}
+        initial={{ ...PRESETS[cap.name], ...prefill }}
         onJob={(j) => {
           setEnv(null);
           setJobId(j.id);
@@ -142,6 +142,9 @@ export function AnalysisPage() {
   useEffect(() => {
     if (requested && types.some((c) => c.name === requested)) setChosen(requested);
   }, [requested, types]);
+  // The modulus can arrive from the Validate page, where a calibrated material suggests one.
+  const modulus = Number(params.get("youngs_modulus_mpa"));
+  const prefill = Number.isFinite(modulus) && modulus > 0 ? { youngs_modulus_mpa: modulus } : undefined;
   const groups: [string, typeof types][] = [
     ["Structural", types.filter((c) => c.name.startsWith("fem."))],
     ["Multiphysics", types.filter((c) => c.name.startsWith("multiphysics."))],
@@ -182,7 +185,7 @@ export function AnalysisPage() {
       </Card>
 
       {chosen ? (
-        <Runner name={chosen} />
+        <Runner name={chosen} prefill={prefill} />
       ) : (
         <EmptyState
           title="Choose an analysis type"

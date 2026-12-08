@@ -36,6 +36,7 @@ from piginot.workbench_api.security import (
     resolve_inside,
     token_matches,
 )
+from piginot.workbench_api.validation_examples import EXAMPLE_KINDS, example_document
 
 API_PREFIX = "/api/v1"
 _UPLOAD_SUFFIXES = frozenset(
@@ -370,6 +371,16 @@ def create_app(
             return str(registry.describe(name).get("cost_class", ""))
 
         return measure_costs(harness.read_ledger(), cost_class_of)
+
+    @app.get(f"{API_PREFIX}/validate/examples/{{kind}}", dependencies=[api])
+    def validation_example(kind: str) -> dict[str, Any]:
+        """A small synthetic input file for a Validate tool, to show its layout."""
+        try:
+            return example_document(kind)
+        except KeyError:
+            raise _error(
+                404, "unknown_example", f"kinds: {', '.join(EXAMPLE_KINDS)}"
+            ) from None
 
     @app.get(f"{API_PREFIX}/project/files", dependencies=[api])
     def project_files(suffix: str = "", limit: int = 500) -> list[dict[str, Any]]:

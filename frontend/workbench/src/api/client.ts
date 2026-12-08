@@ -116,6 +116,9 @@ export const api = {
   measurements: () => request<Measurements>("GET", ENDPOINTS.measurements),
   fields: (path: string) =>
     request<FieldSet>("GET", `${ENDPOINTS.fields}?path=${encodeURIComponent(path)}`),
+  /** A small synthetic input file for a Validate tool, to show its layout. */
+  validationExample: (kind: string) =>
+    request<Record<string, unknown>>("GET", fill(ENDPOINTS.validationExample, { kind })),
   reuseCurves: (costs: ReuseCosts, revision: string, expectedQueries: number) =>
     request<ReuseCurves>("POST", ENDPOINTS.reuseCurves, {
       costs,
