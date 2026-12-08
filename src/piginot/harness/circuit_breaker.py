@@ -90,6 +90,14 @@ class CallResourceExhaustedError(ResourceLimitError):
     """Raised when a single tool call exceeds wall-clock, RSS, or conditioning limits."""
 
 
+class BreakEvenNotMetError(ResourceLimitError):
+    """Raised when adapting or retraining a surrogate costs more than exact FEM."""
+
+    def __init__(self, message: str, decision_document: Mapping[str, Any]) -> None:
+        super().__init__(message)
+        self.decision_document = dict(decision_document)
+
+
 class EpistemicElevationError(PermissionError):
     """Raised when an AI-agent call attempts to set or elevate epistemic claim tiers."""
 
@@ -596,6 +604,45 @@ class AgentResourceCircuitBreaker:
                 f"capability {capability!r} refused: process RSS {rss_now:.1f} MiB > "
                 f"max_call_rss_mb={self.budget.max_call_rss_mb:.1f} MiB"
             )
+
+    def check_break_even(
+        self,
+        capability: str,
+        *,
+        is_training_job: bool,
+        gate: Mapping[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        """Refuse a training/adaptation job when exact FEM answers the queries cheaper.
+
+        ``gate`` = ``{"costs": {...ReuseCosts fields...}, "expected_queries": Q,
+        "revision": "<RevisionKind>"}``. Returns the decision document, or
+        ``None`` when no gate was supplied or the capability is not a training job.
+        """
+        if gate is None or not is_training_job:
+            return None
+        from piginot.verification.amortization import (
+            ReuseCosts,
+            ReuseOption,
+            RevisionKind,
+            reuse_decision,
+        )
+
+        if not isinstance(gate, Mapping):
+            raise ValueError("reuse_gate must be an object")
+        costs_doc = gate.get("costs")
+        if not isinstance(costs_doc, Mapping):
+            raise ValueError("reuse_gate.costs must be an object")
+        decision = reuse_decision(
+            ReuseCosts(**dict(costs_doc)),
+            revision=RevisionKind(str(gate.get("revision", "parameter_shift"))),
+            expected_queries=float(gate.get("expected_queries", 0.0)),
+        )
+        doc = decision.document()
+        if decision.option is not ReuseOption.RETRAIN:
+            raise BreakEvenNotMetError(
+                f"{capability!r} refused by break-even gate: {decision.reason}", doc
+            )
+        return doc
 
     def check_mesh_3d(self, mesh: Any) -> MeshQualityAudit:
         """Audit a 3D mesh (``CanonicalMesh3D`` or object with ``nodes``/``cells``)."""

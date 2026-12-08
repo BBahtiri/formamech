@@ -134,3 +134,42 @@ For reproducible CI/CD execution, build the included headless container image
 docker build -f docker/Dockerfile -t formamech-cli .
 docker run --rm -v "$(pwd):/work" -w /work formamech-cli qualify verify bundles/notched-v1-cp-freeze --manifest .formamech-runs/qual-notched/qualification-manifest.json
 ```
+
+## Reuse economics after a revision
+
+`N*` tells you when a trained surrogate pays for itself. After a parameter,
+boundary-operator, or geometry change the harder question is whether to serve,
+adapt with test-time LoRA, retrain, or just run exact FEM for the queries you
+still expect. `piginot.verification.amortization.reuse_decision` answers it:
+
+| Path | Total cost for `Q` queries |
+| --- | --- |
+| Exact FEM | `Q * T_FEM` |
+| Test-time LoRA | `N_cal * T_FEM + Q * (T_lora + T_infer + p_rollback * T_FEM)` |
+| Retrain | `T_retrain + N_cal * T_FEM + Q * T_infer` |
+| Serve (no revision only) | `Q * T_infer` |
+
+Ties resolve to exact FEM. The decision also reports each path's break-even
+query count (`None` if it never beats FEM).
+
+The same logic is available everywhere:
+
+- Python: `reuse_decision(ReuseCosts(...), revision=..., expected_queries=...)`.
+- MCP / CLI / tool export: `governance.decide_reuse`.
+- Enforcement: pass `reuse_gate` (the same object) to any training capability and the
+  harness refuses with `BREAK_EVEN_NOT_MET` when exact FEM is cheaper; set
+  `reuse_costs` and `expected_queries` on `ContinualQualificationConfig` to gate the
+  continual loop; pass `reuse=` to `adapt_operator_at_test_time`.
+- Browser: Workbench, Showcase explorer, "Revision Reuse Gate" tab.
+- Records: the decision lands in the cycle receipt, `DesignPopulationPackage.reuse_decision`
+  and the qualification report.
+
+
+## One-pass material identification (`identify.amortized_material`)
+
+A trained amortized operator maps DIC frames and reaction forces to a polyconvex hyperelastic
+law in one forward pass. The harness capability returns the admissibility checks (stress-free
+reference, objectivity) and a uniaxial response curve; the Workbench shows the same record in
+Showcase tab 7. Claims stay `UNVALIDATED` until a blind physical holdout passes
+(`validate.experimental_vv10`). On the EUCLID Isihara dataset (synthetic FEM with DIC noise) the
+blind stress error was 4.8% against 27.5% for the untrained template.

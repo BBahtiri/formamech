@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import StrEnum
 
 from piginot.verification.latency import speedup
 
@@ -112,7 +113,194 @@ def amortized_break_even_queries(
     )
 
 
+class RevisionKind(StrEnum):
+    """What changed since the surrogate was last trained or calibrated."""
+
+    NONE = "none"
+    PARAMETER_SHIFT = "parameter_shift"
+    BOUNDARY_OPERATOR_CHANGE = "boundary_operator_change"
+    GEOMETRY_CHANGE = "geometry_change"
+
+
+class ReuseOption(StrEnum):
+    """Ways to answer the remaining queries after a revision."""
+
+    SERVE = "serve"
+    TEST_TIME_LORA = "test_time_lora"
+    RETRAIN = "retrain"
+    FEM_ONLY = "fem_only"
+
+
+# Fail-closed tie-break order: exact FEM wins any tie, then the cheapest reuse path.
+_TIE_ORDER: tuple[ReuseOption, ...] = (
+    ReuseOption.FEM_ONLY,
+    ReuseOption.SERVE,
+    ReuseOption.TEST_TIME_LORA,
+    ReuseOption.RETRAIN,
+)
+
+
+def _check_nonneg(label: str, value: float) -> float:
+    if isinstance(value, bool) or not math.isfinite(value) or value < 0.0:
+        raise ValueError(f"{label} must be finite and non-negative")
+    return float(value)
+
+
+def _check_prob(label: str, value: float) -> float:
+    if isinstance(value, bool) or not math.isfinite(value) or not 0.0 <= value <= 1.0:
+        raise ValueError(f"{label} must lie in [0, 1]")
+    return float(value)
+
+
+@dataclass(frozen=True, slots=True)
+class ReuseCosts:
+    """Measured wall-clock costs (seconds) of each reuse path for one surrogate.
+
+    ``recalibration_cases`` is the number of fresh FEM solves needed to
+    recalibrate conformal bounds after an adapt or a retrain. A revision of
+    kind ``NONE`` needs no recalibration and serving stays admissible.
+    ``lora_rollback_probability`` is the observed fraction of Tier 1.5 LoRA runs
+    that rolled back; a rollback costs the LoRA time and then one FEM solve.
+    """
+
+    fem_seconds: float
+    inference_seconds: float
+    lora_adapt_seconds: float
+    retrain_seconds: float
+    recalibration_cases: int = 0
+    lora_rollback_probability: float = 0.0
+
+    def __post_init__(self) -> None:
+        for label in ("fem_seconds", "inference_seconds"):
+            value = getattr(self, label)
+            if isinstance(value, bool) or not math.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{label} must be finite and positive")
+        _check_nonneg("lora_adapt_seconds", self.lora_adapt_seconds)
+        _check_nonneg("retrain_seconds", self.retrain_seconds)
+        _check_prob("lora_rollback_probability", self.lora_rollback_probability)
+        if (
+            isinstance(self.recalibration_cases, bool)
+            or not isinstance(self.recalibration_cases, int)
+            or self.recalibration_cases < 0
+        ):
+            raise ValueError("recalibration_cases must be a non-negative integer")
+
+    def document(self) -> dict[str, object]:
+        return {
+            "fem_seconds": self.fem_seconds,
+            "inference_seconds": self.inference_seconds,
+            "lora_adapt_seconds": self.lora_adapt_seconds,
+            "retrain_seconds": self.retrain_seconds,
+            "recalibration_cases": self.recalibration_cases,
+            "lora_rollback_probability": self.lora_rollback_probability,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ReuseDecision:
+    """Cheapest admissible way to answer ``expected_queries`` after a revision."""
+
+    option: ReuseOption
+    revision: RevisionKind
+    expected_queries: float
+    option_seconds: dict[str, float]
+    break_even_queries: dict[str, float | None]
+    costs: ReuseCosts
+    reason: str = field(default="")
+
+    @property
+    def adapt_allowed(self) -> bool:
+        return self.option in (ReuseOption.TEST_TIME_LORA, ReuseOption.RETRAIN)
+
+    def document(self) -> dict[str, object]:
+        return {
+            "schema": "formamech.reuse-decision-v1",
+            "option": self.option.value,
+            "revision": self.revision.value,
+            "expected_queries": self.expected_queries,
+            "option_seconds": dict(self.option_seconds),
+            "break_even_queries": dict(self.break_even_queries),
+            "costs": self.costs.document(),
+            "reason": self.reason,
+        }
+
+
+def _break_even(upfront: float, saving_per_query: float) -> float | None:
+    if saving_per_query <= 0.0:
+        return None
+    return upfront / saving_per_query
+
+
+def reuse_decision(
+    costs: ReuseCosts,
+    *,
+    revision: RevisionKind,
+    expected_queries: float,
+) -> ReuseDecision:
+    """Pick the cheapest of serve, test-time LoRA, retrain, or FEM for a revision.
+
+    Total cost per option for ``Q`` expected queries:
+
+    * ``SERVE`` (only when ``revision`` is ``NONE``): ``Q * T_infer``.
+    * ``TEST_TIME_LORA``: per query ``T_lora + T_infer + p_rb * T_FEM``
+      (a rollback falls back to FEM) plus ``N_cal * T_FEM`` once.
+    * ``RETRAIN``: ``T_retrain + N_cal * T_FEM + Q * T_infer``.
+    * ``FEM_ONLY``: ``Q * T_FEM``.
+
+    Ties resolve to ``FEM_ONLY`` first (fail-closed). ``break_even_queries`` holds
+    the query count above which each reuse path beats FEM, or ``None`` if never.
+    """
+
+    if not isinstance(revision, RevisionKind):
+        raise TypeError("revision must be a RevisionKind")
+    q = _check_nonneg("expected_queries", expected_queries)
+    t_fem = costs.fem_seconds
+    t_inf = costs.inference_seconds
+    recal = costs.recalibration_cases * t_fem
+    lora_per_query = (
+        costs.lora_adapt_seconds + t_inf + costs.lora_rollback_probability * t_fem
+    )
+
+    totals: dict[ReuseOption, float] = {
+        ReuseOption.FEM_ONLY: q * t_fem,
+        ReuseOption.TEST_TIME_LORA: recal + q * lora_per_query,
+        ReuseOption.RETRAIN: costs.retrain_seconds + recal + q * t_inf,
+    }
+    breakeven: dict[str, float | None] = {
+        ReuseOption.TEST_TIME_LORA.value: _break_even(recal, t_fem - lora_per_query),
+        ReuseOption.RETRAIN.value: _break_even(
+            costs.retrain_seconds + recal, t_fem - t_inf
+        ),
+    }
+    if revision is RevisionKind.NONE:
+        totals[ReuseOption.SERVE] = q * t_inf
+        breakeven[ReuseOption.SERVE.value] = _break_even(0.0, t_fem - t_inf)
+
+    best = min(
+        totals,
+        key=lambda opt: (totals[opt], _TIE_ORDER.index(opt)),
+    )
+    reason = (
+        f"{best.value} is cheapest for {q:g} expected queries "
+        f"({totals[best]:.6g} s vs FEM {totals[ReuseOption.FEM_ONLY]:.6g} s)"
+    )
+    return ReuseDecision(
+        option=best,
+        revision=revision,
+        expected_queries=q,
+        option_seconds={opt.value: float(v) for opt, v in sorted(totals.items())},
+        break_even_queries=breakeven,
+        costs=costs,
+        reason=reason,
+    )
+
+
 __all__ = (
     "AmortizationSummary",
+    "ReuseCosts",
+    "ReuseDecision",
+    "ReuseOption",
+    "RevisionKind",
     "amortized_break_even_queries",
+    "reuse_decision",
 )

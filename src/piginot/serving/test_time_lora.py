@@ -49,6 +49,7 @@ from piginot.operators.low_rank_adapter import (
     LowRankLinear,
     _replace_target_linears,
 )
+from piginot.verification.amortization import ReuseDecision, ReuseOption
 
 if TYPE_CHECKING:
     from piginot.fem.backend_3d import TractionBC3D
@@ -251,6 +252,24 @@ def _adapter_digest(module: nn.Module, config: TestTimeLoraConfig) -> str:
     return f"blake2b256:{hasher.hexdigest()}"
 
 
+def _break_even_skip_report(reuse: ReuseDecision) -> TestTimeLoraReport:
+    """Zero-step rolled-back report emitted when the break-even gate refuses LoRA."""
+    return TestTimeLoraReport(
+        steps_taken=0,
+        adapted_layers=(),
+        adapter_parameter_count=0,
+        initial_energy=0.0,
+        final_energy=0.0,
+        energy_drop=0.0,
+        final_min_det_f=0.0,
+        improved=False,
+        rolled_back=True,
+        adapter_digest="none",
+        wall_seconds=0.0,
+        halt_reason=f"break_even_not_met:{reuse.option.value}",
+    )
+
+
 OpT = TypeVar("OpT", EnergyFormOperator, BoundaryEnergyOperator)
 
 
@@ -265,9 +284,17 @@ def adapt_operator_at_test_time(
     boundary_encoding: BoundaryEnergyEncoding | None = None,
     config: TestTimeLoraConfig | None = None,
     energy_config: PotentialEnergyConfig | None = None,
+    reuse: ReuseDecision | None = None,
 ) -> tuple[OpT, TestTimeLoraReport]:
-    """Run zero-shot label-free physics LoRA adaptation on a frozen operator clone."""
+    """Run zero-shot label-free physics LoRA adaptation on a frozen operator clone.
+
+    When ``reuse`` (a break-even :class:`ReuseDecision`) is given and does not
+    select ``TEST_TIME_LORA``, adaptation is skipped and the unmodified base
+    operator is returned with ``halt_reason="break_even_not_met"``.
+    """
     cfg = TestTimeLoraConfig() if config is None else config
+    if reuse is not None and reuse.option is not ReuseOption.TEST_TIME_LORA:
+        return base_operator, _break_even_skip_report(reuse)
     ecfg = PotentialEnergyConfig() if energy_config is None else energy_config
     t0 = time.perf_counter()
 
@@ -509,6 +536,7 @@ def adapt_surface_operator_3d_at_test_time(
     nodal_external_forces: torch.Tensor | None = None,
     config: TestTimeLoraConfig | None = None,
     pre_pino_config: PrePinoConfig | None = None,
+    reuse: ReuseDecision | None = None,
 ) -> tuple[Surface3DEnergyOperator, TestTimeLoraReport]:
     """Zero-shot label-free 3D test-time physics LoRA with NeuroForge & Pre-PINO guards.
 
@@ -518,7 +546,12 @@ def adapt_surface_operator_3d_at_test_time(
     :class:`~piginot.training.preconditioned_pino.PrePinoConfig`), and enforces
     an independent NeuroForge discrete-energy & free-DOF residual floor guard
     with exact zero-``lora_b`` rollback if energy does not decrease admissibly.
+
+    A ``reuse`` decision that does not select ``TEST_TIME_LORA`` skips adaptation
+    before any compute (break-even gate) and returns the base operator.
     """
+    if reuse is not None and reuse.option is not ReuseOption.TEST_TIME_LORA:
+        return base_operator, _break_even_skip_report(reuse)
     from piginot.operators.geometry_3d import (
         SURFACE_3D_GALE_FEATURE_DIM,
         build_gale_surface_3d_tensors,

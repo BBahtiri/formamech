@@ -268,3 +268,33 @@ def test_continual_qualification_loop_enforces_hitl_signoff_gate(
     )
     assert res.promoted is True
     assert res.state is ContinualLoopState.PROMOTED
+
+
+def test_dossier_reuse_decision_is_additive_and_hash_stable() -> None:
+    from piginot.verification.amortization import (
+        ReuseCosts,
+        RevisionKind,
+        reuse_decision,
+    )
+
+    base = _sample_population_package()
+    legacy_doc = base.document()
+    assert "reuse_decision" not in legacy_doc["lineage"]
+
+    decision = reuse_decision(
+        ReuseCosts(
+            fem_seconds=4.0,
+            inference_seconds=0.01,
+            lora_adapt_seconds=1.0,
+            retrain_seconds=600.0,
+            recalibration_cases=3,
+        ),
+        revision=RevisionKind.BOUNDARY_OPERATOR_CHANGE,
+        expected_queries=500,
+    )
+    with_gate = dataclasses.replace(base, reuse_decision=decision.document())
+    doc = with_gate.document()
+    assert doc["lineage"]["reuse_decision"]["schema"] == "formamech.reuse-decision-v1"
+    # everything else is unchanged
+    doc["lineage"].pop("reuse_decision")
+    assert doc == legacy_doc

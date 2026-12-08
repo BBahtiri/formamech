@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling>=1.27,<1.30"]
+build-backend = "hatchling.build"
+
+[project]
+name = "formamech-newton"
+version = "0.1.0.dev0"
+description = "Optional Newton (NVIDIA Warp) deformable-body solver backend for FormaMech's batched simulator coupler"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+license = "MIT"
+dependencies = [
+  "numpy>=1.26",
+  "torch>=2.2",
+  "newton>=1.8,<2",
+  "warp-lang>=1.20",
+]
+
+[project.entry-points."formamech.robotics.backends"]
+newton = "formamech_newton.object_step:make_newton_object_step"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/formamech_newton"]

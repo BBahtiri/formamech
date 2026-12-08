@@ -223,3 +223,106 @@ def test_v4_5_continual_clpm_nan_guard_cycle_id_and_tampered_ledger_preservation
     assert res_tamp.promoted is False
     assert res_tamp.state is ContinualLoopState.ROLLED_BACK
     assert ledger.path.read_bytes() == before_bytes
+
+
+def _gate_loop(
+    tmp_path: Path, config: ContinualQualificationConfig
+) -> ContinualQualificationLoop:
+    active = tmp_path / "ckpt-v1"
+    active.mkdir()
+    (active / "weights.json").write_text('{"version": 1}', encoding="utf-8")
+    ledger = SignedAuditLedger(tmp_path / "audit-ledger.jsonl")
+    ds = ShardedMeshDataset3D(tmp_path / "ds3d", max_records_per_shard=4)
+    ds.append_records(
+        [
+            _rec("tr-init-0", 16.0, DatasetSplit.TRAIN),
+            _rec("ho-blind-0", 30.0, DatasetSplit.HOLDOUT),
+        ]
+    )
+    ledger.append(
+        event_kind=AuditEventKind.FEM_FALLBACK,
+        bundle_name="ckpt-v1",
+        mode="certified",
+        verdict="FALLBACK_SOLVED",
+        inputs={"request_id": "r-1", "lx": 25.0},
+    )
+    return ContinualQualificationLoop(
+        active_checkpoint_dir=active,
+        audit_ledger=ledger,
+        dataset=ds,
+        workdir=tmp_path / "clpm",
+        config=config,
+    )
+
+
+def test_break_even_gate_refuses_adaptation_when_fem_is_cheaper(tmp_path: Path) -> None:
+    from piginot.verification.amortization import ReuseCosts, ReuseOption
+
+    costs = ReuseCosts(
+        fem_seconds=5.0,
+        inference_seconds=0.01,
+        lora_adapt_seconds=1.0,
+        retrain_seconds=7200.0,
+        recalibration_cases=10,
+    )
+    loop = _gate_loop(
+        tmp_path,
+        ContinualQualificationConfig(reuse_costs=costs, expected_queries=20.0),
+    )
+    adapted: list[Path] = []
+
+    def _adapter(src: Path, dst: Path, batch: Sequence[ShardedRecord3D]) -> None:
+        adapted.append(dst)
+
+    res = loop.run_cycle(
+        "gate-1",
+        solved_fallbacks=[_rec("fb-0", 25.0, DatasetSplit.TRAIN)],
+        evaluator=lambda ckpt, recs: 0.0,
+        adapter=_adapter,
+    )
+    assert res.state is ContinualLoopState.ROLLED_BACK
+    assert res.reason.startswith("BREAK_EVEN_NOT_MET")
+    assert res.reuse_decision is not None
+    assert res.reuse_decision.option is not ReuseOption.RETRAIN
+    assert adapted == []
+    assert "reuse_decision" in res.document()
+
+
+def test_break_even_gate_allows_adaptation_for_many_queries(tmp_path: Path) -> None:
+    from piginot.verification.amortization import ReuseCosts, ReuseOption
+
+    costs = ReuseCosts(
+        fem_seconds=5.0,
+        inference_seconds=0.01,
+        lora_adapt_seconds=4.0,
+        retrain_seconds=600.0,
+        recalibration_cases=2,
+    )
+    loop = _gate_loop(
+        tmp_path,
+        ContinualQualificationConfig(reuse_costs=costs, expected_queries=1.0e5),
+    )
+    res = loop.run_cycle(
+        "gate-2",
+        solved_fallbacks=[_rec("fb-0", 25.0, DatasetSplit.TRAIN)],
+        evaluator=lambda ckpt, recs: 0.0,
+    )
+    assert res.reuse_decision is not None
+    assert res.reuse_decision.option is ReuseOption.RETRAIN
+    assert not res.reason.startswith("BREAK_EVEN_NOT_MET")
+
+
+def test_break_even_gate_requires_both_fields() -> None:
+    import pytest
+
+    from piginot.verification.amortization import ReuseCosts
+
+    with pytest.raises(ValueError):
+        ContinualQualificationConfig(
+            reuse_costs=ReuseCosts(
+                fem_seconds=1.0,
+                inference_seconds=0.1,
+                lora_adapt_seconds=0.1,
+                retrain_seconds=1.0,
+            )
+        )

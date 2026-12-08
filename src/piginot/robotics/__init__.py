@@ -85,6 +85,11 @@ from piginot.robotics.port_hamiltonian import (
     PortHamiltonianConfig,
     PortHamiltonianSurrogate,
 )
+from piginot.robotics.rollout_cbf import (
+    RolloutBarrierSpec,
+    RolloutCbfSafetyFilter,
+    make_stepwise_rollout,
+)
 from piginot.robotics.tactile import (
     TACTILE_PRED_SCHEMA,
     TACTILE_SPEC_SCHEMA,
@@ -98,6 +103,9 @@ from piginot.robotics.tactile import (
 )
 
 __all__ = (
+    "RolloutBarrierSpec",
+    "RolloutCbfSafetyFilter",
+    "make_stepwise_rollout",
     "ADAPTIVE_CBF_DECISION_SCHEMA",
     "CBF_DECISION_SCHEMA",
     "CONTACT_DIAGNOSTICS_SCHEMA",

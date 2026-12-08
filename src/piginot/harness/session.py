@@ -18,6 +18,7 @@ from piginot.contracts.state_machine import (
 )
 from piginot.harness.circuit_breaker import (
     AgentResourceCircuitBreaker,
+    BreakEvenNotMetError,
     CallResourceExhaustedError,
     EpistemicElevationError,
     MatrixConditioningAudit,
@@ -47,6 +48,12 @@ def _sha256_doc(doc: object) -> str:
 
 
 def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
+    if isinstance(exc, BreakEvenNotMetError):
+        return (
+            "BREAK_EVEN_NOT_MET",
+            "Exact FEM is cheaper for the expected query count; call the fem.* capability directly or raise expected_queries with evidence.",
+            ("discover.capabilities", "governance.verify_session_ledger"),
+        )
     if isinstance(exc, EpistemicElevationError):
         return (
             "EPISTEMIC_ELEVATION_FORBIDDEN",
@@ -546,6 +553,12 @@ class FormaMechAgentHarness:
                 )
 
             self.circuit_breaker.check_arguments(capability, args)
+            reuse_gate = args.pop("reuse_gate", None)
+            self.circuit_breaker.check_break_even(
+                capability,
+                is_training_job=spec.cost_class is CostClass.TRAINING_JOB,
+                gate=reuse_gate,
+            )
             validate_json_schema_args(spec.name, spec.input_schema, args)
 
             if self.state is HarnessSessionState.INITIALIZED:
