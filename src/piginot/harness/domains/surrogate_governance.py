@@ -1324,8 +1324,7 @@ def _register_run2_amortized_identification(reg: CapabilityRegistry) -> None:
     def _identify(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         import hashlib
 
-        import torch
-
+        from piginot.materials.neural_polyconvex import save_neural_material
         from piginot.operators.amortized_constitutive import (
             identify_material,
             load_amortized_operator,
@@ -1344,8 +1343,9 @@ def _register_run2_amortized_identification(reg: CapabilityRegistry) -> None:
         raw_out = args.get("output_path")
         if raw_out is not None:
             out = ctx.resolve_path(str(raw_out))
-            out.parent.mkdir(parents=True, exist_ok=True)
-            torch.save(material.state_dict(), out)
+            # The standard authenticated neural-material artifact (safetensors + content
+            # hash), so it can go straight to materials.admit_neural_pann.
+            save_neural_material(material, out)
             doc["material_state_path"] = ctx.record_artifact(out)
         ctx.set_receipt(hashlib.sha256(str(doc["theta_sha256"]).encode()).hexdigest())
         doc["epistemic_note"] = (

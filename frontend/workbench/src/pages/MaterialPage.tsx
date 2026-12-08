@@ -24,7 +24,7 @@ function Identify() {
       </p>
       <CapabilityRunner
         cap={cap}
-        initial={{ output_path: "materials/identified.pt", points: 25, max_stretch: 1.5 }}
+        initial={{ output_path: "materials/identified.safetensors", points: 25, max_stretch: 1.5 }}
         runLabel="Identify material"
         onResult={(e) => {
           setJobId(null);

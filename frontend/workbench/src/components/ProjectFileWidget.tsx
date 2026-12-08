@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 /** What a path-like field expects, by its name. Anything unknown accepts any file. */
 const HINTS: Record<string, { suffixes: string[]; bundle?: boolean }> = {
-  operator_path: { suffixes: [".pt", ".pth"] },
+  operator_path: { suffixes: [".safetensors"] },
   observation_path: { suffixes: [".npz"] },
   step_path: { suffixes: [".step", ".stp"] },
   observations_path: { suffixes: [".npz", ".csv", ".json"] },

@@ -35,7 +35,7 @@ const IDENT: MaterialIdentification = {
 
 describe("path fields", () => {
   it("gives known path fields suffix hints and unknown ones none", () => {
-    expect(hintFor("operator_path")?.suffixes).toEqual([".pt", ".pth"]);
+    expect(hintFor("operator_path")?.suffixes).toEqual([".safetensors"]);
     expect(hintFor("some_other_path")?.suffixes).toEqual([]);
     expect(hintFor("workspace_dir")).toBeNull();
   });

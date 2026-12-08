@@ -255,12 +255,19 @@ def test_project_files_lists_filters_and_hides_metadata(
     assert client.get(f"{API_PREFIX}/project/files").status_code == 401
 
 
-def test_upload_accepts_torch_checkpoints(client: TestClient, tmp_path: Path) -> None:
+def test_upload_accepts_safetensors_but_not_pickle_checkpoints(
+    client: TestClient, tmp_path: Path
+) -> None:
     res = client.put(
-        f"{API_PREFIX}/project/uploads/op.pt", headers=AUTH, content=b"weights"
+        f"{API_PREFIX}/project/uploads/op.safetensors", headers=AUTH, content=b"weights"
     )
     assert res.status_code == 200, res.text
     assert (tmp_path / "ws" / res.json()["path"]).read_bytes() == b"weights"
+    for name in ("op.pt", "op.pth"):
+        refused = client.put(
+            f"{API_PREFIX}/project/uploads/{name}", headers=AUTH, content=b"weights"
+        )
+        assert refused.status_code == 415, name
 
 
 def test_sha256_endpoint_hashes_and_confines(
