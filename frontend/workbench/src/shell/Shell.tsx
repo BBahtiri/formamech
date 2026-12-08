@@ -1,13 +1,14 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { Button, Kbd, StatusBadge } from "../kit";
 import { useMode } from "../lib/mode";
-import { useCapabilities, useJobs, usePages, useProject } from "../lib/queries";
+import { useCapabilities, useJobCompletionSync, useJobs, usePages, useProject } from "../lib/queries";
 import { Palette } from "./Palette";
 
 const GROUP_ORDER = ["Build", "Learn", "Design", "Trust", "Robotics", "Deliver", "Help"];
 
 export function Shell() {
   const [mode, toggleMode] = useMode();
+  useJobCompletionSync();
   const pages = usePages().data ?? [];
   const caps = useCapabilities().data ?? [];
   const project = useProject().data;
@@ -66,6 +67,21 @@ export function Shell() {
             <span className="muted mono">{project?.root}</span>
           </div>
           <div className="topbar-right">
+            {active.length > 0 ? (
+              <NavLink to="/jobs" aria-label="Running jobs">
+                <StatusBadge tone="running">{active.length} running</StatusBadge>
+              </NavLink>
+            ) : null}
+            {project && project.stale_results.length > 0 ? (
+              <NavLink to="/p/analysis" aria-label="Results are older than the geometry">
+                <StatusBadge tone="fallback">{project.stale_results.length} stale result{project.stale_results.length === 1 ? "" : "s"}</StatusBadge>
+              </NavLink>
+            ) : null}
+            {project?.next_action ? (
+              <NavLink to={`/p/${project.next_action.page}`} className="muted">
+                Next: {project.next_action.title}
+              </NavLink>
+            ) : null}
             <span className="muted">
               Search <Kbd>Ctrl</Kbd> <Kbd>K</Kbd>
             </span>

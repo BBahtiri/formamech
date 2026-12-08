@@ -120,6 +120,28 @@ class ProjectStore:
         )
         receipts = [r for _, r in rel if "receipt" in Path(r).name.lower()]
         receipts = [r for r in receipts if r.endswith(".json")]
+        preview_files = [(p, r) for p, r in rel if p.name == "preview_3d.json"]
+        result_files = [
+            (p, r)
+            for p, r in rel
+            if p.suffix.lower() == ".npz"
+            and len(Path(r).parts) >= 2
+            and "results" in Path(r).parts[-2]
+        ]
+        previews = [{"path": r, "mtime": p.stat().st_mtime} for p, r in preview_files]
+        results = [{"path": r, "mtime": p.stat().st_mtime} for p, r in result_files]
+        newest_geometry = max(
+            [p.stat().st_mtime for p, _ in preview_files]
+            + [
+                p.stat().st_mtime
+                for p, _ in rel
+                if p.suffix.lower() in _GEOMETRY_SUFFIXES
+            ],
+            default=0.0,
+        )
+        stale_results = [
+            r for p, r in result_files if p.stat().st_mtime < newest_geometry
+        ]
 
         ledger = self.root / "audit-ledger.jsonl"
         harness_ledger = self.root / ".formamech-agent" / "ledger.jsonl"
@@ -138,6 +160,9 @@ class ProjectStore:
             "created_at": meta.get("created_at"),
             "root": str(self.root),
             "geometry": geometry,
+            "previews": previews,
+            "results": results,
+            "stale_results": stale_results,
             "bundles": bundles,
             "receipts": receipts[:200],
             "ledger": {
@@ -147,7 +172,9 @@ class ProjectStore:
             "legacy": {"two_d": legacy_2d, "three_d": legacy_3d},
             "job_count": job_count,
             "next_action": _next_action(
-                has_geometry=bool(geometry) or legacy_2d or legacy_3d,
+                has_geometry=bool(geometry) or bool(previews) or legacy_2d or legacy_3d,
+                has_results=bool(results),
+                stale=bool(stale_results),
                 has_bundle=bool(bundles),
                 has_receipt=bool(receipts),
             ),
@@ -155,29 +182,46 @@ class ProjectStore:
 
 
 def _next_action(
-    *, has_geometry: bool, has_bundle: bool, has_receipt: bool
+    *,
+    has_geometry: bool,
+    has_results: bool,
+    stale: bool,
+    has_bundle: bool,
+    has_receipt: bool,
 ) -> dict[str, str]:
     """One recommended next step, shown on the Home page."""
     if not has_geometry:
         return {
             "page": "geometry",
             "title": "Add geometry",
-            "detail": "Generate a sample part or import a STEP/DXF file.",
+            "detail": "Generate a sample part or import a STEP file.",
         }
-    if not has_bundle:
+    if stale:
         return {
-            "page": "surrogate",
-            "title": "Train or load a surrogate",
-            "detail": "A qualified surrogate answers new designs in milliseconds.",
+            "page": "analysis",
+            "title": "Re-run the analysis",
+            "detail": "The geometry changed after the last result, so that result is stale.",
         }
-    if not has_receipt:
+    if has_bundle and has_receipt:
+        return {
+            "page": "deliver",
+            "title": "Export your results",
+            "detail": "Download STEP, field data, FMU or the evidence package.",
+        }
+    if has_bundle:
         return {
             "page": "certify",
             "title": "Verify a prediction",
             "detail": "Run a certified prediction to get a trust receipt.",
         }
+    if has_results:
+        return {
+            "page": "surrogate",
+            "title": "Train a surrogate",
+            "detail": "A qualified surrogate answers new designs in milliseconds.",
+        }
     return {
-        "page": "deliver",
-        "title": "Export your results",
-        "detail": "Download STEP, field data, FMU or the evidence package.",
+        "page": "analysis",
+        "title": "Run a first analysis",
+        "detail": "Solve your part with exact FEM to get fields and a baseline.",
     }

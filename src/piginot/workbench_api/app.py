@@ -26,8 +26,10 @@ from piginot import __version__
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
 from piginot.workbench_api import doctor as doctor_mod
 from piginot.workbench_api.jobs import TERMINAL, JobStore
+from piginot.workbench_api.measurements import measure_costs
 from piginot.workbench_api.pages import page_catalog, page_for
 from piginot.workbench_api.projects import ProjectStore
+from piginot.workbench_api.reuse import reuse_curves
 from piginot.workbench_api.security import (
     MAX_UPLOAD_BYTES,
     PathEscapeError,
@@ -67,6 +69,13 @@ class JobRequest(BaseModel):
     capability: str = Field(min_length=1)
     arguments: dict[str, Any] = Field(default_factory=dict)
     dry_run: bool = False
+
+
+class ReuseCurvesRequest(BaseModel):
+    costs: dict[str, Any]
+    revision: str = "parameter_shift"
+    expected_queries: float = Field(default=500.0, gt=0)
+    max_queries: float = Field(default=100_000.0, gt=1)
 
 
 class ProjectPatch(BaseModel):
@@ -346,6 +355,57 @@ def create_app(
         if not target.is_file():
             raise _error(404, "not_found", path)
         return FileResponse(target)
+
+    @app.get(f"{API_PREFIX}/project/measurements", dependencies=[api])
+    def measurements() -> dict[str, Any]:
+        """Median measured costs per role, from this project's ledger."""
+        harness = gate.get()
+        registry = harness.registry
+
+        def cost_class_of(name: str) -> str:
+            if not registry.has(name):
+                return ""
+            return str(registry.describe(name).get("cost_class", ""))
+
+        return measure_costs(harness.read_ledger(), cost_class_of)
+
+    @app.get(f"{API_PREFIX}/project/fields", dependencies=[api])
+    def fields(path: str) -> dict[str, Any]:
+        """Arrays of a result ``.npz`` as JSON for the 3D viewer."""
+        try:
+            target = resolve_inside(root, path)
+        except PathEscapeError:
+            raise _error(403, "path_escape", "path leaves the project root") from None
+        if target.suffix.lower() != ".npz" or not target.is_file():
+            raise _error(404, "not_found", path)
+        import numpy as np
+
+        out: dict[str, Any] = {}
+        with np.load(target, allow_pickle=False) as data:
+            for name in data.files:
+                arr = np.asarray(data[name])
+                if arr.dtype.kind not in "fiu" or arr.size > 2_000_000:
+                    continue
+                flat = arr.astype(float)
+                out[name] = {
+                    "shape": list(arr.shape),
+                    "min": float(flat.min()) if flat.size else 0.0,
+                    "max": float(flat.max()) if flat.size else 0.0,
+                    "data": np.round(flat, 7).ravel().tolist(),
+                }
+        return {"path": path, "fields": out}
+
+    @app.post(f"{API_PREFIX}/reuse/curves", dependencies=[api])
+    def reuse_curves_endpoint(body: ReuseCurvesRequest) -> dict[str, Any]:
+        try:
+            return reuse_curves(
+                body.costs,
+                revision=body.revision,
+                expected_queries=body.expected_queries,
+                max_queries=body.max_queries,
+            )
+        except (TypeError, ValueError) as exc:
+            raise _error(422, "invalid_costs", str(exc)) from None
 
     @app.get(f"{API_PREFIX}/ledger", dependencies=[api])
     def ledger(offset: int = 0, limit: int = 100) -> dict[str, Any]:

@@ -11,6 +11,10 @@ All notable changes to this project are recorded here. The format follows
 - **React Workbench foundation** (`frontend/workbench`, served by the new `formamech workbench` command, optional `[workbench]` extra): Linear-based design tokens (dark default, light variant), UI kit, project-centred navigation, command palette (Ctrl/Cmd+K), jobs, preflight page, and a schema-driven form for every harness capability with cost chips and the epistemic scope on each result.
 - **Workbench API** (`src/piginot/workbench_api`, FastAPI): capability catalogue and invocation over the same harness as the CLI and MCP server, serial background jobs with live log streaming and cancel, project scan that opens existing 2D/3D workspaces without migration, size-capped uploads, confined artifact downloads, ledger read and verify, and a dependency preflight. Loopback binding, per-session token, Host-header allow-list.
 - `tests/workbench_api/test_pages_coverage.py` fails when a registered capability has no Workbench page.
+- **Geometry page:** sample gallery (block, L bracket, mounting lug, 2D bracket), STEP/STP upload, and a lazy-loaded three.js viewer reading the mesh preview. Generation runs as a background job so the page never blocks.
+- **Analysis page:** pick the physics (structural or multiphysics, with plain names), run it as a job, and see the nodal fields (von Mises, displacement) on the part with a colour legend, wireframe and exaggerated deformation. Results older than the geometry are flagged as stale.
+- **Revision reuse gate:** live log-log cost curves (solve with FEM, retrain, LoRA adapt) over expected queries, break-even points, and timings pre-filled from this project's own ledger (marked measured or default). "Record this decision" invokes `governance.decide_reuse`, so the chart and the ledger entry come from the same function.
+- Jobs refresh every dependent view on completion; the top bar shows running jobs, stale results and the suggested next step. New API routes: `GET /api/v1/project/measurements`, `GET /api/v1/project/fields`, `POST /api/v1/reuse/curves`.
 
 ### Added (Run #2, continued)
 

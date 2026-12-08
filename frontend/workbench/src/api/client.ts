@@ -4,7 +4,11 @@ import type {
   CapabilitySummary,
   Doctor,
   Envelope,
+  FieldSet,
   Job,
+  Measurements,
+  ReuseCosts,
+  ReuseCurves,
   PageInfo,
   Project,
 } from "./types";
@@ -92,6 +96,33 @@ export const api = {
   cancelJob: (id: string) => request<Job>("POST", fill(ENDPOINTS.jobCancel, { job_id: id })),
   project: () => request<Project>("GET", ENDPOINTS.project),
   doctor: () => request<Doctor>("GET", ENDPOINTS.doctor),
+  measurements: () => request<Measurements>("GET", ENDPOINTS.measurements),
+  fields: (path: string) =>
+    request<FieldSet>("GET", `${ENDPOINTS.fields}?path=${encodeURIComponent(path)}`),
+  reuseCurves: (costs: ReuseCosts, revision: string, expectedQueries: number) =>
+    request<ReuseCurves>("POST", ENDPOINTS.reuseCurves, {
+      costs,
+      revision,
+      expected_queries: expectedQueries,
+    }),
+  /** Reads a JSON artifact (such as a mesh preview) through the authenticated route. */
+  async artifactJson<T>(path: string): Promise<T> {
+    return request<T>("GET", api.artifactUrl(path));
+  },
+  /** Uploads a file into the project and returns its project-relative path. */
+  async upload(file: File): Promise<{ path: string; bytes: number; sha256: string }> {
+    const res = await fetch(ENDPOINTS.uploads.replace("{filename}", encodeURIComponent(file.name)), {
+      method: "PUT",
+      headers: headers(),
+      body: file,
+    });
+    const body: unknown = await res.json().catch(() => null);
+    if (!res.ok) {
+      const d = (body as { detail?: { error?: string; message?: string } } | null)?.detail;
+      throw new ApiError(res.status, d?.error ?? `http_${res.status}`, d?.message ?? res.statusText);
+    }
+    return body as { path: string; bytes: number; sha256: string };
+  },
   artifactUrl: (path: string) =>
     ENDPOINTS.artifact.replace("{path}", path.split("/").map(encodeURIComponent).join("/")),
   /** Authenticated download (plain links cannot send the session token). */

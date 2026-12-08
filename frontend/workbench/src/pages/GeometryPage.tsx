@@ -1,0 +1,145 @@
+import { useRef, useState } from "react";
+import { ApiError, api } from "../api/client";
+import type { Job } from "../api/types";
+import { JobCard } from "../components/JobCard";
+import { MeshPanel } from "../components/MeshPanel";
+import { Button, Card, EmptyState, EpistemicBanner } from "../kit";
+import { useProject } from "../lib/queries";
+import { PageView } from "./PageView";
+
+const TEMPLATES = [
+  { id: "box", title: "Block", detail: "A plain rectangular block. The simplest first analysis." },
+  { id: "l-bracket", title: "L bracket", detail: "Classic stress concentration at the inner corner." },
+  { id: "mounting-lug", title: "Mounting lug", detail: "A lug with a bolt hole, loaded through the hole." },
+] as const;
+
+/** Geometry hub: see the part, generate a sample, or bring your own STEP file. */
+export function GeometryPage() {
+  const project = useProject().data;
+  const [mesh, setMesh] = useState(8);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+
+  const start = async (run: () => Promise<Job>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      setJobId((await run()).id);
+    } catch (e) {
+      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onFile = (f: File | undefined) => {
+    if (!f) return;
+    void start(async () => {
+      const up = await api.upload(f);
+      return api.submitJob("cad.import_3d", { step_path: up.path, mesh_size_mm: mesh }, false);
+    });
+  };
+
+  return (
+    <>
+      <div className="page-head">
+        <span className="eyebrow">Build</span>
+        <h1>Geometry</h1>
+        <p className="muted">
+          Start from a sample part or your own STEP file. FormaMech meshes it and keeps the named faces so
+          loads and supports can refer to them in the next step.
+        </p>
+      </div>
+
+      {project ? <MeshPanel project={project} /> : null}
+
+      <section className="stack">
+        <h2>Add a part</h2>
+        <label className="row muted" style={{ gap: 8 }}>
+          Mesh size (mm)
+          <input
+            type="number"
+            aria-label="Mesh size (mm)"
+            min={1}
+            max={50}
+            step={0.5}
+            value={mesh}
+            onChange={(e) => setMesh(Number(e.target.value))}
+            style={{ width: 90 }}
+          />
+          <span>Smaller is more accurate and slower. The first run loads the CAD kernel and can take a minute.</span>
+        </label>
+        <div className="grid grid-3">
+          {TEMPLATES.map((t) => (
+            <Card key={t.id}>
+              <div className="stack">
+                <h3>{t.title}</h3>
+                <span className="muted">{t.detail}</span>
+                <Button
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void start(() => api.submitJob("cad.generate_sample_3d", { template: t.id, mesh_size_mm: mesh }, false))
+                  }
+                >
+                  Generate
+                </Button>
+              </div>
+            </Card>
+          ))}
+          <Card>
+            <div className="stack">
+              <h3>Your STEP file</h3>
+              <span className="muted">Upload a .step or .stp file. It stays inside this project folder.</span>
+              <input
+                ref={file}
+                type="file"
+                accept=".step,.stp"
+                hidden
+                aria-label="STEP file"
+                onChange={(e) => onFile(e.target.files?.[0])}
+              />
+              <Button variant="primary" disabled={busy} onClick={() => file.current?.click()}>
+                Choose file
+              </Button>
+            </div>
+          </Card>
+          <Card>
+            <div className="stack">
+              <h3>2D bracket</h3>
+              <span className="muted">The planar demo part for the 2D plane-stress flow.</span>
+              <Button
+                disabled={busy}
+                onClick={() =>
+                  void start(() => api.submitJob("cad.generate_sample_2d", { mesh_size_mm: mesh }, false))
+                }
+              >
+                Generate
+              </Button>
+            </div>
+          </Card>
+        </div>
+        {error ? (
+          <div className="banner" role="alert">
+            {error}
+          </div>
+        ) : null}
+        {jobId ? <JobCard jobId={jobId} /> : null}
+      </section>
+
+      <EmptyState
+        title="DXF and other 2D formats"
+        detail="2D import is not available as a capability yet, so it is not offered here instead of pretending."
+      />
+      <section className="stack">
+        <h2>All geometry capabilities</h2>
+        <PageView pageId="geometry" embedded />
+      </section>
+      <EpistemicBanner>
+        Meshing and CAD conversion are deterministic operations. They do not validate the physics of the model.
+      </EpistemicBanner>
+    </>
+  );
+}

@@ -61,11 +61,19 @@ export interface NextAction {
   detail: string;
 }
 
+export interface TimedFile {
+  path: string;
+  mtime: number;
+}
+
 export interface Project {
   name: string;
   root: string;
   created_at: string | null;
   geometry: { path: string; kind: string; bytes: number }[];
+  previews: TimedFile[];
+  results: TimedFile[];
+  stale_results: string[];
   bundles: string[];
   receipts: string[];
   ledger: { serving: boolean; harness: boolean };
@@ -86,4 +94,62 @@ export interface Doctor {
   checks: DoctorCheck[];
   all_ok: boolean;
   cuda_available: boolean | null;
+}
+
+export interface Measurement {
+  value: number;
+  runs: number;
+  capability: string;
+}
+
+export type MeasurementRole =
+  | "fem_seconds"
+  | "retrain_seconds"
+  | "lora_adapt_seconds"
+  | "inference_seconds";
+
+export type Measurements = Record<MeasurementRole, Measurement | null>;
+
+export interface ReuseCosts {
+  fem_seconds: number;
+  inference_seconds: number;
+  lora_adapt_seconds: number;
+  retrain_seconds: number;
+  recalibration_cases: number;
+  lora_rollback_probability: number;
+}
+
+export interface ReuseDecision {
+  option: string;
+  reason: string;
+  expected_queries: number;
+  option_seconds: Record<string, number>;
+  break_even_queries: Record<string, number | null>;
+}
+
+export interface ReuseCurves {
+  queries: number[];
+  series: Record<string, number[]>;
+  winner: string[];
+  decision: ReuseDecision;
+}
+
+export interface PreviewMesh {
+  nodes_mm: number[][];
+  triangles: number[][];
+  face_groups: { face_tag: string; area_mm2: number; triangle_indices: number[] }[];
+  node_count: number;
+  cell_count: number;
+}
+
+export interface FieldArray {
+  shape: number[];
+  min: number;
+  max: number;
+  data: number[];
+}
+
+export interface FieldSet {
+  path: string;
+  fields: Record<string, FieldArray>;
 }

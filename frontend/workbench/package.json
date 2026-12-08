@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "FormaMech Workbench: project-centred React app over the capability API",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
@@ -22,7 +24,8 @@
     "cmdk": "^1.1.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^7.18.7",
+    "three": "^0.175.0"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.0",
@@ -30,6 +33,7 @@
     "@testing-library/user-event": "^14.6.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/three": "^0.175.0",
     "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^31.0.1",
     "typescript": "~5.9.3",

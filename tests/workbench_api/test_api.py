@@ -174,3 +174,59 @@ def test_static_app_served_with_spa_fallback(tmp_path: Path) -> None:
     assert c.get("/projects/x").text == "<html>app</html>"
     assert c.get("/a.js").text == "console.log(1)"
     assert c.get("/api/v1/nope").status_code == 404
+
+
+def test_measurements_and_reuse_curves_endpoints(client: TestClient) -> None:
+    empty = client.get(f"{API_PREFIX}/project/measurements", headers=AUTH).json()
+    assert empty["fem_seconds"] is None
+    resp = client.post(
+        f"{API_PREFIX}/reuse/curves",
+        headers=AUTH,
+        json={
+            "costs": {
+                "fem_seconds": 12.0,
+                "inference_seconds": 0.015,
+                "lora_adapt_seconds": 6.0,
+                "retrain_seconds": 1800.0,
+            },
+            "revision": "parameter_shift",
+            "expected_queries": 500,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["decision"]["option"] and len(body["queries"]) > 10
+    bad = client.post(
+        f"{API_PREFIX}/reuse/curves",
+        headers=AUTH,
+        json={"costs": {"fem_seconds": 1.0}, "revision": "none"},
+    )
+    assert bad.status_code == 422
+
+
+def test_fields_endpoint_returns_arrays_and_confines_paths(client: TestClient) -> None:
+    np = pytest.importorskip("numpy")
+    root = Path(client.app.state.project.root)  # type: ignore[attr-defined]
+    target = root / "study_3d" / "results_3d"
+    target.mkdir(parents=True)
+    np.savez(
+        target / "latest.npz",
+        nodal_von_mises_mpa=np.array([1.0, 2.5, 4.0]),
+        nodal_displacement=np.zeros((3, 3)),
+        label=np.array(["skip-me"]),
+    )
+    rel = "study_3d/results_3d/latest.npz"
+    got = client.get(f"{API_PREFIX}/project/fields", params={"path": rel}, headers=AUTH)
+    assert got.status_code == 200, got.text
+    fields = got.json()["fields"]
+    assert fields["nodal_von_mises_mpa"]["max"] == 4.0
+    assert fields["nodal_displacement"]["shape"] == [3, 3]
+    assert "label" not in fields
+    esc = client.get(
+        f"{API_PREFIX}/project/fields", params={"path": "../x.npz"}, headers=AUTH
+    )
+    assert esc.status_code == 403
+    notnpz = client.get(
+        f"{API_PREFIX}/project/fields", params={"path": "a.txt"}, headers=AUTH
+    )
+    assert notnpz.status_code == 404

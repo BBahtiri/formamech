@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { CostChip, EmptyState } from "../kit";
 import { useCapabilities, usePages } from "../lib/queries";
@@ -20,11 +21,34 @@ export function CapabilityCard({ cap }: { cap: CapabilitySummary }) {
   );
 }
 
-export function PageView() {
-  const { pageId = "" } = useParams();
-  const page = usePages().data?.find((p) => p.id === pageId);
+export function CapabilityGrid({ pageId }: { pageId: string }) {
   const caps = (useCapabilities().data ?? []).filter((c) => c.page === pageId);
+  if (caps.length === 0) {
+    return <EmptyState title="Nothing here yet" detail="No capabilities are registered for this page." />;
+  }
+  return (
+    <div className="grid grid-3">
+      {caps.map((c) => (
+        <CapabilityCard key={c.name} cap={c} />
+      ))}
+    </div>
+  );
+}
 
+/** Generic page: title plus every capability the page owns. */
+export function PageView({
+  pageId: forced,
+  lead,
+  embedded = false,
+}: {
+  pageId?: string;
+  lead?: ReactNode;
+  embedded?: boolean;
+}) {
+  const params = useParams();
+  const pageId = forced ?? params.pageId ?? "";
+  const page = usePages().data?.find((p) => p.id === pageId);
+  if (embedded) return <CapabilityGrid pageId={pageId} />;
   return (
     <>
       <div className="page-head">
@@ -35,15 +59,8 @@ export function PageView() {
           the CLI and the MCP server.
         </p>
       </div>
-      {caps.length === 0 ? (
-        <EmptyState title="Nothing here yet" detail="No capabilities are registered for this page." />
-      ) : (
-        <div className="grid grid-3">
-          {caps.map((c) => (
-            <CapabilityCard key={c.name} cap={c} />
-          ))}
-        </div>
-      )}
+      {lead}
+      <CapabilityGrid pageId={pageId} />
     </>
   );
 }

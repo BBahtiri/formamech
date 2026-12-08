@@ -1,0 +1,83 @@
+import Form from "@rjsf/core";
+import type { RJSFSchema } from "@rjsf/utils";
+import { customizeValidator } from "@rjsf/validator-ajv8";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { ApiError, api } from "../api/client";
+import type { CapabilityDoc, Envelope, Job } from "../api/types";
+import { Button, Spinner } from "../kit";
+import { runsAsJob } from "../lib/run";
+
+// Capability schemas are authored for agents; keep unknown keywords non-fatal.
+const validator = customizeValidator({ ajvOptionsOverrides: { strict: false } });
+
+export interface RunnerProps {
+  cap: CapabilityDoc;
+  initial?: Record<string, unknown>;
+  /** Called when a background job was started (instead of navigating away). */
+  onJob?: (job: Job) => void;
+  onResult?: (env: Envelope) => void;
+  runLabel?: string;
+}
+
+/** Schema-generated form with Run and Dry run, used by every capability page. */
+export function CapabilityRunner({ cap, initial, onJob, onResult, runLabel }: RunnerProps) {
+  const qc = useQueryClient();
+  const [formData, setFormData] = useState<Record<string, unknown>>(initial ?? {});
+  const [intent, setIntent] = useState<"run" | "dry">("run");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const asJob = runsAsJob(cap);
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (intent === "run" && asJob) {
+        const job = await api.submitJob(cap.name, formData, false);
+        void qc.invalidateQueries({ queryKey: ["jobs"] });
+        onJob?.(job);
+        return;
+      }
+      const env = await api.invoke(cap.name, formData, intent === "dry");
+      void qc.invalidateQueries({ queryKey: ["project"] });
+      onResult?.(env);
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="card rjsf">
+        <Form
+          schema={cap.input_schema as RJSFSchema}
+          validator={validator}
+          formData={formData}
+          onChange={(e) => setFormData((e.formData ?? {}) as Record<string, unknown>)}
+          onSubmit={() => void submit()}
+          showErrorList={false}
+          noHtml5Validate
+        >
+          <div className="row">
+            <Button type="submit" variant="primary" disabled={busy} onClick={() => setIntent("run")}>
+              {runLabel ?? (asJob ? "Start job" : "Run")}
+            </Button>
+            <Button type="submit" disabled={busy} onClick={() => setIntent("dry")}>
+              Dry run
+            </Button>
+            {busy ? <Spinner label="Running" /> : null}
+            {asJob ? <span className="muted">Runs as a background job.</span> : null}
+          </div>
+        </Form>
+      </div>
+      {error ? (
+        <div className="banner" role="alert" style={{ borderLeftColor: "var(--danger)" }}>
+          {error}
+        </div>
+      ) : null}
+    </div>
+  );
+}
