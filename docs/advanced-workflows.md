@@ -142,7 +142,7 @@ construct the discrete FEM problem directly from the bundle's embedded
   admissibility, FEM-diff, and downloadable dossier inspector:
 
 ```text
-formamech ui --bundle bundles/notched-v1-cp-freeze --port 8501
+formamech ui --legacy --bundle bundles/notched-v1-cp-freeze --port 8501
 ```
 
 - **MCP Server (`formamech mcp`)**: run the workspace-sandboxed JSON-RPC 2.0
@@ -160,6 +160,29 @@ formamech mcp serve --workspace . --max-dofs 100000
 formamech export fmu bundles/notched-v1-cp-freeze --output .formamech-runs/notched.fmu
 formamech export onnx bundles/notched-v1-cp-freeze --output .formamech-runs/notched.onnx
 ```
+
+- **FMU from a trained 3D parametric surrogate**: `export fmu` also accepts a
+  `formamech.parametric-3d-bundle-v1` directory (what `surrogate.train_parametric_3d`
+  and `formamech cad parametric-3d train` write). The 3D FMU *embeds* the bundle, so
+  the single `.fmu` file is self-contained, and it carries the claim the bundle has
+  earned. A bundle is saved as `NOT_VERIFIED`; the claim comes from qualification
+  against unseen designs (one exact FEM solve each) plus out-of-range refusal probes,
+  stored as `qualification.json` beside the bundle and bound to it by content hash.
+
+```text
+formamech cad parametric-3d qualify runs/p3d --count 3          # writes runs/p3d/qualification.json
+formamech export fmu runs/p3d --output runs/p3d.fmu --require-qualified
+```
+
+  The same steps are the harness capabilities `surrogate.qualify_parametric_3d`,
+  `surrogate.inspect_bundle` and `export.fmu` (so MCP clients and the React Workbench
+  use them too). The FMU inputs are the design parameters, bounded by the training
+  envelope; each step runs the zero-FEM `fast` path and returns `in_envelope`,
+  `admissible`, maximum displacement, peak von Mises stress, compliance, volume and
+  minimum `det F`. A design outside the envelope is refused: the numbers read zero
+  and both flags are false. The claim is numerical agreement with the discrete FEM
+  model on unseen designs, never experimental validation, and the FMU runs through
+  Python with FormaMech installed (it is not a native binary FMU).
 
 ## VVUQ Nonlinear Benchmark Suite (Levels 1–4)
 
@@ -187,7 +210,7 @@ For full step-by-step walkthroughs, verified benchmark plots, CLI recipes, and
 Python API examples of FormaMech's specialized engineering workflows, see:
 
 - [Continuous model qualification & deployment gates](qualification.md)
-- [Interactive 2D Engineering Workbench (`formamech ui`)](workbench.md)
+- [Workbench and the classic 2D interface (`formamech ui`)](workbench.md)
 - [Small-strain J2 elastoplasticity](plasticity.md)
 - [Parametric CAD & geometry-aware exploration](parametric_cad.md)
 - [End-to-end 3D CAD, nonlinear FEM & 3D PI-GINOT](workflow_3d.md)

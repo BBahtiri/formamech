@@ -1,6 +1,78 @@
-# Interactive 2D Engineering Workbench (`formamech ui`)
+# Workbench (`formamech ui`)
 
-The Interactive 2D Engineering Workbench removes the manual JSON and CLI
+The Workbench is a browser app over the same capabilities as the command line and the MCP server. Every
+capability has a form generated from its own schema, so nothing is out of reach, and the tasks people do most
+have a page built for them. It works on one project folder and everything it writes lands there.
+
+> **Epistemic scope (ASME V&V 10):** the Workbench shows what each result has earned and what it has not.
+> Agreement with a converged FEM solve is numerical agreement and is never presented as validation against
+> physical tests. Only the Validate page can raise the experimental tier, and only from tests held back from
+> calibration.
+
+## 1. Launch
+
+```text
+python -m pip install -e ".[cad,verify,workbench]"
+formamech ui --workspace .formamech-runs/workbench/my-project
+```
+
+The command prints a local address and opens it. The address carries a one-time session token after `#token=`,
+and the API refuses requests without it. `--no-open` prints the address without opening a browser,
+`--port` changes the port (default 8765), and `--max-fem-solves` and `--max-dofs` set the budget of the session.
+The server listens on the loopback interface only unless you give another `--host`. `formamech workbench` is the
+same command with the full set of options.
+
+The built app ships inside the wheel. To rebuild it from source, use Node.js 24 or later:
+
+```text
+npm --prefix frontend/workbench ci
+npm --prefix frontend/workbench run build
+```
+
+## 2. The pages
+
+| Page | What you do there |
+| --- | --- |
+| **Geometry** | Start from a sample part, or upload STEP/STP. See the mesh in 3D. |
+| **Material** | See which material is active and admitted. Identify a hyperelastic material from a full-field measurement. |
+| **Analysis** | Choose the physics (structural, multiphysics, soft-robot actuators and arms), run it as a job and see the fields on the part. |
+| **Surrogate** | Train a parametric surrogate, drag its parameters and watch the trust tier, qualify it on unseen designs, and decide with the reuse gate whether serving, adapting or re-solving is cheapest. |
+| **Design** | Lighten a part with topology optimisation, reshape it with FFD, or create an exact CAD part, each checked by a final FEM solve and exported as STEP. |
+| **Validate** | Bring physical evidence in: ground a simulation with tests and plan the next ones, calibrate a material from coupons, qualify a surrogate built elsewhere, screen an archive of CAE results. Each tool can load a synthetic example file that shows the layout. |
+| **Certify** | Release readiness, a browsable audit ledger with a live hash-chain check, receipt verification and engineer sign-off. |
+| **Robotics** | Soft-robot physics, MPC behind the contact safety filter, tendon-arm shape control around an obstacle, tactile slip, and import of contact logs from MuJoCo, Newton or ROS 2. |
+| **Deliver** | Export the 3D result (ParaView, glTF), a surrogate as an FMU, and MuJoCo or ROS 2 interface files. |
+
+Longer work (FEM, training, calibration, CAD generation) runs as a background job with a live log; the **Jobs**
+page lists them, and the top bar shows what is running. **All capabilities** lists everything with its cost
+class, and **Preflight** checks the optional dependencies of your install. Press `Ctrl K` to jump to any page or
+capability. A light theme is available from the top bar. A new project opens with a two-step guided start on Home (add a
+sample block, then run a stress analysis). The app works from the keyboard (skip link, arrow keys in tab lists), and
+both themes were checked with axe-core on every page for WCAG 2 A and AA issues.
+
+## 3. How a project hangs together
+
+Pages share the project folder, so work flows between them: a geometry made on the Geometry page is what the
+Analysis page solves, a calibrated material on the Validate page suggests the modulus for an analysis, a trained
+surrogate appears on the Surrogate and Deliver pages, and every invocation, whichever page made it, lands in the
+same hash-chained ledger that Certify verifies.
+
+The same invocations are available from the command line, for example in CI:
+
+```text
+formamech agent invoke fem.solve_3d_solid --workspace .formamech-runs/workbench/my-project --args-json '{"youngs_modulus_mpa": 100}'
+formamech agent verify-ledger --workspace .formamech-runs/workbench/my-project
+```
+
+## 4. What the Workbench does not do yet
+
+The 2D plane-stress study flow (import a planar STEP or DXF profile, pick boundary conditions on its edges,
+compile, qualify and inspect a bundle) and the Showcase & Credibility Explorer are still in the classic interface
+below. The Geometry page can generate the 2D sample part and says so for the formats it cannot import yet.
+
+## Classic interface (`formamech ui --legacy`)
+
+The classic interface (Streamlit) removes the manual JSON and CLI
 onboarding barrier while preserving FormaMech's exact canonical file contracts
 and epistemic verification boundaries.
 
@@ -14,13 +86,13 @@ selection, zoom, and unapplied edits stay in the browser.
 > converged FEM. The workbench displays claim levels, deployment gates, and
 > admissibility verdicts prominently at every stage.
 
-## 1. Launch the workbench
+### 1. Launch the workbench
 
 Install the CAD, verification, and UI extras, then launch the Streamlit app.
 
 ```text
 python -m pip install -e ".[cad,verify,ui]"
-formamech ui --workspace .formamech-runs/workbench/my-bracket --bundle bundles/notched-v1-cp-freeze
+formamech ui --legacy --workspace .formamech-runs/workbench/my-bracket --bundle bundles/notched-v1-cp-freeze
 ```
 
 FormaMech wheels and source distributions include the built Boundary Picker.
@@ -32,7 +104,7 @@ npm --prefix frontend/boundary-picker ci
 npm --prefix frontend/boundary-picker run build
 ```
 
-## 2. Five guided workflow stages
+### 2. Five guided workflow stages
 
 The study name and **Workbench stage** selector appear at the top of the page.
 The same five names appear in **Study progress**. To reopen a study, enter its
@@ -48,7 +120,7 @@ flowchart LR
     S4 --> S5["Trust Inspector"]
 ```
 
-### Stage 1 · Import CAD
+#### Stage 1 · Import CAD
 
 Upload a planar `.step`, `.stp`, or `.dxf` profile, choose its length unit and
 target mesh size, then select **Import Uploaded CAD**. The mesh summary reports
@@ -66,7 +138,7 @@ cancel active study jobs before replacing geometry.
 
 ![Workbench Stage 1: CAD upload, OpenCASCADE sample generator, and live mesh summary](assets/workflows/workbench_tab1_import.png)
 
-### Stage 2 · Boundary Picker
+#### Stage 2 · Boundary Picker
 
 Choose an edge with the keyboard-accessible selector or by clicking a segment
 or midpoint in the drawing. The outline, editor, and active assignment row
@@ -80,7 +152,7 @@ browser session. Field errors
 appear next to the fields. If another session has changed the study, use
 **Reload accepted conditions** and compare your draft before applying again.
 
-### Stage 3 · Material & Plan
+#### Stage 3 · Material & Plan
 
 Choose from all seven built-in hyperelastic constitutive models (Neo-Hookean,
 Mooney–Rivlin, Yeoh, Gent, HGO, single-family HGO, GOH), configure parameter
@@ -102,7 +174,7 @@ changes.
 
 ![Workbench Stage 3: Constitutive material selector, load envelope controls, and dry-run plan preview](assets/workflows/workbench_tab3_material_plan.png)
 
-### Stage 4 · Train & Qualify
+#### Stage 4 · Train & Qualify
 
 Launch detached `formamech compile` and `formamech qualify run` jobs directly
 from the browser. **Start Compile Job** and **Resume Compile** require a plan
@@ -120,7 +192,7 @@ compile** when its recorded checkpoint still matches the current plan and run.
 attribute to that job. New jobs retain their own reports even when a later run
 uses the same output directory.
 
-### Stage 5 · Trust Inspector
+#### Stage 5 · Trust Inspector
 
 Load a trained or shipped bundle. **Deployment evidence** shows its identity,
 policy, granted claim, and available FMU action. A verified gate enables
@@ -147,7 +219,7 @@ Inspector is hidden, choose **Evaluate selected bundle** to refresh the fields.
 
 ![Workbench Stage 5: Verification and Trust Inspector with field plots, admissibility metrics, and export controls](assets/workflows/workbench_tab5_trust_inspector.png)
 
-## 3. Reproducing a GUI workspace in CI
+### 3. Reproducing a GUI workspace in CI
 
 Once the workbench has prepared a current plan, run the same pipeline
 headlessly with the files under `--workspace`.

@@ -262,7 +262,9 @@ def render_material_identification_tab(st: Any) -> dict[str, Any] | None:
     left, right = st.columns([1.0, 1.6], gap="large")
     with left:
         op_path = st.text_input(
-            "Operator checkpoint", ".formamech-runs/run2/operator.pt", key="amat_op"
+            "Operator checkpoint",
+            ".formamech-runs/run2/operator.safetensors",
+            key="amat_op",
         )
         up = st.file_uploader(
             "Observation (.npz: load_factors, reactions, frame_f2d)",

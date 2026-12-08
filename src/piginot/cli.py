@@ -1132,13 +1132,48 @@ def _stateful_verify_tangent(args: argparse.Namespace) -> int:
 
 
 def _ui(args: argparse.Namespace) -> int:
-    """Launch the Verification & Trust Inspector Streamlit app (`formamech[ui]`)."""
+    """Open the Workbench; ``--legacy`` runs the classic Streamlit interface instead."""
+    if not getattr(args, "legacy", False):
+        return _ui_workbench(args)
+    return _ui_legacy(args)
+
+
+def _ui_workbench(args: argparse.Namespace) -> int:
+    """Serve the React Workbench with the defaults a person opening the app wants."""
+    if args.bundle is not None:
+        print(
+            f"{_program(args)} ui: --bundle only applies to --legacy. Copy the bundle "
+            "into the project folder or upload it in the Workbench.",
+            file=sys.stderr,
+        )
+    print(
+        "Opening the Workbench. The classic interface, which still holds the 2D study "
+        f"flow, is available with `{_program(args)} ui --legacy`.",
+        file=sys.stderr,
+    )
+    wb_args = argparse.Namespace(
+        program=_program(args),
+        workspace=args.workspace or Path(".formamech-runs/workbench/demo-project"),
+        host="127.0.0.1",
+        port=8765 if args.port is None else int(args.port),
+        no_open=bool(args.headless),
+        no_auth=False,
+        allow_host=[],
+        static_dir=None,
+        max_fem_solves=32,
+        max_dofs=150_000,
+    )
+    return _workbench(wb_args)
+
+
+def _ui_legacy(args: argparse.Namespace) -> int:
+    """Launch the classic Verification & Trust Inspector Streamlit app (`formamech[ui]`)."""
     import importlib.util
     import subprocess
 
     if importlib.util.find_spec("streamlit") is None:
         print(
-            f"{_program(args)} ui: requires optional extra {_program(args)}[ui] "
+            f"{_program(args)} ui --legacy: requires optional extra {_program(args)}[ui] "
             "(install with `pip install 'formamech[ui]'`)",
             file=sys.stderr,
         )
@@ -1151,7 +1186,7 @@ def _ui(args: argparse.Namespace) -> int:
         "run",
         str(app_path),
         "--server.port",
-        str(int(args.port)),
+        str(8501 if args.port is None else int(args.port)),
     ]
     if args.headless:
         cmd.extend(["--server.headless", "true"])
@@ -1165,6 +1200,88 @@ def _ui(args: argparse.Namespace) -> int:
         cmd.extend(extra_args)
     completed = subprocess.run(cmd, check=False)
     return int(completed.returncode)
+
+
+def _workbench(args: argparse.Namespace) -> int:
+    """Serve the React Workbench and its HTTP API (needs the [workbench] extra)."""
+    import importlib.util
+    import webbrowser
+
+    missing = [
+        name
+        for name in ("fastapi", "uvicorn", "numpy", "torch")
+        if importlib.util.find_spec(name) is None
+    ]
+    if missing:
+        print(
+            f"{_program(args)} workbench: missing {', '.join(missing)}. The Workbench "
+            "serves the full capability harness, so install the extras together "
+            "(pip install 'formamech[verify,workbench]')",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    import uvicorn
+
+    from piginot.harness import HarnessBudget
+    from piginot.workbench_api.app import create_app
+    from piginot.workbench_api.security import new_session_token
+
+    host = str(args.host)
+    loopback = host in ("127.0.0.1", "localhost", "::1")
+    if args.no_auth and not loopback:
+        print(
+            f"{_program(args)} workbench: --no-auth is only allowed on loopback",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    token = None if args.no_auth else new_session_token()
+    static_dir = args.static_dir
+    if static_dir is None:
+        import formamech
+
+        static_dir = Path(formamech.__file__).resolve().parent / "_workbench_assets"
+    allowed = ["127.0.0.1", "localhost", "[::1]", *args.allow_host]
+    if not loopback:
+        allowed.append(host)
+    app = create_app(
+        args.workspace,
+        token=token,
+        static_dir=static_dir,
+        allowed_hosts=tuple(allowed),
+        budget=HarnessBudget(
+            max_fem_solves=int(args.max_fem_solves), max_dofs=int(args.max_dofs)
+        ),
+    )
+    shown_host = "localhost" if loopback else host
+    url = f"http://{shown_host}:{int(args.port)}/"
+    if token is not None:
+        url += f"#token={token}"
+    has_ui = (Path(static_dir) / "index.html").is_file()
+    print(
+        json.dumps(
+            {
+                "status": "listening",
+                "url": url,
+                "workspace": str(Path(args.workspace).resolve()),
+                "app_bundle": has_ui,
+            },
+            sort_keys=True,
+        ),
+        flush=True,
+    )
+    if not has_ui:
+        print(
+            "note: the Workbench app bundle is not built; the API is available at "
+            "/api/v1 (build it with `npm run build` in frontend/workbench)",
+            file=sys.stderr,
+        )
+    if not args.no_open and has_ui:
+        webbrowser.open(url)
+    try:
+        uvicorn.run(app, host=host, port=int(args.port), log_level="warning")
+    except KeyboardInterrupt:
+        return EXIT_OK
+    return EXIT_OK
 
 
 def _mcp(args: argparse.Namespace) -> int:
@@ -1390,11 +1507,60 @@ def _qualify(args: argparse.Namespace) -> int:
     return EXIT_OK if run_res.qualified else EXIT_SCIENTIFIC_REFUSED
 
 
+def _export_parametric_3d_fmu(args: argparse.Namespace) -> int:
+    """Export a parametric 3D bundle directory as an FMU that embeds the bundle.
+
+    ``--require-qualified`` demands the held-out qualification written by
+    ``formamech cad parametric-3d qualify`` (or ``surrogate.qualify_parametric_3d``)
+    beside the bundle; the 2D deployment-gate manifest does not apply to 3D bundles.
+    """
+    from piginot.export import export_parametric_3d_to_fmu
+    from piginot.training.parametric_3d_bundle_info import (
+        read_qualification,
+        verified_claim_level,
+    )
+    from piginot.training.parametric_3d_engine import load_parametric_3d_bundle
+
+    if getattr(args, "include_onnx", False):
+        print(
+            f"{_program(args)} export: --include-onnx is not available for "
+            "parametric 3D bundles",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    try:
+        if getattr(args, "require_qualified", False):
+            bundle_hash = load_parametric_3d_bundle(args.bundle).bundle_hash
+            doc, why = read_qualification(args.bundle, bundle_hash=bundle_hash)
+            if verified_claim_level(doc) == "NOT_VERIFIED":
+                print(
+                    f"{_program(args)} export: this 3D bundle has not passed "
+                    f"qualification ({why or 'the report did not pass'}); run "
+                    "'cad parametric-3d qualify' first or drop --require-qualified",
+                    file=sys.stderr,
+                )
+                return EXIT_REFUSED
+        res = export_parametric_3d_to_fmu(
+            args.bundle, args.output, model_name=args.model_name
+        )
+        _emit(res.document(), None)
+        return EXIT_OK
+    except (OSError, ValueError) as exc:
+        print(f"{_program(args)} export: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
 def _export(args: argparse.Namespace) -> int:
     """Export a verified FormaMech bundle to ONNX or FMI 3.0 Co-Simulation FMU."""
     from piginot.bundle import BundleIntegrityError
     from piginot.export import export_bundle_to_fmu, export_bundle_to_onnx
     from piginot.serving.hybrid import MissingExtraError
+
+    if args.export_command == "fmu":
+        from piginot.training.parametric_3d_bundle_info import is_parametric_3d_bundle
+
+        if is_parametric_3d_bundle(args.bundle):
+            return _export_parametric_3d_fmu(args)
 
     if getattr(args, "require_qualified", False):
         from piginot.qualify import DeploymentGateError, enforce_deployment_gate
@@ -2529,18 +2695,64 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
 
     ui = subparsers.add_parser(
         "ui",
-        help="launch the Interactive Engineering Workbench & Trust Inspector (needs [ui] extra)",
+        help=(
+            "open the Workbench (needs [workbench] extra); --legacy runs the classic "
+            "Streamlit interface (needs [ui] extra)"
+        ),
     )
-    ui.add_argument("--bundle", type=Path, default=None)
+    ui.add_argument(
+        "--legacy",
+        action="store_true",
+        help="run the classic Streamlit interface, which still holds the 2D study flow",
+    )
+    ui.add_argument(
+        "--bundle", type=Path, default=None, help="bundle to open (--legacy only)"
+    )
     ui.add_argument(
         "--workspace",
         type=Path,
         default=None,
         help="canonical workbench project directory (default: .formamech-runs/workbench/demo-project)",
     )
-    ui.add_argument("--port", type=int, default=8501)
-    ui.add_argument("--headless", action="store_true")
+    ui.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="port (default 8765, or 8501 with --legacy)",
+    )
+    ui.add_argument(
+        "--headless", action="store_true", help="do not open a browser window"
+    )
     ui.set_defaults(handler=_ui)
+
+    wb = subparsers.add_parser(
+        "workbench",
+        help="serve the React Workbench and its HTTP API (needs [workbench] extra)",
+    )
+    wb.add_argument(
+        "--workspace",
+        type=Path,
+        default=Path(".formamech-runs/workbench/demo-project"),
+        help="project directory (default: .formamech-runs/workbench/demo-project)",
+    )
+    wb.add_argument("--host", default="127.0.0.1")
+    wb.add_argument("--port", type=int, default=8765)
+    wb.add_argument("--no-open", action="store_true", help="do not open a browser")
+    wb.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="disable the session token (loopback only; for local development)",
+    )
+    wb.add_argument(
+        "--allow-host",
+        action="append",
+        default=[],
+        help="additional Host header value to accept (repeatable)",
+    )
+    wb.add_argument("--static-dir", type=Path, default=None)
+    wb.add_argument("--max-fem-solves", type=int, default=32)
+    wb.add_argument("--max-dofs", type=int, default=150_000)
+    wb.set_defaults(handler=_workbench)
 
     mcp = subparsers.add_parser(
         "mcp",

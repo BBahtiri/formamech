@@ -52,6 +52,8 @@ Defined in `piginot.serving.snap` (`SnapMode`, `SolverAccelerationPolicy`, `reso
   - `formamech materials discover-femu --workspace <dir> [--observations <json>]`
   - `formamech cad parametric-3d train --material-artifact <artifact> --output <bundle>`
   - `formamech cad parametric-3d predict <bundle> --cad-params <json> --mode exact --snap auto`
+  - `formamech cad parametric-3d qualify <bundle> --count 3` (writes `qualification.json` beside the bundle)
+  - `formamech export fmu <3d-bundle-dir> --output <file.fmu> [--require-qualified]` (embeds the bundle and carries its qualification)
   - `formamech predict <bundle> --request <json> --mode exact --snap auto --receipt`
 
 ## 4. Fail-Closed Interoperability Gates (`G-INTEROP-1..5`)

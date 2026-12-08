@@ -1,0 +1,177 @@
+import { useSearchParams } from "react-router-dom";
+import { CapabilityTool } from "../components/CapabilityTool";
+import {
+  ArmView,
+  MpcView,
+  SlipView,
+  isArmRun,
+  isMpcResult,
+  WrenchTraceView,
+  isSlipSweep,
+  isWrenchTrace,
+} from "../components/ControllerResults";
+import { SafetyExplorer } from "../components/SafetyExplorer";
+import { SoftRobotCards } from "../components/SoftRobotCards";
+import { Tabs } from "../kit";
+import { PageView } from "./PageView";
+
+const CONTROLLERS = [
+  { id: "mpc", label: "Track a target (MPC)", detail: "A real-time planner behind the safety filter." },
+  { id: "arm", label: "Steer a tendon arm", detail: "Closed-loop shape control around an obstacle." },
+  { id: "slip", label: "Tactile slip", detail: "How far a gripper pad can be sheared before it slips." },
+  { id: "import", label: "Import a simulator log", detail: "Bring contact forces from MuJoCo, Newton or ROS 2 into the project." },
+] as const;
+
+type ControllerId = (typeof CONTROLLERS)[number]["id"];
+
+function Controllers() {
+  const [params, setParams] = useSearchParams();
+  const requested = params.get("controller");
+  const id: ControllerId = CONTROLLERS.some((c) => c.id === requested) ? (requested as ControllerId) : "mpc";
+  const current = CONTROLLERS.find((c) => c.id === id) ?? CONTROLLERS[0];
+  return (
+    <section className="stack">
+      <h2>Controllers</h2>
+      <Tabs
+        label="Controllers"
+        tabs={CONTROLLERS}
+        value={id}
+        onChange={(next) => setParams({ controller: next }, { replace: true })}
+      >
+      <p className="muted">{current.detail}</p>
+
+      {id === "mpc" ? (
+        <CapabilityTool
+          capability="control.mpc_track"
+          title="Model-predictive control with the safety filter"
+          intro={
+            <>
+              The planner chooses the command by optimising over the next moments with a model that assumes a nominal
+              mass or friction, and the plant has the actual one. The wall is at 1.0, so the default target of 1.2 is
+              beyond it: watch the controller drive through the wall without the filter and stop at it with the filter.
+              Pick a target below 1.0 to see plain tracking.
+            </>
+          }
+          initial={{
+            scenario: "block_wall",
+            target_position: 1.2,
+            true_uncertainty: 1.0,
+            steps: 80,
+            horizon: 12,
+            safety_filter: true,
+            compare_unfiltered: true,
+          }}
+          runLabel="Run the controller"
+          view={(r) => (isMpcResult(r) ? <MpcView result={r} /> : null)}
+        />
+      ) : null}
+
+      {id === "arm" ? (
+        <CapabilityTool
+          capability="control.steer_tendon_arm_clik"
+          title="Steer a tendon-driven arm"
+          intro={
+            <>
+              Uses the same Cosserat arm as the tendon analysis on the Analysis page. With no target given it aims at the
+              tip of a pose the arm can reach (tendon tensions 5, 2, 0, 0 N). The sphere below sits on the arm&apos;s
+              natural path, so the controller has to bend around it. Each update solves the arm several times, so this
+              runs as a background job and takes about a minute.
+            </>
+          }
+          initial={{
+            length_mm: 180,
+            num_disks: 4,
+            youngs_modulus_mpa: 58000,
+            poisson_ratio: 0.33,
+            outer_radius_mm: 1.1,
+            inner_radius_mm: 0,
+            start_tensions_n: [0.5, 0.5, 0, 0],
+            max_tension_n: 15,
+            iterations: 10,
+            tolerance_mm: 1,
+            obstacle_center_mm: [23, 6, 105],
+            obstacle_radius_mm: 9,
+            safety_filter: true,
+            safety_margin_mm: 0.5,
+            max_clearance_loss_per_step: 0.5,
+          }}
+          runLabel="Steer the arm"
+          view={(r) => (isArmRun(r) ? <ArmView run={r} /> : null)}
+        />
+      ) : null}
+
+      {id === "slip" ? (
+        <CapabilityTool
+          capability="control.tactile_slip_sweep"
+          title="Shear a tactile pad until it slips"
+          intro={
+            <>
+              Presses a probe into the elastomer pad of the tactile contact analysis and shears it in steps, solving the
+              contact each time. It reports the shear at which the first taxel reaches the friction limit, which is the
+              number a grasp controller needs to keep a safe margin. One solve per step.
+            </>
+          }
+          initial={{
+            youngs_modulus_mpa: 0.25,
+            poisson_ratio: 0.48,
+            friction_mu: 0.65,
+            probe_x_mm: 9,
+            probe_y_mm: 12,
+            depth_mm: 0.6,
+            indenter_radius_mm: 4,
+            shear_max_mm: 1.2,
+            steps: 7,
+          }}
+          runLabel="Sweep the shear"
+          view={(r) => (isSlipSweep(r) ? <SlipView sweep={r} /> : null)}
+        />
+      ) : null}
+
+      {id === "import" ? (
+        <CapabilityTool
+          capability="robotics.import_wrench_trace"
+          title="Import a contact-wrench log"
+          intro={
+            <>
+              A CSV or JSON file with the columns t, fx, fy, fz and optionally tx, ty, tz, as logged by MuJoCo, Newton,
+              Genesis or ROS 2. Forces are in N. Torques are converted to N mm, so tell it the log&apos;s unit: the default
+              multiplier of 1000 is for N m. The file is hashed, so the log you analysed can be told apart later.
+            </>
+          }
+          example={{ kind: "wrench_trace", field: "input_path" }}
+          initial={{ source_simulator: "mujoco", body_name: "end_effector", torque_unit_scale_to_n_mm: 1000 }}
+          runLabel="Import the log"
+          view={(r) => (isWrenchTrace(r) ? <WrenchTraceView trace={r} /> : null)}
+        />
+      ) : null}
+      </Tabs>
+    </section>
+  );
+}
+
+/** Robotics hub: soft-robot physics, then controllers, then the contact safety filter on its own. */
+export function RoboticsPage() {
+  return (
+    <PageView
+      pageId="robotics"
+      lead={
+        <>
+          <section className="stack">
+            <h2>Soft-robot physics</h2>
+            <p className="muted">
+              Actuators, tendon arms and tactile fingers are analyses like any other: they use the material and
+              geometry of this project. Each card opens the Analysis page ready on that physics.
+            </p>
+            <SoftRobotCards />
+          </section>
+          <Controllers />
+          <section className="stack">
+            <h2>Safety filter on its own</h2>
+            <SafetyExplorer />
+          </section>
+          <h2>All robotics capabilities</h2>
+        </>
+      }
+    />
+  );
+}

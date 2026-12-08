@@ -1,0 +1,138 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Fragment, useState } from "react";
+import { ApiError, api } from "../api/client";
+import { Button, Card, EmptyState, ReceiptChip, Spinner, StatusBadge } from "../kit";
+import { useLedger } from "../lib/queries";
+
+/** Hash-chain verdict for the session ledger, shared by Certify and Deliver. */
+export function useLedgerVerification() {
+  return useQuery({
+    queryKey: ["ledger-verify"],
+    queryFn: api.verifyLedger,
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+/** Every capability call this project made, with a button that re-checks the chain. */
+export function LedgerPanel() {
+  const qc = useQueryClient();
+  const { data, isLoading } = useLedger();
+  const verify = useLedgerVerification();
+  const [filter, setFilter] = useState("");
+  const [onlyProblems, setOnlyProblems] = useState(false);
+  const [open, setOpen] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const entries = [...(data?.entries ?? [])].reverse();
+  const shown = entries.filter(
+    (e) => e.capability.includes(filter.trim()) && (!onlyProblems || !e.ok),
+  );
+
+  const recheck = async () => {
+    setError(null);
+    try {
+      await qc.invalidateQueries({ queryKey: ["ledger"] });
+      await qc.fetchQuery({ queryKey: ["ledger-verify"], queryFn: api.verifyLedger, staleTime: 0 });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    }
+  };
+
+  if (isLoading) return <Spinner />;
+  if (!data || data.total === 0) {
+    return (
+      <EmptyState
+        title="Nothing recorded yet"
+        detail="Every capability you run is written to a tamper-evident ledger. It appears here after your first run."
+      />
+    );
+  }
+
+  const v = verify.data;
+  return (
+    <Card>
+      <div className="stack">
+        <div className="row spread">
+          <div className="row">
+            {v ? (
+              <StatusBadge tone={v.ok ? "ok" : "refused"}>
+                {v.ok ? `hash chain intact, ${data.total} entries` : "hash chain broken"}
+              </StatusBadge>
+            ) : (
+              <Spinner label="Checking" />
+            )}
+            <span className="muted">Each entry contains the hash of the one before it, so edits show.</span>
+          </div>
+          <Button onClick={() => void recheck()}>Verify again</Button>
+        </div>
+        {v && !v.ok ? (
+          <div className="banner" role="alert">
+            {v.errors.join("; ")}
+          </div>
+        ) : null}
+        {error ? (
+          <div className="banner" role="alert">
+            {error}
+          </div>
+        ) : null}
+        <div className="row">
+          <input
+            aria-label="Filter by capability"
+            placeholder="Filter by capability"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            style={{ width: 260 }}
+          />
+          <label className="row muted" style={{ gap: 6 }}>
+            <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} /> Only
+            refusals and failures
+          </label>
+          <span className="muted">
+            {shown.length} of {entries.length} shown
+            {data.total > entries.length ? ` (latest ${entries.length} of ${data.total})` : ""}
+          </span>
+        </div>
+        <table className="table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Capability</th>
+              <th>Outcome</th>
+              <th>Time</th>
+              <th>Receipt</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((e) => (
+              <Fragment key={e.index}>
+                <tr onClick={() => setOpen(open === e.index ? null : e.index)} style={{ cursor: "pointer" }}>
+                  <td className="muted mono">{e.index}</td>
+                  <td className="mono">{e.capability}</td>
+                  <td>
+                    <StatusBadge tone={e.ok ? "ok" : "refused"}>
+                      {e.ok ? (e.dry_run ? "dry run" : "ok") : (e.error_code ?? "failed").toLowerCase()}
+                    </StatusBadge>
+                  </td>
+                  <td className="muted mono">
+                    {e.timestamp_utc.replace("T", " ").replace("Z", "")} · {e.wall_time_s.toFixed(2)} s
+                  </td>
+                  <td>
+                    <ReceiptChip sha={e.receipt_sha256} />
+                  </td>
+                </tr>
+                {open === e.index ? (
+                  <tr>
+                    <td colSpan={5}>
+                      <pre className="json">{JSON.stringify({ arguments: e.arguments, artifacts: e.artifact_paths, entry_sha256: e.entry_sha256 }, null, 2)}</pre>
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}

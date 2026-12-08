@@ -34,7 +34,7 @@ jobs:
       - name: Install development environment
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,geometry,physics,fem,ml,verify,cad-gpl,plot,ui,mcp]"
+          python -m pip install -e ".[dev,geometry,physics,fem,ml,verify,cad-gpl,plot,ui,mcp,workbench]"
       - name: Lint
         run: python -m ruff check .
       - name: Check formatting
@@ -93,6 +93,28 @@ jobs:
         run: python -m coverage report --include="src/piginot/cad/importing_3d.py,src/piginot/fem/backend_3d.py,src/piginot/training/energy_engine_3d.py" --fail-under=85
       - name: Audit dependencies
         run: python -m pip_audit
+
+  workbench-app:
+    name: Workbench React app
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/workbench/package-lock.json
+      - name: Install, typecheck, test and build
+        run: |
+          npm --prefix frontend/workbench ci
+          npm --prefix frontend/workbench run typecheck
+          npm --prefix frontend/workbench test
+          npm --prefix frontend/workbench run build
+      - name: Built assets are committed and up to date
+        run: git diff --exit-code -- src/formamech/_workbench_assets
 
   workbench-ui:
     name: Windows workbench and installed wheels

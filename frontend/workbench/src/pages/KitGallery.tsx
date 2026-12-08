@@ -1,0 +1,68 @@
+import { Button, Card, CostChip, EmptyState, EpistemicBanner, Kbd, ReceiptChip, Spinner, Stat, StatusBadge } from "../kit";
+
+/** Visual reference for every kit component, used for screenshot baselines. */
+export function KitGallery() {
+  return (
+    <>
+      <div className="page-head">
+        <span className="eyebrow">Design system</span>
+        <h1>UI kit</h1>
+        <p className="muted">Linear theme. One primary action per view; colour carries meaning only on trust badges.</p>
+      </div>
+      <Card>
+        <div className="stack">
+          <h3>Buttons</h3>
+          <div className="row">
+            <Button variant="primary">Primary</Button>
+            <Button>Secondary</Button>
+            <Button variant="tertiary">Tertiary</Button>
+            <Button variant="primary" disabled>
+              Disabled
+            </Button>
+          </div>
+        </div>
+      </Card>
+      <Card>
+        <div className="stack">
+          <h3>Trust badges</h3>
+          <div className="row">
+            <StatusBadge tone="certified">Certified</StatusBadge>
+            <StatusBadge tone="heldout">Held out</StatusBadge>
+            <StatusBadge tone="fallback">Fell back to FEM</StatusBadge>
+            <StatusBadge tone="refused">Refused</StatusBadge>
+            <StatusBadge tone="unverified">Not verified</StatusBadge>
+            <StatusBadge tone="running">Running</StatusBadge>
+          </div>
+        </div>
+      </Card>
+      <Card>
+        <div className="stack">
+          <h3>Cost chips, receipt, shortcut</h3>
+          <div className="row">
+            <CostChip cost="ZERO_SOLVE" />
+            <CostChip cost="SURROGATE" />
+            <CostChip cost="SOLVER_ORACLE" />
+            <CostChip cost="TRAINING_JOB" />
+            <ReceiptChip sha="3f2a9c1b7d4e5f60aabbccdd" />
+            <Kbd>Ctrl</Kbd>
+            <Kbd>K</Kbd>
+            <Spinner />
+          </div>
+        </div>
+      </Card>
+      <div className="grid grid-3">
+        <Card>
+          <Stat label="speed-up vs FEM" value="3,348×" hint="mono numbers" />
+        </Card>
+        <Card featured>
+          <Stat label="featured card" value="0.000 mm" />
+        </Card>
+        <Card>
+          <Stat label="residual" value="1.2e-12" />
+        </Card>
+      </div>
+      <EmptyState title="Empty state" detail="One sentence and exactly one next action." action={<Button variant="primary">Next action</Button>} />
+      <EpistemicBanner>Numerical verification against the declared discrete FEM model only.</EpistemicBanner>
+    </>
+  );
+}

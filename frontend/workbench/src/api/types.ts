@@ -1,0 +1,288 @@
+export type CostClass = "ZERO_SOLVE" | "SURROGATE" | "SOLVER_ORACLE" | "TRAINING_JOB";
+
+export interface PageInfo {
+  id: string;
+  title: string;
+  group: string;
+}
+
+export interface CapabilitySummary {
+  name: string;
+  domain: string;
+  summary: string;
+  cost_class: CostClass;
+  default_fem_solves: number;
+  tags: string[];
+  page: string | null;
+}
+
+export interface CapabilityDoc extends CapabilitySummary {
+  description: string;
+  epistemic_scope: string;
+  idempotent: boolean;
+  version: string;
+  input_schema: Record<string, unknown>;
+}
+
+export interface Envelope {
+  ok: boolean;
+  capability: string;
+  dry_run: boolean;
+  result: Record<string, unknown> | null;
+  error_code: string | null;
+  error_message: string | null;
+  recovery_hint: string | null;
+  allowed_next_actions: string[];
+  artifact_paths: string[];
+  receipt_sha256: string | null;
+  wall_time_s: number;
+  budget: Record<string, unknown>;
+}
+
+export type JobState = "PENDING" | "RUNNING" | "SUCCEEDED" | "REFUSED" | "FAILED" | "CANCELLED";
+
+export interface Job {
+  id: string;
+  capability: string;
+  dry_run: boolean;
+  state: JobState;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  exit_code: number | null;
+  error: string | null;
+  ok: boolean | null;
+  result?: Envelope | null;
+}
+
+export interface NextAction {
+  page: string;
+  title: string;
+  detail: string;
+}
+
+export interface TimedFile {
+  path: string;
+  mtime: number;
+}
+
+export interface Project {
+  name: string;
+  root: string;
+  created_at: string | null;
+  geometry: { path: string; kind: string; bytes: number }[];
+  previews: TimedFile[];
+  results: TimedFile[];
+  stale_results: string[];
+  bundles: string[];
+  receipts: string[];
+  ledger: { serving: boolean; harness: boolean };
+  legacy: { two_d: boolean; three_d: boolean };
+  job_count: number;
+  next_action: NextAction;
+}
+
+export interface DoctorCheck {
+  id: string;
+  label: string;
+  ok: boolean;
+  fix: string | null;
+  license: string;
+}
+
+export interface Doctor {
+  checks: DoctorCheck[];
+  all_ok: boolean;
+  cuda_available: boolean | null;
+}
+
+export interface Measurement {
+  value: number;
+  runs: number;
+  capability: string;
+}
+
+export type MeasurementRole =
+  | "fem_seconds"
+  | "retrain_seconds"
+  | "lora_adapt_seconds"
+  | "inference_seconds";
+
+export type Measurements = Record<MeasurementRole, Measurement | null>;
+
+export interface ReuseCosts {
+  fem_seconds: number;
+  inference_seconds: number;
+  lora_adapt_seconds: number;
+  retrain_seconds: number;
+  recalibration_cases: number;
+  lora_rollback_probability: number;
+}
+
+export interface ReuseDecision {
+  option: string;
+  reason: string;
+  expected_queries: number;
+  option_seconds: Record<string, number>;
+  break_even_queries: Record<string, number | null>;
+}
+
+export interface ReuseCurves {
+  queries: number[];
+  series: Record<string, number[]>;
+  winner: string[];
+  decision: ReuseDecision;
+}
+
+export interface PreviewMesh {
+  nodes_mm: number[][];
+  triangles: number[][];
+  face_groups: { face_tag: string; area_mm2: number; triangle_indices: number[] }[];
+  node_count: number;
+  cell_count: number;
+}
+
+export interface FieldArray {
+  shape: number[];
+  min: number;
+  max: number;
+  data: number[];
+}
+
+export interface FieldSet {
+  path: string;
+  fields: Record<string, FieldArray>;
+}
+
+export interface ProjectFile {
+  path: string;
+  bytes: number;
+  mtime: number;
+}
+
+export interface SessionInfo {
+  session_id: string;
+  snapshot: { metadata: SessionMetadata };
+  budget: Record<string, unknown>;
+  busy_job: string | null;
+}
+
+export interface SessionMetadata {
+  active_material_artifact: string | null;
+  active_material_model: string | null;
+  active_material_admitted: boolean | null;
+  active_parametric_bundle_3d: string | null;
+  fem_solves_used: number;
+  fem_solves_remaining: number;
+  max_fem_solves: number;
+  training_epochs_used: number;
+  training_epochs_remaining: number;
+  max_training_epochs: number;
+  [key: string]: unknown;
+}
+
+export interface ParametricBundle {
+  schema: string;
+  bundle_hash: string;
+  claim_level: string;
+  train_count: number;
+  training_mode: string;
+  spec: {
+    name: string;
+    template_name: string;
+    unit: string;
+    parameters: { name: string; lower: number; upper: number; initial: number; unit: string }[];
+    fixed_constants: Record<string, number>;
+  };
+  physics: { youngs_modulus_mpa: number; poisson_ratio: number };
+  ood_detector: { threshold: number };
+}
+
+/** qualification.json: what a parametric 3D bundle earned against held-out FEM solves. */
+export interface ParametricQualification {
+  schema: string;
+  bundle_hash: string;
+  passed: boolean;
+  granted_claim_level: string;
+  holdout_count: number;
+  ood_probe_count: number;
+  ood_refusal_rate: number;
+  /** null when a held-out design could not be evaluated at all. */
+  mean_displacement_rel_l2: number | null;
+  max_displacement_rel_l2: number | null;
+  mean_error_limit?: number;
+  reason: string;
+}
+
+export interface OodReport {
+  status: string;
+  accepted: boolean;
+  mahalanobis_distance: number;
+  threshold: number;
+  reason: string;
+}
+
+export interface ParametricPrediction {
+  parameters: Record<string, number>;
+  mode: "fast" | "certified" | "exact";
+  accepted: boolean;
+  ood_report: OodReport;
+  volume_mm3: number | null;
+  max_displacement_mm: number | null;
+  peak_von_mises_mpa: number | null;
+  compliance_n_mm: number | null;
+  min_det_f: number | null;
+  displacement_rel_l2_error: number | null;
+  wall_time_s: number;
+  claim_level: string;
+  serving_path: string;
+  escalated: boolean;
+  reason: string;
+  trust_receipt_sha256: string | null;
+  trust_receipt?: Record<string, unknown> | null;
+}
+
+export interface MaterialIdentification {
+  claim_level: string;
+  inference_ms: number;
+  theta_size: number;
+  theta_sha256: string;
+  checks: {
+    stress_free_reference_max_abs_mpa: number;
+    objectivity_rel_error: number;
+    all_finite: boolean;
+  };
+  uniaxial_response: { stretch: number[]; nominal_stress_mpa: number[] };
+  material_state_path?: string;
+  epistemic_note: string;
+}
+
+export interface LedgerEntry {
+  index: number;
+  capability: string;
+  ok: boolean;
+  dry_run: boolean;
+  error_code: string | null;
+  timestamp_utc: string;
+  wall_time_s: number;
+  receipt_sha256: string | null;
+  entry_sha256: string;
+  arguments: Record<string, unknown>;
+  artifact_paths: string[];
+}
+
+export interface LedgerPage {
+  total: number;
+  offset: number;
+  entries: LedgerEntry[];
+}
+
+export interface LedgerVerify {
+  ok: boolean;
+  errors: string[];
+}
+
+export interface ReceiptVerification {
+  verified: boolean;
+  errors: string[];
+}

@@ -31,13 +31,14 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import torch
 from numpy.typing import NDArray
 from torch import nn
 
+from piginot.contracts import canonical_json_bytes, strict_json_loads
 from piginot.materials.neural_polyconvex import (
     PolyconvexNeuralConfig,
     PolyconvexNeuralMaterial,
@@ -232,33 +233,76 @@ def stacked_state_document(op: AmortizedPannOperator) -> Mapping[str, object]:
 
 
 OPERATOR_SCHEMA = "formamech.amortized-constitutive-checkpoint-v1"
+_CHECKPOINT_SUFFIX = ".safetensors"
+
+
+def _require_safetensors_path(path: str | Path) -> Path:
+    """Checkpoints are safetensors only: pickle-based formats are never deserialised."""
+    out = Path(path)
+    if out.suffix.lower() != _CHECKPOINT_SUFFIX:
+        raise ValueError(
+            f"{out.name}: amortized operator checkpoints are {_CHECKPOINT_SUFFIX} files; "
+            "pickle formats (.pt, .pth, .bin) are not loaded. Re-save the operator with "
+            "save_amortized_operator to a .safetensors path."
+        )
+    return out
 
 
 def save_amortized_operator(op: AmortizedPannOperator, path: str | Path) -> Path:
-    """Persist weights together with the configuration needed to rebuild the operator."""
+    """Persist weights together with the configuration needed to rebuild the operator.
+
+    The file is a safetensors archive: tensors plus a string header carrying the schema
+    and the configuration, so loading never executes anything from the file.
+    """
+    try:
+        from safetensors.torch import save as save_safetensors
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("install formamech[ml] to save operator weights") from exc
+
+    out = _require_safetensors_path(path)
     cfg = op.config
-    payload = {
-        "schema": OPERATOR_SCHEMA,
-        "config": {
-            "pann": cfg.pann.document(),
-            "n_reactions": cfg.n_reactions,
-            "reaction_scale_n": cfg.reaction_scale_n,
-            "width": cfg.width,
-            "seed": cfg.seed,
-        },
-        "state_dict": op.state_dict(),
+    config_doc = {
+        "pann": cfg.pann.document(),
+        "n_reactions": cfg.n_reactions,
+        "reaction_scale_n": cfg.reaction_scale_n,
+        "width": cfg.width,
+        "seed": cfg.seed,
     }
-    out = Path(path)
+    tensors = {
+        name: tensor.detach().contiguous().cpu().clone()
+        for name, tensor in op.state_dict().items()
+    }
+    payload = save_safetensors(
+        tensors,
+        metadata={
+            "schema": OPERATOR_SCHEMA,
+            "config": canonical_json_bytes(config_doc).decode("utf-8"),
+        },
+    )
     out.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(payload, out)
+    out.write_bytes(payload)
     return out
 
 
 def load_amortized_operator(path: str | Path) -> AmortizedPannOperator:
-    """Load a checkpoint; a bare ``state_dict`` is read against the default configuration."""
-    raw = torch.load(Path(path), map_location="cpu", weights_only=True)
-    if isinstance(raw, Mapping) and raw.get("schema") == OPERATOR_SCHEMA:
-        c = raw["config"]
+    """Load a checkpoint; a bare tensor file is read against the default configuration."""
+    try:
+        from safetensors import SafetensorError, safe_open
+    except ModuleNotFoundError as exc:
+        raise RuntimeError("install formamech[ml] to load operator weights") from exc
+
+    source = _require_safetensors_path(path)
+    try:
+        with safe_open(str(source), framework="pt", device="cpu") as f:
+            meta = dict(f.metadata() or {})
+            state = {name: f.get_tensor(name) for name in f.keys()}  # noqa: SIM118
+    except SafetensorError as exc:
+        raise ValueError(
+            f"{source.name} is not a valid safetensors file: {exc}"
+        ) from exc
+
+    if meta.get("schema") == OPERATOR_SCHEMA:
+        c = cast("Mapping[str, Any]", strict_json_loads(meta["config"]))
         cfg = AmortizedConstitutiveConfig(
             pann=PolyconvexNeuralConfig.from_document(dict(c["pann"])),
             n_reactions=int(c["n_reactions"]),
@@ -266,12 +310,10 @@ def load_amortized_operator(path: str | Path) -> AmortizedPannOperator:
             width=int(c["width"]),
             seed=int(c["seed"]),
         )
-        state = raw["state_dict"]
     else:
         cfg = AmortizedConstitutiveConfig()
-        state = raw
     op = AmortizedPannOperator(cfg)
-    op.load_state_dict(state)
+    op.load_state_dict(state)  # strict: a wrong key or shape is an error
     op.eval()
     return op
 

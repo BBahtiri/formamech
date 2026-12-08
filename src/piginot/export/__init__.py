@@ -11,6 +11,13 @@ from piginot.export.fmu_export import (
     evaluate_fmu_step,
     export_bundle_to_fmu,
 )
+from piginot.export.fmu_export_3d import (
+    FMU_3D_MANIFEST_SCHEMA,
+    Fmu3DStepResult,
+    Parametric3DFmuInstance,
+    evaluate_parametric_3d_fmu_step,
+    export_parametric_3d_to_fmu,
+)
 from piginot.export.onnx_export import (
     ONNX_EXPORT_SCHEMA,
     ONNX_PARITY_MACHINE,
@@ -45,6 +52,7 @@ from piginot.export.webgpu_export import (
 )
 
 __all__ = (
+    "FMU_3D_MANIFEST_SCHEMA",
     "FMU_LIFECYCLE_MACHINE",
     "FMU_MANIFEST_SCHEMA",
     "GLB_EXPORT_SCHEMA",
@@ -56,12 +64,14 @@ __all__ = (
     "WEBGPU_PARITY_SCHEMA",
     "WEBGPU_SCENE_RELPATH",
     "WEBGPU_SCENE_SCHEMA",
+    "Fmu3DStepResult",
     "FmuExportResult",
     "FmuLifecycleState",
     "FmuStepResult",
     "OnnxExportModule",
     "OnnxExportResult",
     "OnnxParityStatus",
+    "Parametric3DFmuInstance",
     "VtuExportResult",
     "WebGpuParameterAxis",
     "WebGpuParityReport",
@@ -72,10 +82,12 @@ __all__ = (
     "build_webgpu_scene_from_mesh3d",
     "compute_webgpu_scene_parity",
     "evaluate_fmu_step",
+    "evaluate_parametric_3d_fmu_step",
     "export_bundle_to_fmu",
     "export_bundle_to_onnx",
     "export_deformed_glb",
     "export_fields_to_vtu",
     "export_fmb_for_webgpu",
+    "export_parametric_3d_to_fmu",
     "export_trajectory_to_pvd",
 )

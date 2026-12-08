@@ -13,7 +13,7 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 - **Physics-first variational operators & neural materials:** Label-free and multi-fidelity energy operators (`Surface3DEnergyOperator`, `MultiTopologyOperator3D`, `Multiphysics3DOperator`), exact ADF Dirichlet lifting, budgeted `<= 10%` 3D LoRA adaptation, and finite-strain [Polyconvex Augmented Neural Networks (PANN) with POD+ESCW hyperreduced FEMU](neural_femu.md).
 - **End-to-end 2D/3D CAD, multiphysics, SimOps & watertight STEP:** OpenCASCADE 2D/3D STEP/DXF import, solver-agnostic `.inp`/`.cdb`/`.bdf`/`.k`/VTU archive ingestion, NAFEMS-verified 3D structural & ETM/CHT solvers, and FEM-certified 3D SIMP + DfM synthesis outputting watertight ISO-10303-21 B-Rep STEP solids.
 - **Real-time robotics physics AI & 1M-node CPU scaling:** 3D SDF contact & DiffMJX CFD, `SE(3)` Cosserat & Capstan tendons, 3D Prony+Mullins follower-pressure FEM, passive Port-Hamiltonian QP-MPC + online `ACP-CQR` CBF, operator CLIK, online 2-probe `PANO` tissue ID, zero-copy C-ABI two-way simulator coupling, and `1M`-node CPU surface scaling.
-- **Autonomous AI-agent harness & 2D/3D workbench:** Native 18-tool MCP 2024-11-05 server, progressive discovery CLI (`formamech agent`), hash-chained `ledger.jsonl`, HTTP serving API (`formamech serve-api`), and guided browser GUI (`formamech ui`) with React 19 + Three.js 3D WebGL B-Rep picking.
+- **Autonomous AI-agent harness & 2D/3D workbench:** Native 18-tool MCP 2024-11-05 server, progressive discovery CLI (`formamech agent`), hash-chained `ledger.jsonl`, HTTP serving API (`formamech serve-api`), and the React Workbench (`formamech ui`), with the classic Streamlit interface for 2D studies behind `--legacy`.
 
 ---
 
@@ -28,7 +28,7 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 | Define custom isotropic or fibre-reinforced strain-energy laws | [Problem Specification](problem-spec.md) · [Custom Materials](campaigns/s29-custom-material.md) |
 | Run hierarchical training, multi-CAD OOD/LoRA, active FEM, DWR trust reports, design opt & viscoelasticity | [Advanced Workflows (P1–P6)](advanced-workflows.md) |
 | Policy-driven 7-family numerical qualification, conformal calibration & deployment gates | [Model Qualification (`formamech qualify`)](qualification.md) |
-| Interactive 2D & 3D WebGL browser GUI | [Interactive Workbench (`formamech ui`)](workbench.md) |
+| Browser Workbench (and the classic 2D interface) | [Workbench (`formamech ui`)](workbench.md) |
 
 ### 3D Mechanics, Multiphysics, Preconditioning & AI-Agent Platform
 

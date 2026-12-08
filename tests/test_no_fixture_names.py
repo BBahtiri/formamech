@@ -9,6 +9,7 @@ BUILT_FRONTEND_ASSET_DIRS = frozenset(
     {
         SOURCE_ROOT / "formamech" / "_boundary_picker_assets",
         SOURCE_ROOT / "formamech" / "_viewer_3d_assets",
+        SOURCE_ROOT / "formamech" / "_workbench_assets",
     }
 )
 

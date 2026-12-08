@@ -478,6 +478,21 @@ def _register_run2_robotics_capabilities(reg: CapabilityRegistry) -> None:
                 uncertainty_range=(urange[0], urange[1]),
                 seed=int(args.get("seed", 0)),
             )
+            if args.get("compare_unfiltered"):
+                # Same truth and nominal command with the filter off, so the benefit of
+                # the filter is visible. Its margin is not computed (NaN), recorded as null.
+                bare = simulate_closed_loop(
+                    scenario,
+                    x0=(state[0], state[1]),
+                    true_uncertainty=truth,
+                    steps=int(args["simulate_steps"]),
+                    u_nominal=u_nominal,
+                    uncertainty_range=(urange[0], urange[1]),
+                    seed=int(args.get("seed", 0)),
+                    filtered=False,
+                )
+                bare["rollout_margin"] = [None] * len(bare["rollout_margin"])
+                out["closed_loop_unfiltered"] = bare
         return out
 
     reg.register(
@@ -515,6 +530,11 @@ def _register_run2_robotics_capabilities(reg: CapabilityRegistry) -> None:
                     "horizon": {"type": "integer", "minimum": 1, "maximum": 200},
                     "num_candidates": {"type": "integer", "minimum": 3, "maximum": 256},
                     "simulate_steps": {"type": "integer", "minimum": 1, "maximum": 400},
+                    "compare_unfiltered": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "With simulate_steps, also return the same run with the filter off.",
+                    },
                     "seed": {"type": "integer"},
                 },
                 "additionalProperties": False,
@@ -531,6 +551,13 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     _register_v6_robotics_capabilities(reg)
     _register_v7_robotics_capabilities(reg)
     _register_run2_robotics_capabilities(reg)
+    from piginot.harness.domains.robotics_controllers import (
+        register_bridge_capabilities,
+        register_controller_capabilities,
+    )
+
+    register_controller_capabilities(reg)
+    register_bridge_capabilities(reg)
 
 
 __all__ = ("register_capabilities",)
