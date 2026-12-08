@@ -65,6 +65,43 @@ Every animation below is driven live on CPU by **FormaMech's 3D Neural Operator 
 
 ---
 
+## The Workbench
+
+FormaMech ships a browser app for people who would rather not start from JSON and a terminal. It runs on your machine, works on one project folder, and sits on the same 68 harness capabilities as the command line and the MCP server, so what you do on a page is what an agent or a CI job can do, under the same budget limits and the same hash-chained audit ledger. The pages share the project: a part made on the Geometry page is what Analysis solves, a material calibrated on Validate pre-fills an analysis, a trained surrogate shows up on Deliver, and every step lands in the ledger that Certify checks.
+
+| **Analysis**: von Mises stress on a bracket, solved in the background | **Validate**: ground a simulation with physical tests |
+| :---: | :---: |
+| ![Workbench Analysis page showing the von Mises stress field of an L-bracket in 3D](docs/assets/workbench/workbench-analysis.png) | ![Workbench Validate page showing holdout error before and after grounding with tests, with the scope note and a label that the numbers come from a synthetic example file](docs/assets/workbench/workbench-validate.png) |
+| **Robotics**: an MPC held at the wall by the contact safety filter | **Light theme** (dark is the default) |
+| ![Workbench Robotics page showing a controller that overshoots the safe limit without the filter and stays inside it with the filter](docs/assets/workbench/workbench-robotics.png) | ![Workbench Analysis page in the light theme](docs/assets/workbench/workbench-analysis-light.png) |
+
+```bash
+pip install "formamech[all-mit,workbench]"      # from a source checkout: pip install -e ".[cad,verify,workbench]"
+formamech ui --workspace my-project
+```
+
+The command prints a local address with a one-time session token and opens it. A new project starts with a two-step guided start: add a sample block (or upload a STEP file), then run a stress analysis.
+
+| Page | What you do there |
+| :--- | :--- |
+| **Geometry** | Start from a sample part or upload STEP, and see the mesh in 3D |
+| **Material** | See which material is active and admitted; identify a hyperelastic material from a full-field measurement |
+| **Analysis** | Choose the physics (structural, multiphysics, soft-robot actuators and arms), run it as a job, see the fields on the part |
+| **Surrogate** | Train a parametric surrogate, drag its parameters, watch the trust tier, qualify it, and decide whether serving, adapting or re-solving is cheapest |
+| **Design** | Lighten a part with topology optimisation, reshape it, or create an exact CAD part, each checked by a final FEM solve |
+| **Validate** | Bring physical evidence in: ground a simulation with tests, calibrate a material from coupons, qualify a surrogate built elsewhere, screen a CAE archive |
+| **Certify** | Release readiness, a browsable audit ledger with a live hash-chain check, receipt verification and engineer sign-off |
+| **Robotics** | MPC behind the contact safety filter, tendon-arm shape control, tactile slip, and import of contact logs from MuJoCo, Newton or ROS 2 |
+| **Deliver** | Export ParaView and glTF results, a surrogate as an FMU, and MuJoCo or ROS 2 interface files |
+
+Every capability also has a form generated from its own schema (press `Ctrl K` to find one), so nothing is out of reach of the pages. Long work runs as a background job with a live log. The app works from the keyboard, has a light and a dark theme, and was checked with axe-core for accessibility.
+
+> **Epistemic scope (ASME V&V 10):** the Workbench shows what each result has earned and what it has not. Agreement with a converged FEM solve is numerical agreement and is never presented as validation against physical tests. Only the Validate page can raise the experimental tier, and only from tests held back from calibration. Results computed from the built-in example files are labelled as synthetic.
+
+The 2D plane-stress study flow (planar STEP/DXF import, boundary picker, compile, qualify, Trust Inspector) and the Showcase & Credibility Explorer are not in the Workbench yet; they stay in the classic Streamlit interface (`formamech ui --legacy`). See the [Workbench Guide](docs/workbench.md).
+
+---
+
 ## Real-World Validation & Reproducible Studies
 
 All validation runners are pure-MIT scripts that fetch and SHA-256-verify public datasets on demand into gitignored `.formamech-runs/datasets/`—raw third-party datasets and derived checkpoints are never committed to Git.
@@ -133,7 +170,8 @@ pip install "formamech[all-mit]"
 
 # Optional add-ons:
 pip install "formamech[all-mit,cad-occ]"    # Add pure-MIT/LGPL OpenCASCADE STEP CAD kernel (build123d / OCP)
-pip install "formamech[all-mit,ui]"         # Add interactive Streamlit + 3D WebGL Workbench
+pip install "formamech[all-mit,workbench]"   # Add the browser Workbench (React app over the harness)
+pip install "formamech[all-mit,ui]"           # Add the classic Streamlit interface (formamech ui --legacy)
 pip install "formamech[verify-lite]"        # Lightweight .fmb & Credibility Passport verifier only (no PyTorch/CAD)
 pip install "formamech[runtime]"            # Lightweight inference runtime only (numpy + torch + safetensors)
 
@@ -165,7 +203,8 @@ formamech doctor --check-mesher
 | `formamech[cad-occ]` | OpenCASCADE STEP B-Rep CAD & Canonical Region Graph NURBS extraction (`build123d` / OCP) | Apache-2.0 / LGPL |
 | `formamech[gpu-fem]` | Optional `torch-sla` CUDA/AMG sparse acceleration for device-resident `torch-sla-3d` backend ([GPU FEM guide](docs/gpu-fem-backend.md)) | Apache-2.0 |
 | `formamech[trust-sign]` | Optional Sigstore OIDC keyless DSSE bundle signing (`model-signing>=1.1.1`) | Apache-2.0 |
-| `formamech[ui]` | Interactive 2D & 3D WebGL Workbench (`streamlit`, `plotly`) | Permissive |
+| `formamech[workbench]` | Browser Workbench served by `formamech ui` (`fastapi`, `uvicorn`); install it together with `verify` or `all-mit` | Permissive |
+| `formamech[ui]` | Classic Streamlit interface for 2D studies, `formamech ui --legacy` (`streamlit`, `plotly`) | Permissive |
 | `formamech[cad-gpl]` | **Explicit opt-in** in-process Python `gmsh` OpenCASCADE bindings (GPLv2+ with exception; isolated from `[cad]` and `[all-mit]`) | GPLv2+ (opt-in) |
 
 *For MIT-safe STEP meshing without installing GPL Python bindings, place a system `gmsh` binary on `PATH` (`formamech doctor --check-mesher`) or use `SubprocessGmshMesher`. On Linux, `gmsh` may require `libglu1-mesa`. If you previously installed the older `piginot` distribution, use a fresh virtual environment.*

@@ -18,11 +18,13 @@ export interface RunnerProps {
   /** Called when a background job was started (instead of navigating away). */
   onJob?: (job: Job) => void;
   onResult?: (env: Envelope) => void;
+  /** Called with the form data just before a run starts, so a page can remember what the run was given. */
+  onSubmit?: (data: Record<string, unknown>) => void;
   runLabel?: string;
 }
 
 /** Schema-generated form with Run and Dry run, used by every capability page. */
-export function CapabilityRunner({ cap, initial, onJob, onResult, runLabel }: RunnerProps) {
+export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runLabel }: RunnerProps) {
   const qc = useQueryClient();
   const [formData, setFormData] = useState<Record<string, unknown>>(initial ?? {});
   const [intent, setIntent] = useState<"run" | "dry">("run");
@@ -33,6 +35,7 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, runLabel }: Ru
   const submit = async () => {
     setBusy(true);
     setError(null);
+    onSubmit?.(formData);
     try {
       if (intent === "run" && asJob) {
         const job = await api.submitJob(cap.name, formData, false);

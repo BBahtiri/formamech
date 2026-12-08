@@ -8,6 +8,19 @@ import { ResultView } from "../pages/ResultView";
 import { CapabilityRunner } from "./CapabilityRunner";
 import { JobCard } from "./JobCard";
 
+/** Shown above a result that was computed from the synthetic example file. */
+export function ExampleNotice() {
+  return (
+    <div className="banner" role="status">
+      <span className="eyebrow">Example</span>
+      <span>
+        This result comes from the synthetic example file, not from measurements. Whatever tier it shows describes
+        those invented numbers, not your part.
+      </span>
+    </div>
+  );
+}
+
 /**
  * One task on a page: a short explanation, the capability's own form, and a result view.
  * When the tool reads a data file, "Load an example" puts a synthetic file with the right layout in
@@ -35,6 +48,8 @@ export function CapabilityTool({
   const [env, setEnv] = useState<Envelope | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [filled, setFilled] = useState<Record<string, unknown>>({});
+  const [examplePath, setExamplePath] = useState<string | null>(null);
+  const [usedExample, setUsedExample] = useState(false);
   const [formKey, setFormKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +66,7 @@ export function CapabilityTool({
       const up = await api.upload(file);
       await qc.invalidateQueries({ queryKey: ["files"] });
       setFilled({ [example.field]: up.path });
+      setExamplePath(up.path);
       setFormKey((k) => k + 1);
     } catch (e) {
       setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e));
@@ -85,6 +101,7 @@ export function CapabilityTool({
           cap={cap}
           initial={{ ...initial, ...filled }}
           {...(runLabel ? { runLabel } : {})}
+          onSubmit={(data) => setUsedExample(example !== undefined && examplePath !== null && data[example.field] === examplePath)}
           onResult={(e) => {
             setJobId(null);
             setEnv(e);
@@ -97,6 +114,7 @@ export function CapabilityTool({
       ) : (
         <Spinner />
       )}
+      {usedExample && (env || jobId) ? <ExampleNotice /> : null}
       {env?.ok && env.result && !env.dry_run ? view(env.result) : null}
       {env ? <ResultView env={env} /> : null}
       {jobId ? (
