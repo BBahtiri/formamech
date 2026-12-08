@@ -189,10 +189,10 @@ class JobStore:
         if proc.poll() is not None:
             return
         try:
-            if os.name == "posix":
-                os.killpg(proc.pid, signal.SIGTERM)
-            else:  # pragma: no cover - Windows
+            if sys.platform == "win32":  # pragma: no cover - Windows
                 proc.terminate()
+            else:
+                os.killpg(proc.pid, signal.SIGTERM)
         except (OSError, ProcessLookupError):
             pass
 
