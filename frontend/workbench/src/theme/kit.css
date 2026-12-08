@@ -96,3 +96,6 @@ pre.json {
   background: var(--canvas); border: 1px solid var(--hairline);
   border-radius: var(--radius-md); font: 400 12px/1.6 var(--font-mono); color: var(--ink-muted);
 }
+
+button.chip { cursor: pointer; background: transparent; font: inherit; }
+.chip-active { border-color: var(--accent); color: var(--ink); }

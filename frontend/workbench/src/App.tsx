@@ -15,6 +15,7 @@ const CapabilityView = lazy(() => import("./pages/CapabilityView"));
 const JobDetail = lazy(() => import("./pages/JobDetail"));
 const MaterialPage = lazy(() => import("./pages/MaterialPage").then((m) => ({ default: m.MaterialPage })));
 const SurrogatePage = lazy(() => import("./pages/SurrogatePage").then((m) => ({ default: m.SurrogatePage })));
+const DesignPage = lazy(() => import("./pages/DesignPage").then((m) => ({ default: m.DesignPage })));
 const AnalysisPage = lazy(() => import("./pages/AnalysisPage").then((m) => ({ default: m.AnalysisPage })));
 
 export function App() {
@@ -25,6 +26,7 @@ export function App() {
           <Route index element={<Home />} />
           <Route path="p/geometry" element={<GeometryPage />} />
           <Route path="p/analysis" element={<AnalysisPage />} />
+          <Route path="p/design" element={<DesignPage />} />
           <Route path="p/material" element={<MaterialPage />} />
           <Route path="p/surrogate" element={<SurrogatePage />} />
           <Route path="p/:pageId" element={<PageView />} />

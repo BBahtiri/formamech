@@ -214,6 +214,7 @@ def test_fields_endpoint_returns_arrays_and_confines_paths(client: TestClient) -
         nodal_von_mises_mpa=np.array([1.0, 2.5, 4.0]),
         nodal_displacement=np.zeros((3, 3)),
         label=np.array(["skip-me"]),
+        solid_element_mask=np.array([True, False, True]),
     )
     rel = "study_3d/results_3d/latest.npz"
     got = client.get(f"{API_PREFIX}/project/fields", params={"path": rel}, headers=AUTH)
@@ -222,6 +223,7 @@ def test_fields_endpoint_returns_arrays_and_confines_paths(client: TestClient) -
     assert fields["nodal_von_mises_mpa"]["max"] == 4.0
     assert fields["nodal_displacement"]["shape"] == [3, 3]
     assert "label" not in fields
+    assert fields["solid_element_mask"]["data"] == [1.0, 0.0, 1.0]
     esc = client.get(
         f"{API_PREFIX}/project/fields", params={"path": "../x.npz"}, headers=AUTH
     )

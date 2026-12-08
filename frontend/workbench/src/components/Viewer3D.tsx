@@ -8,10 +8,17 @@ interface Props {
   mesh: PreviewMesh;
   fieldSet?: FieldSet | null;
   height?: number;
+  /** Shown when there is no field to draw. */
+  emptyHint?: string;
 }
 
 /** Surface mesh with an optional nodal field and exaggerated displacement. */
-export default function Viewer3D({ mesh, fieldSet, height = 460 }: Props) {
+export default function Viewer3D({
+  mesh,
+  fieldSet,
+  height = 460,
+  emptyHint = "Geometry only. Run an analysis to see fields.",
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const names = useMemo(
     () => (fieldSet ? drawableFields(fieldSet.fields, mesh) : []),
@@ -140,7 +147,7 @@ export default function Viewer3D({ mesh, fieldSet, height = 460 }: Props) {
               ))}
             </select>
           ) : (
-            <span className="muted">Geometry only. Run an analysis to see fields.</span>
+            <span className="muted">{emptyHint}</span>
           )}
           <label className="row muted" style={{ gap: 6 }}>
             <input type="checkbox" checked={wire} onChange={(e) => setWire(e.target.checked)} /> Wireframe

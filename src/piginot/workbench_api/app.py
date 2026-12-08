@@ -391,7 +391,7 @@ def create_app(
         with np.load(target, allow_pickle=False) as data:
             for name in data.files:
                 arr = np.asarray(data[name])
-                if arr.dtype.kind not in "fiu" or arr.size > 2_000_000:
+                if arr.dtype.kind not in "fiub" or arr.size > 2_000_000:
                     continue
                 flat = arr.astype(float)
                 out[name] = {
