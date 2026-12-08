@@ -119,7 +119,7 @@ json.dump(
         "sweep": sweep,
         "example": d_ex.document(),
     },
-    open(OUT / "feature1.json", "w"),
+    open(OUT / "feature1.json", "w", encoding="utf-8"),
     indent=1,
     default=str,
 )
@@ -140,7 +140,7 @@ for name, x0, truth in [
     }
 json.dump(
     f3,
-    open(OUT / "feature3.json", "w"),
+    open(OUT / "feature3.json", "w", encoding="utf-8"),
     default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o),
 )
 

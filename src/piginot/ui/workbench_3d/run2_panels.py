@@ -1,14 +1,17 @@
-"""Workbench panels for the break-even reuse gate and the contact safety filter.
+"""Workbench panels for the reuse gate, the contact safety filter and one-pass material identification.
 
 Both panels call the same library code the MCP / CLI capabilities use
-(``governance.decide_reuse`` and ``control.filter_rollout_cbf``), so what a user
+(``governance.decide_reuse``, ``control.filter_rollout_cbf`` and ``identify.amortized_material``), so what a user
 sees in the browser is exactly what an agent receives.
 """
 
 from __future__ import annotations
 
 import importlib
+import io
+import json
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -226,3 +229,77 @@ __all__ = (
     "render_reuse_gate_tab",
     "reuse_cost_curves",
 )
+
+
+def identify_from_files(
+    operator_path: str | Path, observation: str | Path | bytes
+) -> dict[str, Any]:
+    """Same call chain as the ``identify.amortized_material`` capability, minus the sandbox."""
+    from piginot.operators.amortized_constitutive import (
+        identify_material,
+        load_amortized_operator,
+        observation_from_npz,
+    )
+
+    op = load_amortized_operator(operator_path)
+    src: Any = (
+        io.BytesIO(observation) if isinstance(observation, bytes) else observation
+    )
+    doc = identify_material(op, observation_from_npz(src))
+    doc.pop("material")
+    return doc
+
+
+def render_material_identification_tab(st: Any) -> dict[str, Any] | None:
+    """Identify a polyconvex material from DIC frames with a trained operator."""
+    go: Any = importlib.import_module("plotly.graph_objects")
+    st.subheader("Material identification from DIC (one forward pass)")
+    st.caption(
+        "A trained operator maps full-field displacement frames and reaction forces to a "
+        "polyconvex hyperelastic law without an inverse-FEM loop. The result is admissible "
+        "by construction and stays UNVALIDATED until it passes blind physical holdouts."
+    )
+    left, right = st.columns([1.0, 1.6], gap="large")
+    with left:
+        op_path = st.text_input(
+            "Operator checkpoint", ".formamech-runs/run2/operator.pt", key="amat_op"
+        )
+        up = st.file_uploader(
+            "Observation (.npz: load_factors, reactions, frame_f2d)",
+            type=["npz"],
+            key="amat_obs",
+        )
+    if up is None:
+        with right:
+            st.info("Upload an observation file to identify a material.")
+        return None
+    try:
+        doc = identify_from_files(op_path, up.getvalue())
+    except (OSError, ValueError, KeyError) as exc:
+        with right:
+            st.error(f"Could not identify a material: {exc}")
+        return None
+    with right:
+        chk = doc["checks"]
+        c1, c2, c3 = st.columns(3)
+        c1.metric(
+            "Stress at rest (MPa)", f"{chk['stress_free_reference_max_abs_mpa']:.1e}"
+        )
+        c2.metric("Objectivity error", f"{chk['objectivity_rel_error']:.1e}")
+        c3.metric("Inference (ms)", f"{doc['inference_ms']:.1f}")
+        resp = doc["uniaxial_response"]
+        fig = go.Figure(
+            go.Scatter(x=resp["stretch"], y=resp["nominal_stress_mpa"], mode="lines")
+        )
+        fig.update_xaxes(title="Uniaxial stretch")
+        fig.update_yaxes(title="Nominal stress (MPa)")
+        fig.update_layout(height=340, margin={"t": 20, "b": 40, "l": 50, "r": 20})
+        st.plotly_chart(fig, width="stretch")
+        st.caption(f"Claim level: {doc['claim_level']}")
+        st.download_button(
+            "Identification record (JSON, same schema as the capability)",
+            data=json.dumps(doc, indent=2),
+            file_name="amortized_identification.json",
+            mime="application/json",
+        )
+    return doc

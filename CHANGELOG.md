@@ -8,7 +8,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added (Run #2, continued)
 
-- `AmortizedPannOperator` and `train_amortized_operator`: one forward pass from DIC frames and reactions to an admissible polyconvex material. Library-only so far (no harness capability or Workbench panel yet). Measured on the EUCLID Isihara dataset (synthetic FEM with DIC noise): blind stress error 4.9% against 27.5% for the untrained template; claims stay `UNVALIDATED`.
+- `AmortizedPannOperator` and `train_amortized_operator`: one forward pass from DIC frames and reactions to an admissible polyconvex material. Reachable as the `identify.amortized_material` harness capability (CLI, MCP, tool export) and as Showcase tab 7; checkpoints use `save_amortized_operator` / `load_amortized_operator`. Measured on the EUCLID Isihara dataset (synthetic FEM with DIC noise): blind stress error 4.9% against 27.5% for the untrained template; claims stay `UNVALIDATED`.
+- `run_batched_newton_rollout(object_step_fn="newton", object_backend_options=...)` resolves backends from the `formamech.robotics.backends` entry-point group.
 - `plugins/formamech-newton`: Newton soft-body `object_step_fn` backend, validated against Timoshenko beam theory (within 12%). FormaMech's TET4 reference runs stiffer than both on the same mesh.
 
 ### Added

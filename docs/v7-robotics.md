@@ -166,3 +166,26 @@ Use it with your own simulator through `make_stepwise_rollout(step_fn, backup_po
 or try the built-in scenarios from `control.filter_rollout_cbf` (MCP / CLI) or the
 Workbench "Contact Safety Filter" tab.
 
+
+## Newton soft-body backend (plugin)
+
+Install `plugins/formamech-newton`, then select it by name:
+
+```python
+run_batched_newton_rollout(
+    nodes_mm,
+    commanded_traj_mm,
+    object_step_fn="newton",
+    object_backend_options={
+        "tets": tets,
+        "youngs_mpa": 2.0,
+        "poisson": 0.3,
+        "damping": 5.0,
+    },
+)
+```
+
+The core package never imports Newton; the bridge resolves the backend through the
+`formamech.robotics.backends` entry-point group. Units are converted inside the plugin
+(mm and N in FormaMech, SI in Newton). The plugin is validated against Timoshenko beam
+theory, not against FormaMech's TET4 solve, which runs stiffer on the same mesh.

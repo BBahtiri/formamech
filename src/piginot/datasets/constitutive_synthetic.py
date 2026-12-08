@@ -151,6 +151,17 @@ def _one_experiment(job: tuple[int, int]) -> dict[str, Any] | None:
     }
 
 
+def _init_worker(ctx: dict[str, Any]) -> None:
+    """Pool initializer: hand the shared context to workers under any start method."""
+    _CTX.update(ctx)
+
+
+def _pool_context() -> Any:
+    """``fork`` where available (cheap), ``spawn`` elsewhere (Windows, macOS defaults)."""
+    methods = mp.get_all_start_methods()
+    return mp.get_context("fork" if "fork" in methods else "spawn")
+
+
 def generate_synthetic_experiments(
     disc: Any,
     *,
@@ -176,7 +187,9 @@ def generate_synthetic_experiments(
     seeds = np.random.SeedSequence(seed).generate_state(n_samples)
     jobs = [(i, int(s)) for i, s in enumerate(seeds)]
     if n_workers > 1:
-        with mp.get_context("fork").Pool(n_workers) as pool:
+        with _pool_context().Pool(
+            n_workers, initializer=_init_worker, initargs=(dict(_CTX),)
+        ) as pool:
             results = pool.map(_one_experiment, jobs, chunksize=1)
     else:
         results = [_one_experiment(j) for j in jobs]

@@ -26,8 +26,12 @@ than the paper's operator families.
 from __future__ import annotations
 
 import copy
+import hashlib
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -227,7 +231,118 @@ def stacked_state_document(op: AmortizedPannOperator) -> Mapping[str, object]:
     }
 
 
+OPERATOR_SCHEMA = "formamech.amortized-constitutive-checkpoint-v1"
+
+
+def save_amortized_operator(op: AmortizedPannOperator, path: str | Path) -> Path:
+    """Persist weights together with the configuration needed to rebuild the operator."""
+    cfg = op.config
+    payload = {
+        "schema": OPERATOR_SCHEMA,
+        "config": {
+            "pann": cfg.pann.document(),
+            "n_reactions": cfg.n_reactions,
+            "reaction_scale_n": cfg.reaction_scale_n,
+            "width": cfg.width,
+            "seed": cfg.seed,
+        },
+        "state_dict": op.state_dict(),
+    }
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(payload, out)
+    return out
+
+
+def load_amortized_operator(path: str | Path) -> AmortizedPannOperator:
+    """Load a checkpoint; a bare ``state_dict`` is read against the default configuration."""
+    raw = torch.load(Path(path), map_location="cpu", weights_only=True)
+    if isinstance(raw, Mapping) and raw.get("schema") == OPERATOR_SCHEMA:
+        c = raw["config"]
+        cfg = AmortizedConstitutiveConfig(
+            pann=PolyconvexNeuralConfig.from_document(dict(c["pann"])),
+            n_reactions=int(c["n_reactions"]),
+            reaction_scale_n=float(c["reaction_scale_n"]),
+            width=int(c["width"]),
+            seed=int(c["seed"]),
+        )
+        state = raw["state_dict"]
+    else:
+        cfg = AmortizedConstitutiveConfig()
+        state = raw
+    op = AmortizedPannOperator(cfg)
+    op.load_state_dict(state)
+    op.eval()
+    return op
+
+
+def observation_from_npz(path: str | Path | Any) -> FieldObservation:
+    """Read ``load_factors (L,)``, ``reactions (L, R)`` and ``frame_f2d (L, E, 2, 2)`` from an ``.npz``."""
+    source = path if hasattr(path, "read") else Path(path)
+    with np.load(source, allow_pickle=False) as z:
+        return observation_from_frames(
+            z["load_factors"].tolist(),
+            [np.asarray(f, dtype=np.float64) for f in z["frame_f2d"]],
+            np.asarray(z["reactions"], dtype=np.float64),
+        )
+
+
+def identify_material(
+    op: AmortizedPannOperator,
+    obs: FieldObservation,
+    *,
+    max_stretch: float = 1.5,
+    points: int = 25,
+) -> dict[str, Any]:
+    """One forward pass, then the checks and response curve an engineer needs to trust the result."""
+    t0 = time.perf_counter()
+    material = op.predict(obs)
+    infer_ms = (time.perf_counter() - t0) * 1.0e3
+    lam = torch.linspace(1.0, float(max_stretch), int(points), dtype=torch.float64)
+    f = torch.zeros(lam.shape[0], 3, 3, dtype=torch.float64)
+    f[:, 0, 0] = lam
+    f[:, 1, 1] = f[:, 2, 2] = lam**-0.5
+    gen = torch.Generator().manual_seed(0)
+    probe = torch.eye(3, dtype=torch.float64) + 0.15 * torch.randn(
+        32, 3, 3, dtype=torch.float64, generator=gen
+    )
+    probe = probe[torch.linalg.det(probe) > 0.3]
+    q, _ = torch.linalg.qr(torch.randn(3, 3, dtype=torch.float64, generator=gen))
+    if float(torch.linalg.det(q)) < 0.0:
+        q[:, 0] = -q[:, 0]
+    with torch.no_grad():
+        p_curve = material.first_piola(f)[:, 0, 0]
+        p_id = material.first_piola(torch.eye(3, dtype=torch.float64)[None])
+        p = material.first_piola(probe)
+        p_rot = material.first_piola(q @ probe)
+    theta = material_to_theta(material)
+    return {
+        "schema": "formamech.amortized-identification-v1",
+        "claim_level": "UNVALIDATED",
+        "inference_ms": infer_ms,
+        "theta_size": int(theta.numel()),
+        "theta_sha256": hashlib.sha256(theta.numpy().tobytes()).hexdigest(),
+        "checks": {
+            "stress_free_reference_max_abs_mpa": float(p_id.abs().max()),
+            "objectivity_rel_error": float(
+                (p_rot - q @ p).abs().max() / p.abs().max().clamp_min(1e-30)
+            ),
+            "all_finite": bool(torch.isfinite(p).all()),
+        },
+        "uniaxial_response": {
+            "stretch": lam.tolist(),
+            "nominal_stress_mpa": p_curve.tolist(),
+        },
+        "material": material,
+    }
+
+
 __all__ = (
+    "OPERATOR_SCHEMA",
+    "identify_material",
+    "load_amortized_operator",
+    "observation_from_npz",
+    "save_amortized_operator",
     "FEATURES_PER_FRAME",
     "QUANTILES",
     "AmortizedConstitutiveConfig",

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -34,13 +35,13 @@ pages: list[tuple[str, int, int]] = []
 def save(fig: go.Figure, name: str, w: int = 1100, h: int = 640) -> None:
     fig.update_layout(width=w, height=h, **LAYOUT)
     (OUT / f"{name}.html").write_text(
-        fig.to_html(include_plotlyjs=True, full_html=True)
+        fig.to_html(include_plotlyjs=True, full_html=True), encoding="utf-8"
     )
     pages.append((name, w, h))
 
 
 # ---- Feature 1: decision map + custom SVG --------------------------------------
-f1 = json.loads((D / "feature1.json").read_text())
+f1 = json.loads((D / "feature1.json").read_text(encoding="utf-8"))
 qs = f1["queries"]
 opts = ["fem_only", "test_time_lora", "retrain", "serve"]
 col = {"fem_only": RED, "test_time_lora": ORANGE, "retrain": BLUE, "serve": GREEN}
@@ -107,10 +108,10 @@ for o in opts:
     )
     lx += 180
 svg.append("</svg>")
-(OUT / "f1_breakeven_strip.svg").write_text("\n".join(svg))
+(OUT / "f1_breakeven_strip.svg").write_text("\n".join(svg), encoding="utf-8")
 
 # ---- Feature 3: CBF closed loop -------------------------------------------------
-f3 = json.loads((D / "feature3.json").read_text())
+f3 = json.loads((D / "feature3.json").read_text(encoding="utf-8"))
 for name, runs in f3.items():
     fig = go.Figure()
     for k, colr in (("unfiltered", RED), ("filtered", GREEN)):
@@ -213,8 +214,8 @@ save(fig, "f4_newton_convergence")
 # ---- Feature 2 (if finished) ----------------------------------------------------
 res = D.parent / "amortized_euclid_results.json"
 if res.exists():
-    r = json.loads(res.read_text())
-    (OUT / "f2_results.json").write_text(json.dumps(r, indent=1))
+    r = json.loads(res.read_text(encoding="utf-8"))
+    (OUT / "f2_results.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
     h = np.array(r["train"]["history"])
     fig = go.Figure()
     fig.add_trace(
@@ -262,12 +263,26 @@ if res.exists():
     )
     save(fig, "f2_euclid_blind")
 
+
+def launch_browser(p):  # type: ignore[no-untyped-def]
+    """Bundled Chromium if installed, else the system Chrome or Edge, on any OS."""
+    args = ["--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader"]
+    attempts = [{}, {"channel": "chrome"}, {"channel": "msedge"}]
+    which = shutil.which("google-chrome") or shutil.which("chrome")
+    if which:
+        attempts.append({"executable_path": which})
+    last: Exception | None = None
+    for kw in attempts:
+        try:
+            return p.chromium.launch(args=args, **kw)
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+    raise RuntimeError("no usable Chromium, Chrome or Edge found") from last
+
+
 # ---- Playwright (system Chrome) -------------------------------------------------
 with sync_playwright() as p:
-    b = p.chromium.launch(
-        executable_path="/usr/bin/google-chrome",
-        args=["--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader"],
-    )
+    b = launch_browser(p)
     for name, w_, h_ in pages:
         pg = b.new_page(viewport={"width": w_, "height": h_}, device_scale_factor=2)
         pg.goto((OUT / f"{name}.html").resolve().as_uri())

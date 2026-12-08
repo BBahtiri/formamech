@@ -164,3 +164,12 @@ The same logic is available everywhere:
 - Records: the decision lands in the cycle receipt, `DesignPopulationPackage.reuse_decision`
   and the qualification report.
 
+
+## One-pass material identification (`identify.amortized_material`)
+
+A trained amortized operator maps DIC frames and reaction forces to a polyconvex hyperelastic
+law in one forward pass. The harness capability returns the admissibility checks (stress-free
+reference, objectivity) and a uniaxial response curve; the Workbench shows the same record in
+Showcase tab 7. Claims stay `UNVALIDATED` until a blind physical holdout passes
+(`validate.experimental_vv10`). On the EUCLID Isihara dataset (synthetic FEM with DIC noise) the
+blind stress error was 4.8% against 27.5% for the untrained template.

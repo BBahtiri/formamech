@@ -29,6 +29,7 @@ from piginot.operators.amortized_constitutive import (  # noqa: E402
     AmortizedConstitutiveConfig,
     element_deformation_gradients,
     observation_from_frames,
+    save_amortized_operator,
 )
 from piginot.training.amortized_constitutive_engine import (  # noqa: E402
     AmortizedTrainConfig,
@@ -114,7 +115,7 @@ def main() -> None:
     op, summ = train_amortized_operator(
         data, AmortizedTrainConfig(epochs=args.epochs, model=cfg)
     )
-    torch.save(op.state_dict(), args.out / "operator.pt")
+    save_amortized_operator(op, args.out / "operator.pt")
     print(
         f"trained in {summ.wall_seconds:.0f}s val rel stress {summ.val_rel_stress:.3f}",
         flush=True,

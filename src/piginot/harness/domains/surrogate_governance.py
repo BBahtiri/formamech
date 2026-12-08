@@ -1281,10 +1281,82 @@ def _register_run2_reuse_economics(reg: CapabilityRegistry) -> None:
     )
 
 
+def _register_run2_amortized_identification(reg: CapabilityRegistry) -> None:
+    """One-pass constitutive identification from full-field frames."""
+
+    def _identify(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        import hashlib
+
+        import torch
+
+        from piginot.operators.amortized_constitutive import (
+            identify_material,
+            load_amortized_operator,
+            observation_from_npz,
+        )
+
+        op = load_amortized_operator(ctx.resolve_path(str(args["operator_path"])))
+        obs = observation_from_npz(ctx.resolve_path(str(args["observation_path"])))
+        doc = identify_material(
+            op,
+            obs,
+            max_stretch=float(args.get("max_stretch", 1.5)),
+            points=int(args.get("points", 25)),
+        )
+        material = doc.pop("material")
+        raw_out = args.get("output_path")
+        if raw_out is not None:
+            out = ctx.resolve_path(str(raw_out))
+            out.parent.mkdir(parents=True, exist_ok=True)
+            torch.save(material.state_dict(), out)
+            doc["material_state_path"] = ctx.record_artifact(out)
+        ctx.set_receipt(hashlib.sha256(str(doc["theta_sha256"]).encode()).hexdigest())
+        doc["epistemic_note"] = (
+            "Identified by a learned operator in one forward pass; admissible by construction. "
+            "Not experimentally validated: run validate.experimental_vv10 before any physical claim."
+        )
+        return doc
+
+    reg.register(
+        CapabilitySpec(
+            name="identify.amortized_material",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Identify a polyconvex hyperelastic material from full-field DIC frames in one forward pass.",
+            description=(
+                "Loads a trained amortized operator and an observation (.npz with load_factors, "
+                "reactions and per-frame element deformation gradients frame_f2d), returns the identified "
+                "material's admissibility checks (stress-free reference, objectivity) and a uniaxial "
+                "response curve. Replaces an iterative inverse-FEM loop when a trained operator exists. "
+                "Claims stay UNVALIDATED."
+            ),
+            input_schema={
+                "type": "object",
+                "required": ["operator_path", "observation_path"],
+                "properties": {
+                    "operator_path": {"type": "string"},
+                    "observation_path": {"type": "string"},
+                    "output_path": {"type": "string"},
+                    "max_stretch": {
+                        "type": "number",
+                        "exclusiveMinimum": 1.0,
+                        "maximum": 3.0,
+                    },
+                    "points": {"type": "integer", "minimum": 3, "maximum": 200},
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("constitutive", "dic", "inverse", "amortized", "pann", "run2"),
+        ),
+        _identify,
+    )
+
+
 def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all surrogate_governance capabilities into ``reg``."""
     _register_surrogate_opt_ingest_export_governance(reg)
     _register_run2_reuse_economics(reg)
+    _register_run2_amortized_identification(reg)
     _register_v4_generative_capabilities(reg)
     _register_v4_fleet_continual_capabilities(reg)
 

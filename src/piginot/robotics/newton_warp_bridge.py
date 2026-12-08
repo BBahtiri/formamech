@@ -417,6 +417,27 @@ class BatchedRolloutSummary:
         return doc
 
 
+ROBOTICS_BACKEND_GROUP = "formamech.robotics.backends"
+
+
+def resolve_object_step_backend(
+    name: str, **options: Any
+) -> Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor]:
+    """Build an ``object_step_fn`` from an installed plugin (entry-point group ``formamech.robotics.backends``)."""
+    from importlib.metadata import entry_points
+
+    found = {ep.name: ep for ep in entry_points(group=ROBOTICS_BACKEND_GROUP)}
+    if name not in found:
+        raise ValueError(
+            f"unknown robotics object backend {name!r}; installed: {sorted(found)}. "
+            "Install the plugin, for example `pip install -e plugins/formamech-newton`."
+        )
+    step: Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor] = found[
+        name
+    ].load()(**options)
+    return step
+
+
 def run_batched_newton_rollout(
     initial_object_nodes_mm: FloatArray | torch.Tensor,
     commanded_tool_traj_mm: FloatArray | torch.Tensor,  # (T, B, 3)
@@ -429,7 +450,9 @@ def run_batched_newton_rollout(
     object_damping_n_s_per_mm: float = 0.04,
     contact_radius_mm: float = 35.0,
     object_step_fn: Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor]
+    | str
     | None = None,
+    object_backend_options: Mapping[str, Any] | None = None,
     device: str | torch.device | None = None,
 ) -> BatchedRolloutSummary:
     """Run vectorized ``B``-environment one-way vs. two-way Schur-stabilized rollout."""
@@ -485,7 +508,20 @@ def run_batched_newton_rollout(
         visc = max(object_damping_n_s_per_mm + 0.05, 1.0e-4)
         return cur_nodes + (step_dt / visc) * (nodal_f + restoring) * 0.2
 
-    step_obj = _default_obj_step if object_step_fn is None else object_step_fn
+    step_ow: Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor]
+    step_tw: Callable[[torch.Tensor, torch.Tensor, float], torch.Tensor]
+    if isinstance(object_step_fn, str):
+        # A stateful backend integrates velocity, so the one-way and two-way objects
+        # each need their own instance.
+        opts = dict(object_backend_options or {})
+        opts.setdefault("nodes_mm", nodes0_b[0].detach().cpu().numpy())
+        opts.setdefault("batch", int(nodes0_b.shape[0]))
+        step_ow = resolve_object_step_backend(object_step_fn, **opts)
+        step_tw = resolve_object_step_backend(object_step_fn, **opts)
+    else:
+        step_ow = step_tw = (
+            _default_obj_step if object_step_fn is None else object_step_fn
+        )
 
     ow_obj = nodes0_b.clone()
     tw_obj = nodes0_b.clone()
@@ -499,7 +535,7 @@ def run_batched_newton_rollout(
         out_ow = coupler.step_dlpack(
             cmd[k], v_cmd, (geom,), nodes_buffer=ow_obj, compute_tangents=False
         )
-        ow_obj = step_obj(ow_obj, out_ow.nodal_forces_n, dt_s)
+        ow_obj = step_ow(ow_obj, out_ow.nodal_forces_n, dt_s)
 
         out_tw = coupler.step_dlpack(
             tw_tool, tw_vel, (geom,), nodes_buffer=tw_obj, compute_tangents=True
@@ -522,7 +558,7 @@ def run_batched_newton_rollout(
         dv = torch.linalg.solve(lhs, (dt_s * f_tot).unsqueeze(-1)).squeeze(-1)
         tw_vel = tw_vel + dv
         tw_tool = tw_tool + dt_s * tw_vel
-        tw_obj = step_obj(tw_obj, out_tw.nodal_forces_n, dt_s)
+        tw_obj = step_tw(tw_obj, out_tw.nodal_forces_n, dt_s)
 
         tool_divs.append(torch.linalg.vector_norm(tw_tool - cmd[k + 1], dim=-1))
         obj_divs.append(torch.linalg.vector_norm(tw_obj - ow_obj, dim=-1).mean(dim=-1))

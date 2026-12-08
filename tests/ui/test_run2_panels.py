@@ -72,3 +72,34 @@ def test_panels_render_and_react_to_inputs() -> None:
     assert any(
         m.label == "Filtered reaches limit" and m.value == "no" for m in at.metric
     )
+
+
+def test_material_identification_panel_idle_state_and_backend(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import numpy as np
+
+    from piginot.operators.amortized_constitutive import (
+        AmortizedPannOperator,
+        save_amortized_operator,
+    )
+    from piginot.ui.workbench_3d.run2_panels import identify_from_files
+
+    at = AppTest.from_string(
+        "import streamlit as st\n"
+        "from piginot.ui.workbench_3d.run2_panels import render_material_identification_tab\n"
+        "render_material_identification_tab(st)\n",
+        default_timeout=60,
+    ).run()
+    assert not at.exception
+    assert any("Upload an observation" in i.value for i in at.info)
+
+    save_amortized_operator(AmortizedPannOperator(), tmp_path / "op.pt")
+    rng = np.random.default_rng(1)
+    np.savez(
+        tmp_path / "obs.npz",
+        load_factors=np.linspace(0.1, 1.0, 5),
+        reactions=rng.standard_normal((5, 2)),
+        frame_f2d=np.eye(2) + 0.05 * rng.standard_normal((5, 20, 2, 2)),
+    )
+    doc = identify_from_files(tmp_path / "op.pt", (tmp_path / "obs.npz").read_bytes())
+    assert doc["claim_level"] == "UNVALIDATED"
+    assert doc["checks"]["stress_free_reference_max_abs_mpa"] < 1e-9

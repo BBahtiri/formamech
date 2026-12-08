@@ -533,6 +533,7 @@ def render_showcase_explorer_mode(st: Any, workspace_root: Path) -> None:
             "4. Run & Inspect Showcase Demos",
             "5. Revision Reuse Gate",
             "6. Contact Safety Filter",
+            "7. Material from DIC (one pass)",
         ]
     )
 
@@ -828,9 +829,10 @@ def render_showcase_explorer_mode(st: Any, workspace_root: Path) -> None:
             with st.expander("Full JSON Summary"):
                 st.json(res)
 
-    # Tab 5 / 6: Run #2 features (same code paths as the MCP capabilities)
+    # Tab 5 / 6 / 7: Run #2 features (same code paths as the MCP capabilities)
     from piginot.ui.workbench_3d.run2_panels import (
         render_contact_safety_tab,
+        render_material_identification_tab,
         render_reuse_gate_tab,
     )
 
@@ -838,3 +840,5 @@ def render_showcase_explorer_mode(st: Any, workspace_root: Path) -> None:
         render_reuse_gate_tab(st)
     with tabs[5]:
         render_contact_safety_tab(st)
+    with tabs[6]:
+        render_material_identification_tab(st)
