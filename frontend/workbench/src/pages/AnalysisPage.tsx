@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { MeshPanel } from "../components/MeshPanel";
 import { CapabilityRunner } from "../components/CapabilityRunner";
 import { JobCard } from "../components/JobCard";
 import { ResultView } from "./ResultView";
-import { Card, CostChip, EmptyState, EpistemicBanner, Spinner } from "../kit";
+import { Card, CostChip, EmptyState, EpistemicBanner, Spinner, Stat, StatusBadge } from "../kit";
 import type { Envelope } from "../api/types";
-import { humanize } from "../lib/run";
+import { formatNumber, humanize } from "../lib/run";
 import { useCapabilities, useCapability, useProject } from "../lib/queries";
 
 // Friendly names for the analysis types; anything new falls back to its own name.
@@ -30,6 +31,62 @@ const TITLES: Record<string, string> = {
 
 const title = (name: string) => TITLES[name] ?? humanize(name.split(".").pop() ?? name);
 
+// Starting values that converge. The schema defaults suit some analyses but not these: the
+// pneumatic actuator at its default pressure and a single load step does not converge.
+const PRESETS: Record<string, Record<string, unknown>> = {
+  "fem.solve_follower_pressure_3d": { pressure_mpa: 0.02, load_steps: 4 },
+};
+
+const SUMMARY_FIELDS: [string, string][] = [
+  ["max_displacement_mm", "Max displacement (mm)"],
+  ["peak_von_mises_mpa", "Peak von Mises (MPa)"],
+  ["total_strain_energy_n_mm", "Strain energy (N·mm)"],
+  ["max_fbg_microstrain", "Peak fibre strain (µε)"],
+  ["total_newton_iterations", "Newton iterations"],
+  ["iterations", "Iterations"],
+];
+
+/** The headline numbers of a solve that converged, so the result is not only a JSON blob. */
+export function SolveSummary({ env }: { env: Envelope }) {
+  const r = env.result as Record<string, unknown> | null;
+  if (!env.ok || !r || r.converged !== true) return null;
+  const stats: [string, string][] = [];
+  for (const [key, label] of SUMMARY_FIELDS) {
+    const v = r[key];
+    if (typeof v === "number" && Number.isFinite(v)) stats.push([label, formatNumber(v)]);
+  }
+  const tip = r.tip_position_mm;
+  if (Array.isArray(tip) && tip.length === 3 && tip.every((v) => typeof v === "number")) {
+    stats.unshift(["Tip position (mm)", (tip as number[]).map((v) => formatNumber(v)).join(", ")]);
+  }
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="row">
+        <StatusBadge tone="ok">converged</StatusBadge>
+      </div>
+      {stats.length > 0 ? (
+        <div className="grid grid-3">
+          {stats.map(([label, value]) => (
+            <Stat key={label} label={label} value={value} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Tells the user when a solver stopped without a solution; the job itself still "completes". */
+export function ConvergenceNotice({ env }: { env: Envelope }) {
+  const r = env.result as { converged?: boolean; reason?: string } | null;
+  if (!env.ok || !r || r.converged !== false) return null;
+  return (
+    <div className="banner" role="alert">
+      <strong>The solver did not converge, so there is no solution to show.</strong>
+      {r.reason ? ` ${r.reason}.` : ""} Try a smaller load, more load steps or a coarser mesh.
+    </div>
+  );
+}
+
 function Runner({ name }: { name: string }) {
   const { data: cap } = useCapability(name);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -45,6 +102,7 @@ function Runner({ name }: { name: string }) {
       <CapabilityRunner
         key={cap.name}
         cap={cap}
+        initial={PRESETS[cap.name]}
         onJob={(j) => {
           setEnv(null);
           setJobId(j.id);
@@ -54,8 +112,19 @@ function Runner({ name }: { name: string }) {
           setEnv(e);
         }}
       />
-      {jobId ? <JobCard jobId={jobId} /> : null}
-      {env ? <ResultView env={env} /> : null}
+      {jobId ? <JobCard jobId={jobId} renderResult={(e) => (
+            <>
+              <ConvergenceNotice env={e} />
+              <SolveSummary env={e} />
+            </>
+          )} /> : null}
+      {env ? (
+        <>
+          <ConvergenceNotice env={env} />
+          <SolveSummary env={env} />
+          <ResultView env={env} />
+        </>
+      ) : null}
       <EpistemicBanner>{cap.epistemic_scope}</EpistemicBanner>
     </div>
   );
@@ -66,7 +135,13 @@ export function AnalysisPage() {
   const project = useProject().data;
   const caps = useCapabilities().data ?? [];
   const types = useMemo(() => caps.filter((c) => c.page === "analysis"), [caps]);
+  const [params] = useSearchParams();
   const [chosen, setChosen] = useState<string>("");
+  // A link such as /p/analysis?physics=fem.solve_tendon_continuum_3d opens that physics.
+  const requested = params.get("physics");
+  useEffect(() => {
+    if (requested && types.some((c) => c.name === requested)) setChosen(requested);
+  }, [requested, types]);
   const groups: [string, typeof types][] = [
     ["Structural", types.filter((c) => c.name.startsWith("fem."))],
     ["Multiphysics", types.filter((c) => c.name.startsWith("multiphysics."))],

@@ -60,6 +60,9 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, runLabel }: Ru
           widgets={{ ProjectFile: ProjectFileWidget }}
           uiSchema={pathUiSchema(cap.input_schema)}
           formData={formData}
+          // An optional list with a minimum length is left empty (the capability then uses its own
+          // default) instead of being filled with blank rows that can never validate.
+          experimental_defaultFormStateBehavior={{ arrayMinItems: { populate: "requiredOnly" } }}
           onChange={(e) => setFormData((e.formData ?? {}) as Record<string, unknown>)}
           onSubmit={() => void submit()}
           showErrorList={false}

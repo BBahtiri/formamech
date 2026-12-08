@@ -59,6 +59,33 @@ def test_rollout_cbf_via_harness_returns_decision_and_trajectory(
     assert env.receipt_sha256 or decision["receipt_sha256"]
 
 
+def test_rollout_cbf_can_return_the_unfiltered_run_for_comparison(
+    tmp_path: Path,
+) -> None:
+    h = FormaMechAgentHarness(tmp_path)
+    args = {
+        "scenario": "block_wall",
+        "state": [0.2, 0.5],
+        "u_nominal": 3.0,
+        "simulate_steps": 80,
+        "true_uncertainty": 1.0,
+    }
+    plain = h.invoke("control.filter_rollout_cbf", args)
+    assert plain.ok and plain.result is not None
+    assert "closed_loop_unfiltered" not in plain.result
+
+    both = h.invoke("control.filter_rollout_cbf", {**args, "compare_unfiltered": True})
+    assert (
+        both.ok and both.result is not None
+    )  # the NaN margin must not break the ledger
+    safe, bare = both.result["closed_loop"], both.result["closed_loop_unfiltered"]
+    assert safe["violated"] is False
+    assert bare["violated"] is True and bare["max_position"] > bare["limit"]
+    assert len(bare["position"]) == len(safe["position"]) == 80
+    assert not any(bare["modified"]) and bare["u_applied"] == bare["u_nominal"]
+    assert set(bare["rollout_margin"]) == {None}
+
+
 def test_capabilities_are_discoverable_and_exported_for_llm_tools(
     tmp_path: Path,
 ) -> None:
