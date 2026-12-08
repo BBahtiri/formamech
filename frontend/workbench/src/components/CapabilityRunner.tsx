@@ -41,7 +41,7 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, runLabel }: Ru
         return;
       }
       const env = await api.invoke(cap.name, formData, intent === "dry");
-      for (const key of ["project", "session", "files", "measurements"])
+      for (const key of ["project", "session", "files", "measurements", "ledger"])
         void qc.invalidateQueries({ queryKey: [key] });
       onResult?.(env);
     } catch (err) {

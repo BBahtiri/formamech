@@ -6,6 +6,8 @@ import type {
   Envelope,
   FieldSet,
   Job,
+  LedgerPage,
+  LedgerVerify,
   Measurements,
   ReuseCosts,
   ReuseCurves,
@@ -102,6 +104,13 @@ export const api = {
     request<ProjectFile[]>(
       "GET",
       `${ENDPOINTS.files}${suffixes.length ? `?suffix=${encodeURIComponent(suffixes.join(","))}` : ""}`,
+    ),
+  ledger: (limit = 200) => request<LedgerPage>("GET", `${ENDPOINTS.ledger}?limit=${limit}&tail=true`),
+  verifyLedger: () => request<LedgerVerify>("POST", ENDPOINTS.ledgerVerify),
+  sha256: (path: string) =>
+    request<{ path: string; sha256: string; bytes: number }>(
+      "GET",
+      `${ENDPOINTS.sha256}?path=${encodeURIComponent(path)}`,
     ),
   session: () => request<SessionInfo>("GET", ENDPOINTS.session),
   measurements: () => request<Measurements>("GET", ENDPOINTS.measurements),

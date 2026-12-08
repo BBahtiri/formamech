@@ -17,6 +17,7 @@ export const useJobs = () =>
   });
 export const useFiles = (suffixes: string[] = []) =>
   useQuery({ queryKey: ["files", suffixes.join(",")], queryFn: () => api.files(suffixes) });
+export const useLedger = () => useQuery({ queryKey: ["ledger"], queryFn: () => api.ledger(200) });
 export const useSession = () => useQuery({ queryKey: ["session"], queryFn: api.session });
 export const useDoctor = () => useQuery({ queryKey: ["doctor"], queryFn: api.doctor });
 
@@ -50,7 +51,7 @@ export function useJobCompletionSync(): void {
       seen.current.set(j.id, j.state);
     }
     if (changed) {
-      for (const key of ["project", "measurements", "fields", "files", "session"]) void qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["project", "measurements", "fields", "files", "session", "ledger"]) void qc.invalidateQueries({ queryKey: [key] });
     }
   }, [jobs, qc]);
 }

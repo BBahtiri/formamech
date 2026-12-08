@@ -222,6 +222,7 @@ export interface ParametricPrediction {
   escalated: boolean;
   reason: string;
   trust_receipt_sha256: string | null;
+  trust_receipt?: Record<string, unknown> | null;
 }
 
 export interface MaterialIdentification {
@@ -237,4 +238,34 @@ export interface MaterialIdentification {
   uniaxial_response: { stretch: number[]; nominal_stress_mpa: number[] };
   material_state_path?: string;
   epistemic_note: string;
+}
+
+export interface LedgerEntry {
+  index: number;
+  capability: string;
+  ok: boolean;
+  dry_run: boolean;
+  error_code: string | null;
+  timestamp_utc: string;
+  wall_time_s: number;
+  receipt_sha256: string | null;
+  entry_sha256: string;
+  arguments: Record<string, unknown>;
+  artifact_paths: string[];
+}
+
+export interface LedgerPage {
+  total: number;
+  offset: number;
+  entries: LedgerEntry[];
+}
+
+export interface LedgerVerify {
+  ok: boolean;
+  errors: string[];
+}
+
+export interface ReceiptVerification {
+  verified: boolean;
+  errors: string[];
 }

@@ -59,6 +59,7 @@ _UPLOAD_SUFFIXES = frozenset(
         ".fmb",
     }
 )
+MAX_HASH_BYTES = 1 << 30
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -415,15 +416,34 @@ def create_app(
             raise _error(422, "invalid_costs", str(exc)) from None
 
     @app.get(f"{API_PREFIX}/ledger", dependencies=[api])
-    def ledger(offset: int = 0, limit: int = 100) -> dict[str, Any]:
+    def ledger(offset: int = 0, limit: int = 100, tail: bool = False) -> dict[str, Any]:
+        """Ledger entries, oldest first. ``tail`` returns the newest ``limit``."""
         entries = gate.get().read_ledger()
         limit = max(1, min(int(limit), 500))
-        start = max(0, int(offset))
+        start = max(0, len(entries) - limit) if tail else max(0, int(offset))
         return {
             "total": len(entries),
             "offset": start,
             "entries": entries[start : start + limit],
         }
+
+    @app.get(f"{API_PREFIX}/project/sha256", dependencies=[api])
+    def project_sha256(path: str) -> dict[str, Any]:
+        """SHA-256 of a project file, for sign-offs that must name what they approve."""
+        try:
+            target = resolve_inside(root, path)
+        except PathEscapeError:
+            raise _error(403, "path_escape", "path leaves the project root") from None
+        if not target.is_file():
+            raise _error(404, "not_found", path)
+        size = target.stat().st_size
+        if size > MAX_HASH_BYTES:
+            raise _error(413, "too_large", f"limit is {MAX_HASH_BYTES} bytes")
+        digest = hashlib.sha256()
+        with target.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        return {"path": path, "sha256": digest.hexdigest(), "bytes": size}
 
     @app.post(f"{API_PREFIX}/ledger/verify", dependencies=[api])
     def verify_ledger() -> dict[str, Any]:

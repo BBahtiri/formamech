@@ -261,3 +261,49 @@ def test_upload_accepts_torch_checkpoints(client: TestClient, tmp_path: Path) ->
     )
     assert res.status_code == 200, res.text
     assert (tmp_path / "ws" / res.json()["path"]).read_bytes() == b"weights"
+
+
+def test_sha256_endpoint_hashes_and_confines(
+    client: TestClient, tmp_path: Path
+) -> None:
+    import hashlib
+
+    root = tmp_path / "ws"
+    (root / "a").mkdir()
+    (root / "a" / "model.bin").write_bytes(b"abc")
+    ok = client.get(
+        f"{API_PREFIX}/project/sha256", headers=AUTH, params={"path": "a/model.bin"}
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["sha256"] == hashlib.sha256(b"abc").hexdigest()
+    assert ok.json()["bytes"] == 3
+    esc = client.get(
+        f"{API_PREFIX}/project/sha256", headers=AUTH, params={"path": "../x"}
+    )
+    assert esc.status_code == 403
+    missing = client.get(
+        f"{API_PREFIX}/project/sha256", headers=AUTH, params={"path": "nope"}
+    )
+    assert missing.status_code == 404
+    folder = client.get(
+        f"{API_PREFIX}/project/sha256", headers=AUTH, params={"path": "a"}
+    )
+    assert folder.status_code == 404
+
+
+def test_ledger_tail_returns_the_newest_entries(client: TestClient) -> None:
+    for _ in range(3):
+        res = client.post(
+            f"{API_PREFIX}/capabilities/governance.verify_session_ledger/invoke",
+            headers=AUTH,
+            json={"arguments": {}},
+        )
+        assert res.status_code == 200, res.text
+    everything = client.get(f"{API_PREFIX}/ledger", headers=AUTH).json()
+    assert everything["total"] == 3
+    tail = client.get(
+        f"{API_PREFIX}/ledger", headers=AUTH, params={"limit": 2, "tail": True}
+    ).json()
+    assert [e["index"] for e in tail["entries"]] == [
+        e["index"] for e in everything["entries"][-2:]
+    ]

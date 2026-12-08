@@ -1,6 +1,7 @@
 import type { Envelope, ParametricPrediction } from "../api/types";
 import { Card, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
 import { formatNumber } from "../lib/run";
+import { ReceiptVerify } from "./ReceiptVerify";
 
 /**
  * How much to trust the number. The mode the user asked for decides the tone
@@ -100,6 +101,9 @@ export function PredictionResult({ env }: { env: Envelope }) {
               designs.
             </p>
           </div>
+        ) : null}
+        {p.trust_receipt ? (
+          <ReceiptVerify receipt={p.trust_receipt} fileName={`trust-receipt-${(p.trust_receipt_sha256 ?? "unsigned").slice(0, 12)}.json`} />
         ) : null}
         {p.ood_report ? <OodGauge distance={p.ood_report.mahalanobis_distance} threshold={p.ood_report.threshold} /> : null}
         {shown.length > 0 ? (

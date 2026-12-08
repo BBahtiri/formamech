@@ -15,6 +15,7 @@ export const ENDPOINTS = {
   project: "/api/v1/project",
   uploads: "/api/v1/project/uploads/{filename}",
   artifact: "/api/v1/project/artifacts/{path}",
+  sha256: "/api/v1/project/sha256",
   files: "/api/v1/project/files",
   measurements: "/api/v1/project/measurements",
   fields: "/api/v1/project/fields",

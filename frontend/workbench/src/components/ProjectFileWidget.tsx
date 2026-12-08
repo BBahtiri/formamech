@@ -31,11 +31,22 @@ export function pathUiSchema(schema: Record<string, unknown>): UiSchema {
   return ui;
 }
 
-/**
- * A text field that suggests files already in the project, so nobody has to
- * remember or type a relative path. Typing a path still works.
- */
-export function ProjectFileWidget({ id, name, value, onChange, disabled, required }: WidgetProps) {
+/** Text input with the project's files as suggestions, plus an upload button. */
+export function FilePathInput({
+  id,
+  name,
+  value,
+  onChange,
+  disabled,
+  required,
+}: {
+  id: string;
+  name: string;
+  value: string | undefined;
+  onChange: (value: string | undefined) => void;
+  disabled?: boolean | undefined;
+  required?: boolean | undefined;
+}) {
   const hint = hintFor(name) ?? { suffixes: [] };
   const files = useFiles(hint.suffixes).data ?? [];
   const bundles = useProject().data?.bundles ?? [];
@@ -57,7 +68,7 @@ export function ProjectFileWidget({ id, name, value, onChange, disabled, require
       <input
         id={id}
         list={`${id}-files`}
-        value={(value as string | undefined) ?? ""}
+        value={value ?? ""}
         required={required}
         disabled={disabled}
         placeholder={options.length ? "Choose a file or type a path" : "Type a path inside the project"}
@@ -84,5 +95,19 @@ export function ProjectFileWidget({ id, name, value, onChange, disabled, require
         </>
       ) : null}
     </div>
+  );
+}
+
+/** rjsf widget: every path-like field in a capability form uses the picker. */
+export function ProjectFileWidget({ id, name, value, onChange, disabled, required }: WidgetProps) {
+  return (
+    <FilePathInput
+      id={id}
+      name={name}
+      value={value as string | undefined}
+      onChange={onChange}
+      disabled={disabled}
+      required={required}
+    />
   );
 }
