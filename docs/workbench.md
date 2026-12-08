@@ -46,7 +46,9 @@ npm --prefix frontend/workbench run build
 Longer work (FEM, training, calibration, CAD generation) runs as a background job with a live log; the **Jobs**
 page lists them, and the top bar shows what is running. **All capabilities** lists everything with its cost
 class, and **Preflight** checks the optional dependencies of your install. Press `Ctrl K` to jump to any page or
-capability. A light theme is available from the top bar.
+capability. A light theme is available from the top bar. A new project opens with a two-step guided start on Home (add a
+sample block, then run a stress analysis). The app works from the keyboard (skip link, arrow keys in tab lists), and
+both themes were checked with axe-core on every page for WCAG 2 A and AA issues.
 
 ## 3. How a project hangs together
 
