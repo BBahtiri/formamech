@@ -18,6 +18,7 @@ pure-MIT ISO C99 source and header files:
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import json
@@ -25,6 +26,7 @@ import math
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -843,6 +845,16 @@ def try_compile_c99_shared_library(
     return (lib_path, Path(compiler).name)
 
 
+def _unload_shared_library(lib: ctypes.CDLL) -> None:
+    """Release a loaded shared library so its file can be deleted (Windows keeps it locked)."""
+    if sys.platform == "win32":  # pragma: no cover - exercised by the Windows CI job
+        import ctypes.wintypes
+
+        free_library = ctypes.windll.kernel32.FreeLibrary
+        free_library.argtypes = [ctypes.wintypes.HMODULE]
+        free_library(lib._handle)
+
+
 def verify_c99_parity(
     spec: C99NetworkSpec,
     codegen: C99CodegenResult,
@@ -860,49 +872,58 @@ def verify_c99_parity(
     lib_path: Path | None = None
     compiler_used: str | None = None
     native_lib: ctypes.CDLL | None = None
-    if try_native_compile:
-        with tempfile.TemporaryDirectory() as tmp:
+    max_abs = 0.0
+    max_rel = 0.0
+    max_jac = 0.0
+    # The compiled library must stay loaded for the whole comparison, and on Windows it must be
+    # released before its file can be deleted, so the temporary folder and the library share one
+    # exit stack (the library is released first).
+    with contextlib.ExitStack() as stack:
+        if try_native_compile:
+            tmp = stack.enter_context(
+                tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+            )
             lib_path, compiler_used = try_compile_c99_shared_library(
                 codegen, Path(tmp) / f"{codegen.model_prefix}.so"
             )
             if lib_path is not None and lib_path.exists():
                 native_lib = ctypes.CDLL(str(lib_path))
+                stack.callback(_unload_shared_library, native_lib)
 
-    max_abs = 0.0
-    max_rel = 0.0
-    max_jac = 0.0
-    for row in xs:
-        x_t = torch.tensor(row, dtype=torch.float64, requires_grad=True)
-        y_t = torch_fn(x_t).reshape(-1)
-        y_ref = y_t.detach().cpu().numpy().astype(np.float64)
-        # Analytical PyTorch Jacobian
-        jac_ref = np.zeros((spec.out_dim, spec.in_dim), dtype=np.float64)
-        for j_out in range(spec.out_dim):
-            (g_row,) = torch.autograd.grad(
-                y_t[j_out], x_t, retain_graph=(j_out + 1 < spec.out_dim)
+        for row in xs:
+            x_t = torch.tensor(row, dtype=torch.float64, requires_grad=True)
+            y_t = torch_fn(x_t).reshape(-1)
+            y_ref = y_t.detach().cpu().numpy().astype(np.float64)
+            # Analytical PyTorch Jacobian
+            jac_ref = np.zeros((spec.out_dim, spec.in_dim), dtype=np.float64)
+            for j_out in range(spec.out_dim):
+                (g_row,) = torch.autograd.grad(
+                    y_t[j_out], x_t, retain_graph=(j_out + 1 < spec.out_dim)
+                )
+                jac_ref[j_out] = g_row.detach().cpu().numpy()
+
+            y_c, _, jac_c, _ = evaluate_c99_spec_reference(
+                spec, row, precision=codegen.precision
             )
-            jac_ref[j_out] = g_row.detach().cpu().numpy()
+            if native_lib is not None and codegen.precision == "double":
+                eval_fn = getattr(native_lib, f"{codegen.model_prefix}_eval")
+                c_x = (ctypes.c_double * spec.in_dim)(*row.tolist())
+                c_y = (ctypes.c_double * spec.out_dim)()
+                c_yu = (ctypes.c_double * spec.out_dim)()
+                c_ood = ctypes.c_double(0.0)
+                rc = eval_fn(c_x, c_y, c_yu, ctypes.byref(c_ood))
+                if rc != 0:
+                    raise RuntimeError(
+                        "Native compiled C99 eval returned non-zero status"
+                    )
+                y_c = np.array([c_y[i] for i in range(spec.out_dim)], dtype=np.float64)
 
-        y_c, _, jac_c, _ = evaluate_c99_spec_reference(
-            spec, row, precision=codegen.precision
-        )
-        if native_lib is not None and codegen.precision == "double":
-            eval_fn = getattr(native_lib, f"{codegen.model_prefix}_eval")
-            c_x = (ctypes.c_double * spec.in_dim)(*row.tolist())
-            c_y = (ctypes.c_double * spec.out_dim)()
-            c_yu = (ctypes.c_double * spec.out_dim)()
-            c_ood = ctypes.c_double(0.0)
-            rc = eval_fn(c_x, c_y, c_yu, ctypes.byref(c_ood))
-            if rc != 0:
-                raise RuntimeError("Native compiled C99 eval returned non-zero status")
-            y_c = np.array([c_y[i] for i in range(spec.out_dim)], dtype=np.float64)
-
-        abs_err = float(np.max(np.abs(y_c - y_ref)))
-        rel_err = abs_err / max(float(np.max(np.abs(y_ref))), 1.0e-12)
-        jac_err = float(np.max(np.abs(jac_c - jac_ref)))
-        max_abs = max(max_abs, abs_err)
-        max_rel = max(max_rel, rel_err)
-        max_jac = max(max_jac, jac_err)
+            abs_err = float(np.max(np.abs(y_c - y_ref)))
+            rel_err = abs_err / max(float(np.max(np.abs(y_ref))), 1.0e-12)
+            jac_err = float(np.max(np.abs(jac_c - jac_ref)))
+            max_abs = max(max_abs, abs_err)
+            max_rel = max(max_rel, rel_err)
+            max_jac = max(max_jac, jac_err)
 
     passed = (max_abs <= tolerance) and (max_jac <= max(tolerance * 10.0, 1.0e-5))
     body: dict[str, Any] = {
