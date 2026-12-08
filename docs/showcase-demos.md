@@ -113,7 +113,7 @@ Explore all four demos, the 18-study 7-axis scorecard, an interactive `N*` break
 ```bash
 # Local browser launch
 python -m pip install -e ".[cad,verify,plot,ui,mcp]"
-formamech ui --workspace .formamech-runs/workbench-showcase
+formamech ui --legacy --workspace .formamech-runs/workbench-showcase
 # Choose Workflow mode -> "Showcase & Credibility Explorer"
 
 # Or build and run the containerized UI (docker/Dockerfile.ui)

@@ -1,1 +1,0 @@
-function e(e){return e.cost_class===`SOLVER_ORACLE`||e.cost_class===`TRAINING_JOB`||e.name.startsWith(`cad.`)}function t(e){let t=e.replace(/_/g,` `).trim();return t.charAt(0).toUpperCase()+t.slice(1)}function n(e){if(e===0)return`0`;let t=Math.abs(e);return t>=1e5||t<.001?e.toExponential(2):Number(e.toPrecision(4)).toString()}export{t as n,e as r,n as t};

@@ -1132,13 +1132,48 @@ def _stateful_verify_tangent(args: argparse.Namespace) -> int:
 
 
 def _ui(args: argparse.Namespace) -> int:
-    """Launch the Verification & Trust Inspector Streamlit app (`formamech[ui]`)."""
+    """Open the Workbench; ``--legacy`` runs the classic Streamlit interface instead."""
+    if not getattr(args, "legacy", False):
+        return _ui_workbench(args)
+    return _ui_legacy(args)
+
+
+def _ui_workbench(args: argparse.Namespace) -> int:
+    """Serve the React Workbench with the defaults a person opening the app wants."""
+    if args.bundle is not None:
+        print(
+            f"{_program(args)} ui: --bundle only applies to --legacy. Copy the bundle "
+            "into the project folder or upload it in the Workbench.",
+            file=sys.stderr,
+        )
+    print(
+        "Opening the Workbench. The classic interface, which still holds the 2D study "
+        f"flow, is available with `{_program(args)} ui --legacy`.",
+        file=sys.stderr,
+    )
+    wb_args = argparse.Namespace(
+        program=_program(args),
+        workspace=args.workspace or Path(".formamech-runs/workbench/demo-project"),
+        host="127.0.0.1",
+        port=8765 if args.port is None else int(args.port),
+        no_open=bool(args.headless),
+        no_auth=False,
+        allow_host=[],
+        static_dir=None,
+        max_fem_solves=32,
+        max_dofs=150_000,
+    )
+    return _workbench(wb_args)
+
+
+def _ui_legacy(args: argparse.Namespace) -> int:
+    """Launch the classic Verification & Trust Inspector Streamlit app (`formamech[ui]`)."""
     import importlib.util
     import subprocess
 
     if importlib.util.find_spec("streamlit") is None:
         print(
-            f"{_program(args)} ui: requires optional extra {_program(args)}[ui] "
+            f"{_program(args)} ui --legacy: requires optional extra {_program(args)}[ui] "
             "(install with `pip install 'formamech[ui]'`)",
             file=sys.stderr,
         )
@@ -1151,7 +1186,7 @@ def _ui(args: argparse.Namespace) -> int:
         "run",
         str(app_path),
         "--server.port",
-        str(int(args.port)),
+        str(8501 if args.port is None else int(args.port)),
     ]
     if args.headless:
         cmd.extend(["--server.headless", "true"])
@@ -2657,17 +2692,34 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
 
     ui = subparsers.add_parser(
         "ui",
-        help="launch the Interactive Engineering Workbench & Trust Inspector (needs [ui] extra)",
+        help=(
+            "open the Workbench (needs [workbench] extra); --legacy runs the classic "
+            "Streamlit interface (needs [ui] extra)"
+        ),
     )
-    ui.add_argument("--bundle", type=Path, default=None)
+    ui.add_argument(
+        "--legacy",
+        action="store_true",
+        help="run the classic Streamlit interface, which still holds the 2D study flow",
+    )
+    ui.add_argument(
+        "--bundle", type=Path, default=None, help="bundle to open (--legacy only)"
+    )
     ui.add_argument(
         "--workspace",
         type=Path,
         default=None,
         help="canonical workbench project directory (default: .formamech-runs/workbench/demo-project)",
     )
-    ui.add_argument("--port", type=int, default=8501)
-    ui.add_argument("--headless", action="store_true")
+    ui.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help="port (default 8765, or 8501 with --legacy)",
+    )
+    ui.add_argument(
+        "--headless", action="store_true", help="do not open a browser window"
+    )
     ui.set_defaults(handler=_ui)
 
     wb = subparsers.add_parser(

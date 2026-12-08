@@ -9,11 +9,11 @@ import { CapabilityRunner } from "./CapabilityRunner";
 import { JobCard } from "./JobCard";
 
 /**
- * One Validate tool: a short explanation, the capability's own form, and a result view.
+ * One task on a page: a short explanation, the capability's own form, and a result view.
  * When the tool reads a data file, "Load an example" puts a synthetic file with the right layout in
- * the project and fills the form with it, so the first run works before the user has their own data.
+ * the project and fills the form with it, so the first run works before the user has their own data (Validate).
  */
-export function ValidateTool({
+export function CapabilityTool({
   capability,
   title,
   intro,

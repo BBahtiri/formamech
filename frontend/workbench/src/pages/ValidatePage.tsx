@@ -15,7 +15,7 @@ import {
   isTestPlan,
   isVv10Dossier,
 } from "../components/ValidateResults";
-import { ValidateTool } from "../components/ValidateTool";
+import { CapabilityTool } from "../components/CapabilityTool";
 import { PageView } from "./PageView";
 
 const TOOLS = [
@@ -116,7 +116,7 @@ function ArchiveTool() {
   return (
     <>
       <ArchiveUpload onDone={setDir} />
-      <ValidateTool
+      <CapabilityTool
         key={dir ?? "none"}
         capability="ingest.screen_cae_archive"
         title="Screen an archive of CAE results"
@@ -167,7 +167,7 @@ export function ValidatePage() {
 
             {tool === "tests" ? (
               <>
-                <ValidateTool
+                <CapabilityTool
                   capability="validate.ground_surrogate_with_tests"
                   title="Ground a simulation with physical tests"
                   intro={
@@ -190,7 +190,7 @@ export function ValidatePage() {
                     ) : null
                   }
                 />
-                <ValidateTool
+                <CapabilityTool
                   capability="active.recommend_physical_test"
                   title="Plan the next tests"
                   intro={
@@ -208,7 +208,7 @@ export function ValidatePage() {
             ) : null}
 
             {tool === "material" ? (
-              <ValidateTool
+              <CapabilityTool
                 capability="validate.experimental_vv10"
                 title="Calibrate a material from coupon tests"
                 intro={
@@ -226,7 +226,7 @@ export function ValidatePage() {
             ) : null}
 
             {tool === "external" ? (
-              <ValidateTool
+              <CapabilityTool
                 capability="validate.qualify_external_picp"
                 title="Qualify a surrogate built elsewhere"
                 intro={

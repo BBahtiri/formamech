@@ -63,7 +63,7 @@ export function safetyArguments(
   };
 }
 
-function Outcome({ title, loop }: { title: string; loop: ClosedLoop }) {
+export function Outcome({ title, loop }: { title: string; loop: ClosedLoop }) {
   const s = summarize(loop);
   return (
     <Stat

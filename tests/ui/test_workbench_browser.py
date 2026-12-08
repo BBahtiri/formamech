@@ -114,6 +114,7 @@ def workbench_server(tmp_path, request):
             [
                 str(cli),
                 "ui",
+                "--legacy",
                 "--headless",
                 "--port",
                 str(port),

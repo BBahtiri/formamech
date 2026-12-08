@@ -372,7 +372,7 @@ def create_app(
 
         return measure_costs(harness.read_ledger(), cost_class_of)
 
-    @app.get(f"{API_PREFIX}/validate/examples/{{kind}}", dependencies=[api])
+    @app.get(f"{API_PREFIX}/examples/{{kind}}", dependencies=[api])
     def validation_example(kind: str) -> dict[str, Any]:
         """A small synthetic input file for a Validate tool, to show its layout."""
         try:

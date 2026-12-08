@@ -142,7 +142,7 @@ construct the discrete FEM problem directly from the bundle's embedded
   admissibility, FEM-diff, and downloadable dossier inspector:
 
 ```text
-formamech ui --bundle bundles/notched-v1-cp-freeze --port 8501
+formamech ui --legacy --bundle bundles/notched-v1-cp-freeze --port 8501
 ```
 
 - **MCP Server (`formamech mcp`)**: run the workspace-sandboxed JSON-RPC 2.0
@@ -210,7 +210,7 @@ For full step-by-step walkthroughs, verified benchmark plots, CLI recipes, and
 Python API examples of FormaMech's specialized engineering workflows, see:
 
 - [Continuous model qualification & deployment gates](qualification.md)
-- [Interactive 2D Engineering Workbench (`formamech ui`)](workbench.md)
+- [Workbench and the classic 2D interface (`formamech ui`)](workbench.md)
 - [Small-strain J2 elastoplasticity](plasticity.md)
 - [Parametric CAD & geometry-aware exploration](parametric_cad.md)
 - [End-to-end 3D CAD, nonlinear FEM & 3D PI-GINOT](workflow_3d.md)

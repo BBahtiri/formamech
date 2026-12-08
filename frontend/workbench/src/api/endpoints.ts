@@ -19,7 +19,7 @@ export const ENDPOINTS = {
   files: "/api/v1/project/files",
   measurements: "/api/v1/project/measurements",
   fields: "/api/v1/project/fields",
-  validationExample: "/api/v1/validate/examples/{kind}",
+  validationExample: "/api/v1/examples/{kind}",
   reuseCurves: "/api/v1/reuse/curves",
   ledger: "/api/v1/ledger",
   ledgerVerify: "/api/v1/ledger/verify",

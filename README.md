@@ -61,7 +61,7 @@ Every animation below is driven live on CPU by **FormaMech's 3D Neural Operator 
 
 ### 6. Autonomous AI-Agent Harness, WebGL Workbench & Open Interop
 - **Native MCP 2024-11-05 server & agent harness:** 18 tools, 6 read-only resources, 5 engineering prompts, progressive discovery (`discover` → `describe` → `dry_run` → `invoke`), workspace sandboxing, hard DOF/FEM budgets, FSM-enforced lifecycle gates, hash-chained `ledger.jsonl`, and OpenAI / Anthropic / Gemini JSON Schema tool exporters.
-- **Interactive 2D/3D Workbench & production exports:** Guided browser GUI (`formamech ui`) with React 19 + Three.js offline 3D WebGL B-Rep face picking and Trust Inspector, zero-dependency HTTP serving microservice (`formamech serve-api`), plus FMI 3.0 FMU, ONNX, TorchScript, ParaView VTU/PVD, and glTF 2.0 exports.
+- **Workbench & production exports:** a React browser app (`formamech ui`) with one page per task (geometry, material, analysis, surrogate, design, validate, certify, robotics, deliver) over the same 60+ capabilities as the CLI and MCP server, a classic Streamlit interface for 2D studies (`formamech ui --legacy`), a zero-dependency HTTP serving microservice (`formamech serve-api`), plus FMI 3.0 FMU, ONNX, TorchScript, ParaView VTU/PVD, and glTF 2.0 exports.
 
 ---
 
@@ -209,12 +209,16 @@ python -m examples.prediction_plots --output .formamech-runs/prediction-plots
 
 ![Notched-plate model: displacement magnitude in mm and in-plane first-Piola stress norm in MPa](docs/assets/examples/notched-fields.png)
 
-### 2. Launch the Interactive 2D & 3D WebGL Workbench or Serving API
+### 2. Launch the Workbench or Serving API
 
 ```bash
-# Interactive Streamlit + Three.js 3D WebGL workbench (CAD import, face/edge BC picker, compile, qualify & Trust Inspector)
-python -m pip install -e ".[cad,verify,ui]"
+# The Workbench: geometry, material, analysis, surrogate, design, validate, certify, robotics and deliver pages in the browser
+python -m pip install -e ".[cad,verify,workbench]"
 formamech ui --workspace .formamech-runs/workbench
+
+# The classic Streamlit interface, which still holds the 2D study flow (CAD import, boundary picker, compile, qualify, Trust Inspector)
+python -m pip install -e ".[cad,verify,ui]"
+formamech ui --legacy --workspace .formamech-runs/workbench-2d
 
 # Zero-dependency verified HTTP/JSON serving microservice (/health, /metrics, /v1/predict, /v1/verify-receipt, /v1/harness/invoke)
 formamech serve-api --workspace .formamech-runs/serving
@@ -475,7 +479,7 @@ formamech ingest --help
 | :--- | :---: | :--- | :--- |
 | **Core Workflows** | `P1`–`P6` | Hierarchical `M0/M1/M2` energy training, multi-CAD tokens/OOD/LoRA, DWR active FEM, live `CADTrustReport` DWR adjoints, FEM-guarded design opt, viscoelastic rollouts | [Advanced Workflows](docs/advanced-workflows.md) · [Examples](examples/advanced_workflows/README.md) |
 | **Qualification & Gates** | `Q1` | 7-family `reduce_families` verification, `DEV` split-conformal calibration, CI regression diffs (`qualify diff`), `--require-qualified` gates | [Qualification Guide](docs/qualification.md) |
-| **Interactive Workbench** | `W1` / `v0.3` | Guided 2D & offline React 19 + Three.js 3D WebGL browser GUI (`formamech ui`) with raycasted face/edge picking & Trust Inspector | [Workbench Guide](docs/workbench.md) |
+| **Interactive Workbench** | `W1` / `v0.3` | React browser app (`formamech ui`) with a page per task, schema-generated forms for every capability, a 3D viewer, jobs, an audit ledger and sign-off; classic Streamlit interface for 2D studies (`formamech ui --legacy`) | [Workbench Guide](docs/workbench.md) |
 | **Elastoplasticity** | `J2` / `v0.3` | Small-strain J2 (linear/Voce, 3D, plane strain, Schur plane stress), Armstrong–Frederick kinematic + thermal softening, finite-strain Hencky `F = F_e F_p`, Ortiz–Steinmann operator & guarded rollouts | [Plasticity Guide](docs/plasticity.md) · [v0.3 Capabilities](docs/v3-capabilities.md) |
 | **Parametric CAD & 3D** | `PCAD` / `3D` | `TopologyStabilityGuard`, `GeometryOODDetector`, OpenCASCADE 3D `TET10` FEM, $O(N \cdot S)$ `Surface3DEnergyOperator` (`165.4×` lug speedup, `N* = 59`) | [Parametric CAD](docs/parametric_cad.md) · [3D Workflow](docs/workflow_3d.md) |
 | **3D Scaling & Interop** | `v0.3` | `pcg-amg`/`gmres-ilu` sparse solvers, neural coarse-space deflation, GPU compute governance, 3D assemblies/contact, modal & thermo-mechanics, VTU/PVD/glTF export | [v0.3 Capabilities](docs/v3-capabilities.md) |

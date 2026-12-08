@@ -28,7 +28,7 @@ def client(tmp_path: Path) -> TestClient:
 
 
 def _install(client: TestClient, kind: str) -> str:
-    doc = client.get(f"{API_PREFIX}/validate/examples/{kind}", headers=AUTH)
+    doc = client.get(f"{API_PREFIX}/examples/{kind}", headers=AUTH)
     assert doc.status_code == 200
     assert "SYNTHETIC" in doc.json()["_note"]
     up = client.put(
@@ -53,7 +53,7 @@ def _invoke(
 
 
 def test_unknown_example_is_404(client: TestClient) -> None:
-    resp = client.get(f"{API_PREFIX}/validate/examples/nope", headers=AUTH)
+    resp = client.get(f"{API_PREFIX}/examples/nope", headers=AUTH)
     assert resp.status_code == 404
 
 
@@ -95,4 +95,18 @@ def test_external_surrogate_example_qualifies_without_a_physical_claim(
 
 
 def test_every_kind_has_an_example() -> None:
-    assert set(EXAMPLE_KINDS) == {"component_tests", "coupons", "external_surrogate"}
+    assert set(EXAMPLE_KINDS) == {
+        "component_tests",
+        "coupons",
+        "external_surrogate",
+        "wrench_trace",
+    }
+
+
+def test_wrench_trace_example_imports(client: TestClient) -> None:
+    path = _install(client, "wrench_trace")
+    out = _invoke(client, "robotics.import_wrench_trace", {"input_path": path})
+    assert out["ok"] is True
+    result = out["result"]
+    assert result["sample_count"] == 120  # type: ignore[index]
+    assert result["peak_force_n"] > 2.0  # type: ignore[index]

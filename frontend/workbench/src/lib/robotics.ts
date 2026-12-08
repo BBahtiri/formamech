@@ -13,6 +13,79 @@ export interface ClosedLoop {
   rollout_margin: (number | null)[];
   violated: boolean;
   max_position: number;
+  /** Present when the command came from the MPC rather than a constant. */
+  target_position?: number;
+  final_error?: number;
+  solve_time_ms?: number[];
+  max_solve_ms?: number;
+  mean_solve_ms?: number;
+  control_period_ms?: number;
+  within_control_period?: boolean;
+  qp_converged_fraction?: number;
+  filter_modified_fraction?: number;
+  assumed_uncertainty?: number;
+  true_uncertainty?: number;
+}
+
+export interface MpcResult {
+  closed_loop: ClosedLoop;
+  closed_loop_unfiltered?: ClosedLoop;
+}
+
+export interface ArmRun {
+  target_tip_mm: number[];
+  target_source: "position" | "reachable_pose";
+  tip_error_mm: number[];
+  tensions_n: number[][];
+  tip_mm: number[][];
+  min_obstacle_clearance_mm: (number | null)[];
+  safety_state: string[];
+  initial_shape_mm: number[][];
+  final_shape_mm: number[][];
+  obstacle: { center_mm: number[]; radius_mm: number; body_clearance_mm: number } | null;
+  safety_filter_active: boolean;
+  max_tension_n: number;
+  tolerance_mm: number;
+  reached: boolean;
+  collided: boolean;
+  mean_step_ms: number;
+  receipt_sha256: string;
+}
+
+export interface SlipSweep {
+  friction_mu: number;
+  shear_mm: number[];
+  max_slip_ratio: number[];
+  normal_force_n: number[];
+  tangential_force_n: number[];
+  slip_onset_shear_mm: number | null;
+  slipping_at_max_shear: boolean;
+  grip_margin_at_max_shear: number;
+  taxel_grid: [number, number];
+  taxel_normal_force_n: number[][];
+  taxel_slip_ratio: number[][];
+  probe_xy_mm: number[];
+  pad_mm: number[];
+  receipt_sha256: string;
+}
+
+/** Axis-aligned bounds of 2D points with an equal-aspect margin, for drawing a side view. */
+export function viewBounds(points: [number, number][], margin = 0.08): { x0: number; x1: number; y0: number; y1: number } {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  let x0 = Math.min(...xs);
+  let x1 = Math.max(...xs);
+  let y0 = Math.min(...ys);
+  let y1 = Math.max(...ys);
+  const span = Math.max(x1 - x0, y1 - y0, 1e-9);
+  const padded = span * (1 + 2 * margin);
+  const cx = (x0 + x1) / 2;
+  const cy = (y0 + y1) / 2;
+  x0 = cx - padded / 2;
+  x1 = cx + padded / 2;
+  y0 = cy - padded / 2;
+  y1 = cy + padded / 2;
+  return { x0, x1, y0, y1 };
 }
 
 export interface SafetyDecision {
@@ -75,4 +148,45 @@ export function parseNumber(text: string): number | null {
   if (text.trim() === "") return null;
   const n = Number(text);
   return Number.isFinite(n) ? n : null;
+}
+
+export interface WrenchTrace {
+  source_simulator: string;
+  body_name: string;
+  sample_count: number;
+  duration_s: number;
+  peak_force_n: number;
+  peak_torque_n_mm: number;
+  trace_sha256: string;
+  times_s: number[];
+  force_magnitude_n: number[];
+  torque_magnitude_n_mm: number[];
+  points_shown: number;
+}
+
+/** Columns as CSV text: a header row, then one row per index; shorter columns leave blanks. */
+export function toCsv(columns: { header: string; values: (number | null)[] }[]): string {
+  const rows = Math.max(0, ...columns.map((c) => c.values.length));
+  const lines = [columns.map((c) => c.header).join(",")];
+  for (let i = 0; i < rows; i++) {
+    lines.push(
+      columns
+        .map((c) => {
+          const v = c.values[i];
+          return v === undefined || v === null || !Number.isFinite(v) ? "" : String(v);
+        })
+        .join(","),
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/** Saves text as a file in the browser, for hand-off to other tools. */
+export function downloadText(filename: string, text: string, type = "text/csv"): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }

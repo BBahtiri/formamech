@@ -1,4 +1,4 @@
-"""Synthetic example inputs for the Validate page.
+"""Synthetic example inputs for pages that read a data file.
 
 The V&V capabilities read JSON files whose layout is easy to get wrong by hand, and
 nobody should have to read the loaders to find it. Each builder returns a small,
@@ -22,6 +22,7 @@ EXAMPLE_KINDS: Final[tuple[str, ...]] = (
     "component_tests",
     "coupons",
     "external_surrogate",
+    "wrench_trace",
 )
 
 _NOTE: Final[str] = (
@@ -139,10 +140,32 @@ def _external_surrogate() -> dict[str, Any]:
     }
 
 
+def _wrench_trace() -> dict[str, Any]:
+    """A contact that ramps up, is held and is released, logged at 500 Hz as a simulator would."""
+    rng = np.random.default_rng(11)
+    records = []
+    for i in range(120):
+        t = i * 0.002
+        ramp = min(i / 40.0, 1.0) * (1.0 if i < 80 else max(0.0, (120 - i) / 40.0))
+        records.append(
+            {
+                "t": round(t, 4),
+                "fx": round(float(0.6 * ramp + rng.normal(0.0, 0.01)), 5),
+                "fy": round(float(0.1 * ramp + rng.normal(0.0, 0.01)), 5),
+                "fz": round(float(-2.4 * ramp + rng.normal(0.0, 0.02)), 5),
+                "tx": 0.0,
+                "ty": 0.0,
+                "tz": round(float(0.0004 * ramp), 6),
+            }
+        )
+    return {"_note": _NOTE, "records": records}
+
+
 _BUILDERS = {
     "component_tests": _component_tests,
     "coupons": _coupons,
     "external_surrogate": _external_surrogate,
+    "wrench_trace": _wrench_trace,
 }
 
 
