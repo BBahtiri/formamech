@@ -38,10 +38,35 @@ def _utc_now() -> str:
     return datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_REPLACE_ATTEMPTS: Final = 50
+_READ_ATTEMPTS: Final = 20
+
+
 def _atomic_write(path: Path, doc: dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    # On Windows os.replace fails with WinError 5 while another handle (the API
+    # polling job status) has the target open; retry briefly instead of failing.
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(0.02 * (attempt + 1) if attempt < 10 else 0.2)
+
+
+def _read_json(path: Path) -> Any:
+    """Read JSON, retrying briefly while a concurrent replace holds the file."""
+    for attempt in range(_READ_ATTEMPTS):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (PermissionError, json.JSONDecodeError):
+            if attempt == _READ_ATTEMPTS - 1:
+                raise
+            time.sleep(0.02 * (attempt + 1))
+    raise AssertionError("unreachable")
 
 
 class JobStore:
@@ -115,7 +140,7 @@ class JobStore:
         path = self._dir(job_id) / "job.json"
         if not path.is_file():
             raise KeyError(job_id)
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = _read_json(path)
         if not isinstance(doc, dict):
             raise KeyError(job_id)
         return doc
