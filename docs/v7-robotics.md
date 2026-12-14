@@ -193,9 +193,20 @@ theory, not against FormaMech's TET4 solve, which runs stiffer on the same mesh.
 ### From the harness and the Workbench
 
 `robotics.rollout_newton` runs this backend on a built-in scene (a sphere pressing a clamped tetrahedral lattice
-built by `piginot.robotics.newton_scenarios.build_push_scenario`) and returns the one-way and two-way curves.
+built by `piginot.robotics.newton_scenarios.build_push_scenario`) or, with `scene: "project_part"`, on the 3D mesh in
+the project (`build_part_push_scenario`) and returns the one-way and two-way curves.
 `backend: "builtin"` uses the spring-damper stand-in and runs anywhere; `backend: "newton"` needs the optional
-packages and returns `BACKEND_UNAVAILABLE` without them. Measured on a CPU: about 5 environment-steps per second,
-which is why one call is capped at batch size 16, 120 steps and 240 batch-steps. The lattice is stable while the
-deepest push stays below the node spacing and diverges beyond it, so the scenario builder refuses a deeper push.
-It has not been run on a GPU. The Workbench shows it on the Robotics page ("Co-simulate (Newton)").
+packages and returns `BACKEND_UNAVAILABLE` without them. Measured on a CPU: about 5 environment-steps per second
+on the lattice, which is why one call is capped at batch size 16, 120 steps and 240 batch-steps. The lattice is stable
+while the deepest push stays below the node spacing and diverges beyond it, so the scenario builders refuse a deeper
+push.
+
+For a part, the bottom `support_height_fraction` of the height is clamped, the tool comes down from +z, and contact
+loads the upward-facing surface nodes only (`contact_nodes` on `BatchedNewtonWarpCoupler`). The material is an
+explicit input because the mesh does not store one. Contact damping defaults to half of a surface node's mass over
+the step (`part_contact_damping_n_s_per_mm`): the lattice's 0.04 N s/mm made the Newton solid diverge on every part
+measured, and with the scaled value a box with 3 mm elements stayed stable to three quarters of an element length of push (at 0.97 the two objects ended as far apart as the push itself, which the run flags).
+Because Newton integrates explicitly, `newton_substeps_per_step` (the plugin's `stable_dt` rule) is checked first and
+a stiff or fine part is refused with the substeps it would need. A hexahedral mesh is refused; quadratic tetrahedra
+use their corner nodes. This is a penalty contact on linear tetrahedra, simulation only. It has not been run on a GPU.
+The Workbench shows it on the Robotics page ("Co-simulate (Newton)").

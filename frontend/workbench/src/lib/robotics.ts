@@ -69,7 +69,7 @@ export interface SlipSweep {
   receipt_sha256: string;
 }
 
-/** Result of robotics.rollout_newton: the tool pressing a lattice, one-way against two-way coupling. */
+/** Result of robotics.rollout_newton: the tool pressing a lattice or the project's part, one-way against two-way coupling. */
 export interface CoupledRollout {
   batch_size: number;
   steps: number;
@@ -88,13 +88,28 @@ export interface CoupledRollout {
   warp_installed: boolean;
   scenario: {
     kind: string;
+    /** Absent in results written before the part scene existed, which were all lattice runs. */
+    scene?: "lattice" | "project_part";
     n_nodes: number;
     n_tets: number;
-    grid_nodes: number[];
-    spacing_mm: number;
     contact_radius_mm: number;
     dt_s: number;
     push_depths_mm: number[];
+    /** Lattice scene. */
+    grid_nodes?: number[];
+    spacing_mm?: number;
+    /** Part scene: the mesh that was pressed and what the run assumed about it. */
+    workspace_dir?: string;
+    mesh_sha256?: string;
+    mesh_unit?: string;
+    n_fixed_nodes?: number;
+    n_contact_nodes?: number;
+    surface_edge_length_mm?: number;
+    contact_point_mm?: number[];
+    support_z_mm?: number;
+    youngs_modulus_mpa?: number;
+    poisson_ratio?: number;
+    contact_stiffness_n_per_mm?: number;
   };
   times_s: number[];
   tool_divergence_mean_mm: number[];
