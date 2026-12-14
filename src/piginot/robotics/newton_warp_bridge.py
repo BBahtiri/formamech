@@ -399,6 +399,9 @@ class BatchedRolloutSummary:
     max_tool_divergence_mm: float
     mean_object_divergence_mm: float
     used_warp: bool
+    # Per-step curves, only when ``record_traces=True``. They are not part of ``document()``,
+    # so the receipt of a summary does not change with them.
+    traces: Mapping[str, Any] | None = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
@@ -454,6 +457,7 @@ def run_batched_newton_rollout(
     | None = None,
     object_backend_options: Mapping[str, Any] | None = None,
     device: str | torch.device | None = None,
+    record_traces: bool = False,
 ) -> BatchedRolloutSummary:
     """Run vectorized ``B``-environment one-way vs. two-way Schur-stabilized rollout."""
     t_start = time.perf_counter()
@@ -529,6 +533,8 @@ def run_batched_newton_rollout(
     tw_vel = torch.zeros_like(tw_tool)
     tool_divs: list[torch.Tensor] = []
     obj_divs: list[torch.Tensor] = []
+    reaction_n: list[torch.Tensor] = []
+    tool_z: list[torch.Tensor] = []
 
     for k in range(t_len - 1):
         v_cmd = (cmd[k + 1] - cmd[k]) / dt_s
@@ -562,10 +568,32 @@ def run_batched_newton_rollout(
 
         tool_divs.append(torch.linalg.vector_norm(tw_tool - cmd[k + 1], dim=-1))
         obj_divs.append(torch.linalg.vector_norm(tw_obj - ow_obj, dim=-1).mean(dim=-1))
+        if record_traces:
+            reaction_n.append(torch.linalg.vector_norm(out_tw.wrench_6d[:, :3], dim=-1))
+            tool_z.append(tw_tool[:, 2])
 
     dt_wall = max(time.perf_counter() - t_start, 1.0e-9)
     td_all = torch.stack(tool_divs, dim=0) if tool_divs else torch.zeros((1, 1))
     od_all = torch.stack(obj_divs, dim=0) if obj_divs else torch.zeros((1, 1))
+    traces: dict[str, Any] | None = None
+    if record_traces and tool_divs:
+        react = torch.stack(reaction_n, dim=0)  # (T-1, B)
+        zs = torch.stack(tool_z, dim=0)  # (T-1, B)
+
+        def _rows(t: torch.Tensor) -> list[float]:
+            return [float(v) for v in t.detach().cpu().tolist()]
+
+        # ``tool_z_*`` follow the last environment (the deepest push when depths differ).
+        traces = {
+            "times_s": [float((i + 1) * dt_s) for i in range(len(tool_divs))],
+            "tool_divergence_mean_mm": _rows(td_all.mean(dim=1)),
+            "tool_divergence_max_mm": _rows(td_all.max(dim=1).values),
+            "object_divergence_mean_mm": _rows(od_all.mean(dim=1)),
+            "object_divergence_max_mm": _rows(od_all.max(dim=1).values),
+            "tool_z_command_mm": _rows(cmd[1:, -1, 2]),
+            "tool_z_two_way_mm": _rows(zs[:, -1]),
+            "peak_reaction_force_n_per_env": _rows(react.max(dim=0).values),
+        }
     return BatchedRolloutSummary(
         batch_size=batch_size,
         steps=t_len - 1,
@@ -576,6 +604,7 @@ def run_batched_newton_rollout(
         max_tool_divergence_mm=float(td_all.max().item()),
         mean_object_divergence_mm=float(od_all.mean().item()),
         used_warp=is_warp_available(),
+        traces=traces,
     )
 
 

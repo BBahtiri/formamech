@@ -8,12 +8,22 @@ import { ResultView } from "../pages/ResultView";
 const FORMATS = [
   ["vtu", "ParaView (.vtu)", "Mesh with displacement and von Mises, for ParaView and other CAE tools."],
   ["glb", "glTF (.glb)", "A lightweight 3D model for the web, AR and design review."],
+  [
+    "usda",
+    "OpenUSD (.usda)",
+    "Deformed shape with stress colours and provenance, for Omniverse, Isaac Sim and other USD tools.",
+  ],
 ] as const;
+
+type ExportFormat = (typeof FORMATS)[number][0];
+
+/** The file stem: whatever the user typed, without a trailing export extension, "result" when empty. */
+const stem = (typed: string): string => typed.trim().replace(/\.(vtu|glb|usda)$/i, "") || "result";
 
 /** Export the current 3D study's mesh and solved fields. */
 export function ExportCard() {
   const qc = useQueryClient();
-  const [format, setFormat] = useState<"vtu" | "glb">("vtu");
+  const [format, setFormat] = useState<ExportFormat>("vtu");
   const [name, setName] = useState("result");
   const [env, setEnv] = useState<Envelope | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -23,11 +33,13 @@ export function ExportCard() {
     setBusy(true);
     setError(null);
     try {
-      const clean = name.trim().replace(/\.(vtu|glb)$/i, "") || "result";
+      const output_path = `exports/${stem(name)}.${format}`;
       setEnv(
         await api.invoke(
-          "export.vtu_or_glb_3d",
-          { workspace_dir: "study_3d", output_path: `exports/${clean}.${format}`, format },
+          format === "usda" ? "export.usd_3d" : "export.vtu_or_glb_3d",
+          format === "usda"
+            ? { workspace_dir: "study_3d", output_path }
+            : { workspace_dir: "study_3d", output_path, format },
           false,
         ),
       );
@@ -42,7 +54,7 @@ export function ExportCard() {
   return (
     <Card>
       <div className="stack">
-        <div className="grid grid-3">
+        <div className="grid grid-4">
           {FORMATS.map(([id, label, hint]) => (
             <label key={id} className="stack" style={{ gap: 2 }}>
               <span className="row" style={{ gap: 6 }}>
@@ -67,7 +79,7 @@ export function ExportCard() {
           <Button variant="primary" disabled={busy} onClick={() => void run()}>
             Export
           </Button>
-          <span className="muted">Writes to exports/{name.trim() || "result"}.{format} in the project.</span>
+          <span className="muted">Writes to exports/{stem(name)}.{format} in the project.</span>
         </div>
         {error ? (
           <div className="banner" role="alert">

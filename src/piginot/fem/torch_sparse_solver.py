@@ -82,6 +82,33 @@ def diagnose_torch_sla() -> dict[str, Any]:
     return info
 
 
+def describe_torch_accelerator() -> dict[str, Any]:
+    """Name the GPU runtime this PyTorch build drives: NVIDIA CUDA, AMD ROCm (HIP) or none.
+
+    ROCm builds of PyTorch answer through the ``torch.cuda`` API, so ``cuda_available`` is also
+    true on an AMD GPU. ``backend`` tells them apart: ``"cuda"``, ``"rocm"`` or ``"none"``.
+    ``torch_build`` is what the installed wheel was compiled for, even when no device is present.
+    """
+    hip = getattr(torch.version, "hip", None)
+    cuda = getattr(torch.version, "cuda", None)
+    available = bool(torch.cuda.is_available())
+    build = "rocm" if hip else "cuda" if cuda else "cpu"
+    info: dict[str, Any] = {
+        "backend": build if available else "none",
+        "torch_build": build,
+        "device_available": available,
+        "device_name": None,
+        "hip_version": None if not hip else str(hip),
+        "cuda_version": None if not cuda else str(cuda),
+    }
+    if available:
+        try:
+            info["device_name"] = str(torch.cuda.get_device_name(0))
+        except Exception:  # noqa: BLE001 - a driver hiccup must not break the report
+            info["device_name"] = None
+    return info
+
+
 def resolve_torch_device(device: str | torch.device | None) -> torch.device:
     """Resolve requested device string safely (``'auto'`` prefers CUDA if available)."""
     if device is None:

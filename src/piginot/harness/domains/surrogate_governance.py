@@ -394,8 +394,8 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         _validate_vv10,
     )
 
-    def _export_3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-        from piginot.export.vtu_export import export_deformed_glb, export_fields_to_vtu
+    def _load_3d_result(ctx: HarnessContext, args: Mapping[str, Any]) -> Any:
+        """Mesh and latest solved nodal fields of the 3D study named by ``workspace_dir``."""
         from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
         ws_path = ctx.resolve_path(
@@ -405,8 +405,6 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 )
             )
         )
-        out_path = ctx.resolve_path(str(args["output_path"]))
-        fmt = str(args.get("format", "vtu"))
         ws = Workbench3DWorkspace(ws_path)
         mesh = ws.load_mesh()
         if mesh is None:
@@ -418,6 +416,14 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             data = np.load(npz)
             disp = np.asarray(data["nodal_displacement"], dtype=np.float64)
             vm = np.asarray(data["nodal_von_mises_mpa"], dtype=np.float64)
+        return ws, mesh, npz, disp, vm
+
+    def _export_3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.export.vtu_export import export_deformed_glb, export_fields_to_vtu
+
+        out_path = ctx.resolve_path(str(args["output_path"]))
+        fmt = str(args.get("format", "vtu"))
+        _ws, mesh, _npz, disp, vm = _load_3d_result(ctx, args)
 
         if fmt == "glb":
             rep = export_deformed_glb(
@@ -462,6 +468,83 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             tags=("export", "vtu", "glb", "paraview"),
         ),
         _export_3d,
+    )
+
+    def _export_usd_3d(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot import __version__
+        from piginot.contracts.units import Unit
+        from piginot.export.usd_export import export_deformed_usd
+
+        out_path = ctx.resolve_path(str(args["output_path"]))
+        ws, mesh, npz, disp, vm = _load_3d_result(ctx, args)
+        unit_m = {Unit.MM: 1.0e-3, Unit.CM: 1.0e-2, Unit.M: 1.0}.get(Unit(mesh.unit))
+        if unit_m is None:
+            raise ValueError(f"cannot export a mesh in unit {mesh.unit!r} to USD")
+        provenance: dict[str, object] = {
+            "formamechVersion": __version__,
+            "exportedBy": "export.usd_3d",
+            "scope": (
+                "Numerical output of the discrete FEM model for this mesh and load. "
+                "Not an experimental validation."
+            ),
+            "fields": "none" if vm is None else "displacement_mm, von_mises_mpa",
+        }
+        if ws.mesh_path.is_file():
+            provenance["meshSha256"] = hashlib.sha256(
+                ws.mesh_path.read_bytes()
+            ).hexdigest()
+        if npz.is_file():
+            provenance["resultsSha256"] = hashlib.sha256(npz.read_bytes()).hexdigest()
+        rep = export_deformed_usd(
+            mesh,
+            out_path,
+            displacement=disp,
+            scalar_field=vm,
+            displacement_scale=float(args.get("displacement_scale", 1.0)),
+            length_unit_m=unit_m,
+            provenance=provenance,
+        )
+        ctx.record_artifact(out_path)
+        ctx.set_receipt(str(rep["file_sha256"]))
+        return {
+            **rep,
+            "output_path": ctx.relative_path(out_path),
+            "results_included": vm is not None,
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="export.usd_3d",
+            domain=CapabilityDomain.EXPORT,
+            summary="Export the 3D result surface to OpenUSD (.usda) for Omniverse, Isaac Sim, Blender and usdview.",
+            description=(
+                "Writes the part surface as one USD mesh strictly inside the workspace: the undeformed "
+                "and deformed shape as time samples, von Mises stress and displacement as per-vertex "
+                "primvars (stress also colours the surface), the length unit and up axis, and the hashes "
+                "of the mesh and result files with the scope of the numbers in the layer metadata. "
+                "Visualisation and hand-off only: it writes no physics schemas."
+            ),
+            input_schema={
+                "type": "object",
+                "required": ["output_path"],
+                "properties": {
+                    "workspace_dir": {"type": "string"},
+                    "output_path": {"type": "string", "pattern": r"\.usda$"},
+                    "displacement_scale": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "default": 1.0,
+                        "description": "Exaggeration of the deformed frame (1 is true scale).",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("export", "usd", "openusd", "omniverse", "interop"),
+        ),
+        _export_usd_3d,
     )
 
     def _export_fmu(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:

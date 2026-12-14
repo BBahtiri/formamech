@@ -3,8 +3,10 @@ import { CapabilityTool } from "../components/CapabilityTool";
 import {
   ArmView,
   MpcView,
+  RolloutView,
   SlipView,
   isArmRun,
+  isCoupledRollout,
   isMpcResult,
   WrenchTraceView,
   isSlipSweep,
@@ -19,6 +21,7 @@ const CONTROLLERS = [
   { id: "mpc", label: "Track a target (MPC)", detail: "A real-time planner behind the safety filter." },
   { id: "arm", label: "Steer a tendon arm", detail: "Closed-loop shape control around an obstacle." },
   { id: "slip", label: "Tactile slip", detail: "How far a gripper pad can be sheared before it slips." },
+  { id: "cosim", label: "Co-simulate (Newton)", detail: "Press a tool into an elastic object with the reaction fed back." },
   { id: "import", label: "Import a simulator log", detail: "Bring contact forces from MuJoCo, Newton or ROS 2 into the project." },
 ] as const;
 
@@ -124,6 +127,33 @@ function Controllers() {
           }}
           runLabel="Sweep the shear"
           view={(r) => (isSlipSweep(r) ? <SlipView sweep={r} /> : null)}
+        />
+      ) : null}
+
+      {id === "cosim" ? (
+        <CapabilityTool
+          capability="robotics.rollout_newton"
+          title="Couple a tool to an elastic object"
+          intro={
+            <>
+              A sphere presses a clamped lattice and the contact force is fed back to the tool. The run compares the
+              one-way case, where the tool ignores the object, with the two-way case, where the object pushes back, over
+              several push depths at once. The built-in stand-in answers in seconds. Choose the Newton backend for an
+              elastic solid: it needs the optional newton and warp-lang packages and the formamech-newton plugin, runs
+              about five environment-steps a second on a CPU (batch size times steps up to 240), and stays stable only
+              while the deepest push is shallower than the node spacing. The scene is a built-in test lattice, not the
+              part in this project.
+            </>
+          }
+          initial={{
+            backend: "builtin",
+            batch_size: 8,
+            steps: 120,
+            push_depth_mm: 3,
+            depth_spread: 0.5,
+          }}
+          runLabel="Run the co-simulation"
+          view={(r) => (isCoupledRollout(r) ? <RolloutView rollout={r} /> : null)}
         />
       ) : null}
 

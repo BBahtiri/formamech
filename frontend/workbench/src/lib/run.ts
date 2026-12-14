@@ -3,13 +3,17 @@ import type { CapabilitySummary } from "../api/types";
 /**
  * Long or unpredictable work runs as a background job so the page never hangs:
  * every FEM or training capability, and CAD generation (the first call loads
- * the OpenCASCADE kernel and can take a minute).
+ * the OpenCASCADE kernel and can take a minute), and the Newton co-simulation, which
+ * takes about a minute on a CPU although it solves no FEM system.
  */
+const SLOW_BUT_ZERO_SOLVE = new Set(["robotics.rollout_newton"]);
+
 export function runsAsJob(cap: Pick<CapabilitySummary, "name" | "cost_class">): boolean {
   return (
     cap.cost_class === "SOLVER_ORACLE" ||
     cap.cost_class === "TRAINING_JOB" ||
-    cap.name.startsWith("cad.")
+    cap.name.startsWith("cad.") ||
+    SLOW_BUT_ZERO_SOLVE.has(cap.name)
   );
 }
 

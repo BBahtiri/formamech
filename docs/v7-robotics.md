@@ -189,3 +189,13 @@ The core package never imports Newton; the bridge resolves the backend through t
 `formamech.robotics.backends` entry-point group. Units are converted inside the plugin
 (mm and N in FormaMech, SI in Newton). The plugin is validated against Timoshenko beam
 theory, not against FormaMech's TET4 solve, which runs stiffer on the same mesh.
+
+### From the harness and the Workbench
+
+`robotics.rollout_newton` runs this backend on a built-in scene (a sphere pressing a clamped tetrahedral lattice
+built by `piginot.robotics.newton_scenarios.build_push_scenario`) and returns the one-way and two-way curves.
+`backend: "builtin"` uses the spring-damper stand-in and runs anywhere; `backend: "newton"` needs the optional
+packages and returns `BACKEND_UNAVAILABLE` without them. Measured on a CPU: about 5 environment-steps per second,
+which is why one call is capped at batch size 16, 120 steps and 240 batch-steps. The lattice is stable while the
+deepest push stays below the node spacing and diverges beyond it, so the scenario builder refuses a deeper push.
+It has not been run on a GPU. The Workbench shows it on the Robotics page ("Co-simulate (Newton)").

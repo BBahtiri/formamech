@@ -40,8 +40,23 @@ npm --prefix frontend/workbench run build
 | **Design** | Lighten a part with topology optimisation, reshape it with FFD, or create an exact CAD part, each checked by a final FEM solve and exported as STEP. |
 | **Validate** | Bring physical evidence in: ground a simulation with tests and plan the next ones, calibrate a material from coupons, qualify a surrogate built elsewhere, screen an archive of CAE results. Each tool can load a synthetic example file that shows the layout. |
 | **Certify** | Release readiness, a browsable audit ledger with a live hash-chain check, receipt verification and engineer sign-off. |
-| **Robotics** | Soft-robot physics, MPC behind the contact safety filter, tendon-arm shape control around an obstacle, tactile slip, and import of contact logs from MuJoCo, Newton or ROS 2. |
-| **Deliver** | Export the 3D result (ParaView, glTF), a surrogate as an FMU, and MuJoCo or ROS 2 interface files. |
+| **Robotics** | Soft-robot physics, MPC behind the contact safety filter, tendon-arm shape control around an obstacle, tactile slip, a one-way against two-way tool and object co-simulation (with the Newton solver when installed), and import of contact logs from MuJoCo, Newton or ROS 2. |
+| **Deliver** | Export the 3D result (ParaView, glTF, OpenUSD), a surrogate as an FMU, and MuJoCo or ROS 2 interface files. |
+
+### OpenUSD and the robotics simulators
+
+The Deliver page writes the solved 3D result as an OpenUSD layer (`.usda`). It holds the part twice, undeformed at
+frame 0 and deformed at frame 1, with the von Mises stress as vertex colour and as a primvar, the displacement as a
+vector primvar, and the hashes of the mesh and results it came from in the layer metadata. Open it in Omniverse,
+Isaac Sim, `usdview` or any USD tool; the stage declares its length unit and its up axis (Z). It is a numerical
+output of the discrete FEM model, not an experimental validation, and it has no materials beyond the vertex colours.
+
+The Robotics page's **Co-simulate (Newton)** tab runs a sphere into a clamped lattice and shows what feeding the
+contact force back to the tool changes. It uses a built-in test scene, not the part in the project. The built-in
+object model answers in seconds; the Newton solver needs `pip install newton warp-lang` and
+`pip install -e plugins/formamech-newton`, and on a CPU it runs about five environment-steps a second, so a run of
+4 environments by 60 steps takes about a minute. It stays stable only while the deepest push is shallower than the
+spacing of the lattice nodes; the page warns when a run diverged.
 
 Longer work (FEM, training, calibration, CAD generation) runs as a background job with a live log; the **Jobs**
 page lists them, and the top bar shows what is running. **All capabilities** lists everything with its cost

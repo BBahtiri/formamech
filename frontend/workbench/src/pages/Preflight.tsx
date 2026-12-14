@@ -1,4 +1,5 @@
 import { Card, EmptyState, Spinner, StatusBadge } from "../kit";
+import { describeAccelerator } from "../lib/accelerator";
 import { useDoctor } from "../lib/queries";
 
 export function Preflight() {
@@ -12,7 +13,7 @@ export function Preflight() {
         <p className="muted">
           Optional components some capabilities need. A missing one is explained here instead of failing deep
           inside a run.
-          {data.cuda_available === null ? "" : data.cuda_available ? " GPU detected." : " No GPU: CPU paths are used."}
+          {describeAccelerator(data)}
         </p>
       </div>
       <div className="stack">

@@ -13,6 +13,7 @@ the project instead of being a stand-alone demo:
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -263,6 +264,15 @@ def register_controller_capabilities(reg: CapabilityRegistry) -> None:
     )
 
 
+def _numbers(value: Any) -> list[float]:
+    """Flatten a number or a list of numbers (for the finite check on a result)."""
+    if isinstance(value, (int, float)):
+        return [float(value)]
+    if isinstance(value, (list, tuple)):
+        return [float(v) for v in value if isinstance(v, (int, float))]
+    return []
+
+
 _NAME_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 _MAX_TRACE_POINTS = 400
 
@@ -331,6 +341,213 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
             tags=("robotics", "mujoco", "newton", "ros2", "import", "wrench", "run3"),
         ),
         _import_trace,
+    )
+
+    def _rollout_newton(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from importlib.metadata import entry_points
+
+        from piginot.harness.circuit_breaker import BackendUnavailableError
+        from piginot.robotics.newton_scenarios import build_push_scenario
+        from piginot.robotics.newton_warp_bridge import (
+            ROBOTICS_BACKEND_GROUP,
+            is_newton_available,
+            is_warp_available,
+            run_batched_newton_rollout,
+        )
+
+        backend = str(args.get("backend", "builtin"))
+        newton_ready = is_newton_available() and is_warp_available()
+        plugin_ready = any(
+            ep.name == "newton" for ep in entry_points(group=ROBOTICS_BACKEND_GROUP)
+        )
+        if backend == "newton" and not (newton_ready and plugin_ready):
+            missing = [
+                label
+                for label, ok in (
+                    ("the `newton` package", is_newton_available()),
+                    ("`warp-lang`", is_warp_available()),
+                    ("the `formamech-newton` plugin", plugin_ready),
+                )
+                if not ok
+            ]
+            raise BackendUnavailableError(
+                "backend 'newton' needs " + ", ".join(missing) + ". Install with "
+                "`pip install newton warp-lang` and `pip install -e plugins/formamech-newton`, "
+                "or run with backend 'builtin'."
+            )
+
+        grid = tuple(int(v) for v in args.get("grid_nodes", [5, 5, 3]))
+        if len(grid) != 3 or not all(2 <= v <= 9 for v in grid):
+            raise ValueError("grid_nodes must be [nx, ny, nz] with 2 to 9 nodes each")
+        batch = int(args.get("batch_size", 8))
+        steps = int(args.get("steps", 120))
+        dt_s = float(args.get("dt_s", 1.0 / 60.0))
+        if not 0.0 < dt_s <= 0.1:
+            raise ValueError("dt_s must lie in (0, 0.1]")
+        for key in (
+            "tool_stiffness_n_per_mm",
+            "object_stiffness_n_per_mm",
+            "youngs_modulus_mpa",
+        ):
+            if key in args and not float(args[key]) > 0.0:
+                raise ValueError(f"{key} must be positive")
+        if "poisson_ratio" in args and not 0.0 < float(args["poisson_ratio"]) < 0.5:
+            raise ValueError("poisson_ratio must lie in (0, 0.5)")
+        if "damping" in args and float(args["damping"]) < 0.0:
+            raise ValueError("damping must be non-negative")
+        # Newton on a CPU runs about 5 environment-steps per second; the caps keep one call
+        # well inside the per-call wall-time ceiling.
+        limits = {"builtin": (64, 400, 64 * 400), "newton": (16, 120, 240)}[backend]
+        if (
+            not 1 <= batch <= limits[0]
+            or not 2 <= steps <= limits[1]
+            or batch * steps > limits[2]
+        ):
+            raise ValueError(
+                f"backend {backend!r} allows batch_size 1..{limits[0]}, steps 2..{limits[1]} "
+                f"and batch_size x steps up to {limits[2]}"
+            )
+        scenario = build_push_scenario(
+            grid_nodes=(grid[0], grid[1], grid[2]),
+            spacing_mm=float(args.get("spacing_mm", 5.0)),
+            batch_size=batch,
+            steps=steps,
+            push_depth_mm=float(args.get("push_depth_mm", 3.0)),
+            depth_spread=float(args.get("depth_spread", 0.5)),
+            contact_radius_mm=float(args.get("contact_radius_mm", 10.0)),
+        )
+        backend_options: dict[str, Any] | None = None
+        if backend == "newton":
+            backend_options = {
+                "tets": scenario.tets,
+                "youngs_mpa": float(args.get("youngs_modulus_mpa", 0.05)),
+                "poisson": float(args.get("poisson_ratio", 0.45)),
+                "fixed_nodes": scenario.fixed_nodes,
+                "damping": float(args.get("damping", 5.0)),
+            }
+        summary = run_batched_newton_rollout(
+            scenario.nodes_mm,
+            scenario.tool_traj_mm,
+            dt_s=dt_s,
+            tool_kp_n_per_mm=float(args.get("tool_stiffness_n_per_mm", 1.5)),
+            object_stiffness_n_per_mm=float(args.get("object_stiffness_n_per_mm", 0.6)),
+            contact_radius_mm=scenario.contact_radius_mm,
+            object_step_fn=None if backend == "builtin" else "newton",
+            object_backend_options=backend_options,
+            record_traces=True,
+        )
+        doc = summary.document()
+        ctx.set_receipt(str(doc["receipt_sha256"]))
+        traces = dict(summary.traces or {})
+        warnings: list[str] = []
+        lattice_height_mm = float(scenario.top_z_mm)
+        peak_object_div = max(traces.get("object_divergence_max_mm", [0.0]) or [0.0])
+        if (
+            not all(
+                math.isfinite(float(v)) for key in traces for v in _numbers(traces[key])
+            )
+            or peak_object_div > 2.0 * lattice_height_mm
+        ):
+            warnings.append(
+                "The object model went unstable in at least one environment (the one-way and "
+                f"two-way objects ended {peak_object_div:.4g} mm apart on a {lattice_height_mm:g} mm "
+                "tall lattice). Do not read the divergence numbers: use a shallower push, a softer "
+                "contact stiffness or a smaller step."
+            )
+        return {
+            **doc,
+            "warnings": warnings,
+            "object_backend": backend,
+            "object_model": (
+                "Newton tetrahedral Neo-Hookean solver"
+                if backend == "newton"
+                else "built-in spring-damper stand-in"
+            ),
+            "newton_installed": is_newton_available(),
+            "warp_installed": is_warp_available(),
+            "scenario": {
+                "kind": "sphere pressing a clamped lattice",
+                "n_nodes": int(scenario.nodes_mm.shape[0]),
+                "n_tets": int(scenario.tets.shape[0]),
+                "grid_nodes": list(grid),
+                "spacing_mm": float(args.get("spacing_mm", 5.0)),
+                "contact_radius_mm": scenario.contact_radius_mm,
+                "dt_s": dt_s,
+                "push_depths_mm": [float(v) for v in scenario.push_depths_mm],
+            },
+            **traces,
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="robotics.rollout_newton",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Co-simulate a compliant tool pressing a deformable object in parallel environments, one-way against two-way coupled.",
+            description=(
+                "Presses a sphere into a clamped lattice in B parallel environments, each to a "
+                "different depth, with the batched Newton/Warp coupler (zero-copy DLPack). The "
+                "one-way run moves the tool along its command and ignores the object's reaction; the "
+                "two-way run lets the compliant tool react to the contact force with a Schur-"
+                "stabilised update. The result is how far the real tool falls short of its command "
+                "and how much the object moves differently, per step. The object model is the "
+                "built-in spring-damper stand-in by default, or the Newton tetrahedral Neo-Hookean "
+                "solver with backend 'newton' (needs the optional newton, warp-lang and "
+                "formamech-newton packages). The scene is a built-in lattice, not your part."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "backend": {
+                        "type": "string",
+                        "enum": ["builtin", "newton"],
+                        "default": "builtin",
+                    },
+                    "batch_size": {"type": "integer", "minimum": 1, "maximum": 64},
+                    "steps": {"type": "integer", "minimum": 2, "maximum": 400},
+                    "dt_s": {"type": "number", "exclusiveMinimum": 0.0, "maximum": 0.1},
+                    "push_depth_mm": {"type": "number", "exclusiveMinimum": 0.0},
+                    "depth_spread": {"type": "number", "minimum": 0.0, "maximum": 0.95},
+                    "contact_radius_mm": {"type": "number", "exclusiveMinimum": 0.0},
+                    "grid_nodes": {
+                        "type": "array",
+                        "items": {"type": "integer", "minimum": 2, "maximum": 9},
+                        "minItems": 3,
+                        "maxItems": 3,
+                    },
+                    "spacing_mm": {"type": "number", "exclusiveMinimum": 0.0},
+                    "tool_stiffness_n_per_mm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                    },
+                    "object_stiffness_n_per_mm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                    },
+                    "youngs_modulus_mpa": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "description": "Newton backend only.",
+                    },
+                    "poisson_ratio": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "exclusiveMaximum": 0.5,
+                        "description": "Newton backend only.",
+                    },
+                    "damping": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Newton backend only.",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("robotics", "newton", "warp", "dlpack", "cosimulation", "batched"),
+        ),
+        _rollout_newton,
     )
 
     def _export_mujoco(

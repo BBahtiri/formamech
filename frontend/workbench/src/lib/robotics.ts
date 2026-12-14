@@ -69,6 +69,44 @@ export interface SlipSweep {
   receipt_sha256: string;
 }
 
+/** Result of robotics.rollout_newton: the tool pressing a lattice, one-way against two-way coupling. */
+export interface CoupledRollout {
+  batch_size: number;
+  steps: number;
+  device: string;
+  total_wall_time_s: number;
+  env_steps_per_second: number;
+  mean_tool_divergence_mm: number;
+  max_tool_divergence_mm: number;
+  mean_object_divergence_mm: number;
+  used_warp: boolean;
+  receipt_sha256: string;
+  warnings: string[];
+  object_backend: "builtin" | "newton";
+  object_model: string;
+  newton_installed: boolean;
+  warp_installed: boolean;
+  scenario: {
+    kind: string;
+    n_nodes: number;
+    n_tets: number;
+    grid_nodes: number[];
+    spacing_mm: number;
+    contact_radius_mm: number;
+    dt_s: number;
+    push_depths_mm: number[];
+  };
+  times_s: number[];
+  tool_divergence_mean_mm: number[];
+  tool_divergence_max_mm: number[];
+  object_divergence_mean_mm: number[];
+  object_divergence_max_mm: number[];
+  /** Height of the tool for the deepest push: what was commanded and what the two-way coupling reached. */
+  tool_z_command_mm: number[];
+  tool_z_two_way_mm: number[];
+  peak_reaction_force_n_per_env: number[];
+}
+
 /** Axis-aligned bounds of 2D points with an equal-aspect margin, for drawing a side view. */
 export function viewBounds(points: [number, number][], margin = 0.08): { x0: number; x1: number; y0: number; y1: number } {
   const xs = points.map((p) => p[0]);

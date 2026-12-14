@@ -39,3 +39,15 @@ PyTorch CUDA/ROCm/CPU tensors in strict `float64`.
 `float32` iterative solves are strictly disallowed for Tier-2 exact fallback.
 `TorchGpuFemBackend3D` enforces `float64` assembly and verifies `<= 1e-12`
 cross-backend parity against `ScikitFemBackend3D`.
+
+## Which GPU runtime is in use
+
+`piginot.fem.torch_sparse_solver.describe_torch_accelerator()` reports whether the installed PyTorch drives
+NVIDIA CUDA, AMD ROCm or no device (`backend`), what the build is (`torch_build`: `cuda`, `rocm` or `cpu`), the
+device name and the CUDA or HIP version. `formamech doctor` and the Workbench Preflight page show it, so a ROCm
+wheel with a missing driver reads as "an AMD ROCm build, no device found" rather than as "no GPU".
+
+Portability status: the continuous-integration runs cover CPU only (Ubuntu and Windows), so the CUDA and ROCm paths
+are not exercised by CI. ROCm is reported but not verified. One known gap: the GPU fingerprint stored with replay
+receipts (`device_name`, `cuda_version`, `cublas_workspace`) is part of the profile hash, so it was not changed, and
+on a ROCm device its `cuda_version` reads `unknown`.

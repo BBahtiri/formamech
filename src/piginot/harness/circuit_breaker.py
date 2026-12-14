@@ -98,6 +98,10 @@ class BreakEvenNotMetError(ResourceLimitError):
         self.decision_document = dict(decision_document)
 
 
+class BackendUnavailableError(RuntimeError):
+    """Raised when a capability needs an optional backend that is not installed."""
+
+
 class EpistemicElevationError(PermissionError):
     """Raised when an AI-agent call attempts to set or elevate epistemic claim tiers."""
 
@@ -714,6 +718,7 @@ __all__ = (
     "CIRCUIT_BREAKER_SCHEMA",
     "FORBIDDEN_EPISTEMIC_KEYS",
     "AgentResourceCircuitBreaker",
+    "BackendUnavailableError",
     "CallResourceExhaustedError",
     "EpistemicElevationError",
     "MatrixConditioningAudit",
