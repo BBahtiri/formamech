@@ -223,7 +223,43 @@ export interface ParametricQualification {
   mean_displacement_rel_l2: number | null;
   max_displacement_rel_l2: number | null;
   mean_error_limit?: number;
+  /** The solver the surrogate was compared with. Absent in reports written before it was recorded. */
+  reference_solver?: ReferenceSolverRecord;
   reason: string;
+}
+
+/** Which solver produced the reference solutions behind a claim, as the qualification report records it. */
+export interface ReferenceSolverRecord {
+  id: string;
+  label: string;
+  kind: "in-house" | "external";
+  version: string | null;
+  /** True when a different program than the one that shaped the surrogate produced the reference. */
+  independent_of_training_solver: boolean;
+  warm_start: boolean;
+}
+
+/** One reference solver as this machine sees it: usable, missing, or without an adapter that can be trusted. */
+export interface ReferenceSolver {
+  id: string;
+  label: string;
+  kind: "in-house" | "external";
+  status: "ready" | "not_installed" | "not_supported";
+  selectable: boolean;
+  installed: boolean;
+  version: string | null;
+  executable_path: string | null;
+  independent_of_training_solver: boolean;
+  license: string;
+  summary: string;
+  reason: string | null;
+  how_to_enable: string;
+}
+
+export interface ReferenceSolverList {
+  selected: string;
+  default: string;
+  solvers: ReferenceSolver[];
 }
 
 export interface OodReport {
@@ -252,6 +288,8 @@ export interface ParametricPrediction {
   reason: string;
   trust_receipt_sha256: string | null;
   trust_receipt?: Record<string, unknown> | null;
+  /** Present when an external program ran the FEM solve (the built-in solver leaves it out). */
+  reference_solver?: ReferenceSolverRecord;
 }
 
 export interface MaterialIdentification {
@@ -280,6 +318,8 @@ export interface LedgerEntry {
   receipt_sha256: string | null;
   entry_sha256: string;
   arguments: Record<string, unknown>;
+  /** Arguments the capability filled in from project state, such as the reference solver. */
+  resolved_arguments?: Record<string, unknown>;
   artifact_paths: string[];
 }
 

@@ -20,6 +20,8 @@ export const useFiles = (suffixes: string[] = []) =>
 export const useLedger = () => useQuery({ queryKey: ["ledger"], queryFn: () => api.ledger(200) });
 export const useSession = () => useQuery({ queryKey: ["session"], queryFn: api.session });
 export const useDoctor = () => useQuery({ queryKey: ["doctor"], queryFn: api.doctor });
+export const useReferenceSolvers = () =>
+  useQuery({ queryKey: ["reference-solvers"], queryFn: api.referenceSolvers });
 
 const TERMINAL = ["SUCCEEDED", "REFUSED", "FAILED", "CANCELLED"];
 
@@ -33,7 +35,17 @@ export const useJob = (id: string | null) =>
     refetchInterval: (q) => (q.state.data && isTerminal(q.state.data.state) ? false : 1500),
   });
 
-const PROJECT_VIEWS = ["jobs", "project", "measurements", "fields", "files", "session", "ledger", "qualification"];
+const PROJECT_VIEWS = [
+  "jobs",
+  "project",
+  "measurements",
+  "fields",
+  "files",
+  "session",
+  "ledger",
+  "qualification",
+  "reference-solvers",
+];
 
 /** Refresh every view that is derived from the project (new geometry, results, timings, ledger entries). */
 export function refreshProjectViews(qc: QueryClient): void {

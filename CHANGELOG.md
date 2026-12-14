@@ -6,6 +6,18 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (reference solver)
+
+- **Choose the solver a claim is stated against.** The Validate page has a Reference solver card: the built-in FEM (the default) or CalculiX when `ccx` is installed. Solvers that cannot be used are listed with the reason instead of being hidden (not installed, with what to do; or no adapter that could be trusted yet). New capabilities `validate.list_reference_solvers` and `validate.select_reference_solver`, a read-only `GET /api/v1/reference-solvers`, `--reference-solver` on `formamech cad parametric-3d qualify` and `predict`, and the solvers in `formamech doctor` and the Preflight report. `surrogate.qualify_parametric_3d` and exact `surrogate.predict_parametric_3d` take `reference_solver`, defaulting to the project's choice. The executable always comes from the machine (`PATH` or `FORMAMECH_CCX`), never from a request.
+- The qualification report, the exact-prediction report and its trust receipt record the solver, its version, whether it is independent of the solver that shaped the surrogate, and that it was not warm-started. The Surrogate page shows "Checked against CalculiX 2.21" beside the claim, and the ledger records the resolved solver of each call (`resolved_arguments`), shown on Certify's audit trail. Reports written before this say they predate it.
+- `FemResult3D.reference_solver` (optional, absent for the in-house solvers, so their result hashes do not change) and the `Solver3D` protocol the 3D engine drives.
+
+### Fixed (reference solver)
+
+- **The CalculiX oracle rejected every nonlinear run on the real program.** It treated the words `no convergence` and `divergence` in `ccx` output as failure, but `ccx` prints `no convergence` after every Newton iteration that is not the last and `divergence; the increment size is decreased` when it cuts back and carries on, so any run that needed more than one iteration was reported as failed. It was only ever tested against a stand-in that never prints them. A failure is now an `*ERROR` line (or a non-zero exit), and whether the step reached its end is read from the `.sta` file. Against `ccx` 2.21 the displacement agrees with the built-in solver to about 1.3 % on a neo-Hookean brick.
+- The CalculiX result now carries the work of the surface loads (it was always 0, so a compliance read from it was wrong) and the real Newton iteration count from the status file.
+- An exact solve by a solver that reports no Gauss-point stress no longer fills the stress hotspot with the surrogate's own value, which would have shown a perfect, false, 0 % stress error in a qualification.
+
 ### Added (Workbench v2, in progress)
 
 - **React Workbench foundation** (`frontend/workbench`, served by the new `formamech workbench` command, optional `[workbench]` extra): Linear-based design tokens (dark default, light variant), UI kit, project-centred navigation, command palette (Ctrl/Cmd+K), jobs, preflight page, and a schema-driven form for every harness capability with cost chips and the epistemic scope on each result.

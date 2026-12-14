@@ -16,6 +16,7 @@ import {
   isVv10Dossier,
 } from "../components/ValidateResults";
 import { CapabilityTool } from "../components/CapabilityTool";
+import { ReferenceSolverCard } from "../components/ReferenceSolverCard";
 import { PageView } from "./PageView";
 
 const TOOLS = [
@@ -36,8 +37,8 @@ function HowClaimsAreEarned() {
           <li>
             <strong>Agrees with the solver.</strong>{" "}
             <span className="muted">
-              A surrogate is checked against converged FEM on designs it never saw (see <Link to="/p/surrogate">Surrogate</Link>).
-              That is numerical agreement, not proof about the real part.
+              A surrogate is checked against converged FEM on designs it never saw (see <Link to="/p/surrogate">Surrogate</Link>),
+              with the solver you choose just below. That is numerical agreement, not proof about the real part.
             </span>
           </li>
           <li>
@@ -148,6 +149,7 @@ export function ValidatePage() {
       lead={
         <>
           <HowClaimsAreEarned />
+          <ReferenceSolverCard />
           <section className="stack">
             <h2>What do you have?</h2>
             <Tabs

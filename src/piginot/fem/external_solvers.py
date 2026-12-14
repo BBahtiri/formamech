@@ -39,6 +39,22 @@ from piginot.ingest.readers import read_calculix_inp_frd
 
 EXTERNAL_SOLVER_SCHEMA: Final = "formamech.external-solver-oracle-v1"
 
+#: Constitutive models the ``.inp`` writer can express (lower-case names).
+_DECK_HYPERELASTIC_MODELS: Final = frozenset(
+    {"compressible_neo_hookean", "neo_hookean"}
+)
+_DECK_LINEAR_MODELS: Final = frozenset(
+    {"linear_elastic", "saint_venant_kirchhoff", "isotropic_elastic"}
+)
+#: Element families the ``.inp`` writer can express.
+DECK_SUPPORTED_CELL_TYPES: Final = ("tet4", "tet10")
+
+
+def deck_supports_material_model(model: str) -> bool:
+    """Whether :func:`write_calculix_inp_3d` can express ``model`` in an input deck."""
+    name = str(model).strip().lower()
+    return name in _DECK_HYPERELASTIC_MODELS or name in _DECK_LINEAR_MODELS
+
 
 class ExternalSolverState(StrEnum):
     """Explicit lifecycle states for sandboxed external FEA solver execution."""
@@ -206,7 +222,7 @@ def write_calculix_inp_3d(request: FemRequest3D, inp_path: Path) -> Path:
     e_mpa = float(e_q.value)
     nu = float(nu_q.value)
     model_name = request.material.model.strip().lower()
-    if model_name in ("compressible_neo_hookean", "neo_hookean"):
+    if model_name in _DECK_HYPERELASTIC_MODELS:
         mu = e_mpa / (2.0 * (1.0 + nu))
         bulk = e_mpa / (3.0 * (1.0 - 2.0 * nu))
         c10 = 0.5 * mu
@@ -216,11 +232,7 @@ def write_calculix_inp_3d(request: FemRequest3D, inp_path: Path) -> Path:
             "*HYPERELASTIC, NEO HOOKE",
             f"{c10:.10g}, {d1:.10g}",
         ]
-    elif model_name in (
-        "linear_elastic",
-        "saint_venant_kirchhoff",
-        "isotropic_elastic",
-    ):
+    elif model_name in _DECK_LINEAR_MODELS:
         mat_cards = [
             "*MATERIAL, NAME=MAT1",
             "*ELASTIC",
@@ -329,18 +341,75 @@ def _tet_min_det_f_3d(
 def _check_calculix_convergence_logs(
     stdout_text: str, stderr_text: str, workdir: Path, job_name: str
 ) -> str | None:
-    """Return an error reason if CalculiX stdout/stderr or optional .sta/.cvg signals failure."""
+    """Return an error reason if CalculiX output or its ``.sta`` file signals failure.
+
+    CalculiX prints ``no convergence`` after every Newton iteration that has not yet
+    converged and ``divergence; the increment size is decreased`` when it cuts an
+    increment back and carries on, so neither is a failure: a run that recovers
+    prints both and still finishes. A run that really fails prints ``*ERROR`` (for
+    example ``*ERROR: too many cutbacks``) and exits non-zero. Whether the step was
+    carried through to the end is read from the ``.sta`` file.
+    """
     combined = f"{stdout_text}\n{stderr_text}".upper()
-    for marker in ("*ERROR", "NO CONVERGENCE", "DIVERGENCE", "TOO MANY CUTBACKS"):
-        if marker in combined:
-            return f"CalculiX output reported {marker!r}"
+    if "*ERROR" in combined:
+        for line in f"{stdout_text}\n{stderr_text}".splitlines():
+            if "*ERROR" in line.upper():
+                return f"CalculiX output reported {line.strip()!r}"
     sta_path = workdir / f"{job_name}.sta"
     if sta_path.is_file():
-        sta_text = sta_path.read_text(encoding="utf-8", errors="replace").upper()
-        for marker in ("*ERROR", "NO CONVERGENCE", "DIVERGENCE", "UNSUCCESSFUL"):
-            if marker in sta_text:
-                return f"CalculiX status file {sta_path.name} reported {marker!r}"
+        sta = _parse_calculix_sta(
+            sta_path.read_text(encoding="utf-8", errors="replace")
+        )
+        if sta.rows and not sta.completed:
+            return (
+                f"CalculiX status file {sta_path.name} shows the step did not reach "
+                f"its end (total time {sta.final_total_time:g} of 1)"
+            )
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class _CalculixStatus:
+    """What the ``.sta`` file of a CalculiX run says about how the step went."""
+
+    rows: int
+    iterations: int
+    final_total_time: float
+    completed: bool
+
+
+def _parse_calculix_sta(text: str) -> _CalculixStatus:
+    """Parse the increment table of a CalculiX ``.sta`` file.
+
+    Each row reads ``STEP INC ATT ITRS TOT_TIME STEP_TIME INC_TIME`` and an attempt
+    that did not converge has a trailing ``U`` on ``ATT`` (the increment is then cut
+    back and tried again). The step is complete when the last attempt converged and
+    the total time reached the end of the step (1.0 for the default ``*STATIC``).
+    """
+    rows = 0
+    iterations = 0
+    last_ok = False
+    last_total = 0.0
+    for raw in text.splitlines():
+        parts = raw.split()
+        if len(parts) < 7 or not (parts[0].isdigit() and parts[1].isdigit()):
+            continue
+        att = parts[2]
+        unconverged = att.upper().endswith("U")
+        try:
+            itrs = int(parts[3])
+            last_total = float(parts[4])
+        except ValueError:
+            continue
+        rows += 1
+        iterations += itrs
+        last_ok = not unconverged
+    return _CalculixStatus(
+        rows=rows,
+        iterations=iterations,
+        final_total_time=last_total,
+        completed=last_ok and last_total >= 1.0 - 1.0e-6,
+    )
 
 
 class CalculixOracleBackend:
@@ -539,6 +608,20 @@ class CalculixOracleBackend:
             EXTERNAL_SOLVER_MACHINE.require_transition(
                 state, ExternalSolverState.VERIFIED, trigger="verify_fields"
             )
+            # Work of the dead surface loads on the final displacement, defined as the
+            # in-house solvers define it (``f . u``), so compliance means the same
+            # thing whichever program produced the displacement.
+            external_work = 0.0
+            if request.traction_bcs:
+                f_nodal = assemble_surface_tractions_3d(mesh, request.traction_bcs)
+                external_work = float(np.sum(f_nodal * disp))
+            sta_path = workdir / f"{job_name}.sta"
+            iterations = 1
+            if sta_path.is_file():
+                parsed_sta = _parse_calculix_sta(
+                    sta_path.read_text(encoding="utf-8", errors="replace")
+                )
+                iterations = max(parsed_sta.iterations, 1)
             return FemResult3D(
                 request_id=request.request_id,
                 backend_name=self.backend_name,
@@ -548,12 +631,12 @@ class CalculixOracleBackend:
                 nodal_von_mises_mpa=vm,
                 reactions_n={},
                 total_strain_energy_n_mm=0.0,
-                external_work_n_mm=0.0,
+                external_work_n_mm=external_work,
                 min_det_f=min_det,
                 max_displacement_mm=float(np.max(np.linalg.norm(disp, axis=1))),
                 peak_von_mises_mpa=float(np.max(vm)) if len(vm) else 0.0,
                 final_residual_norm=0.0,
-                total_newton_iterations=1,
+                total_newton_iterations=iterations,
                 wall_time_s=time.perf_counter() - t0,
                 reason="verified external CalculiX oracle solve",
             )
