@@ -35,6 +35,7 @@ import math
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 from collections.abc import Sequence
@@ -674,6 +675,20 @@ def _call_umat(lib: ctypes.CDLL, f: FloatArray) -> tuple[FloatArray, FloatArray,
     return stress, np.array(ddsdde), float(pnewdt.value)
 
 
+def _unload(lib: ctypes.CDLL) -> None:
+    """Release a compiled library so that the file can be deleted.
+
+    Windows refuses to delete a DLL that is still loaded; elsewhere the file can go while it is.
+    """
+    if sys.platform == "win32":
+        import ctypes.wintypes
+
+        free = ctypes.WinDLL("kernel32").FreeLibrary
+        free.argtypes = [ctypes.wintypes.HMODULE]
+        free.restype = ctypes.wintypes.BOOL
+        free(lib._handle)
+
+
 def verify_umat_parity(
     material: PolyconvexNeuralMaterial,
     source: str,
@@ -699,10 +714,18 @@ def verify_umat_parity(
         }
     with tempfile.TemporaryDirectory(prefix="fm_umat_") as tmp:
         src_path = Path(tmp) / "umat_check.f90"
-        lib_path = Path(tmp) / "libumat_check.so"
+        lib_path = Path(tmp) / (
+            "umat_check.dll" if sys.platform == "win32" else "libumat_check.so"
+        )
         src_path.write_text(source, encoding="utf-8")
+        # Every Windows object is position independent already and -fPIC only draws a warning.
+        flags = (
+            ["-O2", "-shared"]
+            if sys.platform == "win32"
+            else ["-O2", "-fPIC", "-shared"]
+        )
         build = subprocess.run(
-            [compiler, "-O2", "-fPIC", "-shared", "-o", str(lib_path), str(src_path)],
+            [compiler, *flags, "-o", str(lib_path), str(src_path)],
             capture_output=True,
             text=True,
             timeout=300,
@@ -717,37 +740,44 @@ def verify_umat_parity(
                 "scope": SCOPE_NOTE,
             }
         lib = ctypes.CDLL(str(lib_path))
-        abs_stress = 0.0
-        abs_tangent = 0.0
-        abs_symmetry = 0.0
-        scale_s = 1.0e-12
-        scale_t = 1.0e-12
-        for f in _random_deformations(n_points, seed):
-            stress, ddsdde, pnewdt = _call_umat(lib, f)
-            if pnewdt < 1.0:
-                return {
-                    "status": "failed",
-                    "reason": "the UMAT asked for a cutback at an admissible deformation",
-                    "compiler": _compiler_version(compiler),
-                    "scope": SCOPE_NOTE,
-                }
-            tau = _kirchhoff(material, f)
-            sigma = tau / float(np.linalg.det(f))
-            ref_stress = np.array([sigma[i, j] for i, j in _VOIGT])
-            ref_tangent = _abaqus_tangent_reference(material, f)
-            scale_s = max(scale_s, float(np.max(np.abs(ref_stress))))
-            scale_t = max(scale_t, float(np.max(np.abs(ref_tangent))))
-            abs_stress = max(abs_stress, float(np.max(np.abs(stress - ref_stress))))
-            abs_tangent = max(abs_tangent, float(np.max(np.abs(ddsdde - ref_tangent))))
-            abs_symmetry = max(abs_symmetry, float(np.max(np.abs(ddsdde - ddsdde.T))))
-        # Errors are relative to the largest stress / stiffness seen over all points, so the
-        # stress-free reference state (where the stress is zero) does not inflate them.
-        worst_stress = abs_stress / scale_s
-        worst_tangent = abs_tangent / scale_t
-        worst_symmetry = abs_symmetry / scale_t
-        # The solver must be asked for a cutback, never handed a stress, at J <= 0.
-        _, _, cut = _call_umat(lib, np.diag([1.0, 1.0, -1.0]))
-        cutback_ok = cut < 1.0
+        try:
+            abs_stress = 0.0
+            abs_tangent = 0.0
+            abs_symmetry = 0.0
+            scale_s = 1.0e-12
+            scale_t = 1.0e-12
+            for f in _random_deformations(n_points, seed):
+                stress, ddsdde, pnewdt = _call_umat(lib, f)
+                if pnewdt < 1.0:
+                    return {
+                        "status": "failed",
+                        "reason": "the UMAT asked for a cutback at an admissible deformation",
+                        "compiler": _compiler_version(compiler),
+                        "scope": SCOPE_NOTE,
+                    }
+                tau = _kirchhoff(material, f)
+                sigma = tau / float(np.linalg.det(f))
+                ref_stress = np.array([sigma[i, j] for i, j in _VOIGT])
+                ref_tangent = _abaqus_tangent_reference(material, f)
+                scale_s = max(scale_s, float(np.max(np.abs(ref_stress))))
+                scale_t = max(scale_t, float(np.max(np.abs(ref_tangent))))
+                abs_stress = max(abs_stress, float(np.max(np.abs(stress - ref_stress))))
+                abs_tangent = max(
+                    abs_tangent, float(np.max(np.abs(ddsdde - ref_tangent)))
+                )
+                abs_symmetry = max(
+                    abs_symmetry, float(np.max(np.abs(ddsdde - ddsdde.T)))
+                )
+            # Errors are relative to the largest stress / stiffness seen over all points, so the
+            # stress-free reference state (where the stress is zero) does not inflate them.
+            worst_stress = abs_stress / scale_s
+            worst_tangent = abs_tangent / scale_t
+            worst_symmetry = abs_symmetry / scale_t
+            # The solver must be asked for a cutback, never handed a stress, at J <= 0.
+            _, _, cut = _call_umat(lib, np.diag([1.0, 1.0, -1.0]))
+            cutback_ok = cut < 1.0
+        finally:
+            _unload(lib)
     ok = (
         worst_stress <= stress_tolerance
         and worst_tangent <= tangent_tolerance
