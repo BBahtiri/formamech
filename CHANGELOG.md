@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Legacy Streamlit job history:** the recorded-job picker keeps the job you chose when a background job finishes and its label changes. A rebuilt picker that briefly reports no choice no longer sends you back to the newest job. The two browser tests that watch job polling now wait for the page to finish its run before they look at it, which removes a flake on slow runners.
+
 ### Added (Workbench v2, in progress)
 
 - **React Workbench foundation** (`frontend/workbench`, served by the new `formamech workbench` command, optional `[workbench]` extra): Linear-based design tokens (dark default, light variant), UI kit, project-centred navigation, command palette (Ctrl/Cmd+K), jobs, preflight page, and a schema-driven form for every harness capability with cost chips and the epistemic scope on each result.
