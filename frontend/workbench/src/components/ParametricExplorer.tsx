@@ -4,6 +4,7 @@ import { ApiError, api } from "../api/client";
 import type { Envelope } from "../api/types";
 import { Button, Card, EmptyState, Spinner } from "../kit";
 import { useParametricBundles } from "../lib/bundles";
+import { BundleDiscretization } from "./BundleDiscretization";
 import { BundleQualification, claimOf, useQualification } from "./BundleQualification";
 import { JobCard } from "./JobCard";
 import { PredictionResult } from "./PredictionResult";
@@ -150,6 +151,7 @@ export function ParametricExplorer() {
         {env ? <PredictionResult env={env} claim={earned} /> : null}
         {jobId ? <JobCard jobId={jobId} renderResult={(e) => <PredictionResult env={e} claim={earned} />} /> : null}
         <BundleQualification dir={dir} bundleHash={current.manifest.bundle_hash} />
+        <BundleDiscretization dir={dir} bundleHash={current.manifest.bundle_hash} />
       </div>
     </Card>
   );

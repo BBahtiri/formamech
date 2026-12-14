@@ -13,6 +13,7 @@ from piginot.benchmarks.external_data import (
 from piginot.benchmarks.formabench import (
     FORMABENCH_CANDIDATE_SCHEMA,
     FORMABENCH_SCHEMA,
+    DiscretizationEvidence,
     FormaBenchCandidate,
     FormaBenchLeaderboard,
     FormaBenchModelResult,
@@ -46,6 +47,7 @@ __all__ = (
     "BenchmarkProfile",
     "BenchmarkReport3D",
     "ExternalDatasetSpec",
+    "DiscretizationEvidence",
     "FormaBenchCandidate",
     "FormaBenchLeaderboard",
     "FormaBenchModelResult",

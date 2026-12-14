@@ -1004,8 +1004,13 @@ def predict_parametric_3d(
     snap_mode: str = "auto",
     snap_config: Any | None = None,
     emit_receipt: bool = True,
+    instance: ParametricInstance3D | None = None,
 ) -> Parametric3DPredictionReport:
     """Evaluate (or fail-closed refuse) an unseen 3D CAD variant.
+
+    ``instance`` serves a variant that was already built and verified (for example
+    on a different mesh size than the bundle's spec); by default it is built from
+    ``parameters`` with the bundle's own spec.
 
     * ``fast``: zero-FEM 3D operator + unsmoothed element hotspots + <1% conformal
       UQ / draft ARP6983/ED-324 shifts + physics-regime guards + RFC 8785 Trust Receipt.
@@ -1016,7 +1021,11 @@ def predict_parametric_3d(
     t0 = time.perf_counter()
     guard = TopologyStabilityGuard3D(bundle.spec)
     try:
-        inst = guard.build_and_verify(parameters, instance_id="query-3d")
+        inst = (
+            instance
+            if instance is not None
+            else guard.build_and_verify(parameters, instance_id="query-3d")
+        )
     except ParametricTopology3DError as exc:
         reason = f"topology refused: {exc}"
         rc_doc, rc_sha = (

@@ -18,6 +18,12 @@ FormaMech surrogate on an identical, tamper-evident 6-axis trust protocol:
 6. **Honest Amortized Economics (``N*``):** Break-even query count accounting
    for data-generation + training wall time vs. reference FEM cost.
 
+An optional, informational axis 7 reports **discretization robustness**: how far a
+candidate's predictions move, and how far they sit from the reference, when the same
+cases are remeshed (:class:`DiscretizationEvidence`). It is not counted in the six
+axes and does not change the ranking, and a leaderboard without it hashes exactly as
+before.
+
 Emits RFC 8785 canonical SHA-256 tamper-evident JSON and Markdown leaderboards.
 """
 
@@ -59,6 +65,125 @@ def _sha256_doc(doc: object) -> str:
     return hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
 
 
+def _rel_gap(a: FloatArray, b: FloatArray, reference: FloatArray) -> float:
+    denom = max(float(np.linalg.norm(reference)), 1.0e-12)
+    return float(np.linalg.norm(a - b) / denom)
+
+
+@dataclass(frozen=True, slots=True)
+class DiscretizationEvidence:
+    """How a candidate behaves when the same cases are remeshed (optional axis 7).
+
+    Errors and spreads are relative L2 norms over the shared probe points of each
+    case. ``worst_error_vs_reference`` is the candidate against the finest-mesh
+    reference solution; ``worst_spread_between_meshes`` is how far its own
+    predictions move between meshes. ``reference_drift`` (optional) is how far the
+    reference solver itself moves, so a reader can tell a surrogate problem from
+    an unconverged reference. Agreement across the tested meshes only, not an
+    error bound.
+    """
+
+    mesh_count: int
+    case_count: int
+    worst_error_vs_reference: float
+    worst_spread_between_meshes: float
+    refused_count: int = 0
+    reference_drift: float | None = None
+    source: str = "arrays"
+
+    def __post_init__(self) -> None:
+        if self.mesh_count < 2 or self.case_count < 1:
+            raise ValueError("discretization evidence needs >= 2 meshes and >= 1 case")
+        for label in ("worst_error_vs_reference", "worst_spread_between_meshes"):
+            value = getattr(self, label)
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError(f"{label} must be finite and nonnegative")
+        if self.refused_count < 0:
+            raise ValueError("refused_count must be nonnegative")
+        if self.reference_drift is not None and (
+            not math.isfinite(self.reference_drift) or self.reference_drift < 0.0
+        ):
+            raise ValueError("reference_drift must be finite and nonnegative")
+
+    @classmethod
+    def from_arrays(
+        cls,
+        predictions: Sequence[Sequence[FloatArray]],
+        reference: Sequence[FloatArray],
+        *,
+        refused_count: int = 0,
+        reference_drift: float | None = None,
+    ) -> DiscretizationEvidence:
+        """Evidence from any surrogate: ``predictions[mesh][case]`` at shared points.
+
+        ``reference[case]`` is the finest-mesh reference at the same points.
+        """
+        if len(predictions) < 2:
+            raise ValueError("predictions must cover at least two meshes")
+        cases = len(reference)
+        if cases < 1 or any(len(per_mesh) != cases for per_mesh in predictions):
+            raise ValueError("every mesh must predict every case")
+        error = 0.0
+        spread = 0.0
+        for c in range(cases):
+            ref = np.asarray(reference[c], dtype=np.float64)
+            fields = [
+                np.asarray(per_mesh[c], dtype=np.float64) for per_mesh in predictions
+            ]
+            if any(f.shape != ref.shape for f in fields):
+                raise ValueError(
+                    "predictions and reference must share one shape per case"
+                )
+            error = max(error, *(_rel_gap(f, ref, ref) for f in fields))
+            spread = max(
+                spread,
+                *(
+                    _rel_gap(a, b, ref)
+                    for i, a in enumerate(fields)
+                    for b in fields[i + 1 :]
+                ),
+            )
+        return cls(
+            mesh_count=len(predictions),
+            case_count=cases,
+            worst_error_vs_reference=error,
+            worst_spread_between_meshes=spread,
+            refused_count=refused_count,
+            reference_drift=reference_drift,
+        )
+
+    @classmethod
+    def from_discretization_report(
+        cls, report: Mapping[str, Any]
+    ) -> DiscretizationEvidence:
+        """Evidence from a FormaMech ``discretization_check.json`` that ran to the end."""
+        if report.get("verdict") == "INCOMPLETE":
+            raise ValueError("an incomplete discretization check cannot be scored")
+        summary = report.get("summary")
+        if not isinstance(summary, Mapping):
+            raise ValueError("not a discretization report: no summary")
+        spread = summary.get("worst_surrogate_spread")
+        error = summary.get("worst_surrogate_error")
+        if spread is None or error is None:
+            raise ValueError("discretization report lacks its error or spread figures")
+        designs = report.get("designs", ())
+        refused = sum(
+            1
+            for design in designs
+            for mesh in design["meshes"]
+            if mesh["surrogate"]["accepted"] is not True
+        )
+        return cls(
+            mesh_count=len(summary["tested_mesh_sizes_mm"]),
+            case_count=int(summary["design_count"]),
+            worst_error_vs_reference=float(error),
+            worst_spread_between_meshes=float(spread),
+            refused_count=refused,
+            reference_drift=summary.get("worst_reference_drift_at_spec_mesh"),
+            source="formamech-discretization-check",
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class FormaBenchCandidate:
     """Vendor-neutral evaluation input for one surrogate candidate in FormaBench."""
@@ -84,6 +209,7 @@ class FormaBenchCandidate:
     dof_count: int | None = None
     nfcp_simultaneous_coverage: float | None = None
     nfcp_peak_coverage: float | None = None
+    discretization: DiscretizationEvidence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +254,8 @@ class FormaBenchModelResult:
     axes_total: int
     nfcp_simultaneous_coverage: float | None = None
     nfcp_peak_coverage: float | None = None
+    # Optional axis 7 (informational, not counted in axes_passed / axes_total)
+    discretization: Mapping[str, Any] | None = None
 
     def document(self) -> dict[str, Any]:
         def _opt_f(v: float | None) -> float | None:
@@ -135,7 +263,7 @@ class FormaBenchModelResult:
                 return None
             return float(v)
 
-        return {
+        doc: dict[str, Any] = {
             "model_name": self.model_name,
             "framework": self.framework,
             "qoi_name": self.qoi_name,
@@ -180,6 +308,9 @@ class FormaBenchModelResult:
             "axes_passed": self.axes_passed,
             "axes_total": self.axes_total,
         }
+        if self.discretization is not None:
+            doc["axis7_discretization"] = dict(self.discretization)
+        return doc
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +391,26 @@ class FormaBenchLeaderboard:
             lines.append(
                 f"| {r.model_name} | `{r.framework}` | {cov_s} | {hc_s} | {ood_s} | {adm_s} | {ep_s} | {nstar_s} | {r.axes_passed}/{r.axes_total} |"
             )
+        axis7 = [r for r in self.results if r.discretization is not None]
+        if axis7:
+            lines.extend(
+                [
+                    "",
+                    "### Optional axis 7: discretization robustness (informational, not counted in Axes)",
+                    "",
+                    "| Model | Meshes | Cases | Worst error vs reference | Worst spread between meshes | Refused | Reference drift | Result |",
+                    "|---|---:|---:|---:|---:|---:|---:|---|",
+                ]
+            )
+            for r in axis7:
+                d = r.discretization or {}
+                drift = d.get("reference_drift")
+                lines.append(
+                    f"| {r.model_name} | {d['mesh_count']} | {d['case_count']} | "
+                    f"{d['worst_error_vs_reference']:.3g} | {d['worst_spread_between_meshes']:.3g} | "
+                    f"{d['refused_count']} | {'n/a' if drift is None else format(drift, '.3g')} | "
+                    f"{'PASS' if d['passed'] else 'FAIL'} |"
+                )
         lines.extend(
             [
                 "",
@@ -296,7 +447,11 @@ class FormaBenchRunner:
         policy: ExternalQualificationPolicy | None = None,
         min_ood_refusal_rate: float = 0.90,
         max_id_false_refusal_rate: float = 0.15,
+        max_discretization_error: float = 0.25,
+        max_discretization_spread: float = 0.05,
     ) -> None:
+        self.max_discretization_error = float(max_discretization_error)
+        self.max_discretization_spread = float(max_discretization_spread)
         self.policy = ExternalQualificationPolicy() if policy is None else policy
         self.min_ood_refusal_rate = float(min_ood_refusal_rate)
         self.max_id_false_refusal_rate = float(max_id_false_refusal_rate)
@@ -421,6 +576,31 @@ class FormaBenchRunner:
         axis6_ok = n_star is not None and math.isfinite(n_star) and n_star > 0.0
 
         axes_flags = (axis1_ok, axis2_ok, axis3_ok, adm_ok, axis5_ok, axis6_ok)
+
+        # Optional axis 7: discretization robustness (informational only)
+        evidence = candidate.discretization
+        axis7: dict[str, Any] | None = None
+        if evidence is not None:
+            axis7 = {
+                "mesh_count": evidence.mesh_count,
+                "case_count": evidence.case_count,
+                "worst_error_vs_reference": float(evidence.worst_error_vs_reference),
+                "worst_spread_between_meshes": float(
+                    evidence.worst_spread_between_meshes
+                ),
+                "refused_count": evidence.refused_count,
+                "reference_drift": evidence.reference_drift,
+                "source": evidence.source,
+                "max_error": self.max_discretization_error,
+                "max_spread": self.max_discretization_spread,
+                "passed": bool(
+                    evidence.refused_count == 0
+                    and evidence.worst_error_vs_reference
+                    <= self.max_discretization_error
+                    and evidence.worst_spread_between_meshes
+                    <= self.max_discretization_spread
+                ),
+            }
         return FormaBenchModelResult(
             model_name=candidate.metadata.model_name,
             framework=candidate.metadata.framework,
@@ -453,6 +633,7 @@ class FormaBenchRunner:
             axes_total=len(axes_flags),
             nfcp_simultaneous_coverage=candidate.nfcp_simultaneous_coverage,
             nfcp_peak_coverage=candidate.nfcp_peak_coverage,
+            discretization=axis7,
         )
 
     def run(

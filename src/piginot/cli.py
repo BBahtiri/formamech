@@ -2382,6 +2382,30 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     p3d_qual.add_argument("--output", type=Path, default=None)
     p3d_qual.set_defaults(handler=_cad)
 
+    p3d_disc = p3d_cmds.add_parser(
+        "discretization",
+        help=(
+            "check a 3D parametric bundle across mesh sizes: surrogate vs exact FEM on "
+            "independent remeshes (agreement across the tested sizes, not an error bound)"
+        ),
+    )
+    p3d_disc.add_argument("bundle", type=Path)
+    p3d_disc.add_argument(
+        "--count", type=int, default=2, help="designs to remesh (1-8)"
+    )
+    p3d_disc.add_argument(
+        "--mesh-scales",
+        type=float,
+        nargs="+",
+        default=[0.7, 1.0, 1.5],
+        help="mesh sizes as multiples of the bundle's own (2-5 values, at least one below 1)",
+    )
+    p3d_disc.add_argument("--max-surrogate-error", type=float, default=0.25)
+    p3d_disc.add_argument("--max-surrogate-spread", type=float, default=0.05)
+    p3d_disc.add_argument("--max-reference-drift", type=float, default=0.05)
+    p3d_disc.add_argument("--output", type=Path, default=None)
+    p3d_disc.set_defaults(handler=_cad)
+
     active = subparsers.add_parser(
         "active", help="certificate-driven TRAIN-only active FEM acquisition (P3)"
     )

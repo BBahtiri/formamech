@@ -184,6 +184,30 @@ formamech export fmu runs/p3d --output runs/p3d.fmu --require-qualified
   model on unseen designs, never experimental validation, and the FMU runs through
   Python with FormaMech installed (it is not a native binary FMU).
 
+- **Does the 3D surrogate still agree with FEM on a different mesh?** Qualification
+  compares the surrogate with FEM on one mesh, the bundle's own. The mesh check
+  remeshes held-out designs from CAD at several sizes (independent remeshes, not
+  nested), solves each exactly with `TET10`, and evaluates the surrogate on the same
+  mesh, all compared at shared probe points inside every mesh.
+
+```text
+formamech cad parametric-3d discretization runs/p3d --count 2 --mesh-scales 0.7 1.0 1.5
+```
+
+  It writes `discretization_check.json` beside the bundle (bound to it by content
+  hash; `surrogate.inspect_bundle`, the FMU manifest and the Workbench Surrogate page
+  read it), and is also the harness capability `surrogate.check_discretization_3d`.
+  It reports the surrogate's error against FEM on the same mesh, how far the
+  surrogate moves between meshes, and how far the FEM reference itself moves, so a
+  surrogate problem can be told from an unconverged reference. The verdict
+  (`MESH_STABLE`, `MESH_SENSITIVE`, `REFERENCE_NOT_CONVERGED` or `INCOMPLETE`) is
+  judged against limits you declare. It costs one FEM solve per design per mesh size
+  and never changes the qualification claim. The claim is agreement across the tested
+  mesh sizes only: it is not a continuum error bound, remeshing a curved part also
+  changes how well its edges approximate the curve, and it is not experimental
+  validation. FormaBench reports the same evidence as an optional, informational
+  axis (`DiscretizationEvidence`).
+
 ## VVUQ Nonlinear Benchmark Suite (Levels 1–4)
 
 Run the backend-agnostic ASME V&V 10 / NAFEMS nonlinear benchmark suite

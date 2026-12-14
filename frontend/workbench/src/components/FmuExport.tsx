@@ -6,6 +6,7 @@ import { Button, Card, EmptyState, Spinner } from "../kit";
 import { useParametricBundles } from "../lib/bundles";
 import { useCapability } from "../lib/queries";
 import { CapabilityRunner } from "./CapabilityRunner";
+import { BundleDiscretization } from "./BundleDiscretization";
 import { BundleQualification, ClaimBadge } from "./BundleQualification";
 import { ResultView } from "../pages/ResultView";
 
@@ -76,6 +77,7 @@ function ParametricFmu() {
         </div>
 
         <BundleQualification dir={dir} bundleHash={current.manifest.bundle_hash} allowQualify={false} />
+        <BundleDiscretization dir={dir} bundleHash={current.manifest.bundle_hash} allowRun={false} />
 
         <p className="muted">
           The FMU embeds the surrogate and its qualification, and refuses any design outside the range it was trained
