@@ -78,7 +78,9 @@ def _sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _surface_face_groups_from_mesh(mesh: CanonicalMesh3D) -> list[dict[str, Any]]:
+def _surface_face_groups_from_mesh(
+    mesh: CanonicalMesh3D, kinds: Mapping[str, str] | None = None
+) -> list[dict[str, Any]]:
     nodes = np.asarray(mesh.nodes, dtype=np.float64)
     tris = np.asarray(mesh.surface_triangles, dtype=np.int64)
     groups: list[dict[str, Any]] = []
@@ -86,13 +88,19 @@ def _surface_face_groups_from_mesh(mesh: CanonicalMesh3D) -> list[dict[str, Any]
         tri_indices = list(mesh.semantic_face_tags[tag])
         area = 0.0
         centroid = np.zeros(3, dtype=np.float64)
+        normal = np.zeros(3, dtype=np.float64)
         if tri_indices:
             sub = tris[tri_indices]
             p0 = nodes[sub[:, 0]]
             p1 = nodes[sub[:, 1]]
             p2 = nodes[sub[:, 2]]
-            areas = 0.5 * np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1)
+            cross = np.cross(p1 - p0, p2 - p0)
+            areas = 0.5 * np.linalg.norm(cross, axis=1)
             area = float(np.sum(areas))
+            n_vec = np.sum(cross, axis=0)
+            n_len = float(np.linalg.norm(n_vec))
+            if n_len > 1.0e-15:
+                normal = n_vec / n_len
             ctrs = (p0 + p1 + p2) / 3.0
             if area > 1.0e-12:
                 centroid = np.sum(ctrs * areas[:, None], axis=0) / area
@@ -108,6 +116,8 @@ def _surface_face_groups_from_mesh(mesh: CanonicalMesh3D) -> list[dict[str, Any]
                     float(centroid[1]),
                     float(centroid[2]),
                 ],
+                "normal_mm": [float(normal[0]), float(normal[1]), float(normal[2])],
+                "kind": str(kinds.get(tag, "unknown")) if kinds else "unknown",
             }
         )
     return groups
@@ -299,7 +309,9 @@ class Workbench3DWorkspace:
             element_type=element_type,
         )
         mesh = imp.mesh
-        face_groups = _surface_face_groups_from_mesh(mesh)
+        face_groups = _surface_face_groups_from_mesh(
+            mesh, {f.name: f.kind for f in imp.faces}
+        )
         bbox_faces = classify_faces_by_bbox(imp)
 
         # Persist mesh + preview
@@ -605,20 +617,14 @@ class Workbench3DWorkspace:
         )
         return ack
 
-    def solve_preview_fem(
+    def boundary_conditions(
         self,
-        *,
-        youngs_modulus_mpa: float = 100.0,
-        poisson_ratio: float = 0.30,
-        load_steps: int = 2,
-        linear_solver: LinearSolverConfig | None = None,
-        material: MaterialSpec | None = None,
-        material_artifact: Path | str | None = None,
-        use_active_material: bool = True,
-        snap_mode: str = "auto",
-        snap_proposer: Any | None = None,
-    ) -> FemResult3D:
-        """Run an authoritative 3D ``TorchFemBackend3D`` solve from persisted face BCs."""
+    ) -> tuple[tuple[DirichletBC3D, ...], tuple[TractionBC3D, ...]]:
+        """The persisted face assignments as solver boundary conditions.
+
+        Raises ``ValueError`` when the setup is incomplete (an unassigned face, no
+        support, no load) or asks for contact, which the preview solver does not run.
+        """
         mesh = self.load_mesh()
         state = self.load_state()
         if mesh is None or state is None:
@@ -667,6 +673,27 @@ class Workbench3DWorkspace:
                         traction_mpa=a.traction_mpa,
                     )
                 )
+        return tuple(dirichlet_bcs), tuple(traction_bcs)
+
+    def solve_preview_fem(
+        self,
+        *,
+        youngs_modulus_mpa: float = 100.0,
+        poisson_ratio: float = 0.30,
+        load_steps: int = 2,
+        linear_solver: LinearSolverConfig | None = None,
+        material: MaterialSpec | None = None,
+        material_artifact: Path | str | None = None,
+        use_active_material: bool = True,
+        snap_mode: str = "auto",
+        snap_proposer: Any | None = None,
+        solver_tolerance: float | None = None,
+    ) -> FemResult3D:
+        """Run an authoritative 3D ``TorchFemBackend3D`` solve from persisted face BCs."""
+        dirichlet_bcs, traction_bcs = self.boundary_conditions()
+        mesh = self.load_mesh()
+        if mesh is None:
+            raise ValueError("3D workspace has no imported geometry/state to solve")
 
         mat, _ = self.resolve_material(
             material=material,
@@ -679,10 +706,11 @@ class Workbench3DWorkspace:
             request_id=f"wb3d-{self.workspace_id}",
             mesh=mesh,
             material=mat,
-            dirichlet_bcs=tuple(dirichlet_bcs),
-            traction_bcs=tuple(traction_bcs),
+            dirichlet_bcs=dirichlet_bcs,
+            traction_bcs=traction_bcs,
             load_steps=load_steps,
             linear_solver=linear_solver,
+            solver_tolerance=1.0e-9 if solver_tolerance is None else solver_tolerance,
         )
         proposer = snap_proposer
         if proposer is None and snap_mode != "off":

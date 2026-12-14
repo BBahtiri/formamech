@@ -298,6 +298,9 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
 def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all cad capabilities into ``reg``."""
     _register_cad_capabilities(reg)
+    from piginot.harness.domains import part_brief
+
+    part_brief.register_capabilities(reg)
 
 
 __all__ = ("register_capabilities",)

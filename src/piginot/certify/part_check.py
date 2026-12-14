@@ -1,0 +1,915 @@
+"""Certified check of one 3D part against a stated brief (Tier 0, Tier 1.25, exact solve).
+
+The check answers one engineering question: *does this part, held at these faces and
+loaded on these faces, stay under the allowable stress with the requested safety
+factor, and does it still do so when the load turns out larger or points a little
+elsewhere?* It runs, in order:
+
+1. a pre-assembly mesh health gate and the Tier 0 admissibility checks (converged,
+   ``det F > 0``, exact clamp, no TET4 incompressibility locking),
+2. the exact nonlinear 3D FEM solve under the nominal load,
+3. the Tier 1.25 Prager-Synge certificate on the nominal field,
+4. two held-out solves: the load scaled by an overload factor, and the load vectors
+   turned by a fixed angle about one deterministic axis,
+5. optionally, ranked face-normal sensitivities when the part does not pass.
+
+Everything here is numerical agreement with the discrete FEM model of the part. It is
+not an experimental validation, and a peak von Mises value read at a point load, a
+sharp re-entrant corner or the edge of a clamp grows with mesh refinement; the report
+says so whenever the hotspot sits there.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final, Literal
+
+import numpy as np
+from numpy.typing import NDArray
+
+from piginot.contracts import (
+    CanonicalQuantity,
+    MaterialSpec,
+    Unit,
+    canonical_json_bytes,
+)
+from piginot.fem.backend_3d import (
+    DirichletBC3D,
+    FemRequest3D,
+    FemResult3D,
+    TorchFemBackend3D,
+    TractionBC3D,
+)
+from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
+
+FloatArray = NDArray[np.float64]
+
+PART_CHECK_SCHEMA: Final = "formamech.part-check-3d-v1"
+
+Verdict = Literal["PASS", "NEAR_MISS", "FAIL", "REFUSED"]
+StressBasis = Literal["conservative", "nodal_peak"]
+SensitivityMode = Literal["auto", "always", "never"]
+
+SCOPE_STATEMENT: Final = (
+    "Numerical agreement with the discrete FEM model of this part under the stated "
+    "brief. The Tier 1.25 certificate encloses the strain energy of that model; the "
+    "safety factor rests on the peak stress of the FEM solution on this mesh, which is "
+    "a local value the certificate does not bound. It is not an experimental "
+    "validation, not a regulatory certificate and not a fatigue or buckling assessment."
+)
+
+
+def _sha256_doc(doc: object) -> str:
+    return hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+
+
+# Run-to-run noise inside the report: the time the Tier 1.25 certificate took, the
+# certificate's own hash (which covers that time), and the passport hash (the passport
+# is stamped with the second it was made). They stay in the report and are left out of
+# the receipt, so the same part under the same brief gets the same receipt.
+RECEIPT_EXCLUDED_PATHS: Final[tuple[str, ...]] = (
+    "tier1_25.bound.wall_time_ms",
+    "tier1_25.bound.receipt_sha256",
+    "passport_sha256",
+)
+# Added after the receipt was taken, so they are not part of what it covers.
+_ADDED_AFTER_RECEIPT: Final[tuple[str, ...]] = (
+    "receipt_sha256",
+    "credibility_passport",
+)
+
+
+def part_check_receipt(document: Mapping[str, Any]) -> str:
+    """The receipt of a part-check report: SHA-256 of its canonical JSON without the volatile fields.
+
+    Recomputing it from a saved ``part_check.json`` and comparing with its
+    ``receipt_sha256`` shows that the report was not edited.
+    """
+    doc: dict[str, Any] = {
+        k: v for k, v in document.items() if k not in _ADDED_AFTER_RECEIPT
+    }
+    for dotted in RECEIPT_EXCLUDED_PATHS:
+        *parents, leaf = dotted.split(".")
+        node: Any = doc
+        for key in parents:
+            child = node.get(key) if isinstance(node, dict) else None
+            if not isinstance(child, dict):
+                node = None
+                break
+            child = dict(child)
+            node[key] = child
+            node = child
+        if isinstance(node, dict):
+            node.pop(leaf, None)
+    return _sha256_doc(doc)
+
+
+def _finite(value: float | None) -> float | None:
+    if value is None:
+        return None
+    v = float(value)
+    return v if math.isfinite(v) else None
+
+
+def neo_hookean_material_spec(
+    youngs_modulus_mpa: float, poisson_ratio: float
+) -> MaterialSpec:
+    """Compressible Neo-Hookean material equal to linear elasticity at small strain.
+
+    Inside the verified S4 envelope (1 to 10 000 MPa) the registered compressible
+    Neo-Hookean law is used. Soft elastomers and structural metals outside it use the
+    exactly equivalent decoupled Neo-Hookean through the registered Yeoh law
+    (``c20 = c30 = 0``).
+    """
+    e_val = float(youngs_modulus_mpa)
+    nu_val = float(poisson_ratio)
+    if 1.0 <= e_val <= 10_000.0:
+        return MaterialSpec(
+            name="neo-hookean-oracle",
+            model="compressible_neo_hookean",
+            properties={
+                "elastic_modulus": CanonicalQuantity(e_val, Unit.MPA),
+                "poisson_ratio": CanonicalQuantity(nu_val, Unit.ONE),
+            },
+        )
+    mu = e_val / (2.0 * (1.0 + nu_val))
+    bulk = e_val / (3.0 * (1.0 - 2.0 * nu_val))
+    return MaterialSpec(
+        name="neo-hookean-metal-oracle",
+        model="yeoh",
+        properties={
+            "c10": CanonicalQuantity(0.5 * mu, Unit.MPA),
+            "c20": CanonicalQuantity(0.0, Unit.MPA),
+            "c30": CanonicalQuantity(0.0, Unit.MPA),
+            "bulk_modulus": CanonicalQuantity(bulk, Unit.MPA),
+        },
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PartRequirement:
+    """What the part has to survive: a stress limit, a margin and the held-out loads."""
+
+    allowable_von_mises_mpa: float
+    safety_factor_target: float = 1.5
+    overload_factor: float = 1.10
+    direction_shift_deg: float = 10.0
+    held_out_margin: float = 0.95
+    near_miss_floor: float = 0.85
+
+    def __post_init__(self) -> None:
+        for label, value in (
+            ("allowable_von_mises_mpa", self.allowable_von_mises_mpa),
+            ("safety_factor_target", self.safety_factor_target),
+            ("overload_factor", self.overload_factor),
+        ):
+            if not math.isfinite(float(value)) or float(value) <= 0.0:
+                raise ValueError(f"{label} must be finite and positive")
+        if self.overload_factor < 1.0:
+            raise ValueError("overload_factor must be >= 1")
+        if not math.isfinite(self.direction_shift_deg) or not (
+            0.0 <= self.direction_shift_deg <= 45.0
+        ):
+            raise ValueError("direction_shift_deg must be in [0, 45]")
+        for label, value in (
+            ("held_out_margin", self.held_out_margin),
+            ("near_miss_floor", self.near_miss_floor),
+        ):
+            if not math.isfinite(float(value)) or not (0.0 < float(value) <= 1.0):
+                raise ValueError(f"{label} must be in (0, 1]")
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "allowable_von_mises_mpa": float(self.allowable_von_mises_mpa),
+            "safety_factor_target": float(self.safety_factor_target),
+            "overload_factor": float(self.overload_factor),
+            "direction_shift_deg": float(self.direction_shift_deg),
+            "held_out_margin": float(self.held_out_margin),
+            "near_miss_floor": float(self.near_miss_floor),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ScenarioOutcome:
+    """One exact solve under a nominal or held-out load."""
+
+    name: str
+    load_factor: float
+    shift_deg: float
+    shift_axis: tuple[float, float, float] | None
+    converged: bool
+    reason: str
+    peak_von_mises_mpa: float
+    quadrature_peak_von_mises_mpa: float | None
+    stress_for_sf_mpa: float
+    safety_factor: float
+    min_det_f: float
+    max_displacement_mm: float
+    total_strain_energy_mj: float
+    result_hash: str
+    newton_iterations: int
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "load_factor": float(self.load_factor),
+            "shift_deg": float(self.shift_deg),
+            "shift_axis": None
+            if self.shift_axis is None
+            else [float(v) for v in self.shift_axis],
+            "converged": self.converged,
+            "reason": self.reason,
+            "peak_von_mises_mpa": _finite(self.peak_von_mises_mpa),
+            "quadrature_peak_von_mises_mpa": _finite(
+                self.quadrature_peak_von_mises_mpa
+            ),
+            "stress_for_sf_mpa": _finite(self.stress_for_sf_mpa),
+            "safety_factor": _finite(self.safety_factor),
+            "min_det_f": _finite(self.min_det_f),
+            "max_displacement_mm": _finite(self.max_displacement_mm),
+            "total_strain_energy_mj": _finite(self.total_strain_energy_mj),
+            "result_hash": self.result_hash,
+            "newton_iterations": int(self.newton_iterations),
+        }
+
+
+# ---------------------------------------------------------------------------
+# Load geometry
+# ---------------------------------------------------------------------------
+
+
+def face_areas_mm2(mesh: CanonicalMesh3D) -> dict[str, float]:
+    """Area of every tagged face from its surface triangles."""
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    tris = np.asarray(mesh.surface_triangles, dtype=np.int64)
+    out: dict[str, float] = {}
+    for tag, ids in mesh.semantic_face_tags.items():
+        if not ids:
+            out[tag] = 0.0
+            continue
+        sub = tris[np.asarray(ids, dtype=np.int64)]
+        p0, p1, p2 = nodes[sub[:, 0]], nodes[sub[:, 1]], nodes[sub[:, 2]]
+        out[tag] = float(
+            np.sum(0.5 * np.linalg.norm(np.cross(p1 - p0, p2 - p0), axis=1))
+        )
+    return out
+
+
+def net_force_n(
+    tractions: Sequence[TractionBC3D], areas_mm2: Mapping[str, float]
+) -> FloatArray:
+    """Resultant force of the uniform tractions (traction times face area), in newton."""
+    total = np.zeros(3, dtype=np.float64)
+    for bc in tractions:
+        area = sum(float(areas_mm2.get(tag, 0.0)) for tag in bc.face_tags)
+        total += area * np.asarray(bc.traction_mpa, dtype=np.float64)
+    return total
+
+
+def scale_tractions(
+    tractions: Sequence[TractionBC3D], factor: float
+) -> tuple[TractionBC3D, ...]:
+    """Every traction vector multiplied by ``factor``."""
+    return tuple(
+        TractionBC3D(
+            name=bc.name,
+            face_tags=bc.face_tags,
+            traction_mpa=(
+                float(bc.traction_mpa[0]) * factor,
+                float(bc.traction_mpa[1]) * factor,
+                float(bc.traction_mpa[2]) * factor,
+            ),
+        )
+        for bc in tractions
+    )
+
+
+def shift_axis_for(
+    tractions: Sequence[TractionBC3D], areas_mm2: Mapping[str, float]
+) -> FloatArray:
+    """Deterministic unit axis perpendicular to the load, used to turn it.
+
+    The reference direction is the resultant force. When the loads cancel (a couple),
+    the single largest force stands in. The axis is the reference crossed with the
+    global axis it is least aligned with, so the same part always gets the same shift.
+    """
+    ref = net_force_n(tractions, areas_mm2)
+    if float(np.linalg.norm(ref)) < 1.0e-12:
+        best: FloatArray = np.zeros(3, dtype=np.float64)
+        for bc in tractions:
+            area = sum(float(areas_mm2.get(tag, 0.0)) for tag in bc.face_tags)
+            cand = area * np.asarray(bc.traction_mpa, dtype=np.float64)
+            if float(np.linalg.norm(cand)) > float(np.linalg.norm(best)):
+                best = cand
+        ref = best
+    norm = float(np.linalg.norm(ref))
+    if norm < 1.0e-12:
+        raise ValueError("the brief has no non-zero load to turn")
+    ref = ref / norm
+    k = int(np.argmin(np.abs(ref)))
+    unit = np.zeros(3, dtype=np.float64)
+    unit[k] = 1.0
+    axis = np.asarray(np.cross(ref, unit), dtype=np.float64)
+    return np.asarray(axis / float(np.linalg.norm(axis)), dtype=np.float64)
+
+
+def rotate_tractions(
+    tractions: Sequence[TractionBC3D], axis: FloatArray, angle_deg: float
+) -> tuple[TractionBC3D, ...]:
+    """Every traction vector turned by ``angle_deg`` about the unit ``axis`` (Rodrigues)."""
+    theta = math.radians(float(angle_deg))
+    c, s = math.cos(theta), math.sin(theta)
+    a = np.asarray(axis, dtype=np.float64)
+    out: list[TractionBC3D] = []
+    for bc in tractions:
+        v = np.asarray(bc.traction_mpa, dtype=np.float64)
+        r = v * c + np.cross(a, v) * s + a * float(np.dot(a, v)) * (1.0 - c)
+        out.append(
+            TractionBC3D(
+                name=bc.name,
+                face_tags=bc.face_tags,
+                traction_mpa=(float(r[0]), float(r[1]), float(r[2])),
+            )
+        )
+    return tuple(out)
+
+
+# ---------------------------------------------------------------------------
+# Verdict
+# ---------------------------------------------------------------------------
+
+
+def classify_verdict(
+    *,
+    requirement: PartRequirement,
+    nominal_sf: float | None,
+    held_out: Sequence[tuple[str, float | None, bool]],
+    refused: bool,
+) -> tuple[Verdict, tuple[str, ...]]:
+    """Decide PASS, NEAR_MISS, FAIL or REFUSED, with the reasons in plain words.
+
+    ``held_out`` lists ``(name, safety_factor, converged)`` for the held-out solves.
+    A held-out solve counts as passed when it converged and its safety factor is at
+    least ``held_out_margin`` times the target.
+    """
+    target = float(requirement.safety_factor_target)
+    if refused or nominal_sf is None or not math.isfinite(nominal_sf):
+        return "REFUSED", ("a Tier 0 check failed, so no safety factor is claimed",)
+    reasons: list[str] = []
+    if nominal_sf >= target:
+        failed: list[str] = []
+        for name, sf, converged in held_out:
+            need = requirement.held_out_margin * target
+            if not converged or sf is None or not math.isfinite(sf):
+                failed.append(f"{name}: the solve did not converge")
+            elif sf < need:
+                failed.append(f"{name}: safety factor {sf:.2f} is below {need:.2f}")
+        if failed:
+            reasons.append(
+                f"nominal safety factor {nominal_sf:.2f} meets the target {target:.2f}, "
+                "but a held-out load does not"
+            )
+            reasons.extend(failed)
+            return "NEAR_MISS", tuple(reasons)
+        reasons.append(
+            f"nominal safety factor {nominal_sf:.2f} meets the target {target:.2f}"
+        )
+        if held_out:
+            reasons.append("both held-out loads keep the margin")
+        else:
+            reasons.append(
+                "the held-out loads were not run, so the margin to a changed load is unchecked"
+            )
+        return "PASS", tuple(reasons)
+    floor = requirement.near_miss_floor * target
+    if nominal_sf >= floor:
+        return "NEAR_MISS", (
+            f"nominal safety factor {nominal_sf:.2f} is below the target {target:.2f} "
+            f"but within {100.0 * (1.0 - requirement.near_miss_floor):.0f}% of it",
+        )
+    return "FAIL", (
+        f"nominal safety factor {nominal_sf:.2f} is below {floor:.2f}, "
+        f"{100.0 * (1.0 - requirement.near_miss_floor):.0f}% under the target {target:.2f}",
+    )
+
+
+# ---------------------------------------------------------------------------
+# The check
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class PartCheckReport:
+    """Everything a check produced, including the solved fields of the nominal load."""
+
+    verdict: Verdict
+    document: dict[str, Any]
+    nominal_result: FemResult3D | None
+    receipt_sha256: str
+    fem_solves_executed: int
+
+    @property
+    def passport_sha256(self) -> str:
+        return str(self.document.get("passport_sha256", ""))
+
+
+def _solve(
+    backend: TorchFemBackend3D,
+    *,
+    request_id: str,
+    mesh: CanonicalMesh3D,
+    material: MaterialSpec,
+    dirichlet_bcs: Sequence[DirichletBC3D],
+    traction_bcs: Sequence[TractionBC3D],
+    load_steps: int,
+    e_mpa: float,
+    initial: FloatArray | None = None,
+) -> FemResult3D:
+    req = FemRequest3D(
+        request_id=request_id,
+        mesh=mesh,
+        material=material,
+        dirichlet_bcs=tuple(dirichlet_bcs),
+        traction_bcs=tuple(traction_bcs),
+        load_steps=load_steps,
+        solver_tolerance=max(1.0e-9, 1.0e-12 * max(e_mpa, 1.0)),
+    )
+    if initial is not None:
+        return backend.solve(req, initial_displacement=initial)
+    return backend.solve(req)
+
+
+def _outcome(
+    name: str,
+    res: FemResult3D,
+    *,
+    requirement: PartRequirement,
+    stress_basis: StressBasis,
+    load_factor: float = 1.0,
+    shift_deg: float = 0.0,
+    shift_axis: FloatArray | None = None,
+) -> ScenarioOutcome:
+    nodal = float(res.peak_von_mises_mpa)
+    gauss = (
+        None
+        if res.quadrature_peak_von_mises_mpa is None
+        else float(res.quadrature_peak_von_mises_mpa)
+    )
+    if stress_basis == "conservative" and gauss is not None and math.isfinite(gauss):
+        used = max(nodal, gauss) if math.isfinite(nodal) else gauss
+    else:
+        used = nodal
+    sf = (
+        float(requirement.allowable_von_mises_mpa) / max(used, 1.0e-12)
+        if res.converged and math.isfinite(used)
+        else 0.0
+    )
+    axis_t = (
+        None
+        if shift_axis is None
+        else (float(shift_axis[0]), float(shift_axis[1]), float(shift_axis[2]))
+    )
+    return ScenarioOutcome(
+        name=name,
+        load_factor=load_factor,
+        shift_deg=shift_deg,
+        shift_axis=axis_t,
+        converged=bool(res.converged),
+        reason=str(res.reason),
+        peak_von_mises_mpa=nodal,
+        quadrature_peak_von_mises_mpa=gauss,
+        stress_for_sf_mpa=float(used),
+        safety_factor=sf,
+        min_det_f=float(res.min_det_f),
+        max_displacement_mm=float(res.max_displacement_mm),
+        total_strain_energy_mj=float(res.total_strain_energy_n_mm),
+        result_hash=res.result_hash,
+        newton_iterations=int(res.total_newton_iterations),
+    )
+
+
+def _clamp_error_mm(
+    mesh: CanonicalMesh3D,
+    res: FemResult3D,
+    dirichlet_bcs: Sequence[DirichletBC3D],
+) -> float:
+    """Largest departure of a prescribed node from its prescribed displacement."""
+    tris = np.asarray(mesh.surface_triangles, dtype=np.int64)
+    worst = 0.0
+    u = np.asarray(res.nodal_displacement, dtype=np.float64)
+    axis_index = {"x": 0, "y": 1, "z": 2}
+    for bc in dirichlet_bcs:
+        for tag in bc.face_tags:
+            ids = mesh.semantic_face_tags.get(tag, ())
+            if not ids:
+                continue
+            nodes = np.unique(tris[np.asarray(ids, dtype=np.int64)].reshape(-1))
+            for comp, val in zip(bc.components, bc.values_mm, strict=True):
+                diff = np.abs(u[nodes, axis_index[comp]] - float(val))
+                worst = max(worst, float(np.max(diff)))
+    return worst
+
+
+def run_part_check(
+    mesh: CanonicalMesh3D,
+    *,
+    dirichlet_bcs: Sequence[DirichletBC3D],
+    traction_bcs: Sequence[TractionBC3D],
+    youngs_modulus_mpa: float,
+    poisson_ratio: float,
+    requirement: PartRequirement,
+    density_g_per_cm3: float = 7.85,
+    held_out: bool = True,
+    sensitivities: SensitivityMode = "auto",
+    max_sensitivity_faces: int = 4,
+    load_steps: int = 2,
+    stress_basis: StressBasis = "conservative",
+    risk_tier: str = "MEDIUM",
+    artifact_name: str = "3d-part",
+    provenance: Mapping[str, str] | None = None,
+    charge: Callable[[int], None] | None = None,
+    backend: TorchFemBackend3D | None = None,
+) -> PartCheckReport:
+    """Run the full check on one meshed part and return a hashed, receipt-bound report.
+
+    ``charge(n)`` is called before ``n`` further exact solves are spent. For the
+    nominal and held-out solves a refusal from it stops the check. For the optional
+    sensitivities it only skips them, and the report says so.
+    """
+    from piginot.certify.hypercircle_3d_bridge import certify_3d_elasticity_cre
+    from piginot.certify.passport import (
+        ContextOfUseSpec,
+        CredibilityPassport,
+        DecisionConsequence,
+        ModelInfluence,
+    )
+    from piginot.certify.receipt import VerificationTier
+    from piginot.harness.circuit_breaker import audit_mesh_3d_pathology
+    from piginot.mcp.brep_sensitivity import (
+        _face_normals_and_nodes,
+        _locate_hotspot_face,
+        _mesh_volume_mm3,
+        compute_3d_face_sensitivities,
+    )
+    from piginot.validation.contracts import ExperimentalValidationTier
+
+    if not dirichlet_bcs:
+        raise ValueError("the part has no clamped face")
+    if not traction_bcs or not any(
+        any(abs(float(v)) > 0.0 for v in bc.traction_mpa) for bc in traction_bcs
+    ):
+        raise ValueError("the part has no non-zero load")
+    spend = charge if charge is not None else (lambda _n: None)
+    be = backend if backend is not None else TorchFemBackend3D()
+    material = neo_hookean_material_spec(youngs_modulus_mpa, poisson_ratio)
+    areas = face_areas_mm2(mesh)
+    solves = 0
+
+    # ---- Tier 0, before any solve -------------------------------------------
+    audit = audit_mesh_3d_pathology(mesh.nodes, mesh.cells, raise_on_failure=False)
+    locking_ok = True
+    locking_reason = "no locking risk"
+    if mesh.cell_type is CellType3D.TET4 and float(poisson_ratio) >= 0.45:
+        locking_ok = False
+        locking_reason = "TET4 locks at nu >= 0.45; use TET10"
+    tier0: dict[str, Any] = {
+        "mesh_health": audit.document(),
+        "incompressibility_locking": {"ok": locking_ok, "reason": locking_reason},
+    }
+    refused_reasons: list[str] = []
+    if not audit.passed:
+        refused_reasons.append(f"mesh refused before any solve: {audit.reason}")
+    if not locking_ok:
+        refused_reasons.append(locking_reason)
+
+    outcomes: list[ScenarioOutcome] = []
+    nominal: FemResult3D | None = None
+    cre_doc: dict[str, Any] | None = None
+    cre_passed = False
+    cre_evidence: Any = None
+    hotspot: dict[str, Any] | None = None
+    sens_doc: dict[str, Any] | None = None
+    warnings: list[str] = []
+    n_held = 2 if held_out else 0
+
+    face_map = _face_normals_and_nodes(mesh)
+    volume_mm3 = _mesh_volume_mm3(mesh)
+    mass_g = volume_mm3 * density_g_per_cm3 * 1.0e-3
+
+    if not refused_reasons:
+        spend(1 + n_held)
+        nominal = _solve(
+            be,
+            request_id="part-check-nominal",
+            mesh=mesh,
+            material=material,
+            dirichlet_bcs=dirichlet_bcs,
+            traction_bcs=traction_bcs,
+            load_steps=load_steps,
+            e_mpa=float(youngs_modulus_mpa),
+        )
+        solves += 1
+        nom_out = _outcome(
+            "nominal", nominal, requirement=requirement, stress_basis=stress_basis
+        )
+        outcomes.append(nom_out)
+        clamp_err = _clamp_error_mm(mesh, nominal, dirichlet_bcs)
+        tier0["converged"] = {"ok": bool(nominal.converged), "reason": nominal.reason}
+        tier0["positive_jacobian"] = {
+            "ok": bool(nominal.min_det_f > 0.0),
+            "min_det_f": _finite(nominal.min_det_f),
+        }
+        tier0["clamp_compliance"] = {
+            "ok": bool(clamp_err <= 1.0e-9 + 1.0e-9 * nom_out.max_displacement_mm),
+            "max_error_mm": _finite(clamp_err),
+        }
+        if not nominal.converged:
+            refused_reasons.append(
+                f"the nominal solve did not converge: {nominal.reason}"
+            )
+        if not nominal.min_det_f > 0.0:
+            refused_reasons.append(
+                "an element inverted (det F <= 0) in the nominal solve"
+            )
+        if not tier0["clamp_compliance"]["ok"]:
+            refused_reasons.append("a clamped face moved: the support is not exact")
+
+    if nominal is not None and not refused_reasons:
+        # ---- Tier 1.25 on the nominal field ---------------------------------
+        cre = certify_3d_elasticity_cre(
+            mesh,
+            nominal.nodal_displacement,
+            youngs_modulus_mpa=float(youngs_modulus_mpa),
+            poisson_ratio=float(poisson_ratio),
+            qoi_name="total_strain_energy",
+            qoi_unit="mJ",
+        )
+        cre_passed = bool(cre.bound.passed_tolerance)
+        cre_doc = cre.bound.document()
+        cre_evidence = cre.to_cre_evidence()
+
+        hot_tag, hot_node, hot_xyz = _locate_hotspot_face(
+            mesh, nominal.nodal_von_mises_mpa, face_map
+        )
+        clamped_tags = {t for bc in dirichlet_bcs for t in bc.face_tags}
+        loaded_tags = {t for bc in traction_bcs for t in bc.face_tags}
+        hotspot = {
+            "face_tag": hot_tag,
+            "node_index": int(hot_node),
+            "xyz_mm": [float(v) for v in hot_xyz],
+            "on_clamped_face": hot_tag in clamped_tags,
+            "on_loaded_face": hot_tag in loaded_tags,
+        }
+        if hot_tag in clamped_tags:
+            warnings.append(
+                f"The peak stress sits on the clamped face '{hot_tag}'. A rigid clamp "
+                "makes stress at its edge grow as the mesh is refined, so treat this "
+                "number as an upper estimate and check it with a smaller mesh size."
+            )
+        elif hot_tag in loaded_tags:
+            warnings.append(
+                f"The peak stress sits on the loaded face '{hot_tag}'. A uniform "
+                "traction over a face makes stress at its edge depend on the mesh; "
+                "check it with a smaller mesh size."
+            )
+        if not cre_passed:
+            warnings.append(
+                "The Tier 1.25 certificate did not reach its tolerance on this mesh, so "
+                "the claim stays at discrete FEM verification."
+            )
+
+        # ---- held-out loads --------------------------------------------------
+        if held_out:
+            over = scale_tractions(traction_bcs, requirement.overload_factor)
+            res_o = _solve(
+                be,
+                request_id="part-check-overload",
+                mesh=mesh,
+                material=material,
+                dirichlet_bcs=dirichlet_bcs,
+                traction_bcs=over,
+                load_steps=load_steps,
+                e_mpa=float(youngs_modulus_mpa),
+                initial=nominal.nodal_displacement,
+            )
+            solves += 1
+            outcomes.append(
+                _outcome(
+                    "overload",
+                    res_o,
+                    requirement=requirement,
+                    stress_basis=stress_basis,
+                    load_factor=requirement.overload_factor,
+                )
+            )
+            axis = shift_axis_for(traction_bcs, areas)
+            shifted = rotate_tractions(
+                traction_bcs, axis, requirement.direction_shift_deg
+            )
+            res_s = _solve(
+                be,
+                request_id="part-check-direction-shift",
+                mesh=mesh,
+                material=material,
+                dirichlet_bcs=dirichlet_bcs,
+                traction_bcs=shifted,
+                load_steps=load_steps,
+                e_mpa=float(youngs_modulus_mpa),
+                initial=nominal.nodal_displacement,
+            )
+            solves += 1
+            outcomes.append(
+                _outcome(
+                    "direction_shift",
+                    res_s,
+                    requirement=requirement,
+                    stress_basis=stress_basis,
+                    shift_deg=requirement.direction_shift_deg,
+                    shift_axis=axis,
+                )
+            )
+
+    nominal_sf = next((o.safety_factor for o in outcomes if o.name == "nominal"), None)
+    verdict, reasons = classify_verdict(
+        requirement=requirement,
+        nominal_sf=nominal_sf,
+        held_out=[
+            (o.name, o.safety_factor, o.converged)
+            for o in outcomes
+            if o.name != "nominal"
+        ],
+        refused=bool(refused_reasons),
+    )
+    if refused_reasons:
+        reasons = tuple(refused_reasons)
+
+    # ---- sensitivities: only when asked for, or when the part does not pass ---
+    want_sens = sensitivities == "always" or (
+        sensitivities == "auto" and verdict in ("NEAR_MISS", "FAIL")
+    )
+    if want_sens and nominal is not None and hotspot is not None:
+        clamped_tags = {t for bc in dirichlet_bcs for t in bc.face_tags}
+        loaded_tags = {t for bc in traction_bcs for t in bc.face_tags}
+        hot = np.asarray(hotspot["xyz_mm"], dtype=np.float64)
+        nodes_arr = np.asarray(mesh.nodes, dtype=np.float64)
+        ranked: list[tuple[float, str]] = []
+        for tag, (_, f_nodes, _area) in face_map.items():
+            if tag in clamped_tags or tag in loaded_tags:
+                continue
+            dist = float(np.min(np.linalg.norm(nodes_arr[f_nodes] - hot, axis=1)))
+            ranked.append((dist, tag))
+        ranked.sort()
+        cand = [t for _, t in ranked[: max(0, int(max_sensitivity_faces))]]
+        if cand:
+            try:
+                spend(len(cand))
+            except ValueError as exc:
+                sens_doc = {"skipped": f"solve budget: {exc}"}
+            else:
+                report = compute_3d_face_sensitivities(
+                    mesh,
+                    material=material,
+                    dirichlet_bcs=dirichlet_bcs,
+                    traction_bcs=traction_bcs,
+                    objective="peak_von_mises",
+                    density_g_per_cm3=density_g_per_cm3,
+                    candidate_face_tags=cand,
+                    load_steps=load_steps,
+                    baseline_result=nominal,
+                )
+                solves += report.fem_solves_executed
+                sens_doc = {
+                    "objective": "peak_von_mises",
+                    "candidate_faces": cand,
+                    "face_sensitivities": [
+                        f.document() for f in report.face_sensitivities
+                    ],
+                    "note": (
+                        "Free faces nearest the hotspot, each moved along its normal "
+                        "by a small step; loaded and clamped faces are left alone."
+                    ),
+                }
+        else:
+            sens_doc = {"skipped": "no free face to move"}
+
+    # ---- the claim -----------------------------------------------------------
+    tier = (
+        VerificationTier.HYPERCIRCLE_CERTIFIED
+        if cre_passed
+        else VerificationTier.DISCRETE_FEM_VERIFIED
+    )
+    influence = ModelInfluence.HIGH if risk_tier == "HIGH" else ModelInfluence.MEDIUM
+    consequence = (
+        DecisionConsequence.HIGH if risk_tier == "HIGH" else DecisionConsequence.MEDIUM
+    )
+    passport_doc: dict[str, Any] | None = None
+    passport_sha = ""
+    if nominal is not None and cre_evidence is not None:
+        passport = CredibilityPassport(
+            passport_id=f"part-check-{mesh.mesh_id[:12]}",
+            artifact_name=artifact_name,
+            artifact_version="1.0.0",
+            context_of_use=ContextOfUseSpec(
+                intended_use="Check one 3D part against a stated brief.",
+                question_of_interest=(
+                    f"Does peak von Mises stay <= {requirement.allowable_von_mises_mpa:g} MPa "
+                    f"with safety factor >= {requirement.safety_factor_target:g}, "
+                    "including the held-out loads?"
+                ),
+                operational_envelope=(
+                    f"3D solid {artifact_name}; E={youngs_modulus_mpa:g} MPa, "
+                    f"nu={poisson_ratio:g}."
+                ),
+                model_influence=influence,
+                decision_consequence=consequence,
+            ),
+            numerical_claim_level="NOT_VERIFIED",
+            verification_tier=tier,
+            experimental_validation_tier=ExperimentalValidationTier.UNVALIDATED,
+            limitations=(SCOPE_STATEMENT,),
+            provenance_digests={
+                "mesh_id": mesh.mesh_id,
+                "fem_result_hash": nominal.result_hash,
+                **{str(k): str(v) for k, v in (provenance or {}).items()},
+            },
+            deterministic_cre=cre_evidence,
+        )
+        passport_doc = passport.document()
+        passport_sha = passport.passport_sha256
+
+    document: dict[str, Any] = {
+        "schema": PART_CHECK_SCHEMA,
+        "verdict": verdict,
+        "reasons": list(reasons),
+        "warnings": warnings,
+        "requirement": requirement.document(),
+        "material": {
+            "youngs_modulus_mpa": float(youngs_modulus_mpa),
+            "poisson_ratio": float(poisson_ratio),
+            "density_g_per_cm3": float(density_g_per_cm3),
+            "model": material.model,
+            "stress_basis": stress_basis,
+        },
+        "part": {
+            "mesh_id": mesh.mesh_id,
+            "cell_type": mesh.cell_type.value,
+            "n_nodes": len(mesh.nodes),
+            "n_cells": len(mesh.cells),
+            "dof_count": 3 * len(mesh.nodes),
+            "volume_mm3": float(volume_mm3),
+            "mass_g": float(mass_g),
+            "clamped_faces": sorted({t for bc in dirichlet_bcs for t in bc.face_tags}),
+            "loaded_faces": sorted({t for bc in traction_bcs for t in bc.face_tags}),
+            "net_force_n": [float(v) for v in net_force_n(traction_bcs, areas)],
+        },
+        "tier0": tier0,
+        "tier1_25": None
+        if cre_doc is None
+        else {"passed_tolerance": cre_passed, "bound": cre_doc},
+        "scenarios": [o.document() for o in outcomes],
+        "hotspot": hotspot,
+        "sensitivities": sens_doc,
+        "claim": {
+            "verification_tier": tier.value if hasattr(tier, "value") else str(tier),
+            "experimental_validation_tier": "UNVALIDATED",
+            "scope": SCOPE_STATEMENT,
+        },
+        "provenance": {str(k): str(v) for k, v in (provenance or {}).items()},
+        "fem_solves_executed": solves,
+        "passport_sha256": passport_sha,
+        "receipt_excludes": list(RECEIPT_EXCLUDED_PATHS),
+    }
+    receipt = part_check_receipt(document)
+    out_doc = dict(document)
+    out_doc["receipt_sha256"] = receipt
+    if passport_doc is not None:
+        out_doc["credibility_passport"] = passport_doc
+    return PartCheckReport(
+        verdict=verdict,
+        document=out_doc,
+        nominal_result=nominal,
+        receipt_sha256=receipt,
+        fem_solves_executed=solves,
+    )
+
+
+__all__ = (
+    "PART_CHECK_SCHEMA",
+    "SCOPE_STATEMENT",
+    "PartCheckReport",
+    "RECEIPT_EXCLUDED_PATHS",
+    "PartRequirement",
+    "ScenarioOutcome",
+    "classify_verdict",
+    "face_areas_mm2",
+    "net_force_n",
+    "neo_hookean_material_spec",
+    "part_check_receipt",
+    "rotate_tractions",
+    "run_part_check",
+    "scale_tractions",
+    "shift_axis_for",
+)

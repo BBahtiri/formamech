@@ -1,0 +1,472 @@
+"""Design brief for one 3D part: which faces are clamped, which are loaded, what it is made of.
+
+The brief is the stated engineering problem. It sits beside the 3D workspace as
+``design_brief_3d.json`` and is bound to the imported geometry by its content hash, so
+a brief written for one part can never be applied to another. Applying a brief also
+rewrites the workspace's face assignments, so the Analysis page, the part check and
+any later design tool read the same supports and loads from one place.
+
+Only clamped and loaded faces are listed. Every other face is free. Loads are given
+the way an engineer states them, as a force in newton spread evenly over the face or
+a pressure in MPa pushing into it, and the traction the solver needs is derived from
+the face area and recorded next to the input.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+import numpy as np
+import numpy.typing as npt
+
+from piginot.certify.material_presets import MATERIAL_PRESETS
+from piginot.contracts import canonical_json_bytes
+from piginot.ui.workbench_3d.state_3d import (
+    FaceAssignment3D,
+    Workbench3DWorkspace,
+    validate_face_assignments_3d,
+)
+
+BRIEF_3D_SCHEMA: Final = "formamech.design-brief-3d-v1"
+BRIEF_FILENAME: Final = "design_brief_3d.json"
+ROLES: Final = ("clamped", "loaded")
+
+
+class BriefError(ValueError):
+    """A brief that cannot be applied, with a reason the user can act on."""
+
+
+def _sha256_doc(doc: object) -> str:
+    return hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class MaterialBrief:
+    """Linear-elastic material and the stress the part may reach."""
+
+    name: str
+    youngs_modulus_mpa: float
+    poisson_ratio: float
+    density_g_per_cm3: float
+    allowable_von_mises_mpa: float
+
+    def __post_init__(self) -> None:
+        if not self.name.strip():
+            raise BriefError("material name must be non-empty")
+        for label, value in (
+            ("youngs_modulus_mpa", self.youngs_modulus_mpa),
+            ("density_g_per_cm3", self.density_g_per_cm3),
+            ("allowable_von_mises_mpa", self.allowable_von_mises_mpa),
+        ):
+            if not math.isfinite(float(value)) or float(value) <= 0.0:
+                raise BriefError(f"{label} must be finite and positive")
+        if not math.isfinite(self.poisson_ratio) or not (
+            0.0 <= self.poisson_ratio <= 0.49
+        ):
+            raise BriefError("poisson_ratio must be in [0, 0.49]")
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "youngs_modulus_mpa": float(self.youngs_modulus_mpa),
+            "poisson_ratio": float(self.poisson_ratio),
+            "density_g_per_cm3": float(self.density_g_per_cm3),
+            "allowable_von_mises_mpa": float(self.allowable_von_mises_mpa),
+        }
+
+    @classmethod
+    def from_document(cls, doc: Mapping[str, Any]) -> MaterialBrief:
+        """Build from explicit numbers, or from ``preset`` with optional overrides."""
+        base: dict[str, Any] = {}
+        preset = doc.get("preset")
+        if preset is not None:
+            key = str(preset)
+            if key not in MATERIAL_PRESETS:
+                raise BriefError(
+                    f"unknown material preset {key!r}; choose one of "
+                    f"{sorted(MATERIAL_PRESETS)} or give the numbers"
+                )
+            base = dict(MATERIAL_PRESETS[key])
+        merged = {**base, **{k: v for k, v in doc.items() if k != "preset"}}
+        try:
+            return cls(
+                name=str(merged.get("name", "custom material")),
+                youngs_modulus_mpa=float(merged["youngs_modulus_mpa"]),
+                poisson_ratio=float(merged["poisson_ratio"]),
+                density_g_per_cm3=float(merged.get("density_g_per_cm3", 7.85)),
+                allowable_von_mises_mpa=float(merged["allowable_von_mises_mpa"]),
+            )
+        except KeyError as exc:
+            raise BriefError(
+                f"material needs {exc.args[0]!r} (or a preset such as 'steel-s355')"
+            ) from exc
+        except (TypeError, ValueError) as exc:
+            if isinstance(exc, BriefError):
+                raise
+            raise BriefError(f"material has a non-numeric value: {exc}") from exc
+
+
+@dataclass(frozen=True, slots=True)
+class FaceRole:
+    """One face that is clamped or loaded. Faces not listed are free."""
+
+    face_tag: str
+    role: str
+    force_n: tuple[float, float, float] | None = None
+    pressure_mpa: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.role not in ROLES:
+            raise BriefError(f"role must be one of {list(ROLES)}, got {self.role!r}")
+        if self.role == "clamped" and (
+            self.force_n is not None or self.pressure_mpa is not None
+        ):
+            raise BriefError(f"clamped face {self.face_tag!r} cannot also carry a load")
+        if self.role == "loaded":
+            if (self.force_n is None) == (self.pressure_mpa is None):
+                raise BriefError(
+                    f"loaded face {self.face_tag!r} needs exactly one of force_n or pressure_mpa"
+                )
+            if self.force_n is not None and any(
+                not math.isfinite(float(v)) for v in self.force_n
+            ):
+                raise BriefError(f"force on {self.face_tag!r} must be finite")
+            if self.pressure_mpa is not None and not math.isfinite(
+                float(self.pressure_mpa)
+            ):
+                raise BriefError(f"pressure on {self.face_tag!r} must be finite")
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "face_tag": self.face_tag,
+            "role": self.role,
+            "force_n": None
+            if self.force_n is None
+            else [float(v) for v in self.force_n],
+            "pressure_mpa": None
+            if self.pressure_mpa is None
+            else float(self.pressure_mpa),
+        }
+
+    @classmethod
+    def from_document(cls, doc: Mapping[str, Any]) -> FaceRole:
+        try:
+            tag = str(doc["face_tag"])
+            role = str(doc["role"])
+        except KeyError as exc:
+            raise BriefError(f"each face needs {exc.args[0]!r}") from exc
+        raw_force = doc.get("force_n")
+        force: tuple[float, float, float] | None = None
+        if raw_force is not None:
+            if (
+                not isinstance(raw_force, Sequence)
+                or isinstance(raw_force, (str, bytes))
+                or len(raw_force) != 3
+            ):
+                raise BriefError(
+                    f"force_n on {tag!r} must be three numbers [fx, fy, fz] in N"
+                )
+            try:
+                force = (float(raw_force[0]), float(raw_force[1]), float(raw_force[2]))
+            except (TypeError, ValueError) as exc:
+                raise BriefError(f"force_n on {tag!r} must be numeric") from exc
+        raw_p = doc.get("pressure_mpa")
+        try:
+            pressure = None if raw_p is None else float(raw_p)
+        except (TypeError, ValueError) as exc:
+            raise BriefError(f"pressure_mpa on {tag!r} must be numeric") from exc
+        return cls(face_tag=tag, role=role, force_n=force, pressure_mpa=pressure)
+
+
+@dataclass(frozen=True, slots=True)
+class DesignBrief3D:
+    """The stated problem: supports, loads, material, and the margin asked for."""
+
+    geometry_id: str
+    faces: tuple[FaceRole, ...]
+    material: MaterialBrief
+    safety_factor_target: float = 1.5
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.safety_factor_target) or not (
+            1.0 <= self.safety_factor_target <= 20.0
+        ):
+            raise BriefError("safety_factor_target must be between 1 and 20")
+        tags = [f.face_tag for f in self.faces]
+        dupes = sorted({t for t in tags if tags.count(t) > 1})
+        if dupes:
+            raise BriefError(f"face listed twice: {', '.join(dupes)}")
+        if not any(f.role == "clamped" for f in self.faces):
+            raise BriefError("mark at least one face as clamped")
+        if not any(f.role == "loaded" for f in self.faces):
+            raise BriefError("mark at least one face as loaded")
+
+    def document(
+        self, *, tractions_mpa: Mapping[str, Sequence[float]] | None = None
+    ) -> dict[str, Any]:
+        doc: dict[str, Any] = {
+            "schema": BRIEF_3D_SCHEMA,
+            "geometry_id": self.geometry_id,
+            "faces": [f.document() for f in self.faces],
+            "material": self.material.document(),
+            "safety_factor_target": float(self.safety_factor_target),
+        }
+        if tractions_mpa is not None:
+            doc["derived_tractions_mpa"] = {
+                k: [float(x) for x in v] for k, v in sorted(tractions_mpa.items())
+            }
+        return doc
+
+    @property
+    def brief_sha256(self) -> str:
+        return _sha256_doc(self.document())
+
+    @classmethod
+    def from_document(
+        cls, doc: Mapping[str, Any], *, geometry_id: str | None = None
+    ) -> DesignBrief3D:
+        raw_faces = doc.get("faces")
+        if not isinstance(raw_faces, Sequence) or isinstance(raw_faces, (str, bytes)):
+            raise BriefError("faces must be a list")
+        mat = doc.get("material")
+        if not isinstance(mat, Mapping):
+            raise BriefError("material must be an object")
+        gid = (
+            geometry_id if geometry_id is not None else str(doc.get("geometry_id", ""))
+        )
+        try:
+            target = float(doc.get("safety_factor_target", 1.5))
+        except (TypeError, ValueError) as exc:
+            raise BriefError("safety_factor_target must be a number") from exc
+        return cls(
+            geometry_id=gid,
+            faces=tuple(FaceRole.from_document(f) for f in raw_faces),
+            material=MaterialBrief.from_document(mat),
+            safety_factor_target=target,
+        )
+
+
+def _bc_name(prefix: str, tag: str) -> str:
+    return f"{prefix}_{tag}"[:64]
+
+
+def _face_outward_normals(
+    ws: Workbench3DWorkspace,
+) -> dict[str, npt.NDArray[np.float64]]:
+    mesh = ws.load_mesh()
+    if mesh is None:
+        raise BriefError("no 3D geometry in this workspace; import a part first")
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    tris = np.asarray(mesh.surface_triangles, dtype=np.int64)
+    out: dict[str, npt.NDArray[np.float64]] = {}
+    for tag, ids in mesh.semantic_face_tags.items():
+        if not ids:
+            continue
+        sub = tris[np.asarray(ids, dtype=np.int64)]
+        cross = np.cross(
+            nodes[sub[:, 1]] - nodes[sub[:, 0]], nodes[sub[:, 2]] - nodes[sub[:, 0]]
+        )
+        vec = np.sum(cross, axis=0)
+        norm = float(np.linalg.norm(vec))
+        if norm > 1.0e-15:
+            out[tag] = vec / norm
+    return out
+
+
+def derive_tractions_mpa(
+    ws: Workbench3DWorkspace, faces: Sequence[FaceRole]
+) -> dict[str, tuple[float, float, float]]:
+    """Traction (N/mm^2) of every loaded face from its force or pressure."""
+    preview = ws.load_preview()
+    if preview is None:
+        raise BriefError("no 3D geometry in this workspace; import a part first")
+    areas = {str(g["face_tag"]): float(g["area_mm2"]) for g in preview["face_groups"]}
+    normals: dict[str, npt.NDArray[np.float64]] | None = None
+    out: dict[str, tuple[float, float, float]] = {}
+    for f in faces:
+        if f.role != "loaded":
+            continue
+        area = areas.get(f.face_tag, 0.0)
+        if area <= 1.0e-12:
+            raise BriefError(f"face {f.face_tag!r} has no area to carry a load")
+        if f.force_n is not None:
+            out[f.face_tag] = (
+                f.force_n[0] / area,
+                f.force_n[1] / area,
+                f.force_n[2] / area,
+            )
+        else:
+            if normals is None:
+                normals = _face_outward_normals(ws)
+            n = normals.get(f.face_tag)
+            if n is None:
+                raise BriefError(
+                    f"face {f.face_tag!r} has no normal for a pressure load"
+                )
+            p = float(f.pressure_mpa or 0.0)
+            out[f.face_tag] = (-p * float(n[0]), -p * float(n[1]), -p * float(n[2]))
+    return out
+
+
+def apply_design_brief(
+    ws: Workbench3DWorkspace, brief: DesignBrief3D
+) -> dict[str, Any]:
+    """Validate the brief against the imported part, write it and set the face assignments."""
+    preview = ws.load_preview()
+    state = ws.load_state()
+    if preview is None or state is None:
+        raise BriefError("no 3D geometry in this workspace; import a part first")
+    geometry_id = str(preview["geometry_id"])
+    if brief.geometry_id != geometry_id:
+        raise BriefError(
+            "the brief was written for a different geometry than the one imported"
+        )
+    face_tags = [str(g["face_tag"]) for g in preview["face_groups"]]
+    unknown = sorted({f.face_tag for f in brief.faces} - set(face_tags))
+    if unknown:
+        raise BriefError(
+            f"unknown face(s): {', '.join(unknown)}; list the faces of the part first"
+        )
+    tractions = derive_tractions_mpa(ws, brief.faces)
+    role_of = {f.face_tag: f for f in brief.faces}
+    assignments: list[FaceAssignment3D] = []
+    for tag in face_tags:
+        role = role_of.get(tag)
+        if role is None:
+            assignments.append(
+                FaceAssignment3D(face_tag=tag, name=_bc_name("free", tag))
+            )
+        elif role.role == "clamped":
+            assignments.append(
+                FaceAssignment3D(
+                    face_tag=tag,
+                    name=_bc_name("clamp", tag),
+                    kind="fixed",
+                    components=("x", "y", "z"),
+                    values_mm=(0.0, 0.0, 0.0),
+                )
+            )
+        else:
+            assignments.append(
+                FaceAssignment3D(
+                    face_tag=tag,
+                    name=_bc_name("load", tag),
+                    kind="traction",
+                    traction_mpa=tractions[tag],
+                )
+            )
+    ok, errors = validate_face_assignments_3d(face_tags, assignments)
+    if not ok:
+        raise BriefError("; ".join(errors))
+    revision = ws._save_state(
+        geometry_id=geometry_id,
+        assignments=assignments,
+        last_event_id=None,
+        last_result=None,
+    )
+    doc = brief.document(tractions_mpa=tractions)
+    doc["state_revision"] = revision
+    doc["brief_sha256"] = brief.brief_sha256
+    path = ws.root / BRIEF_FILENAME
+    path.write_bytes(canonical_json_bytes(doc) + b"\n")
+    return doc
+
+
+def load_design_brief(
+    ws: Workbench3DWorkspace,
+) -> tuple[DesignBrief3D, dict[str, Any]] | None:
+    """The brief of the imported part, or ``None`` when there is none for this geometry."""
+    path = ws.root / BRIEF_FILENAME
+    preview = ws.load_preview()
+    if not path.is_file() or preview is None:
+        return None
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if str(doc.get("geometry_id", "")) != str(preview["geometry_id"]):
+        return None
+    brief = DesignBrief3D.from_document(doc)
+    return brief, dict(doc)
+
+
+def brief_in_sync(ws: Workbench3DWorkspace, brief_doc: Mapping[str, Any]) -> bool:
+    """Whether the face assignments of the workspace are still the ones this brief set.
+
+    Another surface (the classic interface, an edit of the state file) can change the
+    supports and loads after the brief was saved. Then the brief no longer describes
+    what an analysis would solve, and the check refuses rather than mix the two.
+    """
+    state = ws.load_state()
+    return state is not None and str(state.get("draft_revision")) == str(
+        brief_doc.get("state_revision")
+    )
+
+
+def brief_status(ws: Workbench3DWorkspace) -> dict[str, Any]:
+    """``present``, ``drifted`` (assignments changed since), ``stale`` (other geometry) or ``missing``."""
+    path = ws.root / BRIEF_FILENAME
+    preview = ws.load_preview()
+    if not path.is_file():
+        return {"status": "missing"}
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if preview is None or str(doc.get("geometry_id", "")) != str(
+        preview["geometry_id"]
+    ):
+        return {"status": "stale", "geometry_id": str(doc.get("geometry_id", ""))}
+    if not brief_in_sync(ws, doc):
+        return {"status": "drifted", "brief_sha256": str(doc.get("brief_sha256", ""))}
+    return {"status": "present", "brief_sha256": str(doc.get("brief_sha256", ""))}
+
+
+def describe_faces(ws: Workbench3DWorkspace) -> list[dict[str, Any]]:
+    """Every face of the imported part with what a person needs to recognise it."""
+    preview = ws.load_preview()
+    if preview is None:
+        raise BriefError("no 3D geometry in this workspace; import a part first")
+    sides: dict[str, list[str]] = {}
+    for side, tags in dict(preview.get("bbox_classification", {})).items():
+        for t in tags:
+            sides.setdefault(str(t), []).append(str(side))
+    current = load_design_brief(ws)
+    roles = {} if current is None else {f.face_tag: f.role for f in current[0].faces}
+    normals = _face_outward_normals(ws)
+    rows: list[dict[str, Any]] = []
+    for g in preview["face_groups"]:
+        tag = str(g["face_tag"])
+        n = g.get("normal_mm")
+        if n is None and tag in normals:
+            n = [float(v) for v in normals[tag]]
+        rows.append(
+            {
+                "face_tag": tag,
+                "kind": str(g.get("kind", "unknown")),
+                "area_mm2": float(g["area_mm2"]),
+                "centroid_mm": [
+                    float(v) for v in g.get("centroid_mm", [0.0, 0.0, 0.0])
+                ],
+                "normal_mm": n,
+                "bbox_sides": sorted(sides.get(tag, [])),
+                "role": roles.get(tag, "free"),
+            }
+        )
+    return rows
+
+
+__all__ = (
+    "BRIEF_3D_SCHEMA",
+    "BRIEF_FILENAME",
+    "MATERIAL_PRESETS",
+    "BriefError",
+    "DesignBrief3D",
+    "FaceRole",
+    "MaterialBrief",
+    "apply_design_brief",
+    "brief_in_sync",
+    "brief_status",
+    "derive_tractions_mpa",
+    "describe_faces",
+    "load_design_brief",
+)

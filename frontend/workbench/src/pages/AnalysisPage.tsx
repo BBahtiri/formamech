@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { BriefNotice } from "../components/BriefNotice";
 import { MeshPanel } from "../components/MeshPanel";
 import { CapabilityRunner } from "../components/CapabilityRunner";
 import { JobCard } from "../components/JobCard";
@@ -160,6 +161,8 @@ export function AnalysisPage() {
           background so you can keep working.
         </p>
       </div>
+
+      <BriefNotice />
 
       <Card>
         <div className="stack">
