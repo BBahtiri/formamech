@@ -41,7 +41,14 @@ npm --prefix frontend/workbench run build
 | **Validate** | Bring physical evidence in: ground a simulation with tests and plan the next ones, calibrate a material from coupons, qualify a surrogate built elsewhere, screen an archive of CAE results. Each tool can load a synthetic example file that shows the layout. |
 | **Certify** | Release readiness, a browsable audit ledger with a live hash-chain check, receipt verification and engineer sign-off. |
 | **Robotics** | Soft-robot physics, MPC behind the contact safety filter, tendon-arm shape control around an obstacle, tactile slip, a one-way against two-way tool and object co-simulation (with the Newton solver when installed), and import of contact logs from MuJoCo, Newton or ROS 2. |
-| **Deliver** | Export the 3D result (ParaView, glTF, OpenUSD), a surrogate as an FMU, and MuJoCo or ROS 2 interface files. |
+| **Deliver** | Export the 3D result (ParaView, glTF, OpenUSD), a surrogate as an FMU, an identified neural material as an Abaqus/CalculiX UMAT, and MuJoCo or ROS 2 interface files. |
+
+### A material in your own solver
+
+The Deliver page's **Hand a material to your solver** card turns a material from the Material page into a Fortran
+UMAT for Abaqus or CalculiX, compiles it when gfortran is installed and shows whether it matches FormaMech at random
+finite deformations. See [Neural materials in Abaqus and CalculiX](umat-export.md) for what that check does and does
+not establish.
 
 ### OpenUSD and the robotics simulators
 

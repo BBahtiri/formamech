@@ -85,3 +85,8 @@ Run via `piginot.validation.femu_gate.evaluate_neural_femu_gate()`:
 ## Cross-Workflow Persistence & Interoperability
 
 Discovered PANNs are exported as tamper-checked `MaterialArtifact` packages (`piginot.materials.artifact`), persisted in `Workbench3DWorkspace` and `FormaMechAgentHarness` sessions, and embedded directly into 2D/3D surrogate bundles for zero-glue cross-process reload. See [Unified Architecture & Interoperability](architecture_interoperability.md) for full details and `G-INTEROP-1..5` verification.
+
+## Using the identified material in another solver
+
+A `PolyconvexNeuralMaterial` can be exported as an Abaqus/CalculiX user material with `export.umat`; see
+[Neural materials in Abaqus and CalculiX](umat-export.md).
