@@ -297,7 +297,7 @@ def _check_newton_cost(
     n_tets = int(tets.shape[0])
     advice = (
         "Its explicit time step shrinks with the smallest element and grows with the stiffness, "
-        "so it suits soft parts (pads, grippers, skins). Lower youngs_modulus_mpa, mesh the part "
+        "so it suits soft parts such as pads and skins. Lower youngs_modulus_mpa, mesh the part "
         "more coarsely, or use the built-in backend."
     )
     if sub > NEWTON_MAX_SUBSTEPS:
