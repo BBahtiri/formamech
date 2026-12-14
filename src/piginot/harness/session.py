@@ -18,6 +18,7 @@ from piginot.contracts.state_machine import (
 )
 from piginot.harness.circuit_breaker import (
     AgentResourceCircuitBreaker,
+    BackendUnavailableError,
     BreakEvenNotMetError,
     CallResourceExhaustedError,
     EpistemicElevationError,
@@ -53,6 +54,12 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "BREAK_EVEN_NOT_MET",
             "Exact FEM is cheaper for the expected query count; call the fem.* capability directly or raise expected_queries with evidence.",
             ("discover.capabilities", "governance.verify_session_ledger"),
+        )
+    if isinstance(exc, BackendUnavailableError):
+        return (
+            "BACKEND_UNAVAILABLE",
+            "Install the optional backend named in the message, or choose a backend that is installed.",
+            ("discover.describe", "discover.capabilities"),
         )
     if isinstance(exc, EpistemicElevationError):
         return (
