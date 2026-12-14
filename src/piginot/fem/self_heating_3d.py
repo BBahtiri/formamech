@@ -41,7 +41,7 @@ from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import csc_matrix  # type: ignore[import-untyped]
+from scipy.sparse import csc_matrix, diags  # type: ignore[import-untyped]
 from scipy.sparse.linalg import splu  # type: ignore[import-untyped]
 
 from piginot.contracts.canonical import canonical_json_bytes
@@ -57,9 +57,10 @@ from piginot.fem.thermo_mechanical_3d import (
     ThermalMaterialSpec,
     _apply_convection_bcs,
     _assemble_thermal_matrices,
+    duffy_tet_quadrature,
     tet_shape_values_ref,
 )
-from piginot.geometry.mesh3d import CanonicalMesh3D
+from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.stateful.energy_audit import EnergyAuditConfig, EnergyLedger
 from piginot.stateful.fem_stepper_3d import (
     LoadStep3D,
@@ -260,7 +261,6 @@ class CyclicSelfHeatingResult:
             "total_dissipation_mj": float(np.sum(self.step_dissipation_mj)),
             "heat_balance": self.heat_balance.document(),
             "energy_audit": ledger_doc,
-            "wall_time_s": float(self.wall_time_s),
             "scope": _SCOPE,
         }
         if include_steps:
@@ -272,7 +272,9 @@ class CyclicSelfHeatingResult:
                 "max_temperature_k": [float(v) for v in self.max_temperature_k],
                 "dissipation_mj": [float(v) for v in self.step_dissipation_mj],
             }
+        # The receipt covers the numbers, not how long this machine took to get them.
         doc["result_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+        doc["wall_time_s"] = float(self.wall_time_s)
         return doc
 
 
@@ -280,7 +282,7 @@ def _plane_triangles(
     mesh: CanonicalMesh3D, axis: int, value: float, tol: float
 ) -> tuple[int, ...]:
     nodes = np.asarray(mesh.nodes, dtype=np.float64)
-    tris = np.asarray(mesh.surface_triangles, dtype=np.int64)
+    tris = np.asarray(mesh.surface_triangles, dtype=np.int64).reshape(-1, 3)
     on_plane = np.all(np.abs(nodes[tris, axis] - value) <= tol, axis=1)
     return tuple(int(i) for i in np.nonzero(on_plane)[0])
 
@@ -308,6 +310,21 @@ def _tagged_mesh(mesh: CanonicalMesh3D, axis: int) -> tuple[CanonicalMesh3D, flo
     return dataclasses.replace(mesh, semantic_face_tags=tags), length
 
 
+def _lumped_fractions(cell_type: CellType3D) -> FloatArray:
+    """Share of an element's heat that each node takes: its diagonal-lumped capacity share.
+
+    The consistent load of a quadratic tetrahedron is negative at its corners, which would
+    cool the corner nodes of a part that only ever receives heat. Spreading each element's
+    heat like its heat capacity is positive, exact in total, and puts a uniform source on a
+    uniform temperature rise.
+    """
+    order = 3 if cell_type is CellType3D.TET10 else 2
+    xi_pts, w_ref = duffy_tet_quadrature(order)
+    n_val = tet_shape_values_ref(cell_type, xi_pts)
+    diag = np.einsum("q,qn->n", w_ref, n_val * n_val)
+    return np.asarray(diag / float(np.sum(diag)), dtype=np.float64)
+
+
 class _HeatSolver:
     """Backward-Euler transient conduction with convection and a nodal heat source."""
 
@@ -317,7 +334,16 @@ class _HeatSolver:
         thermal: SelfHeatingThermal,
     ) -> None:
         self.n_nodes = len(mesh.nodes)
-        self.k_mat, self.c_mat = _assemble_thermal_matrices(mesh, thermal.material)
+        k_mat, c_consistent = _assemble_thermal_matrices(mesh, thermal.material)
+        self.k_mat = k_mat
+        # Diagonal (HRZ) capacity: the consistent matrix overshoots and undershoots in a
+        # boundary layer thinner than the elements when the step is short, which would
+        # put nodes below the ambient temperature that only ever receives heat. The
+        # lumped matrix keeps the discrete solution within the bounds and still carries
+        # the part's full heat capacity, so the energy bookkeeping below stays exact.
+        diag = np.asarray(c_consistent.diagonal(), dtype=np.float64)
+        total = float(c_consistent.sum())
+        self.c_mat = diags(diag * (total / float(np.sum(diag))), format="csr")
         convection = (
             (
                 ConvectionBC3D(
@@ -330,7 +356,10 @@ class _HeatSolver:
             if thermal.convection_w_per_mm2_k > 0.0
             else ()
         )
-        self.k_conv, self.f_conv = _apply_convection_bcs(mesh, convection)
+        k_conv, self.f_conv = _apply_convection_bcs(mesh, convection)
+        # Row-sum lumping of the surface conductance keeps the uniform ambient state an
+        # exact steady state (its rows sum to the load vector) and keeps it positive.
+        self.k_conv = diags(np.asarray(k_conv.sum(axis=1)).reshape(-1), format="csr")
         self.theta: FloatArray = np.full(
             self.n_nodes, float(thermal.initial_temperature_k), dtype=np.float64
         )
@@ -411,6 +440,7 @@ def solve_cyclic_self_heating_3d(
     xi_pts, _ = _tet_quadrature(tagged.cell_type)
     shape_q = tet_shape_values_ref(tagged.cell_type, xi_pts)  # (Q, n_loc)
     n_elem = cells.shape[0]
+    lump_fractions = _lumped_fractions(tagged.cell_type)
     heat_w_per_mj = thermal_spec.heat_fraction * _MJ_TO_J  # J per mJ of dissipation
 
     steps = [
@@ -455,8 +485,8 @@ def solve_cyclic_self_heating_3d(
         # Heat source in W: J per step over the step length, at the same quadrature.
         src = np.zeros(heat.n_nodes)
         power_q = q_density * (heat_w_per_mj / snap.dt_s)  # W/mm^3
-        contrib = np.einsum("eq,qn,eq->en", snap.weights_q, shape_q, power_q)
-        np.add.at(src, cells, contrib)
+        element_power = np.einsum("eq,eq->e", snap.weights_q, power_q)  # W per element
+        np.add.at(src, cells, element_power[:, None] * lump_fractions[None, :])
         theta_start_q = snap.temperature_q
         if theta_start_q is not None:
             entropy_mj_per_k += float(
