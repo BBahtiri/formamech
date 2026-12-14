@@ -192,6 +192,267 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
         _solve_stateful_j2_3d,
     )
 
+    def _solve_cyclic_self_heating_3d(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.fem.self_heating_3d import (
+            CyclicLoadSpec,
+            SelfHeatingThermal,
+            solve_cyclic_self_heating_3d,
+        )
+        from piginot.fem.thermo_mechanical_3d import ThermalMaterialSpec
+        from piginot.stateful.energy_audit import EnergyAuditConfig
+        from piginot.stateful.viscoelastic import (
+            GeneralizedMaxwellConfig,
+            MaxwellBranch,
+        )
+        from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
+
+        ws_path = ctx.resolve_path(
+            str(
+                args.get(
+                    "workspace_dir", ctx.state_kv.get("last_3d_workspace", "study_3d")
+                )
+            )
+        )
+        ws = Workbench3DWorkspace(ws_path)
+        mesh = ws.load_mesh()
+        if mesh is None:
+            raise FileNotFoundError(f"no 3D mesh in workspace {ws_path}")
+        ratios = [float(v) for v in args.get("stiffness_ratios", [1.0, 0.6])]
+        times = [float(v) for v in args.get("relaxation_times_s", [0.5, 4.0])]
+        if len(ratios) != len(times) or not (1 <= len(ratios) <= 8):
+            raise ValueError(
+                "stiffness_ratios and relaxation_times_s must have the same length (1 to 8)"
+            )
+        law = GeneralizedMaxwellConfig(
+            equilibrium_modulus_mpa=float(args.get("equilibrium_modulus_mpa", 3.0)),
+            poisson_ratio=float(args.get("poisson_ratio", 0.40)),
+            branches=tuple(
+                MaxwellBranch(g, t) for g, t in zip(ratios, times, strict=True)
+            ),
+            activation_temperature_k=float(args.get("activation_temperature_k", 0.0)),
+            reference_temperature_k=float(args.get("reference_temperature_k", 293.15)),
+        )
+        load = CyclicLoadSpec(
+            axis=str(args.get("axis", "x")),
+            peak_strain=float(args.get("peak_strain", 0.05)),
+            frequency_hz=float(args.get("frequency_hz", 1.0)),
+            cycles=int(args.get("cycles", 2)),
+            steps_per_cycle=int(args.get("steps_per_cycle", 16)),
+            waveform=str(args.get("waveform", "pulsating")),
+        )
+        thermal = SelfHeatingThermal(
+            material=ThermalMaterialSpec(
+                conductivity_w_per_mm_k=float(
+                    args.get("conductivity_w_per_mm_k", 2.0e-4)
+                ),
+                density_t_per_mm3=float(args.get("density_t_per_mm3", 1.1e-9)),
+                specific_heat_mj_per_t_k=float(
+                    args.get("specific_heat_mj_per_t_k", 1.8e9)
+                ),
+                thermal_expansion_per_k=0.0,
+            ),
+            initial_temperature_k=float(args.get("initial_temperature_k", 293.15)),
+            ambient_temperature_k=float(args.get("ambient_temperature_k", 293.15)),
+            convection_w_per_mm2_k=float(args.get("convection_w_per_mm2_k", 1.0e-5)),
+            heat_fraction=float(args.get("heat_fraction", 1.0)),
+        )
+        ctx.check_dofs(len(mesh.nodes) * 3)
+        ctx.check_mesh_3d(mesh)
+        # One FEM solve per resolved load cycle (each is `steps_per_cycle` incremental solves).
+        ctx.consume_fem_solves(load.cycles)
+        res = solve_cyclic_self_heating_3d(
+            mesh,
+            law,
+            load,
+            thermal,
+            audit_config=EnergyAuditConfig(
+                closure_tolerance=float(args.get("closure_tolerance", 0.10))
+            ),
+        )
+        res_dir = ws.results_dir
+        res_dir.mkdir(parents=True, exist_ok=True)
+        npz_path = res_dir / "latest_self_heating_3d.npz"
+        np.savez(
+            npz_path,
+            nodal_temperature_rise_k=res.nodal_temperature_k
+            - thermal.initial_temperature_k,
+            nodal_temperature_k=res.nodal_temperature_k,
+            nodal_cycle_dissipation_mj_per_mm3=res.nodal_cycle_dissipation_mj_per_mm3,
+            nodal_displacement=res.nodal_displacement,
+        )
+        ctx.record_artifact(npz_path)
+        doc = dict(res.document())
+        ctx.set_receipt(str(doc["result_sha256"]))
+        warnings: list[str] = []
+        audit = res.ledger
+        if not audit.closure_ok:
+            warnings.append(
+                f"The energy balance closes only to {audit.closure_error:.1%} of the "
+                "dissipation (limit "
+                f"{audit.config.closure_tolerance:.0%}): the time step is too coarse for the "
+                "fastest relaxation time. Increase steps_per_cycle; the error falls in "
+                "proportion to the step."
+            )
+        if not audit.second_law_ok:
+            warnings.append("A step reported negative dissipation.")
+        if audit.cycle_work_ok is False:
+            warnings.append("The net work over the closed cycle is negative.")
+        doc["fields_npz"] = ctx.relative_path(npz_path)
+        doc["warnings"] = warnings
+        if not res.converged:
+            doc["reason"] = (
+                "a load step did not converge; reduce peak_strain or add steps"
+            )
+        return doc
+
+    reg.register(
+        CapabilitySpec(
+            name="multiphysics.solve_cyclic_self_heating_3d",
+            domain=CapabilityDomain.MULTIPHYSICS,
+            summary="Cyclic loading of a viscoelastic part: dissipation heats it, heat shifts relaxation.",
+            description=(
+                "Drives a finite-strain generalized-Maxwell law through a cyclic displacement "
+                "of the part (min face clamped, max face driven along one axis) and couples it "
+                "to transient heat conduction with convection. Reports the hysteresis loop, the "
+                "dissipation per cycle and per relaxation level, the temperature field, the "
+                "adiabatic heating rate, and two energy balances: mechanical (work against stored "
+                "energy plus dissipation, closed-cycle work) and thermal (heat released against "
+                "stored heat plus convective loss)."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "workspace_dir": {"type": "string"},
+                    "axis": {"type": "string", "enum": ["x", "y", "z"], "default": "x"},
+                    "waveform": {
+                        "type": "string",
+                        "enum": ["pulsating", "reversed"],
+                        "default": "pulsating",
+                    },
+                    "peak_strain": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 0.3,
+                        "default": 0.05,
+                    },
+                    "frequency_hz": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "default": 1.0,
+                    },
+                    "cycles": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 12,
+                        "default": 2,
+                    },
+                    "steps_per_cycle": {
+                        "type": "integer",
+                        "minimum": 4,
+                        "maximum": 64,
+                        "default": 16,
+                    },
+                    "equilibrium_modulus_mpa": {
+                        "type": "number",
+                        "minimum": 0.05,
+                        "maximum": 10000.0,
+                        "default": 3.0,
+                    },
+                    "poisson_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.49,
+                        "default": 0.4,
+                    },
+                    "stiffness_ratios": {
+                        "type": "array",
+                        "items": {"type": "number", "exclusiveMinimum": 0.0},
+                        "minItems": 1,
+                        "maxItems": 8,
+                        "default": [1.0, 0.6],
+                    },
+                    "relaxation_times_s": {
+                        "type": "array",
+                        "items": {"type": "number", "exclusiveMinimum": 0.0},
+                        "minItems": 1,
+                        "maxItems": 8,
+                        "default": [0.5, 4.0],
+                    },
+                    "activation_temperature_k": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "default": 0.0,
+                    },
+                    "reference_temperature_k": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "default": 293.15,
+                    },
+                    "conductivity_w_per_mm_k": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "default": 2.0e-4,
+                    },
+                    "density_t_per_mm3": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "default": 1.1e-9,
+                    },
+                    "specific_heat_mj_per_t_k": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "default": 1.8e9,
+                    },
+                    "convection_w_per_mm2_k": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "default": 1.0e-5,
+                    },
+                    "initial_temperature_k": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "default": 293.15,
+                    },
+                    "ambient_temperature_k": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "default": 293.15,
+                    },
+                    "heat_fraction": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1.0,
+                        "default": 1.0,
+                    },
+                    "closure_tolerance": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "default": 0.10,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=2,
+            tags=(
+                "viscoelastic",
+                "self-heating",
+                "thermo-mechanical",
+                "3d",
+                "stateful",
+            ),
+            epistemic_scope=(
+                "Numerical agreement with the discrete model: a generalized-Maxwell law with "
+                "temperature-dependent relaxation, dissipation as the only heat source, one-step "
+                "lagged coupling, no thermoelastic effect or thermal expansion. Energy closure is "
+                "first order in the step. Not an experimental validation."
+            ),
+        ),
+        _solve_cyclic_self_heating_3d,
+    )
+
     def _solve_thermo_3d(
         ctx: HarnessContext, args: Mapping[str, Any]
     ) -> Mapping[str, Any]:

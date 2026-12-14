@@ -45,6 +45,7 @@ from piginot.physics.neo_hookean import (
 from piginot.stateful.constitutive import MaterialUpdate
 
 VISCOELASTIC_MODEL_ID: Final = "generalized-maxwell-finite-strain-v1"
+DEFAULT_REFERENCE_TEMPERATURE_K: Final = 293.15
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +81,11 @@ class GeneralizedMaxwellConfig:
     equilibrium_modulus_mpa: float
     poisson_ratio: float
     branches: tuple[MaxwellBranch, ...]
+    # Arrhenius time-temperature shift ``tau(T) = tau_ref * exp(T_a * (1/T - 1/T_ref))``
+    # with ``T_a = Q / R`` in kelvin. ``0`` (the default) keeps the law temperature
+    # independent and leaves every existing configuration hash unchanged.
+    activation_temperature_k: float = 0.0
+    reference_temperature_k: float = DEFAULT_REFERENCE_TEMPERATURE_K
 
     def __post_init__(self) -> None:
         e_inf = self.equilibrium_modulus_mpa
@@ -100,8 +106,26 @@ class GeneralizedMaxwellConfig:
             raise ValueError("poisson_ratio must lie in [0, 0.5)")
         if not self.branches:
             raise ValueError("branches must contain at least one MaxwellBranch")
+        t_act = self.activation_temperature_k
+        t_ref = self.reference_temperature_k
+        if (
+            isinstance(t_act, bool)
+            or not isinstance(t_act, (int, float))
+            or not math.isfinite(float(t_act))
+            or float(t_act) < 0.0
+        ):
+            raise ValueError("activation_temperature_k must be finite and >= 0")
+        if (
+            isinstance(t_ref, bool)
+            or not isinstance(t_ref, (int, float))
+            or not math.isfinite(float(t_ref))
+            or float(t_ref) <= 0.0
+        ):
+            raise ValueError("reference_temperature_k must be finite and positive")
         object.__setattr__(self, "equilibrium_modulus_mpa", float(e_inf))
         object.__setattr__(self, "poisson_ratio", float(nu))
+        object.__setattr__(self, "activation_temperature_k", float(t_act))
+        object.__setattr__(self, "reference_temperature_k", float(t_ref))
 
     @property
     def mu_inf(self) -> float:
@@ -121,13 +145,30 @@ class GeneralizedMaxwellConfig:
             1.0 + sum(b.stiffness_ratio for b in self.branches)
         )
 
+    @property
+    def temperature_dependent(self) -> bool:
+        return self.activation_temperature_k > 0.0
+
+    def relaxation_time_shift(self, temperature: torch.Tensor) -> torch.Tensor:
+        """Arrhenius factor ``a_T(T) = tau(T) / tau_ref``; ``< 1`` above the reference."""
+        return torch.exp(
+            self.activation_temperature_k
+            * (1.0 / temperature - 1.0 / self.reference_temperature_k)
+        )
+
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "model_id": VISCOELASTIC_MODEL_ID,
             "equilibrium_modulus_mpa": self.equilibrium_modulus_mpa,
             "poisson_ratio": self.poisson_ratio,
             "branches": [b.document() for b in self.branches],
         }
+        # Only a temperature-dependent law carries the extra keys, so the hash of
+        # every temperature-independent configuration is exactly what it was.
+        if self.temperature_dependent:
+            doc["activation_temperature_k"] = self.activation_temperature_k
+            doc["reference_temperature_k"] = self.reference_temperature_k
+        return doc
 
     @property
     def config_hash(self) -> str:
@@ -216,12 +257,23 @@ class GeneralizedMaxwellViscoelastic:
         *,
         temperature: torch.Tensor | None = None,
     ) -> MaterialUpdate:
-        del f_old, temperature
+        del f_old
         if not math.isfinite(dt) or dt <= 0.0:
             raise ValueError("dt must be finite and strictly positive")
         if f_new.ndim < 2 or tuple(f_new.shape[-2:]) != (3, 3):
             raise ValueError("f_new must have trailing shape (3, 3)")
         ev_old = self._validate_state(f_new, state_old)
+        # ``temperature`` is honoured only by a law that declares an activation
+        # temperature; otherwise it is accepted and ignored, as before.
+        shift: torch.Tensor | None = None
+        if temperature is not None and self.config.temperature_dependent:
+            theta = temperature.to(dtype=f_new.dtype, device=f_new.device)
+            theta = torch.broadcast_to(theta, f_new.shape[:-2])
+            if not bool(torch.isfinite(theta).all().item()) or not bool(
+                (theta > 0.0).all().item()
+            ):
+                raise ValueError("temperature must be finite and strictly positive (K)")
+            shift = self.config.relaxation_time_shift(theta)  # (...,)
 
         dtype = f_new.dtype
         device = f_new.device
@@ -273,16 +325,23 @@ class GeneralizedMaxwellViscoelastic:
             dtype=dtype,
             device=device,
         )
-        alphas = 1.0 / (1.0 + dt / taus)  # (M,)
         mu_m = gammas * mu_inf  # (M,)
         lam_m = gammas * lam_inf  # (M,)
 
         # Expand branch parameters to match (..., M, 1, 1).
         b_shape = (1,) * (f_new.ndim - 2) + (len(self.config.branches),)
-        alpha_v = alphas.reshape(*b_shape, 1, 1)
         mu_v = mu_m.reshape(*b_shape)
         lam_v = lam_m.reshape(*b_shape)
-        tau_v = taus.reshape(*b_shape)
+        # Relaxation times are per branch, and per Gauss point when the law is
+        # temperature dependent (the Arrhenius shift is a function of T only, so
+        # it adds no term to the tangent: dP/dF is taken at fixed temperature).
+        tau_v = (
+            taus.reshape(*b_shape)
+            if shift is None
+            else taus * shift.unsqueeze(-1)  # (..., M)
+        )
+        alphas_b = 1.0 / (1.0 + dt / tau_v)  # (M,) broadcast, or (..., M)
+        alpha_v = alphas_b.unsqueeze(-1).unsqueeze(-1)
 
         # Implicit backward-Euler viscous internal strain update.
         diff_old = strain_e.unsqueeze(-3) - ev_old  # (..., M, 3, 3)
@@ -308,8 +367,7 @@ class GeneralizedMaxwellViscoelastic:
         tr_diff = torch.diagonal(diff_old, dim1=-2, dim2=-1).sum(dim=-1)
         diff_sq = (diff_old * diff_old).sum(dim=(-2, -1))
         w_inc_visc = (
-            alphas.reshape(*b_shape)
-            * (0.5 * lam_v * tr_diff * tr_diff + mu_v * diff_sq)
+            alphas_b * (0.5 * lam_v * tr_diff * tr_diff + mu_v * diff_sq)
         ).sum(dim=-1)
         incremental_potential = psi_eq + w_inc_visc
 
@@ -317,11 +375,18 @@ class GeneralizedMaxwellViscoelastic:
         tr_dev = torch.diagonal(delta_ev, dim1=-2, dim2=-1).sum(dim=-1)
         dev_sq = (delta_ev * delta_ev).sum(dim=(-2, -1))
         quad_form = lam_v * tr_dev * tr_dev + 2.0 * mu_v * dev_sq
-        dissipation = ((tau_v / dt + 0.5) * quad_form).sum(dim=-1)
+        dissipation_levels = (tau_v / dt + 0.5) * quad_form  # (..., M), one per branch
+        dissipation = dissipation_levels.sum(dim=-1)
 
         # Exact closed-form major-symmetric algorithmic tangent A = dP/dF_new.
-        lam_eff = float(torch.sum(alphas * lam_m).item())
-        mu_eff = float(torch.sum(alphas * mu_m).item())
+        lam_eff: float | torch.Tensor
+        mu_eff: float | torch.Tensor
+        if shift is None:
+            lam_eff = float(torch.sum(alphas_b.reshape(-1) * lam_m).item())
+            mu_eff = float(torch.sum(alphas_b.reshape(-1) * mu_m).item())
+        else:
+            lam_eff = (alphas_b * lam_v).sum(dim=-1)[..., None, None, None, None]
+            mu_eff = (alphas_b * mu_v).sum(dim=-1)[..., None, None, None, None]
         b_tensor = torch.matmul(f_new, f_new.transpose(-2, -1))  # F F^T
         a_visc = (
             torch.einsum("ik,...lj->...ijkl", eye3, s_visc)
@@ -353,6 +418,9 @@ class GeneralizedMaxwellViscoelastic:
                 "finite_response": finite_ok,
                 "nonnegative_dissipation": diss_ok,
             },
+            dissipation_by_level=dissipation_levels.expand(
+                *f_new.shape[:-2], len(self.config.branches)
+            ),
         )
 
     def plane_stress_update(
