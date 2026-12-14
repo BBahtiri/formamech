@@ -108,7 +108,15 @@ export function LedgerPanel() {
               <Fragment key={e.index}>
                 <tr onClick={() => setOpen(open === e.index ? null : e.index)} style={{ cursor: "pointer" }}>
                   <td className="muted mono">{e.index}</td>
-                  <td className="mono">{e.capability}</td>
+                  <td className="mono">
+                    {e.capability}
+                    {typeof e.resolved_arguments?.reference_solver === "string" ? (
+                      <span className="muted" title="The reference solver this call used">
+                        {" "}
+                        · {e.resolved_arguments.reference_solver}
+                      </span>
+                    ) : null}
+                  </td>
                   <td>
                     <StatusBadge tone={e.ok ? "ok" : "refused"}>
                       {e.ok ? (e.dry_run ? "dry run" : "ok") : (e.error_code ?? "failed").toLowerCase()}
@@ -124,7 +132,7 @@ export function LedgerPanel() {
                 {open === e.index ? (
                   <tr>
                     <td colSpan={5}>
-                      <pre className="json">{JSON.stringify({ arguments: e.arguments, artifacts: e.artifact_paths, entry_sha256: e.entry_sha256 }, null, 2)}</pre>
+                      <pre className="json">{JSON.stringify({ arguments: e.arguments, resolved_arguments: e.resolved_arguments, artifacts: e.artifact_paths, entry_sha256: e.entry_sha256 }, null, 2)}</pre>
                     </td>
                   </tr>
                 ) : null}

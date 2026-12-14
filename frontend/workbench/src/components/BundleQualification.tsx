@@ -5,7 +5,9 @@ import { ApiError, api } from "../api/client";
 import type { ParametricQualification } from "../api/types";
 import { Button, StatusBadge } from "../kit";
 import { useCapability } from "../lib/queries";
+import { independenceNote, solverName } from "../lib/referenceSolver";
 import { JobCard } from "./JobCard";
+import { ReferenceSolverNote } from "./ReferenceSolverNote";
 
 const percent = (x: number | null | undefined) => (x == null ? "–" : `${(x * 100).toFixed(1)}%`);
 
@@ -58,9 +60,14 @@ function Result({ q }: { q: ParametricQualification }) {
         Out-of-range designs refused: {percent(q.ood_refusal_rate)} of {q.ood_probe_count} probes.
         {q.passed ? "" : ` ${q.reason}`}
       </span>
+      <span className="muted" data-testid="claim-solver">
+        {q.reference_solver
+          ? `Checked against ${solverName(q.reference_solver)}. ${independenceNote(q.reference_solver)}`
+          : "Checked against the built-in FEM (this report was written before the solver was recorded)."}
+      </span>
       <span className="muted">
-        This is numerical agreement with the finite-element model on designs inside the trained range. It is not
-        experimental validation.
+        This is numerical agreement with that solver on designs inside the trained range. It is not experimental
+        validation.
       </span>
     </div>
   );
@@ -148,6 +155,7 @@ export function BundleQualification({
               </Button>
               <span className="muted">Runs as a background job and spends {holdout} FEM solve{holdout === 1 ? "" : "s"}.</span>
             </div>
+            <ReferenceSolverNote />
             {error ? (
               <div className="banner" role="alert">
                 {error}

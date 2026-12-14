@@ -11,8 +11,13 @@ import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.bundle_3d import register_bundle_3d_capabilities
+from piginot.harness.domains.reference_solver import (
+    register_capabilities as register_reference_solver_capabilities,
+)
+from piginot.harness.domains.reference_solver import resolve_for_call
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
+from piginot.reference_solvers import REFERENCE_SOLVER_IDS
 
 
 def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) -> None:
@@ -279,15 +284,21 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         bdir = ctx.resolve_path(raw_bdir)
         mode = str(args.get("mode", "fast"))
         snap_mode = str(args.get("snap_mode", "auto"))
+        # Only an exact solve rests on a reference solver. A fast prediction must keep
+        # working when the project's chosen solver is not installed on this machine.
+        reference = resolve_for_call(ctx, args) if mode == "exact" else None
+        bundle = load_parametric_3d_bundle(bdir)
+        if reference is not None:
+            reference.require_material_model(bundle.physics.material_model)
         if mode in ("certified", "exact"):
             ctx.consume_fem_solves(1)
-        bundle = load_parametric_3d_bundle(bdir)
         params = {str(k): float(v) for k, v in dict(args["parameters"]).items()}
         rep = predict_parametric_3d(
             bundle,
             params,
             mode=cast(Any, mode),
             snap_mode=snap_mode,
+            backend=None if reference is None else reference.backend,
         )
         ctx.set_receipt(rep.report_hash)
         snap_stats = (
@@ -327,6 +338,14 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                         "type": "string",
                         "enum": ["auto", "on", "off"],
                         "default": "auto",
+                    },
+                    "reference_solver": {
+                        "type": "string",
+                        "enum": list(REFERENCE_SOLVER_IDS),
+                        "description": (
+                            "Solver for the exact verification solve (exact mode only). "
+                            "Defaults to the project's choice, then to the built-in FEM."
+                        ),
                     },
                 },
                 "additionalProperties": False,
@@ -1545,6 +1564,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all surrogate_governance capabilities into ``reg``."""
     _register_surrogate_opt_ingest_export_governance(reg)
     register_bundle_3d_capabilities(reg)
+    register_reference_solver_capabilities(reg)
     _register_run2_reuse_economics(reg)
     _register_run2_amortized_identification(reg)
     _register_v4_generative_capabilities(reg)

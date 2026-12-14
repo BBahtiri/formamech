@@ -25,6 +25,7 @@ export const ENDPOINTS = {
   ledgerVerify: "/api/v1/ledger/verify",
   session: "/api/v1/session",
   doctor: "/api/v1/doctor",
+  referenceSolvers: "/api/v1/reference-solvers",
 } as const;
 
 export function fill(template: string, params: Record<string, string>): string {

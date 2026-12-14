@@ -40,7 +40,10 @@ every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
 * **External Solver Oracles (`piginot.fem.external_solvers`):** Live adapters for
   CalculiX (`ccx` `.inp`/`.frd`), Abaqus CLI, PyAnsys MAPDL, and LGPL-isolated
   subprocess DOLFINx — all raising `OracleUnavailableError` fail-closed when the
-  external binary is absent.
+  external binary is absent. CalculiX is the one verified against the real program
+  and can be chosen as a project's reference solver (`validate.select_reference_solver`,
+  `--reference-solver`, the Validate page; see [Workbench](workbench.md#the-reference-solver)).
+  The Abaqus, DOLFINx and PyAnsys adapters are listed there with why they cannot be chosen yet.
 * **Live CAD Connectors (`piginot.cad.connectors`):** Pluggable connectors for
   OpenCASCADE templates, CadQuery, FreeCAD headless subprocess, and Onshape REST
   STEP export.

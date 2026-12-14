@@ -1,6 +1,7 @@
 import type { Envelope, ParametricPrediction } from "../api/types";
 import { Card, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
 import { formatNumber } from "../lib/run";
+import { solverName } from "../lib/referenceSolver";
 import { ReceiptVerify } from "./ReceiptVerify";
 
 /**
@@ -103,6 +104,11 @@ export function PredictionResult({ env, claim }: { env: Envelope; claim?: string
               designs.
             </p>
           </div>
+        ) : null}
+        {p.reference_solver ? (
+          <span className="muted" data-testid="prediction-solver">
+            The FEM solve was run by {solverName(p.reference_solver)}.
+          </span>
         ) : null}
         {p.trust_receipt ? (
           <ReceiptVerify receipt={p.trust_receipt} fileName={`trust-receipt-${(p.trust_receipt_sha256 ?? "unsigned").slice(0, 12)}.json`} />

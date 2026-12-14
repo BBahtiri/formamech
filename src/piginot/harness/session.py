@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 import time
 import uuid
 from collections.abc import Mapping
@@ -38,6 +39,7 @@ from piginot.harness.contracts import (
 )
 from piginot.harness.registry import CapabilityRegistry, validate_json_schema_args
 from piginot.mcp_server import ResourceLimitError, SandboxViolationError
+from piginot.reference_solvers import ReferenceSolverUnavailableError
 
 
 def _utc_now() -> str:
@@ -60,6 +62,19 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "BACKEND_UNAVAILABLE",
             "Install the optional backend named in the message, or choose a backend that is installed.",
             ("discover.describe", "discover.capabilities"),
+        )
+    external = sys.modules.get("piginot.fem.external_solvers")
+    if isinstance(exc, ReferenceSolverUnavailableError) or (
+        external is not None and isinstance(exc, external.OracleUnavailableError)
+    ):
+        # The first is the reference solver this project chose; the second a solver
+        # that was run directly. Only loaded when an external solver was asked for, so
+        # an instance can not exist without it. Either carries what to do about it.
+        return (
+            "BACKEND_UNAVAILABLE",
+            f"{exc.recovery_hint} Or choose another reference solver "
+            "(validate.list_reference_solvers shows which are ready).",
+            ("validate.list_reference_solvers", "discover.backends"),
         )
     if isinstance(exc, EpistemicElevationError):
         return (
@@ -129,6 +144,7 @@ class HarnessContext:
         self._harness = harness
         self._emitted_artifacts: list[str] = []
         self._receipt_sha256: str | None = None
+        self._resolved_arguments: dict[str, Any] = {}
 
     @property
     def workspace_root(self) -> Path:
@@ -169,6 +185,19 @@ class HarnessContext:
     def check_matrix(self, matrix: Any) -> MatrixConditioningAudit:
         """Run pre-solve Gershgorin conditioning & projected memory gate."""
         return self._harness.circuit_breaker.check_matrix(matrix)
+
+    def record_resolved_argument(self, name: str, value: Any) -> None:
+        """Note an argument the capability filled in from session state.
+
+        The ledger keeps what the caller passed and, separately, what the capability
+        resolved on its own (for example the reference solver chosen for the project),
+        so an audit can tell which solver a result rests on without guessing.
+        """
+        self._resolved_arguments[str(name)] = value
+
+    @property
+    def resolved_arguments(self) -> dict[str, Any]:
+        return dict(self._resolved_arguments)
 
     def consume_fem_solves(self, count: int) -> None:
         if count < 0:
@@ -392,6 +421,7 @@ class FormaMechAgentHarness:
                 "active_parametric_bundle_3d": self._state_kv.get(
                     "active_parametric_bundle_3d"
                 ),
+                "reference_solver": self._state_kv.get("reference_solver"),
                 **self.budget_status(),
             },
         )
@@ -455,6 +485,7 @@ class FormaMechAgentHarness:
         receipt_sha256: str | None,
         artifact_paths: tuple[str, ...],
         wall_time_s: float,
+        resolved_arguments: Mapping[str, Any] | None = None,
     ) -> str:
         body = {
             "schema": HARNESS_LEDGER_ENTRY_SCHEMA,
@@ -471,6 +502,8 @@ class FormaMechAgentHarness:
             "wall_time_s": round(float(wall_time_s), 6),
             "prev_sha256": self._prev_ledger_sha,
         }
+        if resolved_arguments:
+            body["resolved_arguments"] = dict(resolved_arguments)
         entry_sha = _sha256_doc(body)
         record = {**body, "entry_sha256": entry_sha}
         with self.ledger_file.open("a", encoding="utf-8") as fh:
@@ -651,6 +684,7 @@ class FormaMechAgentHarness:
                 receipt_sha256=receipt,
                 artifact_paths=ctx.emitted_artifacts,
                 wall_time_s=dt,
+                resolved_arguments=ctx.resolved_arguments,
             )
             self._persist_session()
             return HarnessEnvelope(
@@ -685,6 +719,7 @@ class FormaMechAgentHarness:
                 receipt_sha256=None,
                 artifact_paths=ctx.emitted_artifacts,
                 wall_time_s=dt,
+                resolved_arguments=ctx.resolved_arguments,
             )
             self._persist_session()
             return HarnessEnvelope(
