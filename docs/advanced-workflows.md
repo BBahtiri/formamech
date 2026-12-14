@@ -201,7 +201,9 @@ formamech cad parametric-3d discretization runs/p3d --count 2 --mesh-scales 0.7 
   surrogate moves between meshes, and how far the FEM reference itself moves, so a
   surrogate problem can be told from an unconverged reference. The verdict
   (`MESH_STABLE`, `MESH_SENSITIVE`, `REFERENCE_NOT_CONVERGED` or `INCOMPLETE`) is
-  judged against limits you declare. It costs one FEM solve per design per mesh size
+  judged against limits you declare. The reference solves use the project's reference
+  solver (`--reference-solver`, the `reference_solver` argument, or the project's
+  choice), and the report names it. It costs one FEM solve per design per mesh size
   and never changes the qualification claim. The claim is agreement across the tested
   mesh sizes only: it is not a continuum error bound, remeshing a curved part also
   changes how well its edges approximate the curve, and it is not experimental

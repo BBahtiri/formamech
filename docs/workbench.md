@@ -38,10 +38,61 @@ npm --prefix frontend/workbench run build
 | **Analysis** | Choose the physics (structural, multiphysics, soft-robot actuators and arms), run it as a job and see the fields on the part. |
 | **Surrogate** | Train a parametric surrogate, drag its parameters and watch the trust tier, qualify it on unseen designs, check it across mesh sizes (agreement with FEM on independent remeshes, not an error bound), and decide with the reuse gate whether serving, adapting or re-solving is cheapest. |
 | **Design** | Lighten a part with topology optimisation, reshape it with FFD, or create an exact CAD part, each checked by a final FEM solve and exported as STEP. |
-| **Validate** | Bring physical evidence in: ground a simulation with tests and plan the next ones, calibrate a material from coupons, qualify a surrogate built elsewhere, screen an archive of CAE results. Each tool can load a synthetic example file that shows the layout. |
+| **Validate** | Choose the reference solver your accuracy claims are stated against (the built-in FEM or CalculiX), then bring physical evidence in: ground a simulation with tests and plan the next ones, calibrate a material from coupons, qualify a surrogate built elsewhere, screen an archive of CAE results. Each tool can load a synthetic example file that shows the layout. |
 | **Certify** | Release readiness, a browsable audit ledger with a live hash-chain check, receipt verification and engineer sign-off. |
 | **Robotics** | Soft-robot physics, MPC behind the contact safety filter, tendon-arm shape control around an obstacle, tactile slip, a one-way against two-way tool and object co-simulation (with the Newton solver when installed), and import of contact logs from MuJoCo, Newton or ROS 2. |
-| **Deliver** | Export the 3D result (ParaView, glTF, OpenUSD), a surrogate as an FMU, and MuJoCo or ROS 2 interface files. |
+| **Deliver** | Export the 3D result (ParaView, glTF, OpenUSD), a surrogate as an FMU, an identified neural material as an Abaqus/CalculiX UMAT, and MuJoCo or ROS 2 interface files. |
+
+### A material in your own solver
+
+The Deliver page's **Hand a material to your solver** card turns a material from the Material page into a Fortran
+UMAT for Abaqus or CalculiX, compiles it when gfortran is installed and shows whether it matches FormaMech at random
+finite deformations. See [Neural materials in Abaqus and CalculiX](umat-export.md) for what that check does and does
+not establish.
+
+### The reference solver
+
+"Agrees with the solver" is only as meaningful as the solver. By default a surrogate is compared with FormaMech's own
+finite-strain FEM, which is also the program that shaped it. The **Reference solver** card at the top of the Validate
+page lets a project name another program instead, for teams whose users already trust it:
+
+| Solver | State |
+| --- | --- |
+| FormaMech finite-strain FEM | Always the default. Warm-started from the surrogate, so it is fast. |
+| CalculiX (`ccx`) | Offered when `ccx` is on `PATH`, or when `FORMAMECH_CCX` holds its full path (restart the Workbench after setting it). Each reference solve writes an input deck, runs `ccx` once and reads the displacement and stress back, with no warm start. The adapter was exercised against CalculiX 2.21, and CI installs `calculix-ccx` so those tests run there. |
+| Abaqus, DOLFINx, Ansys MAPDL | Listed with the reason they cannot be chosen yet. The Abaqus adapter starts the job like CalculiX and reads a CalculiX result file, which Abaqus does not write, and it has not been run against a licensed install. The DOLFINx 3D worker and the PyAnsys runner are not written. |
+
+A solver that is missing is shown as "not installed" with what to do, and a choice is refused (and the previous one kept)
+if the solver cannot run. The choice applies to qualification on the Surrogate page and to exact predictions, and a call
+can name another solver for itself. It is a ledger entry, and every call that used it records the solver on its ledger
+entry (`resolved_arguments`), so Certify's audit trail shows which solver each run rested on.
+
+What the choice does to a claim:
+
+- The qualification report (`qualification.json`) and the trust receipt of an exact prediction record the solver, its
+  version, whether it is an independent program, and that it was not warm-started. The Surrogate page shows
+  "Checked against CalculiX 2.21" next to the claim; a report written before this existed says so.
+- A claim earned against a solver is numerical agreement with that solver on unseen designs inside the trained
+  range. It is not experimental validation, whichever solver it names. Changing the solver does not change earlier
+  claims: qualify again to earn the claim against the new one.
+- CalculiX reports no Gauss-point stress, so against it the displacement is compared and the stress hotspot is left
+  out rather than compared with the surrogate's own number. It also cannot express every material: its deck covers
+  neo-Hookean and linear elastic models, so a bundle with another material is refused before a solve is spent.
+- The DWR estimate and the conformal intervals are still computed on FormaMech's own discretisation. A black-box solver
+  has no adjoint to differentiate, so those two are not restated against CalculiX; what is restated is the direct
+  comparison.
+
+The same choice is available outside the Workbench:
+
+```text
+formamech doctor                                   # which solvers are installed, with versions and reasons
+formamech cad parametric-3d qualify <bundle> --reference-solver calculix-ccx
+formamech cad parametric-3d predict <bundle> --cad-params p.json --mode exact --reference-solver calculix-ccx
+formamech agent invoke validate.select_reference_solver --workspace . --args-json '{"solver": "calculix-ccx"}'
+```
+
+Only a solver identifier is ever accepted, never a path: the executable comes from `PATH` or `FORMAMECH_CCX` on the
+machine, so naming a solver cannot run an arbitrary program.
 
 ### OpenUSD and the robotics simulators
 

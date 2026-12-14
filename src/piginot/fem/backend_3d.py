@@ -24,7 +24,7 @@ import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
 
 import numpy as np
 import torch
@@ -225,6 +225,9 @@ class FemResult3D:
     element_peak_von_mises_mpa: FloatArray | None = None  # (E,) unsmoothed Gauss peak
     quadrature_peak_von_mises_mpa: float | None = None  # global unsmoothed Gauss peak
     element_max_principal_strain: FloatArray | None = None  # (E,) Green-Lagrange peak
+    # Set only by an external reference solver (CalculiX, ...): which program, which
+    # version, and what it did not provide. ``None`` for the in-house solvers.
+    reference_solver: Mapping[str, Any] | None = None
 
     @property
     def result_hash(self) -> str:
@@ -304,7 +307,33 @@ class FemResult3D:
                 if self.snap_stats is not None
                 else {}
             ),
+            **(
+                {"reference_solver": dict(self.reference_solver)}
+                if self.reference_solver is not None
+                else {}
+            ),
         }
+
+
+@runtime_checkable
+class Solver3D(Protocol):
+    """What the 3D engine needs from the solver that produces a reference solution.
+
+    The in-house :class:`TorchFemBackend3D` satisfies it, and so does a wrapper around
+    an external program (see :mod:`piginot.fem.reference_solvers`). The warm start and
+    SNAP arguments are optional hints; a solver that can not use them ignores them.
+    """
+
+    backend_name: str
+
+    def solve(
+        self,
+        request: FemRequest3D,
+        *,
+        initial_displacement: FloatArray | None = None,
+        snap_proposer: Any = None,
+        snap_config: Any = None,
+    ) -> FemResult3D: ...
 
 
 # ---------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import type { Envelope, MaterialIdentification } from "../api/types";
 import { Card, EpistemicBanner, Stat, StatusBadge } from "../kit";
 import { formatNumber } from "../lib/run";
@@ -58,7 +59,8 @@ export function MaterialResult({ env }: { env: Envelope }) {
         />
         {r.material_state_path ? (
           <p className="muted">
-            Saved as <span className="mono">{r.material_state_path}</span>.
+            Saved as <span className="mono">{r.material_state_path}</span>. To use it in Abaqus or CalculiX, export it as a
+            UMAT on the <Link to="/p/deliver">Deliver</Link> page.
           </p>
         ) : null}
         <EpistemicBanner>{r.epistemic_note}</EpistemicBanner>

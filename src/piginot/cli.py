@@ -791,6 +791,19 @@ def _bundle_sign(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _detect_reference_solvers() -> tuple[dict[str, Any], ...]:
+    from piginot.reference_solvers import detect_reference_solvers
+
+    return detect_reference_solvers()
+
+
+def _reference_solver_choices() -> tuple[str, ...]:
+    """Identifiers accepted by ``--reference-solver`` (names only, no heavy imports)."""
+    from piginot.reference_solvers import REFERENCE_SOLVER_IDS
+
+    return REFERENCE_SOLVER_IDS
+
+
 def _doctor(args: argparse.Namespace) -> int:
     from piginot.cad.subprocess_gmsh import diagnose_mesher_environment
     from piginot.security.sigstore_provenance import is_model_signing_available
@@ -824,6 +837,20 @@ def _doctor(args: argparse.Namespace) -> int:
         "accelerator": accelerator,
         "torch_sla_available": torch_sla_ok,
         "model_signing_available": is_model_signing_available(),
+        "reference_solvers": [
+            {
+                k: d[k]
+                for k in (
+                    "id",
+                    "label",
+                    "status",
+                    "version",
+                    "executable_path",
+                    "reason",
+                )
+            }
+            for d in _detect_reference_solvers()
+        ],
     }
     _emit(doc, None)
     return EXIT_OK
@@ -2370,6 +2397,13 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
         default="auto",
         help="SNAP safeguarded neural preconditioning policy for exact/escalated 3D FEM",
     )
+    p3d_pred.add_argument(
+        "--reference-solver",
+        choices=_reference_solver_choices(),
+        default=None,
+        help="solver for the exact verification solve (exact mode); default: the built-in FEM. "
+        "`formamech doctor` shows which are installed",
+    )
     p3d_pred.add_argument("--output", type=Path, default=None)
     p3d_pred.set_defaults(handler=_cad)
 
@@ -2379,6 +2413,13 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     p3d_qual.add_argument("bundle", type=Path)
     p3d_qual.add_argument("--count", type=int, default=3)
     p3d_qual.add_argument("--max-disp-error", type=float, default=0.35)
+    p3d_qual.add_argument(
+        "--reference-solver",
+        choices=_reference_solver_choices(),
+        default=None,
+        help="solver the surrogate is compared with, and the claim is stated against; "
+        "default: the built-in FEM. `formamech doctor` shows which are installed",
+    )
     p3d_qual.add_argument("--output", type=Path, default=None)
     p3d_qual.set_defaults(handler=_cad)
 
@@ -2403,6 +2444,13 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     p3d_disc.add_argument("--max-surrogate-error", type=float, default=0.25)
     p3d_disc.add_argument("--max-surrogate-spread", type=float, default=0.05)
     p3d_disc.add_argument("--max-reference-drift", type=float, default=0.05)
+    p3d_disc.add_argument(
+        "--reference-solver",
+        choices=_reference_solver_choices(),
+        default=None,
+        help="solver for the reference solves on every mesh; default: the built-in FEM. "
+        "`formamech doctor` shows which are installed",
+    )
     p3d_disc.add_argument("--output", type=Path, default=None)
     p3d_disc.set_defaults(handler=_cad)
 

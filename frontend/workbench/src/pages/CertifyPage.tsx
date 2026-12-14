@@ -1,4 +1,5 @@
 import { LedgerPanel } from "../components/LedgerPanel";
+import { ReferenceSolverNote } from "../components/ReferenceSolverNote";
 import { ReadinessCard } from "../components/ReadinessCard";
 import { SignoffForm } from "../components/SignoffForm";
 import { PageView } from "./PageView";
@@ -13,6 +14,7 @@ export function CertifyPage() {
           <ReadinessCard />
           <section className="stack">
             <h2>Audit trail</h2>
+            <ReferenceSolverNote verb="states its accuracy claims against" />
             <LedgerPanel />
           </section>
           <section className="stack" id="signoff">

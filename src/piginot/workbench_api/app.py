@@ -181,6 +181,30 @@ def create_app(
     def doctor() -> dict[str, Any]:
         return doctor_mod.run_checks()
 
+    @app.get(f"{API_PREFIX}/reference-solvers", dependencies=[api])
+    def reference_solvers() -> dict[str, Any]:
+        """Solvers a claim can be stated against, which are usable, and the project's choice.
+
+        Read-only and not ledgered, so the Validate page can show it on every visit.
+        Choosing a solver goes through ``validate.select_reference_solver``, which is.
+        """
+        from piginot.reference_solvers import (
+            IN_HOUSE_SOLVER_ID,
+            detect_reference_solvers,
+        )
+
+        metadata = gate.get().snapshot().document().get("metadata", {})
+        chosen = (
+            metadata.get("reference_solver") if isinstance(metadata, dict) else None
+        )
+        return {
+            "selected": chosen
+            if isinstance(chosen, str) and chosen
+            else IN_HOUSE_SOLVER_ID,
+            "default": IN_HOUSE_SOLVER_ID,
+            "solvers": list(detect_reference_solvers()),
+        }
+
     # ---- capabilities ----------------------------------------------------
 
     def _summaries() -> list[dict[str, Any]]:

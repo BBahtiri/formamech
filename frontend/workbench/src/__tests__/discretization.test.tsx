@@ -57,6 +57,37 @@ const CAP = {
   input_schema: { type: "object", properties: {} },
 };
 
+const SOLVERS = {
+  selected: "formamech-fem-3d",
+  default: "formamech-fem-3d",
+  solvers: [
+    {
+      id: "formamech-fem-3d",
+      label: "FormaMech finite-strain FEM",
+      kind: "in-house",
+      status: "ready",
+      selectable: true,
+      installed: true,
+      version: null,
+      executable_path: null,
+      independent_of_training_solver: false,
+      license: "MIT",
+      summary: "",
+      reason: null,
+      how_to_enable: "",
+    },
+  ],
+};
+
+const CALCULIX = {
+  id: "calculix-ccx",
+  label: "CalculiX",
+  kind: "external" as const,
+  version: "2.21",
+  independent_of_training_solver: true,
+  warm_start: false,
+};
+
 function wrap(node: React.ReactNode) {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -73,6 +104,7 @@ const route = (report: unknown | null, jobs: { body?: unknown } = {}) =>
       return report ? json(report) : json({ detail: "nf" }, 404);
     }
     if (url.endsWith("/capabilities/surrogate.check_discretization_3d")) return json(CAP);
+    if (url.endsWith("/api/v1/reference-solvers")) return json(SOLVERS);
     if (url.endsWith("/api/v1/jobs") && init?.method === "POST") {
       jobs.body = JSON.parse(String(init.body));
       return json({ id: "job1", capability: CAP.name, state: "PENDING", dry_run: false });
@@ -112,6 +144,28 @@ describe("BundleDiscretization", () => {
     expect(within(table).getByText("finest")).toBeInTheDocument();
     expect(within(table).getByText("1.4%")).toBeInTheDocument();
     expect(screen.getByText(/not experimental validation/i)).toBeInTheDocument();
+  });
+
+  it("names the solver that produced the reference solves, and says when a report predates that", async () => {
+    vi.stubGlobal("fetch", route({ ...STABLE, reference_solver: CALCULIX }));
+    const first = wrap(<BundleDiscretization dir="bundle" bundleHash={HASH} />);
+    const line = await screen.findByTestId("discretization-solver");
+    expect(line).toHaveTextContent("Reference solves by CalculiX 2.21.");
+    expect(line).toHaveTextContent("An independent program, not the solver that shaped the surrogate.");
+    first.unmount();
+
+    vi.stubGlobal("fetch", route(STABLE));
+    wrap(<BundleDiscretization dir="bundle" bundleHash={HASH} />);
+    expect(await screen.findByTestId("discretization-solver")).toHaveTextContent(/built-in FEM.*before the solver was recorded/);
+  });
+
+  it("says in the run form which solver the project compares with", async () => {
+    vi.stubGlobal("fetch", route(null));
+    wrap(<BundleDiscretization dir="bundle" bundleHash={HASH} />);
+    await userEvent.click(await screen.findByText("Check mesh sensitivity"));
+    expect(await screen.findByTestId("reference-solver-note")).toHaveTextContent(
+      "This project compares with FormaMech finite-strain FEM",
+    );
   });
 
   it("says when the reference or the surrogate is the problem, with the findings", async () => {

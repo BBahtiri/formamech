@@ -5,7 +5,9 @@ import type { DiscretizationMesh, DiscretizationVerdict, ParametricDiscretizatio
 import { Button, StatusBadge } from "../kit";
 import type { Tone } from "../kit";
 import { useCapability } from "../lib/queries";
+import { independenceNote, solverName } from "../lib/referenceSolver";
 import { JobCard } from "./JobCard";
+import { ReferenceSolverNote } from "./ReferenceSolverNote";
 
 const percent = (x: number | null | undefined) => (x == null ? "–" : `${(x * 100).toFixed(1)}%`);
 const mm = (x: number) => `${Number(x.toFixed(2))}`;
@@ -118,6 +120,11 @@ function Result({ d }: { d: ParametricDiscretization }) {
           ))}
         </ul>
       ) : null}
+      <span className="muted" data-testid="discretization-solver">
+        {d.reference_solver
+          ? `Reference solves by ${solverName(d.reference_solver)}. ${independenceNote(d.reference_solver)}`
+          : "Reference solves by the built-in FEM (this report was written before the solver was recorded)."}
+      </span>
       <span className="muted">
         This measures agreement across the tested mesh sizes. Remeshing a curved part changes the discretization and the
         polygonal edges together, so the changes are not error bounds. It does not change the qualification claim and it is
@@ -221,6 +228,7 @@ export function BundleDiscretization({
                 Runs as a background job and spends {solves} FEM solve{solves === 1 ? "" : "s"}; finer meshes take longer.
               </span>
             </div>
+            <ReferenceSolverNote />
             {error ? (
               <div className="banner" role="alert">
                 {error}

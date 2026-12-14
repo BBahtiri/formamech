@@ -19,6 +19,7 @@ from piginot.cad.project import (
 )
 from piginot.cad.resource import load_geometry_resource
 from piginot.contracts import MaterialSpec, Quantity, Unit
+from piginot.reference_solvers import ReferenceSolverUnavailableError
 
 
 def _run_cad_adapt(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
@@ -308,14 +309,25 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
         return manifest, 0
 
     if action == "predict":
+        from piginot.reference_solvers import resolve_reference_solver
+
         bundle = load_parametric_3d_bundle(Path(args.bundle))
         raw = json.loads(Path(args.cad_params).read_text(encoding="utf-8"))
         params = {str(k): float(v) for k, v in raw.items()}
+        # Only an exact solve rests on a reference solver; the others never run one.
+        reference = (
+            resolve_reference_solver(getattr(args, "reference_solver", None))
+            if args.mode == "exact"
+            else None
+        )
+        if reference is not None:
+            reference.require_material_model(bundle.physics.material_model)
         rep = predict_parametric_3d(
             bundle,
             params,
             mode=args.mode,
             snap_mode=str(getattr(args, "snap", "auto")),
+            backend=None if reference is None else reference.backend,
         )
         doc = {
             **rep.document(),
@@ -333,11 +345,18 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
         return doc, (0 if rep.accepted else 2)
 
     if action == "qualify":
+        from piginot.reference_solvers import resolve_reference_solver
+
         bundle = load_parametric_3d_bundle(Path(args.bundle))
+        # The solver is resolved before any solve is spent: one that is missing, or
+        # that can not express this bundle's material, is refused with the reason.
+        reference = resolve_reference_solver(getattr(args, "reference_solver", None))
+        reference.require_material_model(bundle.physics.material_model)
         q_rep = qualify_parametric_3d_bundle(
             bundle,
             holdout_count=int(args.count),
             max_mean_displacement_rel_l2=float(args.max_disp_error),
+            backend=reference.backend,
         )
         doc = {**q_rep.document(), "manifest_hash": q_rep.manifest_hash}
         # Beside the bundle, so `export fmu`, the harness and the Workbench all see
@@ -351,6 +370,7 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
         return doc, (0 if q_rep.passed else 2)
 
     if action == "discretization":
+        from piginot.reference_solvers import resolve_reference_solver
         from piginot.training.parametric_3d_bundle_info import (
             write_discretization_check,
         )
@@ -360,8 +380,11 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
         )
 
         bundle = load_parametric_3d_bundle(Path(args.bundle))
+        reference = resolve_reference_solver(getattr(args, "reference_solver", None))
+        reference.require_material_model(bundle.physics.material_model)
         d_rep = check_parametric_3d_discretization(
             bundle,
+            backend=reference.backend,
             config=DiscretizationCheckConfig(
                 holdout_count=int(args.count),
                 mesh_scales=tuple(float(v) for v in args.mesh_scales),
@@ -474,7 +497,14 @@ def run(args: argparse.Namespace) -> int:
             result = {"template": tmpl, "step_path": str(out_p)}
         else:
             raise ValueError(f"unknown CAD action: {args.cad_command}")
-    except (OSError, ValueError, ImportError, KeyError, TypeError) as error:
+    except (
+        OSError,
+        ValueError,
+        ImportError,
+        KeyError,
+        TypeError,
+        ReferenceSolverUnavailableError,
+    ) as error:
         print(
             json.dumps({"status": "REFUSED", "reason": str(error)}, allow_nan=False),
             file=sys.stderr,

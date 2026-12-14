@@ -87,10 +87,15 @@ def run_checks() -> dict[str, Any]:
         mesher = diagnose_mesher_environment(None).document()
     except Exception as exc:  # report, never crash the page
         mesher = {"error": f"{type(exc).__name__}: {exc}"}
+    from piginot.reference_solvers import detect_reference_solvers
+
     return {
         "checks": results,
         "all_ok": all(bool(r["ok"]) for r in results),
         "cuda_available": gpu,
         "accelerator": accelerator,
         "mesher": mesher,
+        # Optional, so they never count against ``all_ok``: they are choices for the
+        # Validate page, which is where a person picks one.
+        "reference_solvers": list(detect_reference_solvers()),
     }

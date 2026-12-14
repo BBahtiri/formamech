@@ -6,8 +6,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.domains.reference_solver import resolve_for_call
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
+from piginot.reference_solvers import REFERENCE_SOLVER_IDS
 
 
 def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
@@ -27,9 +29,13 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
             )
         bdir = ctx.resolve_path(raw_bdir)
         holdout = int(args.get("holdout_count", 3))
+        # Resolve the reference solver first: one that is missing or can not express
+        # this bundle's material is refused before any solve is spent.
+        reference = resolve_for_call(ctx, args)
+        bundle = load_parametric_3d_bundle(bdir)
+        reference.require_material_model(bundle.physics.material_model)
         # One exact nonlinear FEM solve per held-out design.
         ctx.consume_fem_solves(holdout)
-        bundle = load_parametric_3d_bundle(bdir)
         report = qualify_parametric_3d_bundle(
             bundle,
             holdout_count=holdout,
@@ -37,6 +43,7 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
             max_mean_displacement_rel_l2=float(
                 args.get("max_mean_displacement_rel_l2", 0.25)
             ),
+            backend=reference.backend,
         )
         doc = report.document()
         sidecar = write_qualification(bdir, doc)
@@ -49,7 +56,7 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
             "qualification_path": ctx.relative_path(sidecar),
             "claim_level": report.granted_claim_level,
             "scope": (
-                "Numerical agreement with the discrete FEM model on unseen designs "
+                f"Numerical agreement with {reference.label} on unseen designs "
                 "inside the envelope; not experimental validation."
             ),
         }
@@ -86,6 +93,15 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
                         "exclusiveMinimum": 0,
                         "maximum": 0.5,
                         "default": 0.25,
+                    },
+                    "reference_solver": {
+                        "type": "string",
+                        "enum": list(REFERENCE_SOLVER_IDS),
+                        "description": (
+                            "Solver the surrogate is compared with. Defaults to the "
+                            "project's choice (validate.select_reference_solver), "
+                            "then to the built-in FEM."
+                        ),
                     },
                 },
                 "additionalProperties": False,
@@ -137,10 +153,16 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
                 args.get("max_reference_drift", defaults.max_reference_drift)
             ),
         )
+        # Resolve the reference solver first (as qualification does): one that is
+        # missing or can not express this bundle's material is refused before any
+        # solve is spent.
+        reference = resolve_for_call(ctx, args)
         bundle = load_parametric_3d_bundle(bdir)
+        reference.require_material_model(bundle.physics.material_model)
         report = check_parametric_3d_discretization(
             bundle,
             config=config,
+            backend=reference.backend,
             dof_guard=ctx.check_dofs,
             # One exact FEM solve per design and mesh scale.
             solve_guard=ctx.consume_fem_solves,
@@ -224,6 +246,16 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
                         "exclusiveMinimum": 0,
                         "maximum": 1,
                         "default": 0.05,
+                    },
+                    "reference_solver": {
+                        "type": "string",
+                        "enum": list(REFERENCE_SOLVER_IDS),
+                        "description": (
+                            "Solver that produces the reference solution on every "
+                            "mesh. Defaults to the project's choice "
+                            "(validate.select_reference_solver), then to the built-in "
+                            "FEM."
+                        ),
                     },
                 },
                 "additionalProperties": False,

@@ -13,6 +13,7 @@ import type {
   ReuseCurves,
   PageInfo,
   Project,
+  ReferenceSolverList,
   ProjectFile,
   SessionInfo,
 } from "./types";
@@ -100,6 +101,7 @@ export const api = {
   cancelJob: (id: string) => request<Job>("POST", fill(ENDPOINTS.jobCancel, { job_id: id })),
   project: () => request<Project>("GET", ENDPOINTS.project),
   doctor: () => request<Doctor>("GET", ENDPOINTS.doctor),
+  referenceSolvers: () => request<ReferenceSolverList>("GET", ENDPOINTS.referenceSolvers),
   files: (suffixes: string[] = []) =>
     request<ProjectFile[]>(
       "GET",

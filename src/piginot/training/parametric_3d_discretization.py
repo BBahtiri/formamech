@@ -45,7 +45,7 @@ from piginot.cad.parametric_3d import (
     sample_parametric_cad_3d_doe,
 )
 from piginot.contracts import canonical_json_bytes
-from piginot.fem.backend_3d import FemResult3D, TorchFemBackend3D
+from piginot.fem.backend_3d import FemResult3D, Solver3D, TorchFemBackend3D
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.lifting.adf_3d import build_adf_lifting_from_mesh_faces
 from piginot.operators.geometry_3d import build_gale_surface_3d_tensors
@@ -172,13 +172,16 @@ class Parametric3DDiscretizationReport:
     summary: Mapping[str, Any]
     verdict: DiscretizationVerdict
     findings: tuple[str, ...]
+    # Which solver produced the reference solutions (the same record qualification
+    # carries), so "agrees with FEM" names the program it was measured against.
+    reference_solver: Mapping[str, Any] | None = None
 
     @property
     def passed(self) -> bool:
         return self.verdict is DiscretizationVerdict.MESH_STABLE
 
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "schema": PARAMETRIC_3D_DISCRETIZATION_SCHEMA,
             "bundle_hash": self.bundle_hash,
             "spec_mesh_size_mm": float(self.spec_mesh_size_mm),
@@ -194,6 +197,9 @@ class Parametric3DDiscretizationReport:
             ),
             "scope": DISCRETIZATION_SCOPE,
         }
+        if self.reference_solver is not None:
+            doc["reference_solver"] = dict(self.reference_solver)
+        return doc
 
     @property
     def report_hash(self) -> str:
@@ -614,7 +620,7 @@ def check_parametric_3d_discretization(
     bundle: Parametric3DBundle,
     *,
     config: DiscretizationCheckConfig | None = None,
-    backend: TorchFemBackend3D | None = None,
+    backend: Solver3D | None = None,
     dof_guard: Callable[[int], None] | None = None,
     solve_guard: Callable[[int], None] | None = None,
 ) -> Parametric3DDiscretizationReport:
@@ -625,9 +631,19 @@ def check_parametric_3d_discretization(
     ``solve_guard`` once with the number of solves about to run, all before the
     first solve starts, so a caller can refuse a refinement that is too large or
     a budget that is too small (the harness passes its own checks).
+
+    ``backend`` is the reference solver (the in-house FEM when ``None``), the same
+    choice qualification takes; the report records which one it was.
     """
+    from piginot.reference_solvers import in_house_reference_document
+
     cfg = DiscretizationCheckConfig() if config is None else config
-    solver = TorchFemBackend3D() if backend is None else backend
+    solver: Solver3D = TorchFemBackend3D() if backend is None else backend
+    reference = (
+        dict(getattr(backend, "info", None) or {})
+        if backend is not None
+        else in_house_reference_document()
+    ) or {"id": str(getattr(backend, "backend_name", "custom"))}
     base_h = float(bundle.spec.mesh_size_mm)
     doe = sample_parametric_cad_3d_doe(
         bundle.spec, count=cfg.holdout_count, seed_offset=cfg.seed_offset
@@ -696,6 +712,7 @@ def check_parametric_3d_discretization(
         summary=summary,
         verdict=verdict,
         findings=findings,
+        reference_solver=reference,
     )
 
 

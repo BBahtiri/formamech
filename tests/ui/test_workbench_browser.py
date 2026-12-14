@@ -205,7 +205,21 @@ def _upload_cad_file(page, payload, filename: str) -> None:
     )
 
 
+def _wait_until_settled(page, timeout: float = 45_000) -> None:
+    """Wait until Streamlit has finished its run and dropped the replaced elements.
+
+    While a run is in flight the page can hold the old and the new copy of an
+    element side by side, and a freshly rebuilt widget can lose focus. A slow
+    runner stretches that window until a test lands inside it.
+    """
+    playwright.expect(page.get_by_test_id("stApp")).to_have_attribute(
+        "data-test-script-state", "notRunning", timeout=timeout
+    )
+
+
 def _open_selectbox(combobox) -> None:
+    # A strict locator is ambiguous while the old and the new copy coexist.
+    playwright.expect(combobox).to_have_count(1, timeout=45_000)
     combobox.wait_for(state="visible")
     combobox.evaluate("el => el.scrollIntoView({block: 'center', inline: 'nearest'})")
     combobox.evaluate(
@@ -990,8 +1004,12 @@ def test_old_job_owns_its_log_during_new_job_polling(job_history, workbench_page
         "compile-7 finished. Succeeded.", timeout=20_000
     )
     playwright.expect(notice).to_have_attribute("data-initial-node", "yes")
+    _wait_until_settled(page)
     playwright.expect(detail).to_contain_text("log owned by compile-0")
     playwright.expect(detail).to_contain_text("Report unavailable for this run")
+    playwright.expect(selector).to_have_attribute(
+        "aria-label", re.compile(r"Selected compile-0 .*Recorded job")
+    )
 
     outcome = page.get_by_role("combobox", name="Job outcome")
     _open_selectbox(outcome)
@@ -1081,7 +1099,7 @@ def test_job_poll_preserves_picker_and_does_not_evaluate_inspector(
     expression.fill("ux / 4")
     (study.run_dir / "checkpoints" / "step-000000010").mkdir(parents=True)
     _wait_for_job_record(runner, page, lambda job: job.latest_checkpoint_step == 10)
-    playwright.expect(expression).to_be_focused()
+    playwright.expect(expression).to_be_focused(timeout=30_000)
     playwright.expect(expression).to_have_value("ux / 4")
     assert plot.evaluate(read_zoom) == pytest.approx(zoom)
 
@@ -1093,7 +1111,8 @@ def test_job_poll_preserves_picker_and_does_not_evaluate_inspector(
             re.compile("picker-test-job.*Succeeded")
         )
     ).to_be_attached(timeout=15_000)
-    playwright.expect(expression).to_be_focused()
+    _wait_until_settled(page)
+    playwright.expect(expression).to_be_focused(timeout=30_000)
     playwright.expect(expression).to_have_value("ux / 4")
     assert plot.evaluate(read_zoom) == pytest.approx(zoom)
     started = probe.read_text(encoding="utf-8").splitlines()

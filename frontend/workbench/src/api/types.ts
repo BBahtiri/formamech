@@ -223,6 +223,8 @@ export interface ParametricQualification {
   mean_displacement_rel_l2: number | null;
   max_displacement_rel_l2: number | null;
   mean_error_limit?: number;
+  /** The solver the surrogate was compared with. Absent in reports written before it was recorded. */
+  reference_solver?: ReferenceSolverRecord;
   reason: string;
 }
 
@@ -258,7 +260,43 @@ export interface ParametricDiscretization {
     designs_where_reference_noise_exceeds_surrogate_error: number;
   };
   designs: { instance_id: string; meshes: DiscretizationMesh[] }[];
+  /** The solver that produced the reference solutions. Absent only in reports written before it was recorded. */
+  reference_solver?: ReferenceSolverRecord;
   scope: string;
+}
+
+/** Which solver produced the reference solutions behind a claim, as the qualification report records it. */
+export interface ReferenceSolverRecord {
+  id: string;
+  label: string;
+  kind: "in-house" | "external";
+  version: string | null;
+  /** True when a different program than the one that shaped the surrogate produced the reference. */
+  independent_of_training_solver: boolean;
+  warm_start: boolean;
+}
+
+/** One reference solver as this machine sees it: usable, missing, or without an adapter that can be trusted. */
+export interface ReferenceSolver {
+  id: string;
+  label: string;
+  kind: "in-house" | "external";
+  status: "ready" | "not_installed" | "not_supported";
+  selectable: boolean;
+  installed: boolean;
+  version: string | null;
+  executable_path: string | null;
+  independent_of_training_solver: boolean;
+  license: string;
+  summary: string;
+  reason: string | null;
+  how_to_enable: string;
+}
+
+export interface ReferenceSolverList {
+  selected: string;
+  default: string;
+  solvers: ReferenceSolver[];
 }
 
 export interface OodReport {
@@ -287,6 +325,8 @@ export interface ParametricPrediction {
   reason: string;
   trust_receipt_sha256: string | null;
   trust_receipt?: Record<string, unknown> | null;
+  /** Present when an external program ran the FEM solve (the built-in solver leaves it out). */
+  reference_solver?: ReferenceSolverRecord;
 }
 
 export interface MaterialIdentification {
@@ -304,6 +344,34 @@ export interface MaterialIdentification {
   epistemic_note: string;
 }
 
+export interface UmatParity {
+  status: "verified" | "failed" | "not_run";
+  reason?: string;
+  n_points?: number;
+  max_relative_stress_error?: number;
+  max_relative_tangent_error?: number;
+  max_relative_tangent_asymmetry?: number;
+  stress_tolerance?: number;
+  tangent_tolerance?: number;
+  cutback_at_inadmissible_deformation?: boolean;
+  compiler?: string;
+  scope: string;
+}
+
+export interface UmatExportResult {
+  name: string;
+  model_name: string;
+  material_content_hash: string;
+  invariant_basis: string;
+  hidden_dims: number[];
+  source_sha256: string;
+  output_dir: string;
+  files: string[];
+  conventions: Record<string, string | number>;
+  parity: UmatParity;
+  scope: string;
+}
+
 export interface LedgerEntry {
   index: number;
   capability: string;
@@ -315,6 +383,8 @@ export interface LedgerEntry {
   receipt_sha256: string | null;
   entry_sha256: string;
   arguments: Record<string, unknown>;
+  /** Arguments the capability filled in from project state, such as the reference solver. */
+  resolved_arguments?: Record<string, unknown>;
   artifact_paths: string[];
 }
 

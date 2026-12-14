@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from piginot.cad.parametric_3d import sample_parametric_cad_3d_doe
 from piginot.export import export_parametric_3d_to_fmu
 from piginot.geometry.mesh3d import make_brick_tet4_mesh
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
+from piginot.reference_solvers import CALCULIX_ENV_VAR
 from piginot.training.parametric_3d_bundle_info import (
     DISCRETIZATION_NAME,
     inspect_parametric_3d_bundle,
@@ -32,6 +34,7 @@ from piginot.training.parametric_3d_engine import (
     Parametric3DBundle,
     load_parametric_3d_bundle,
 )
+from tests.fem.test_reference_solvers import _fake_ccx
 
 # --- point location and interpolation ------------------------------------------------------
 
@@ -258,6 +261,12 @@ def test_check_remeshes_solves_and_compares_on_common_points(checked: Any) -> No
     assert checked.passed is (checked.verdict is DiscretizationVerdict.MESH_STABLE)
 
 
+def test_report_names_the_built_in_solver_by_default(checked: Any) -> None:
+    ref = checked.document()["reference_solver"]
+    assert ref["id"] == "formamech-fem-3d"
+    assert ref["independent_of_training_solver"] is False
+
+
 def test_check_is_reproducible(
     trained: tuple[Path, Parametric3DBundle], checked: Any
 ) -> None:
@@ -422,3 +431,87 @@ def test_cli_writes_the_same_sidecar_as_the_harness(
         inspect_parametric_3d_bundle(bundle_dir)["discretization"]["verdict"]
         == (doc["verdict"])
     )
+
+
+# --- the project's reference solver --------------------------------------------------------
+
+
+def test_harness_records_the_built_in_solver_in_the_ledger(
+    trained: tuple[Path, Parametric3DBundle], tmp_path: Path
+) -> None:
+    ws = tmp_path / "ws"
+    shutil.copytree(trained[0], ws / "bundle")
+    h = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=8))
+    env = h.invoke(
+        "surrogate.check_discretization_3d",
+        {"bundle_dir": "bundle", "holdout_count": 1, "mesh_scales": [0.8, 1.0]},
+    )
+    assert env.ok, env.error_code
+    assert env.result["reference_solver"]["id"] == "formamech-fem-3d"
+    sidecar = json.loads((ws / "bundle" / DISCRETIZATION_NAME).read_text())
+    assert sidecar["reference_solver"]["id"] == "formamech-fem-3d"
+    entries = [
+        e
+        for e in h.read_ledger()
+        if e["capability"] == "surrogate.check_discretization_3d"
+    ]
+    assert [dict(e.get("resolved_arguments", {})) for e in entries] == [
+        {"reference_solver": "formamech-fem-3d"}
+    ]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="script stand-in for ccx")
+def test_the_projects_chosen_solver_produces_the_reference_and_is_named(
+    trained: tuple[Path, Parametric3DBundle],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    shutil.copytree(trained[0], ws / "bundle")
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setenv(CALCULIX_ENV_VAR, str(_fake_ccx(tmp_path / "bin" / "ccx")))
+    h = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=8))
+    assert h.invoke("validate.select_reference_solver", {"solver": "calculix-ccx"}).ok
+    env = h.invoke(
+        "surrogate.check_discretization_3d",
+        {"bundle_dir": "bundle", "holdout_count": 1, "mesh_scales": [0.8, 1.0]},
+    )
+    # The stand-in writes one fixed uniaxial field, so what is under test is which
+    # solver was asked and how the report says so, not whether the surrogate agrees.
+    assert env.ok, env.error_code
+    ref = env.result["reference_solver"]
+    assert ref["id"] == "calculix-ccx"
+    assert ref["independent_of_training_solver"] is True
+    assert h.fem_solves_used == 2
+    assert env.result["passed"] is False
+    for mesh in env.result["designs"][0]["meshes"]:
+        assert mesh["fem"]["converged"] is True
+    sidecar = json.loads((ws / "bundle" / DISCRETIZATION_NAME).read_text())
+    assert sidecar["reference_solver"]["id"] == "calculix-ccx"
+    entries = [
+        e
+        for e in h.read_ledger()
+        if e["capability"] == "surrogate.check_discretization_3d"
+    ]
+    assert [dict(e.get("resolved_arguments", {})) for e in entries] == [
+        {"reference_solver": "calculix-ccx"}
+    ]
+
+
+def test_a_missing_solver_is_refused_before_any_solve_or_sidecar(
+    trained: tuple[Path, Parametric3DBundle],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "ws"
+    shutil.copytree(trained[0], ws / "bundle")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv(CALCULIX_ENV_VAR, raising=False)
+    h = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=8))
+    env = h.invoke(
+        "surrogate.check_discretization_3d",
+        {"bundle_dir": "bundle", "reference_solver": "calculix-ccx"},
+    )
+    assert not env.ok and env.error_code == "BACKEND_UNAVAILABLE"
+    assert h.fem_solves_used == 0
+    assert not (ws / "bundle" / DISCRETIZATION_NAME).exists()

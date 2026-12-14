@@ -58,7 +58,13 @@ def _select_job(st: Any, jobs: list[JobRecord], scope: str) -> JobRecord | None:
         st.session_state[options_key] = options
 
     def remember_selection() -> None:
-        st.session_state[selected_key] = st.session_state[widget_key]
+        chosen = st.session_state.get(widget_key)
+        # The picker is rebuilt whenever a job label changes, for example when a
+        # job finishes. A rebuilt picker can report no choice for a moment. That
+        # is not the user picking nothing, so keep the job they chose rather
+        # than falling back to the newest one.
+        if chosen in records:
+            st.session_state[selected_key] = chosen
 
     job_id = st.selectbox(
         "Recorded job",

@@ -56,6 +56,7 @@ from piginot.fem.backend_3d import (
     DirichletBC3D,
     FemRequest3D,
     FemResult3D,
+    Solver3D,
     TorchFemBackend3D,
     TractionBC3D,
     _cauchy_von_mises_3d,
@@ -900,6 +901,9 @@ class Parametric3DPredictionReport:
             "escalated": self.escalated,
             "reason": self.reason,
         }
+        if self.fem_result is not None and self.fem_result.reference_solver is not None:
+            # An external program produced the solve: say which, in the report itself.
+            doc["reference_solver"] = dict(self.fem_result.reference_solver)
         if self.conformal_uq is not None:
             doc["conformal_uq"] = self.conformal_uq.document()
         if self.regime_verdict is not None:
@@ -910,6 +914,29 @@ class Parametric3DPredictionReport:
             doc["trust_receipt"] = dict(self.trust_receipt)
             doc["trust_receipt_sha256"] = self.trust_receipt_sha256
         return doc
+
+
+def _solver_hotspots(
+    fem_res: FemResult3D,
+    surrogate_element_peak: Any,
+    surrogate_quadrature_peak: float | None,
+) -> tuple[Any, float | None]:
+    """Stress hotspots to report once a reference solve has replaced the surrogate's field.
+
+    The in-house solvers report their own Gauss-point peaks and the surrogate's value
+    stays as the fallback it always was. A solver that does not report Gauss-point
+    stress (an external reference) must not be given the surrogate's number, or a
+    comparison of the two would measure the surrogate against itself: the hotspots are
+    then left out instead.
+    """
+    if fem_res.reference_solver is not None:
+        return fem_res.element_peak_von_mises_mpa, fem_res.quadrature_peak_von_mises_mpa
+    elem = fem_res.element_peak_von_mises_mpa
+    quad = fem_res.quadrature_peak_von_mises_mpa
+    return (
+        surrogate_element_peak if elem is None else elem,
+        surrogate_quadrature_peak if quad is None else quad,
+    )
 
 
 def _build_3d_trust_receipt(
@@ -952,6 +979,12 @@ def _build_3d_trust_receipt(
     )
     if tier2_doc is not None and fem_res is not None and fem_res.snap_stats is not None:
         tier2_doc["snap_preconditioning"] = dict(fem_res.snap_stats)
+    if (
+        tier2_doc is not None
+        and fem_res is not None
+        and fem_res.reference_solver is not None
+    ):
+        tier2_doc["reference_solver"] = dict(fem_res.reference_solver)
     if not accepted:
         tier = VerificationTier.REFUSED
     elif fem_res is not None and fem_res.converged:
@@ -995,7 +1028,7 @@ def predict_parametric_3d(
     parameters: Mapping[str, float],
     *,
     mode: PredictMode3D = "fast",
-    backend: TorchFemBackend3D | None = None,
+    backend: Solver3D | None = None,
     linear_solver: LinearSolverConfig | None = None,
     conformal_record: Conformal3DCalibrationRecord | None = None,
     regime_guard: PhysicsRegimeGuard3D | None = None,
@@ -1296,14 +1329,15 @@ def predict_parametric_3d(
     final_u = u_pred
     final_vm = vm_nodes
     final_elem_vm = elem_peak_vm
-    final_quad_vm = quad_peak_vm
+    # None once an external solver replaced the field: it reports no Gauss-point stress.
+    final_quad_vm: float | None = quad_peak_vm
     final_min_det = min_det
     final_comp = comp
     escalated = False
     serving_path = "operator"
 
     def _solve_exact_with_policy(
-        solver_inst: TorchFemBackend3D,
+        solver_inst: Solver3D,
         fem_req: FemRequest3D,
     ) -> tuple[FemResult3D, str]:
         effective_snap = snap_config
@@ -1364,10 +1398,9 @@ def predict_parametric_3d(
                 final_vm = fem_res.nodal_von_mises_mpa
                 final_min_det = fem_res.min_det_f
                 final_comp = fem_res.external_work_n_mm
-                if fem_res.element_peak_von_mises_mpa is not None:
-                    final_elem_vm = fem_res.element_peak_von_mises_mpa
-                if fem_res.quadrature_peak_von_mises_mpa is not None:
-                    final_quad_vm = fem_res.quadrature_peak_von_mises_mpa
+                final_elem_vm, final_quad_vm = _solver_hotspots(
+                    fem_res, final_elem_vm, final_quad_vm
+                )
     elif mode == "exact":
         solver = TorchFemBackend3D() if backend is None else backend
         req = _build_fem_request(inst, bundle.physics, linear_solver=linear_solver)
@@ -1381,10 +1414,9 @@ def predict_parametric_3d(
             final_vm = fem_res.nodal_von_mises_mpa
             final_min_det = fem_res.min_det_f
             final_comp = fem_res.external_work_n_mm
-            if fem_res.element_peak_von_mises_mpa is not None:
-                final_elem_vm = fem_res.element_peak_von_mises_mpa
-            if fem_res.quadrature_peak_von_mises_mpa is not None:
-                final_quad_vm = fem_res.quadrature_peak_von_mises_mpa
+            final_elem_vm, final_quad_vm = _solver_hotspots(
+                fem_res, final_elem_vm, final_quad_vm
+            )
 
     reason_ok = "escalated to exact 3D FEM" if escalated else "accepted"
     rc_doc, rc_sha = (
@@ -1449,6 +1481,10 @@ class Parametric3DQualificationReport:
     # The acceptance limit the mean error was judged against, so a pass can be
     # read for what it is (a claim at 25% is not a claim at 50%).
     mean_error_limit: float | None = None
+    # Which solver produced the reference solutions the surrogate was compared with.
+    # "Agrees with the solver" names a solver, and a reader must be able to tell
+    # whether it was the program that trained the surrogate or an independent one.
+    reference_solver: Mapping[str, Any] | None = None
 
     @property
     def manifest_hash(self) -> str:
@@ -1471,6 +1507,8 @@ class Parametric3DQualificationReport:
         }
         if self.mean_error_limit is not None:
             doc["mean_error_limit"] = float(self.mean_error_limit)
+        if self.reference_solver is not None:
+            doc["reference_solver"] = dict(self.reference_solver)
         if self.physical_unit_errors is not None:
             doc["physical_unit_errors"] = {
                 k: v.document() for k, v in sorted(self.physical_unit_errors.items())
@@ -1485,9 +1523,23 @@ def qualify_parametric_3d_bundle(
     seed_offset: int = 101,
     max_mean_displacement_rel_l2: float = 0.25,
     ood_probes: Sequence[Mapping[str, float]] | None = None,
-    backend: TorchFemBackend3D | None = None,
+    backend: Solver3D | None = None,
 ) -> Parametric3DQualificationReport:
-    """Qualify a 3D parametric bundle on unseen in-envelope solids + OOD refusal probes."""
+    """Qualify a 3D parametric bundle on unseen in-envelope solids + OOD refusal probes.
+
+    ``backend`` is the reference solver the surrogate is compared with (the in-house
+    solver when ``None``). The report records which one it was, so the claim it grants
+    names the solver it was earned against.
+    """
+    from piginot.reference_solvers import in_house_reference_document
+
+    reference = (
+        dict(getattr(backend, "info", None) or {})
+        if backend is not None
+        else in_house_reference_document()
+    )
+    if not reference:
+        reference = {"id": str(getattr(backend, "backend_name", "custom"))}
     doe = sample_parametric_cad_3d_doe(
         bundle.spec, count=holdout_count, seed_offset=seed_offset
     )
@@ -1515,6 +1567,7 @@ def qualify_parametric_3d_bundle(
                 max_displacement_rel_l2=float("inf"),
                 reason=f"in-envelope holdout {inst.instance_id} failed: {rep.reason}",
                 mean_error_limit=max_mean_displacement_rel_l2,
+                reference_solver=reference,
             )
         errs.append(rep.displacement_rel_l2_error)
         if (
@@ -1581,6 +1634,7 @@ def qualify_parametric_3d_bundle(
         reason=reason,
         physical_unit_errors=phys_errs if phys_errs else None,
         mean_error_limit=max_mean_displacement_rel_l2,
+        reference_solver=reference,
     )
 
 
