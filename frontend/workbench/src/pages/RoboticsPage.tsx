@@ -136,20 +136,23 @@ function Controllers() {
           title="Couple a tool to an elastic object"
           intro={
             <>
-              A sphere presses a clamped lattice and the contact force is fed back to the tool. The run compares the
+              A sphere presses an elastic object and the contact force is fed back to the tool. The run compares the
               one-way case, where the tool ignores the object, with the two-way case, where the object pushes back, over
-              several push depths at once. The built-in stand-in answers in seconds. Choose the Newton backend for an
-              elastic solid: it needs the optional newton and warp-lang packages and the formamech-newton plugin, runs
-              about five environment-steps a second on a CPU (batch size times steps up to 240), and stays stable only
-              while the deepest push is shallower than the node spacing. The scene is a built-in test lattice, not the
-              part in this project.
+              several push depths at once. The scene is a built-in test lattice, or with the scene set to project part,
+              the 3D mesh of this project: clamped at its bottom, pressed from above on its upward-facing surface. A part
+              needs its Young&apos;s modulus typed in, because the mesh does not store the material, and a tetrahedral mesh
+              from the Geometry page. The built-in stand-in answers in seconds. Choose the Newton backend for an elastic
+              solid: it needs the optional newton and warp-lang packages and the formamech-newton plugin, runs about five
+              environment-steps a second on a CPU, and suits soft parts (pads, grippers) because it steps explicitly: a stiff
+              or finely meshed part is refused with the number of steps it would need. It stays stable only while the
+              deepest push is shallower than the element size.
             </>
           }
           initial={{
             backend: "builtin",
+            scene: "lattice",
             batch_size: 8,
             steps: 120,
-            push_depth_mm: 3,
             depth_spread: 0.5,
           }}
           runLabel="Run the co-simulation"

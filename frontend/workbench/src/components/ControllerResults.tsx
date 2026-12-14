@@ -448,6 +448,19 @@ export function RolloutView({ rollout }: { rollout: CoupledRollout }) {
   const newton = rollout.object_backend === "newton";
   const depths = rollout.scenario.push_depths_mm;
   const unstable = rollout.warnings.length > 0;
+  const sc = rollout.scenario;
+  const part = sc.scene === "project_part";
+  const edge = sc.surface_edge_length_mm;
+  const point = sc.contact_point_mm ?? [];
+  const scene = part
+    ? `This is your part from ${sc.workspace_dir ?? "the project"}: a sphere pressing its ${sc.n_contact_nodes ?? 0} upward-facing surface nodes ` +
+      `${point.length >= 2 ? `at x = ${formatNumber(point[0] ?? 0)}, y = ${formatNumber(point[1] ?? 0)} mm ` : ""}with the lowest ${sc.n_fixed_nodes ?? 0} nodes clamped, ` +
+      `on ${sc.n_tets} linear tetrahedra with E = ${formatNumber(sc.youngs_modulus_mpa ?? 0)} MPa and Poisson ratio ${formatNumber(sc.poisson_ratio ?? 0)}, ` +
+      "the material you typed here, since the mesh does not store one. A coarse linear mesh is a crude model of a real part."
+    : `This is a built-in test scene: a sphere pressing a clamped ${(sc.grid_nodes ?? []).join(" x ")} node lattice of ${sc.n_tets} tetrahedra, not your part.`;
+  const newtonLimit = part
+    ? `the run is only stable while the deepest push stays shallower than the surface element length${edge ? ` (${formatNumber(edge)} mm here)` : ""}.`
+    : "the run is only stable while the deepest push stays shallower than the node spacing.";
   const csv = () =>
     downloadText(
       "coupled-rollout.csv",
@@ -530,12 +543,11 @@ export function RolloutView({ rollout }: { rollout: CoupledRollout }) {
           </Button>
         </div>
         <EpistemicBanner>
-          This is a built-in test scene: a sphere pressing a clamped {rollout.scenario.grid_nodes.join(" x ")} node
-          lattice of {rollout.scenario.n_tets} tetrahedra, not your part. {rollout.object_model} moves the object, and
-          the contact is a penalty force. It shows how much the coupling matters for a controller, in simulation only.
-          {newton
-            ? " Newton ran on this machine; the run is only stable while the deepest push stays shallower than the node spacing."
-            : " The stand-in is a spring-damper, so install the Newton plugin for an elastic solid."}
+          {scene}
+          {" "}
+          {rollout.object_model} moves the object, and the contact is a penalty force. It shows how much the coupling
+          matters for a controller, in simulation only.
+          {newton ? ` Newton ran on this machine; ${newtonLimit}` : " The stand-in is a spring-damper, so install the Newton plugin for an elastic solid."}
         </EpistemicBanner>
       </div>
     </Card>

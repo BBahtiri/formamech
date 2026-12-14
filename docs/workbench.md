@@ -95,12 +95,18 @@ vector primvar, and the hashes of the mesh and results it came from in the layer
 Isaac Sim, `usdview` or any USD tool; the stage declares its length unit and its up axis (Z). It is a numerical
 output of the discrete FEM model, not an experimental validation, and it has no materials beyond the vertex colours.
 
-The Robotics page's **Co-simulate (Newton)** tab runs a sphere into a clamped lattice and shows what feeding the
-contact force back to the tool changes. It uses a built-in test scene, not the part in the project. The built-in
-object model answers in seconds; the Newton solver needs `pip install newton warp-lang` and
-`pip install -e plugins/formamech-newton`, and on a CPU it runs about five environment-steps a second, so a run of
-4 environments by 60 steps takes about a minute. It stays stable only while the deepest push is shallower than the
-spacing of the lattice nodes; the page warns when a run diverged.
+The Robotics page's **Co-simulate (Newton)** tab presses a sphere into an elastic object and shows what feeding the
+contact force back to the tool changes. The scene is a built-in test lattice by default. Set the scene to
+**project part** and it is the 3D mesh from the Geometry page instead: the bottom tenth of its height is clamped, the
+sphere comes down over the middle of the top surface (or the x and y you give), and only the upward-facing surface
+takes contact. The mesh does not store what the part is made of, so you type its Young's modulus; the result says
+which mesh (by hash), which material and which contact settings it used. A tetrahedral mesh is required, and a push
+of an element length or more is refused. The built-in object model answers in seconds; the Newton solver needs
+`pip install newton warp-lang` and `pip install -e plugins/formamech-newton`, and on a CPU it runs about five
+environment-steps a second, so a run of 4 environments by 60 steps takes about a minute. Newton steps explicitly, so
+it suits soft parts (pads, grippers): a stiff or finely meshed part is refused up front with the number of substeps it
+would need. It stays stable only while the deepest push is shallower than the element size; the page warns when a run
+diverged. It is a simulation of a penalty contact on linear tetrahedra, not a validation of the part.
 
 Longer work (FEM, training, calibration, CAD generation) runs as a background job with a live log; the **Jobs**
 page lists them, and the top bar shows what is running. **All capabilities** lists everything with its cost
