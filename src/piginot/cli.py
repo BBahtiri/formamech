@@ -798,11 +798,15 @@ def _doctor(args: argparse.Namespace) -> int:
     mesher_rep = diagnose_mesher_environment(getattr(args, "gmsh_bin", None))
     cuda_ok = False
     torch_ver: str | None = None
+    accelerator: dict[str, Any] | None = None
     try:
         import torch
 
+        from piginot.fem.torch_sparse_solver import describe_torch_accelerator
+
         torch_ver = str(torch.__version__)
         cuda_ok = bool(torch.cuda.is_available())
+        accelerator = describe_torch_accelerator()
     except ImportError:
         pass
     try:
@@ -817,6 +821,7 @@ def _doctor(args: argparse.Namespace) -> int:
         "mesher": mesher_rep.document(),
         "torch_version": torch_ver,
         "cuda_available": cuda_ok,
+        "accelerator": accelerator,
         "torch_sla_available": torch_sla_ok,
         "model_signing_available": is_model_signing_available(),
     }

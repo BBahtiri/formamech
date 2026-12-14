@@ -69,12 +69,17 @@ def run_checks() -> dict[str, Any]:
             }
         )
     gpu: bool | None
+    accelerator: dict[str, Any] | None
     try:
         import torch
 
+        from piginot.fem.torch_sparse_solver import describe_torch_accelerator
+
         gpu = bool(torch.cuda.is_available())
+        accelerator = describe_torch_accelerator()
     except ImportError:
         gpu = None
+        accelerator = None
     mesher: dict[str, Any] | None
     try:
         from piginot.cad.subprocess_gmsh import diagnose_mesher_environment
@@ -86,5 +91,6 @@ def run_checks() -> dict[str, Any]:
         "checks": results,
         "all_ok": all(bool(r["ok"]) for r in results),
         "cuda_available": gpu,
+        "accelerator": accelerator,
         "mesher": mesher,
     }
