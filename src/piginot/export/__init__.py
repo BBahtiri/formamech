@@ -1,4 +1,4 @@
-"""ONNX and FMI 3.0 Co-Simulation FMU export for verified FormaMech bundles."""
+"""ONNX, FMI 3.0 FMU, OpenUSD, glTF/VTU and UMAT export for verified FormaMech results."""
 
 from __future__ import annotations
 
@@ -26,6 +26,12 @@ from piginot.export.onnx_export import (
     OnnxParityStatus,
     build_onnx_export_module,
     export_bundle_to_onnx,
+)
+from piginot.export.umat_export import (
+    UMAT_EXPORT_SCHEMA,
+    export_pann_umat,
+    render_umat_source,
+    verify_umat_parity,
 )
 from piginot.export.usd_export import USD_EXPORT_SCHEMA, export_deformed_usd
 from piginot.export.vtu_export import (
@@ -59,6 +65,7 @@ __all__ = (
     "GLB_EXPORT_SCHEMA",
     "ONNX_EXPORT_SCHEMA",
     "ONNX_PARITY_MACHINE",
+    "UMAT_EXPORT_SCHEMA",
     "USD_EXPORT_SCHEMA",
     "VTU_EXPORT_SCHEMA",
     "WEBGPU_ONNX_RELPATH",
@@ -91,6 +98,9 @@ __all__ = (
     "export_deformed_usd",
     "export_fields_to_vtu",
     "export_fmb_for_webgpu",
+    "export_pann_umat",
     "export_parametric_3d_to_fmu",
     "export_trajectory_to_pvd",
+    "render_umat_source",
+    "verify_umat_parity",
 )
