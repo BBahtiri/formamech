@@ -89,6 +89,35 @@ describe("RolloutView", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/went unstable/);
   });
 
+  it("says which part was pressed, with the material it assumed and the push that stays stable", () => {
+    wrap(
+      <RolloutView
+        rollout={rollout({
+          scenario: {
+            ...rollout().scenario,
+            kind: "sphere pressing your part, clamped at its bottom",
+            scene: "project_part",
+            grid_nodes: undefined,
+            spacing_mm: undefined,
+            workspace_dir: "study_3d",
+            n_contact_nodes: 20,
+            n_fixed_nodes: 20,
+            surface_edge_length_mm: 3,
+            contact_point_mm: [0, -1.5, 9],
+            youngs_modulus_mpa: 0.05,
+            poisson_ratio: 0.45,
+          },
+        })}
+      />,
+    );
+    const note = screen.getByText(/This is your part from study_3d/);
+    expect(note).toHaveTextContent(/20 upward-facing surface nodes at x = 0, y = -1.5 mm/);
+    expect(note).toHaveTextContent(/E = 0.05 MPa and Poisson ratio 0.45/);
+    expect(note).toHaveTextContent(/the material you typed here/);
+    expect(note).toHaveTextContent(/shallower than the surface element length \(3 mm here\)/);
+    expect(screen.queryByText(/not your part/)).toBeNull();
+  });
+
   it("skips the force chart when the depths do not match the forces", () => {
     wrap(<RolloutView rollout={rollout({ peak_reaction_force_n_per_env: [1] })} />);
     expect(screen.queryByRole("img", { name: /Peak reaction force/ })).toBeNull();
