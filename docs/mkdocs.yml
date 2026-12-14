@@ -35,6 +35,7 @@ nav:
       - Model qualification: qualification.md
       - Workbench: workbench.md
       - J2 elastoplasticity: plasticity.md
+      - Cyclic self-heating and energy audit: self-heating.md
       - Parametric CAD exploration: parametric_cad.md
       - 3D CAD and nonlinear FEM: workflow_3d.md
       - Industrial 3D scaling & copilot (v0.3): v3-capabilities.md

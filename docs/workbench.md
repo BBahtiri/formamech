@@ -35,7 +35,7 @@ npm --prefix frontend/workbench run build
 | --- | --- |
 | **Geometry** | Start from a sample part, or upload STEP/STP. See the mesh in 3D. |
 | **Material** | See which material is active and admitted. Identify a hyperelastic material from a full-field measurement. |
-| **Analysis** | Choose the physics (structural, multiphysics, soft-robot actuators and arms), run it as a job and see the fields on the part. |
+| **Analysis** | Choose the physics (structural, multiphysics, cyclic self-heating, soft-robot actuators and arms), run it as a job and see the fields on the part. Self-heating also shows the hysteresis loop, the temperature history and the energy accounts ([details](self-heating.md)). |
 | **Surrogate** | Train a parametric surrogate, drag its parameters and watch the trust tier, qualify it on unseen designs, check it across mesh sizes (agreement with FEM on independent remeshes, not an error bound), and decide with the reuse gate whether serving, adapting or re-solving is cheapest. |
 | **Design** | Lighten a part with topology optimisation, reshape it with FFD, or create an exact CAD part, each checked by a final FEM solve and exported as STEP. |
 | **Validate** | Choose the reference solver your accuracy claims are stated against (the built-in FEM or CalculiX), then bring physical evidence in: ground a simulation with tests and plan the next ones, calibrate a material from coupons, qualify a surrogate built elsewhere, screen an archive of CAE results. Each tool can load a synthetic example file that shows the layout. |
