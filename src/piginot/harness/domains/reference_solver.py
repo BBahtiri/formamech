@@ -100,6 +100,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
             "solver": resolved.document(),
             "applies_to": [
                 "surrogate.qualify_parametric_3d",
+                "surrogate.check_discretization_3d",
                 "surrogate.predict_parametric_3d (exact mode)",
             ],
             "earlier_claims": (

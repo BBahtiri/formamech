@@ -228,6 +228,43 @@ export interface ParametricQualification {
   reason: string;
 }
 
+/** discretization_check.json: how a 3D bundle and its FEM reference behave when the same designs are remeshed. */
+export interface DiscretizationMesh {
+  scale: number;
+  mesh_size_mm: number;
+  node_count: number;
+  fem: { converged: boolean; error: string | null };
+  surrogate: { accepted: boolean | null; reason: string };
+  field_relative_l2: {
+    surrogate_vs_same_mesh_fem: number | null;
+    surrogate_vs_finest_fem: number | null;
+    fem_vs_finest_fem: number | null;
+  };
+}
+
+export type DiscretizationVerdict = "MESH_STABLE" | "MESH_SENSITIVE" | "REFERENCE_NOT_CONVERGED" | "INCOMPLETE";
+
+export interface ParametricDiscretization {
+  schema: string;
+  bundle_hash: string;
+  spec_mesh_size_mm: number;
+  verdict: DiscretizationVerdict;
+  passed: boolean;
+  findings: string[];
+  summary: {
+    design_count: number;
+    tested_mesh_sizes_mm: number[];
+    worst_surrogate_error: number | null;
+    worst_surrogate_spread: number | null;
+    worst_reference_drift_at_spec_mesh: number | null;
+    designs_where_reference_noise_exceeds_surrogate_error: number;
+  };
+  designs: { instance_id: string; meshes: DiscretizationMesh[] }[];
+  /** The solver that produced the reference solutions. Absent only in reports written before it was recorded. */
+  reference_solver?: ReferenceSolverRecord;
+  scope: string;
+}
+
 /** Which solver produced the reference solutions behind a claim, as the qualification report records it. */
 export interface ReferenceSolverRecord {
   id: string;

@@ -14,6 +14,7 @@ Archive layout::
     resources/bundle/weights.safetensors
     resources/bundle/neural_material.safetensors   (only for neural materials)
     resources/qualification.json    (only when a matching, passing report is given)
+    resources/discretization_check.json   (only when a matching mesh-size check exists)
 
 Every step runs the ``fast`` serving mode, the only one cheap enough for
 co-simulation, and reports whether the design point lies inside the envelope the
@@ -368,6 +369,18 @@ def export_parametric_3d_to_fmu(
             )
         }
 
+    from piginot.training.parametric_3d_bundle_info import (
+        discretization_summary,
+        read_discretization_check,
+    )
+
+    discretization, _ = read_discretization_check(root, bundle_hash=bundle_hash)
+    if discretization is not None:
+        manifest_doc["discretization_check_sha256"] = _sha256(
+            canonical_json_bytes(discretization)
+        )
+        manifest_doc["discretization_summary"] = discretization_summary(discretization)
+
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -382,6 +395,11 @@ def export_parametric_3d_to_fmu(
             zf.writestr(
                 "resources/qualification.json",
                 canonical_json_bytes(qualification) + b"\n",
+            )
+        if discretization is not None:
+            zf.writestr(
+                "resources/discretization_check.json",
+                canonical_json_bytes(discretization) + b"\n",
             )
     return FmuExportResult(
         fmu_path=out,

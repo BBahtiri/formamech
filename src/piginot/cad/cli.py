@@ -245,7 +245,7 @@ def _run_cad_parametric(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
 
 
 def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
-    """Handle ``formamech cad parametric-3d sample|train|predict|qualify`` (V3-2)."""
+    """Handle ``formamech cad parametric-3d sample|train|predict|qualify|discretization``."""
     from piginot.cad.parametric_3d import (
         default_holed_block_3d_spec,
         default_l_bracket_3d_spec,
@@ -368,6 +368,39 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
             Path(args.output).parent.mkdir(parents=True, exist_ok=True)
             Path(args.output).write_bytes(canonical_json_bytes(doc) + b"\n")
         return doc, (0 if q_rep.passed else 2)
+
+    if action == "discretization":
+        from piginot.reference_solvers import resolve_reference_solver
+        from piginot.training.parametric_3d_bundle_info import (
+            write_discretization_check,
+        )
+        from piginot.training.parametric_3d_discretization import (
+            DiscretizationCheckConfig,
+            check_parametric_3d_discretization,
+        )
+
+        bundle = load_parametric_3d_bundle(Path(args.bundle))
+        reference = resolve_reference_solver(getattr(args, "reference_solver", None))
+        reference.require_material_model(bundle.physics.material_model)
+        d_rep = check_parametric_3d_discretization(
+            bundle,
+            backend=reference.backend,
+            config=DiscretizationCheckConfig(
+                holdout_count=int(args.count),
+                mesh_scales=tuple(float(v) for v in args.mesh_scales),
+                max_surrogate_error=float(args.max_surrogate_error),
+                max_surrogate_spread=float(args.max_surrogate_spread),
+                max_reference_drift=float(args.max_reference_drift),
+            ),
+        )
+        doc = {**d_rep.document(), "report_hash": d_rep.report_hash}
+        # Beside the bundle, like qualification.json: `surrogate.inspect_bundle`,
+        # the FMU export and the Workbench Surrogate page read it from there.
+        write_discretization_check(Path(args.bundle), d_rep.document())
+        if args.output is not None:
+            Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.output).write_bytes(canonical_json_bytes(doc) + b"\n")
+        return doc, (0 if d_rep.passed else 2)
 
     raise ValueError(f"unknown parametric-3d command: {action}")
 
