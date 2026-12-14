@@ -90,10 +90,22 @@ export interface DoctorCheck {
   license: string;
 }
 
+/** Which GPU runtime the installed PyTorch drives. `rocm` is AMD, `cuda` is NVIDIA. */
+export interface AcceleratorInfo {
+  backend: "cuda" | "rocm" | "none";
+  torch_build: "cuda" | "rocm" | "cpu";
+  device_available: boolean;
+  device_name: string | null;
+  hip_version: string | null;
+  cuda_version: string | null;
+}
+
 export interface Doctor {
   checks: DoctorCheck[];
   all_ok: boolean;
   cuda_available: boolean | null;
+  /** Absent on servers that predate device reporting, null when PyTorch is not installed. */
+  accelerator?: AcceleratorInfo | null;
 }
 
 export interface Measurement {

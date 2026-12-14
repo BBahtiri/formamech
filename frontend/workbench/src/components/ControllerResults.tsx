@@ -2,6 +2,7 @@ import { Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge } from ".
 import { formatNumber } from "../lib/run";
 import {
   type ArmRun,
+  type CoupledRollout,
   type MpcResult,
   type SlipSweep,
   type WrenchTrace,
@@ -22,6 +23,8 @@ export const isWrenchTrace = (r: unknown): r is WrenchTrace =>
   typeof r === "object" && r !== null && "force_magnitude_n" in r;
 export const isSlipSweep = (r: unknown): r is SlipSweep =>
   typeof r === "object" && r !== null && "max_slip_ratio" in r;
+export const isCoupledRollout = (r: unknown): r is CoupledRollout =>
+  typeof r === "object" && r !== null && "object_backend" in r && "tool_z_two_way_mm" in r;
 
 /** MPC closed loop: did it reach the target, was it fast enough, and what did the filter do. */
 export function MpcView({ result }: { result: MpcResult }) {
@@ -435,6 +438,105 @@ export function WrenchTraceView({ trace }: { trace: WrenchTrace }) {
           The peak is the load a simulator saw. Use it to check a design against the loads it will meet, for
           example the force limit you give the MuJoCo and ROS 2 exports on the Deliver page.
         </p>
+      </div>
+    </Card>
+  );
+}
+
+/** A tool pressing a lattice with one-way and two-way coupling: how much does feeding the reaction back matter. */
+export function RolloutView({ rollout }: { rollout: CoupledRollout }) {
+  const newton = rollout.object_backend === "newton";
+  const depths = rollout.scenario.push_depths_mm;
+  const unstable = rollout.warnings.length > 0;
+  const csv = () =>
+    downloadText(
+      "coupled-rollout.csv",
+      toCsv([
+        { header: "time_s", values: rollout.times_s },
+        { header: "tool_z_command_mm_deepest", values: rollout.tool_z_command_mm },
+        { header: "tool_z_two_way_mm_deepest", values: rollout.tool_z_two_way_mm },
+        { header: "tool_shortfall_mean_mm", values: rollout.tool_divergence_mean_mm },
+        { header: "tool_shortfall_max_mm", values: rollout.tool_divergence_max_mm },
+        { header: "object_difference_mean_mm", values: rollout.object_divergence_mean_mm },
+        { header: "object_difference_max_mm", values: rollout.object_divergence_max_mm },
+      ]),
+    );
+  return (
+    <Card featured>
+      <div className="stack">
+        <div className="row spread">
+          <div className="row">
+            <h3 style={{ margin: 0 }}>Tool and object, coupled</h3>
+            <StatusBadge tone={newton ? "ok" : "fallback"}>{newton ? "Newton solver" : "built-in stand-in"}</StatusBadge>
+          </div>
+          <ReceiptChip sha={rollout.receipt_sha256} />
+        </div>
+        {unstable ? (
+          <div className="banner" role="alert">
+            {rollout.warnings.map((w) => (
+              <span key={w}>{w}</span>
+            ))}
+          </div>
+        ) : null}
+        <div className="grid grid-3">
+          <Stat
+            label="Largest tool shortfall"
+            value={`${formatNumber(rollout.max_tool_divergence_mm)} mm`}
+            hint="how far short of the command the tool stops once the object pushes back"
+          />
+          <Stat
+            label="Object difference, one-way vs two-way"
+            value={`${formatNumber(rollout.mean_object_divergence_mm)} mm`}
+            hint="mean over nodes, environments and steps"
+          />
+          <Stat
+            label="Throughput"
+            value={`${formatNumber(rollout.env_steps_per_second)} steps/s`}
+            hint={`${rollout.batch_size} environments x ${rollout.steps} steps on ${rollout.device} in ${formatNumber(rollout.total_wall_time_s)} s`}
+          />
+        </div>
+        <MultiLineChart
+          ariaLabel="Tool height, commanded and reached"
+          x={rollout.times_s}
+          xLabel="Time (s)"
+          yLabel="Tool height (mm)"
+          series={[
+            { label: "Commanded", y: rollout.tool_z_command_mm, color: "var(--chart-1)", dashed: true },
+            { label: "Reached with two-way coupling", y: rollout.tool_z_two_way_mm, color: "var(--chart-2)" },
+          ]}
+        />
+        <MultiLineChart
+          ariaLabel="Tool shortfall over time"
+          x={rollout.times_s}
+          xLabel="Time (s)"
+          yLabel="Tool shortfall (mm)"
+          series={[
+            { label: "Mean over environments", y: rollout.tool_divergence_mean_mm, color: "var(--chart-2)" },
+            { label: "Worst environment", y: rollout.tool_divergence_max_mm, color: "var(--chart-3)" },
+          ]}
+        />
+        {depths.length > 1 && rollout.peak_reaction_force_n_per_env.length === depths.length ? (
+          <MultiLineChart
+            ariaLabel="Peak reaction force against push depth"
+            x={depths}
+            xLabel="Push depth (mm)"
+            yLabel="Peak reaction force (N)"
+            series={[{ label: "Peak reaction force", y: rollout.peak_reaction_force_n_per_env, color: "var(--chart-2)" }]}
+          />
+        ) : null}
+        <div className="row">
+          <Button variant="secondary" onClick={csv}>
+            Download CSV
+          </Button>
+        </div>
+        <EpistemicBanner>
+          This is a built-in test scene: a sphere pressing a clamped {rollout.scenario.grid_nodes.join(" x ")} node
+          lattice of {rollout.scenario.n_tets} tetrahedra, not your part. {rollout.object_model} moves the object, and
+          the contact is a penalty force. It shows how much the coupling matters for a controller, in simulation only.
+          {newton
+            ? " Newton ran on this machine; the run is only stable while the deepest push stays shallower than the node spacing."
+            : " The stand-in is a spring-damper, so install the Newton plugin for an elastic solid."}
+        </EpistemicBanner>
       </div>
     </Card>
   );
