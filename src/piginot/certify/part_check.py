@@ -258,6 +258,30 @@ def face_areas_mm2(mesh: CanonicalMesh3D) -> dict[str, float]:
     return out
 
 
+def face_outward_normals(mesh: CanonicalMesh3D) -> dict[str, FloatArray]:
+    """Unit outward normal of every tagged face, from the area-weighted surface triangles.
+
+    The surface triangles of a mesh are wound outward, so the summed cross product of a
+    face points out of the solid. For a curved face it is the mean normal, which is only
+    meaningful for flat faces; callers use it for flat faces.
+    """
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    tris = np.asarray(mesh.surface_triangles, dtype=np.int64)
+    out: dict[str, FloatArray] = {}
+    for tag, ids in mesh.semantic_face_tags.items():
+        if not ids:
+            continue
+        sub = tris[np.asarray(ids, dtype=np.int64)]
+        cross = np.cross(
+            nodes[sub[:, 1]] - nodes[sub[:, 0]], nodes[sub[:, 2]] - nodes[sub[:, 0]]
+        )
+        vec = np.sum(cross, axis=0)
+        norm = float(np.linalg.norm(vec))
+        if norm > 1.0e-15:
+            out[tag] = np.asarray(vec / norm, dtype=np.float64)
+    return out
+
+
 def net_force_n(
     tractions: Sequence[TractionBC3D], areas_mm2: Mapping[str, float]
 ) -> FloatArray:
@@ -905,6 +929,7 @@ __all__ = (
     "ScenarioOutcome",
     "classify_verdict",
     "face_areas_mm2",
+    "face_outward_normals",
     "net_force_n",
     "neo_hookean_material_spec",
     "part_check_receipt",

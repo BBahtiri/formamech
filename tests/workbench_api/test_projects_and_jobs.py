@@ -178,6 +178,39 @@ def test_a_brief_that_no_longer_fits_is_not_offered_for_checking(
     assert doc["next_action"]["title"] != "Check your part"
 
 
+def test_project_lists_candidate_rankings_and_keeps_variants_out_of_the_geometry(
+    tmp_path: Path,
+) -> None:
+    ws = _write_brief_workspace(tmp_path)
+    (ws / "candidates_3d" / "steps" / "family-s1").mkdir(parents=True)
+    (ws / "candidates_3d" / "steps" / "family-s1" / "v000.step").write_text("ISO-10303")
+    (ws / "candidates_3d" / "ranking.json").write_text(
+        json.dumps(
+            {
+                "schema": "formamech.candidate-ranking-3d-v1",
+                "receipt_sha256": "cd",
+                "summary": {
+                    "n_candidates": 4,
+                    "certified_parts": 2,
+                    "best_candidate_id": "family-s1-v000",
+                },
+            }
+        )
+    )
+    (ws / "other").mkdir()
+    (ws / "other" / "ranking.json").write_text(json.dumps({"schema": "x"}))
+    doc = ProjectStore(tmp_path).describe()
+    (row,) = doc["rankings"]
+    assert row["workspace"] == "study_3d"
+    assert row["path"] == "study_3d/candidates_3d/ranking.json"
+    assert (row["n_candidates"], row["certified_parts"]) == (4, 2)
+    assert row["best_candidate_id"] == "family-s1-v000"
+    # the variants are alternatives under test: not project geometry, never a reason for "stale"
+    assert all("candidates_3d" not in g["path"] for g in doc["geometry"])
+    files = ProjectStore(tmp_path).list_files([".step"])
+    assert any("candidates_3d" in f["path"] for f in files)
+
+
 def test_an_unreadable_brief_does_not_break_the_scan(tmp_path: Path) -> None:
     ws = tmp_path / "w"
     ws.mkdir()

@@ -332,3 +332,22 @@ def test_part_check_capabilities_are_listed_on_their_pages(client: TestClient) -
         "x-presets"
     ]
     assert presets["steel-s355"]["allowable_von_mises_mpa"] == 355.0
+
+
+def test_candidate_capabilities_are_listed_on_the_design_page(
+    client: TestClient,
+) -> None:
+    items = {
+        c["name"]: c
+        for c in client.get(f"{API_PREFIX}/capabilities", headers=AUTH).json()
+    }
+    assert items["design.rank_candidates_3d"]["page"] == "design"
+    assert items["design.rank_candidates_3d"]["cost_class"] == "SOLVER_ORACLE"
+    assert items["design.adopt_candidate_3d"]["page"] == "design"
+    doc = client.get(
+        f"{API_PREFIX}/capabilities/design.rank_candidates_3d", headers=AUTH
+    ).json()
+    family = doc["input_schema"]["properties"]["families"]["items"]["properties"][
+        "family"
+    ]
+    assert "parametric-l-bracket" in family["enum"]
