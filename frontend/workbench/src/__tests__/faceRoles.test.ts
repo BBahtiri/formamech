@@ -62,6 +62,17 @@ describe("faces of a preview", () => {
     expect(describeFace(b)).toBe("curved face · 160 mm² · on the z max side");
   });
 
+  it("does not call a cylinder a side of the bounding box", () => {
+    const mesh = {
+      ...preview,
+      face_groups: [{ face_tag: "face-0007", area_mm2: 197, triangle_indices: [], kind: "cylindrical" }],
+      bbox_classification: { x_min: [], cylindrical: ["face-0007"] },
+    } as unknown as typeof preview;
+    const [cyl] = facesFromPreview(mesh) as [FaceInfo];
+    expect(cyl.sides).toEqual([]);
+    expect(describeFace(cyl)).toBe("cylinder · 197 mm²");
+  });
+
   it("names the axis of a normal only when it clearly points along one", () => {
     expect(normalLabel([0, 0.999, 0])).toBe("+y");
     expect(normalLabel([0, 0, -1])).toBe("−z");

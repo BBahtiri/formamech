@@ -69,10 +69,14 @@ export function normalLabel(n: number[] | null | undefined): string {
 /** "x min" for the tag "x_min" of the bounding-box classification. */
 export const sideLabel = (side: string): string => side.replace("_", " ");
 
+const BBOX_SIDE = /^[xyz]_(min|max)$/;
+
 /** Faces of a preview, with the side of the bounding box they lie on. */
 export function facesFromPreview(preview: PreviewMesh): FaceInfo[] {
   const sides = new Map<string, string[]>();
   for (const [side, tags] of Object.entries(preview.bbox_classification ?? {})) {
+    // The classification also lists the cylindrical faces; those are not on a side of the box.
+    if (!BBOX_SIDE.test(side)) continue;
     for (const tag of tags) sides.set(tag, [...(sides.get(tag) ?? []), side]);
   }
   return preview.face_groups.map((g) => ({
