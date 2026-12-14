@@ -264,6 +264,56 @@ def register_controller_capabilities(reg: CapabilityRegistry) -> None:
     )
 
 
+# Most nodes a project part may have in the co-simulation, per object backend. The built-in
+# stand-in moves every node each step, and Newton integrates every element every substep.
+_PART_NODE_LIMIT = {"builtin": 20000, "newton": 3000}
+# Newton element-substeps (elements x substeps x environment-steps) one call may use. The lattice
+# default at its call limits is about 5e6; a CPU runs roughly 1e5 of them a second.
+_NEWTON_WORK_LIMIT = 8.0e6
+
+
+def _check_newton_cost(
+    nodes_mm: Any,
+    tets: Any,
+    *,
+    youngs_mpa: float,
+    poisson: float,
+    dt_s: float,
+    env_steps: int,
+) -> None:
+    """Refuse a stiff or fine part that the explicit Newton solver cannot step in reasonable time.
+
+    Newton integrates explicitly, so a stiff or finely meshed part needs many substeps per frame.
+    The plugin stops at 4000; long before that a call would run for minutes, so the work is capped.
+    """
+    from piginot.robotics.newton_warp_bridge import (
+        NEWTON_MAX_SUBSTEPS,
+        newton_substeps_per_step,
+    )
+
+    sub = newton_substeps_per_step(
+        nodes_mm, tets, youngs_mpa=youngs_mpa, poisson=poisson, dt_s=dt_s
+    )
+    n_tets = int(tets.shape[0])
+    advice = (
+        "Its explicit time step shrinks with the smallest element and grows with the stiffness, "
+        "so it suits soft parts (pads, grippers, skins). Lower youngs_modulus_mpa, mesh the part "
+        "more coarsely, or use the built-in backend."
+    )
+    if sub > NEWTON_MAX_SUBSTEPS:
+        raise ValueError(
+            f"At E = {youngs_mpa:g} MPa the Newton solver needs {sub} substeps per step on this "
+            f"part (it stops at {NEWTON_MAX_SUBSTEPS}). {advice}"
+        )
+    allowed = int(_NEWTON_WORK_LIMIT // (float(sub) * n_tets))
+    if env_steps > allowed:
+        raise ValueError(
+            f"At E = {youngs_mpa:g} MPa the Newton solver needs {sub} substeps per step on "
+            f"{n_tets} tetrahedra, so one call can run {allowed} environment-steps "
+            f"(batch_size x steps) and you asked for {env_steps}. {advice}"
+        )
+
+
 def _numbers(value: Any) -> list[float]:
     """Flatten a number or a list of numbers (for the finite check on a result)."""
     if isinstance(value, (int, float)):
@@ -346,8 +396,12 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
     def _rollout_newton(
         ctx: HarnessContext, args: Mapping[str, Any]
     ) -> Mapping[str, Any]:
+        import hashlib
         from importlib.metadata import entry_points
 
+        import numpy as np
+
+        from piginot.contracts.units import Unit
         from piginot.harness.circuit_breaker import BackendUnavailableError
         from piginot.robotics.newton_scenarios import build_push_scenario
         from piginot.robotics.newton_warp_bridge import (
@@ -378,8 +432,11 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
                 "or run with backend 'builtin'."
             )
 
+        scene = str(args.get("scene", "lattice"))
         grid = tuple(int(v) for v in args.get("grid_nodes", [5, 5, 3]))
-        if len(grid) != 3 or not all(2 <= v <= 9 for v in grid):
+        if scene == "lattice" and (
+            len(grid) != 3 or not all(2 <= v <= 9 for v in grid)
+        ):
             raise ValueError("grid_nodes must be [nx, ny, nz] with 2 to 9 nodes each")
         batch = int(args.get("batch_size", 8))
         steps = int(args.get("steps", 120))
@@ -409,52 +466,167 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
                 f"backend {backend!r} allows batch_size 1..{limits[0]}, steps 2..{limits[1]} "
                 f"and batch_size x steps up to {limits[2]}"
             )
-        scenario = build_push_scenario(
-            grid_nodes=(grid[0], grid[1], grid[2]),
-            spacing_mm=float(args.get("spacing_mm", 5.0)),
-            batch_size=batch,
-            steps=steps,
-            push_depth_mm=float(args.get("push_depth_mm", 3.0)),
-            depth_spread=float(args.get("depth_spread", 0.5)),
-            contact_radius_mm=float(args.get("contact_radius_mm", 10.0)),
+        youngs_mpa = float(args.get("youngs_modulus_mpa", 0.05))
+        poisson = float(args.get("poisson_ratio", 0.45))
+        contact_stiffness = float(args.get("object_stiffness_n_per_mm", 0.6))
+        contact_damping: float | None = (
+            float(args["contact_damping_n_s_per_mm"])
+            if "contact_damping_n_s_per_mm" in args
+            else None
         )
+        scene_info: dict[str, Any]
+        if scene == "project_part":
+            from piginot.robotics.newton_scenarios import (
+                build_part_push_scenario,
+                part_arrays_from_mesh,
+                part_contact_damping_n_s_per_mm,
+            )
+            from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
+
+            if "youngs_modulus_mpa" not in args:
+                raise ValueError(
+                    "scene 'project_part' needs youngs_modulus_mpa: the mesh does not store what "
+                    "the part is made of, so say it here (MPa) rather than get a stiffness I made up"
+                )
+            ws_path = ctx.resolve_path(
+                str(
+                    args.get(
+                        "workspace_dir",
+                        ctx.state_kv.get("last_3d_workspace", "study_3d"),
+                    )
+                )
+            )
+            ws = Workbench3DWorkspace(ws_path)
+            mesh = ws.load_mesh()
+            if mesh is None:
+                raise FileNotFoundError(
+                    f"no 3D mesh in workspace {ctx.relative_path(ws_path)}: mesh a part on the "
+                    "Geometry page first, or use scene 'lattice'"
+                )
+            part_nodes, part_tets, part_tris = part_arrays_from_mesh(mesh)
+            limit = _PART_NODE_LIMIT[backend]
+            if part_nodes.shape[0] > limit:
+                raise ValueError(
+                    f"the part has {part_nodes.shape[0]} nodes; backend {backend!r} takes at most "
+                    f"{limit} in this co-simulation. Mesh it more coarsely."
+                )
+            push = args.get("push_depth_mm")
+            radius = args.get("contact_radius_mm")
+            scenario = build_part_push_scenario(
+                part_nodes,
+                part_tets,
+                part_tris,
+                batch_size=batch,
+                steps=steps,
+                push_depth_mm=None if push is None else float(push),
+                depth_spread=float(args.get("depth_spread", 0.5)),
+                contact_radius_mm=None if radius is None else float(radius),
+                support_height_fraction=float(args.get("support_height_fraction", 0.1)),
+                contact_xy_mm=args.get("contact_xy_mm"),
+            )
+            edge_mm = float(scenario.edge_length_mm or 0.0)
+            if "object_stiffness_n_per_mm" not in args:
+                # One element edge of the part: E (N/mm^2) times its length (mm).
+                contact_stiffness = youngs_mpa * edge_mm
+            if contact_damping is None:
+                contact_damping = part_contact_damping_n_s_per_mm(edge_mm, dt_s)
+            mesh_sha = (
+                hashlib.sha256(ws.mesh_path.read_bytes()).hexdigest()
+                if ws.mesh_path.is_file()
+                else ""
+            )
+            scene_info = {
+                "kind": "sphere pressing your part, clamped at its bottom",
+                "scene": "project_part",
+                "workspace_dir": ctx.relative_path(ws_path),
+                "mesh_sha256": mesh_sha,
+                "mesh_unit": Unit(mesh.unit).value,
+                "n_fixed_nodes": len(scenario.fixed_nodes),
+                "n_contact_nodes": int(
+                    0 if scenario.contact_nodes is None else scenario.contact_nodes.size
+                ),
+                "surface_edge_length_mm": edge_mm,
+                "contact_point_mm": list(scenario.contact_point_mm or ()),
+                "support_z_mm": scenario.support_z_mm,
+                "youngs_modulus_mpa": youngs_mpa,
+                "poisson_ratio": poisson,
+                "contact_stiffness_n_per_mm": contact_stiffness,
+                "contact_damping_n_s_per_mm": contact_damping,
+            }
+        else:
+            scenario = build_push_scenario(
+                grid_nodes=(grid[0], grid[1], grid[2]),
+                spacing_mm=float(args.get("spacing_mm", 5.0)),
+                batch_size=batch,
+                steps=steps,
+                push_depth_mm=float(args.get("push_depth_mm", 3.0)),
+                depth_spread=float(args.get("depth_spread", 0.5)),
+                contact_radius_mm=float(args.get("contact_radius_mm", 10.0)),
+            )
+            scene_info = {
+                "kind": "sphere pressing a clamped lattice",
+                "scene": "lattice",
+                "grid_nodes": list(grid),
+                "spacing_mm": float(args.get("spacing_mm", 5.0)),
+            }
         backend_options: dict[str, Any] | None = None
         if backend == "newton":
+            if scene == "project_part":
+                _check_newton_cost(
+                    scenario.nodes_mm,
+                    scenario.tets,
+                    youngs_mpa=youngs_mpa,
+                    poisson=poisson,
+                    dt_s=dt_s,
+                    env_steps=batch * steps,
+                )
             backend_options = {
                 "tets": scenario.tets,
-                "youngs_mpa": float(args.get("youngs_modulus_mpa", 0.05)),
-                "poisson": float(args.get("poisson_ratio", 0.45)),
+                "youngs_mpa": youngs_mpa,
+                "poisson": poisson,
                 "fixed_nodes": scenario.fixed_nodes,
                 "damping": float(args.get("damping", 5.0)),
             }
+        # Left out, the rollout keeps its own damping default (the lattice's).
+        damping_option: dict[str, Any] = (
+            {}
+            if contact_damping is None
+            else {"object_damping_n_s_per_mm": contact_damping}
+        )
         summary = run_batched_newton_rollout(
             scenario.nodes_mm,
             scenario.tool_traj_mm,
             dt_s=dt_s,
             tool_kp_n_per_mm=float(args.get("tool_stiffness_n_per_mm", 1.5)),
-            object_stiffness_n_per_mm=float(args.get("object_stiffness_n_per_mm", 0.6)),
+            object_stiffness_n_per_mm=contact_stiffness,
+            **damping_option,
             contact_radius_mm=scenario.contact_radius_mm,
             object_step_fn=None if backend == "builtin" else "newton",
             object_backend_options=backend_options,
+            contact_nodes=scenario.contact_nodes,
             record_traces=True,
         )
         doc = summary.document()
         ctx.set_receipt(str(doc["receipt_sha256"]))
         traces = dict(summary.traces or {})
         warnings: list[str] = []
-        lattice_height_mm = float(scenario.top_z_mm)
+        object_height_mm = float(np.ptp(scenario.nodes_mm[:, 2]))
         peak_object_div = max(traces.get("object_divergence_max_mm", [0.0]) or [0.0])
         if (
             not all(
                 math.isfinite(float(v)) for key in traces for v in _numbers(traces[key])
             )
-            or peak_object_div > 2.0 * lattice_height_mm
+            or peak_object_div > 2.0 * object_height_mm
+            # The one-way and two-way objects differ only by how far the tool falls short of its
+            # command, so on average their nodes cannot end further apart than the deepest push.
+            or peak_object_div > float(np.max(scenario.push_depths_mm))
         ):
             warnings.append(
                 "The object model went unstable in at least one environment (the one-way and "
-                f"two-way objects ended {peak_object_div:.4g} mm apart on a {lattice_height_mm:g} mm "
-                "tall lattice). Do not read the divergence numbers: use a shallower push, a softer "
-                "contact stiffness or a smaller step."
+                f"two-way objects ended {peak_object_div:.4g} mm apart on average, after a push of "
+                f"at most {float(np.max(scenario.push_depths_mm)):.4g} mm on a "
+                f"{object_height_mm:g} mm tall object). Do not read the divergence numbers: use a "
+                "shallower push, a softer contact stiffness, less contact damping or a smaller step."
             )
         return {
             **doc,
@@ -468,11 +640,9 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
             "newton_installed": is_newton_available(),
             "warp_installed": is_warp_available(),
             "scenario": {
-                "kind": "sphere pressing a clamped lattice",
+                **scene_info,
                 "n_nodes": int(scenario.nodes_mm.shape[0]),
                 "n_tets": int(scenario.tets.shape[0]),
-                "grid_nodes": list(grid),
-                "spacing_mm": float(args.get("spacing_mm", 5.0)),
                 "contact_radius_mm": scenario.contact_radius_mm,
                 "dt_s": dt_s,
                 "push_depths_mm": [float(v) for v in scenario.push_depths_mm],
@@ -486,7 +656,7 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
             domain=CapabilityDomain.SURROGATE,
             summary="Co-simulate a compliant tool pressing a deformable object in parallel environments, one-way against two-way coupled.",
             description=(
-                "Presses a sphere into a clamped lattice in B parallel environments, each to a "
+                "Presses a sphere into a clamped lattice or a part in B parallel environments, each to a "
                 "different depth, with the batched Newton/Warp coupler (zero-copy DLPack). The "
                 "one-way run moves the tool along its command and ignores the object's reaction; the "
                 "two-way run lets the compliant tool react to the contact force with a Schur-"
@@ -494,7 +664,11 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
                 "and how much the object moves differently, per step. The object model is the "
                 "built-in spring-damper stand-in by default, or the Newton tetrahedral Neo-Hookean "
                 "solver with backend 'newton' (needs the optional newton, warp-lang and "
-                "formamech-newton packages). The scene is a built-in lattice, not your part."
+                "formamech-newton packages). The scene is the built-in lattice by default; with "
+                "scene 'project_part' it is the 3D mesh of this project, clamped at its bottom and "
+                "pressed from above, with the contact on its upward-facing surface and the "
+                "material given as youngs_modulus_mpa and poisson_ratio. Simulation only: the "
+                "contact is a penalty force and the Newton solid is linear tetrahedra."
             ),
             input_schema={
                 "type": "object",
@@ -504,12 +678,48 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
                         "enum": ["builtin", "newton"],
                         "default": "builtin",
                     },
+                    "scene": {
+                        "type": "string",
+                        "enum": ["lattice", "project_part"],
+                        "default": "lattice",
+                        "description": (
+                            "lattice: the built-in test lattice. project_part: the 3D mesh of this "
+                            "project, pressed from above and clamped at its bottom; needs "
+                            "youngs_modulus_mpa."
+                        ),
+                    },
+                    "workspace_dir": {
+                        "type": "string",
+                        "description": "project_part only: the 3D study that holds the mesh (default: the last one meshed, else study_3d).",
+                    },
+                    "support_height_fraction": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 0.5,
+                        "default": 0.1,
+                        "description": "project_part only: the lowest share of the part's height that is clamped.",
+                    },
+                    "contact_xy_mm": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "description": "project_part only: where the tool comes down, [x, y] in mm (default: the middle of the top surface).",
+                    },
                     "batch_size": {"type": "integer", "minimum": 1, "maximum": 64},
                     "steps": {"type": "integer", "minimum": 2, "maximum": 400},
                     "dt_s": {"type": "number", "exclusiveMinimum": 0.0, "maximum": 0.1},
-                    "push_depth_mm": {"type": "number", "exclusiveMinimum": 0.0},
+                    "push_depth_mm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "description": "Nominal push in mm (lattice: 3). project_part: default a quarter of the surface element length.",
+                    },
                     "depth_spread": {"type": "number", "minimum": 0.0, "maximum": 0.95},
-                    "contact_radius_mm": {"type": "number", "exclusiveMinimum": 0.0},
+                    "contact_radius_mm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "description": "Sphere radius in mm (lattice: 10). project_part: default twice the surface element length.",
+                    },
                     "grid_nodes": {
                         "type": "array",
                         "items": {"type": "integer", "minimum": 2, "maximum": 9},
@@ -524,11 +734,17 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
                     "object_stiffness_n_per_mm": {
                         "type": "number",
                         "exclusiveMinimum": 0.0,
+                        "description": "Contact stiffness per node (lattice: 0.6). project_part: default E times the surface element length.",
+                    },
+                    "contact_damping_n_s_per_mm": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "description": "Contact damping per node in N s/mm (lattice: 0.04). project_part: default half of what one step can carry, from the mass of an element-sized node, which is orders of magnitude lower.",
                     },
                     "youngs_modulus_mpa": {
                         "type": "number",
                         "exclusiveMinimum": 0.0,
-                        "description": "Newton backend only.",
+                        "description": "The Newton solid's Young's modulus (lattice: 0.05). Required for project_part, where it also sets the contact stiffness.",
                     },
                     "poisson_ratio": {
                         "type": "number",

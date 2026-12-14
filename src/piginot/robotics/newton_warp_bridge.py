@@ -157,6 +157,7 @@ class BatchedNewtonWarpCoupler:
         viscous_damping_n_s_per_mm: float = 0.02,
         residual_model: nn.Module | None = None,
         wrench_center_mm: tuple[float, float, float] | None = None,
+        contact_nodes: Sequence[int] | NDArray[np.int64] | None = None,
         dtype: torch.dtype = torch.float64,
         device: str | torch.device | None = None,
     ) -> None:
@@ -177,6 +178,19 @@ class BatchedNewtonWarpCoupler:
                 "object_nodes_mm must have shape (N, 3) or (B, N, 3) with N >= 1"
             )
         self.object_nodes_mm = nodes_t.contiguous()
+        # ``None`` lets every node inside a contact geometry take load; otherwise only the listed
+        # nodes can (the surface of a part, so the tool does not load its inside or its far side).
+        self.contact_node_mask: torch.Tensor | None = None
+        if contact_nodes is not None:
+            n_nodes = int(self.object_nodes_mm.shape[-2])
+            idx = np.asarray(contact_nodes, dtype=np.int64).ravel()
+            if idx.size == 0 or int(idx.min()) < 0 or int(idx.max()) >= n_nodes:
+                raise ValueError(
+                    "contact_nodes must be non-empty indices below the node count"
+                )
+            mask = torch.zeros(n_nodes, dtype=dtype, device=self.object_nodes_mm.device)
+            mask[torch.as_tensor(idx, device=mask.device)] = 1.0
+            self.contact_node_mask = mask
         self.elastic_stiffness = float(max(elastic_stiffness_n_per_mm, 1.0e-6))
         self.viscous_damping = float(max(viscous_damping_n_s_per_mm, 0.0))
         self.residual_model = residual_model
@@ -263,6 +277,10 @@ class BatchedNewtonWarpCoupler:
             dist = torch.sqrt((diff * diff).sum(dim=-1) + 1.0e-12)  # (B, N)
             raw_pen = float(geom.radius_mm) - dist
             active_mask = (raw_pen > 0.0).to(dtype=dtype)
+            if self.contact_node_mask is not None:
+                active_mask = active_mask * self.contact_node_mask.to(
+                    dtype=dtype, device=device
+                ).unsqueeze(0)
             pen = torch.relu(raw_pen)
             normal = diff / dist.unsqueeze(-1)  # (B, N, 3)
 
@@ -441,6 +459,45 @@ def resolve_object_step_backend(
     return step
 
 
+# The formamech-newton plugin stops a step that needs more explicit substeps than this.
+NEWTON_MAX_SUBSTEPS: Final = 4000
+
+
+def newton_substeps_per_step(
+    nodes_mm: FloatArray,
+    tets: NDArray[np.int64],
+    *,
+    youngs_mpa: float,
+    poisson: float,
+    dt_s: float,
+    density_kg_m3: float = 1000.0,
+) -> int:
+    """Explicit substeps the Newton object model needs per coupling step of ``dt_s``.
+
+    Same rule as the ``formamech-newton`` plugin (``NewtonObjectStep.stable_dt``): the substep is
+    0.4 times the smallest tetrahedron edge over the dilatational wave speed. It is repeated here
+    so a request can be refused before the optional plugin is loaded.
+    """
+    if not (0.0 < poisson < 0.5) or youngs_mpa <= 0.0 or density_kg_m3 <= 0.0:
+        raise ValueError(
+            "youngs_mpa and density must be positive and poisson must lie in (0, 0.5)"
+        )
+    e_pa = youngs_mpa * 1.0e6
+    mu = e_pa / (2.0 * (1.0 + poisson))
+    lam = e_pa * poisson / ((1.0 + poisson) * (1.0 - 2.0 * poisson))
+    wave_speed = float(np.sqrt((lam + 2.0 * mu) / density_kg_m3))
+    nodes = np.asarray(nodes_mm, dtype=np.float64)
+    cells = np.asarray(tets, dtype=np.int64)
+    pairs = np.concatenate(
+        [cells[:, [a, b]] for a in range(4) for b in range(a + 1, 4)]
+    )
+    h_min_m = float(
+        np.linalg.norm(nodes[pairs[:, 0]] - nodes[pairs[:, 1]], axis=1).min()
+    )
+    stable_dt = 0.4 * (h_min_m * 1.0e-3) / wave_speed
+    return max(1, int(np.ceil(dt_s / stable_dt)))
+
+
 def run_batched_newton_rollout(
     initial_object_nodes_mm: FloatArray | torch.Tensor,
     commanded_tool_traj_mm: FloatArray | torch.Tensor,  # (T, B, 3)
@@ -456,6 +513,7 @@ def run_batched_newton_rollout(
     | str
     | None = None,
     object_backend_options: Mapping[str, Any] | None = None,
+    contact_nodes: Sequence[int] | NDArray[np.int64] | None = None,
     device: str | torch.device | None = None,
     record_traces: bool = False,
 ) -> BatchedRolloutSummary:
@@ -502,6 +560,7 @@ def run_batched_newton_rollout(
         nodes0_b,
         elastic_stiffness_n_per_mm=object_stiffness_n_per_mm,
         viscous_damping_n_s_per_mm=object_damping_n_s_per_mm,
+        contact_nodes=contact_nodes,
         device=dev,
     )
 
@@ -661,6 +720,7 @@ def export_newton_warp_scene_manifest(
 
 
 __all__ = (
+    "NEWTON_MAX_SUBSTEPS",
     "NEWTON_WARP_BRIDGE_SCHEMA",
     "NEWTON_WARP_ROLLOUT_SCHEMA",
     "BatchedCoupledOutput",
@@ -670,6 +730,7 @@ __all__ = (
     "from_dlpack_zero_copy",
     "is_newton_available",
     "is_warp_available",
+    "newton_substeps_per_step",
     "run_batched_newton_rollout",
     "to_warp_or_dlpack",
 )
