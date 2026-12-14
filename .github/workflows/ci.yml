@@ -30,7 +30,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libglu1-mesa calculix-ccx
+          sudo apt-get install -y libglu1-mesa gfortran calculix-ccx
       - name: Install development environment
         run: |
           python -m pip install --upgrade pip

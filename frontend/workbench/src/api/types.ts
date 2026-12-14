@@ -307,6 +307,34 @@ export interface MaterialIdentification {
   epistemic_note: string;
 }
 
+export interface UmatParity {
+  status: "verified" | "failed" | "not_run";
+  reason?: string;
+  n_points?: number;
+  max_relative_stress_error?: number;
+  max_relative_tangent_error?: number;
+  max_relative_tangent_asymmetry?: number;
+  stress_tolerance?: number;
+  tangent_tolerance?: number;
+  cutback_at_inadmissible_deformation?: boolean;
+  compiler?: string;
+  scope: string;
+}
+
+export interface UmatExportResult {
+  name: string;
+  model_name: string;
+  material_content_hash: string;
+  invariant_basis: string;
+  hidden_dims: number[];
+  source_sha256: string;
+  output_dir: string;
+  files: string[];
+  conventions: Record<string, string | number>;
+  parity: UmatParity;
+  scope: string;
+}
+
 export interface LedgerEntry {
   index: number;
   capability: string;

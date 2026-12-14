@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Legacy Streamlit job history:** the recorded-job picker keeps the job you chose when a background job finishes and its label changes. A rebuilt picker that briefly reports no choice no longer sends you back to the newest job. The two browser tests that watch job polling now wait for the page to finish its run before they look at it, which removes a flake on slow runners.
+
 ### Added (reference solver)
 
 - **Choose the solver a claim is stated against.** The Validate page has a Reference solver card: the built-in FEM (the default) or CalculiX when `ccx` is installed. Solvers that cannot be used are listed with the reason instead of being hidden (not installed, with what to do; or no adapter that could be trusted yet). New capabilities `validate.list_reference_solvers` and `validate.select_reference_solver`, a read-only `GET /api/v1/reference-solvers`, `--reference-solver` on `formamech cad parametric-3d qualify` and `predict`, and the solvers in `formamech doctor` and the Preflight report. `surrogate.qualify_parametric_3d` and exact `surrogate.predict_parametric_3d` take `reference_solver`, defaulting to the project's choice. The executable always comes from the machine (`PATH` or `FORMAMECH_CCX`), never from a request.
@@ -48,6 +52,10 @@ All notable changes to this project are recorded here. The format follows
 - **Fixed:** a background job that finished between two polls of the job list (a short one, such as the sample block) did not refresh the project, so Home and the guided start still showed the old state until a reload. Finished jobs now refresh every derived view as soon as their card sees them finish.
 - `formamech workbench` and `formamech ui` now name every missing dependency (the harness needs numpy and torch as well as fastapi and uvicorn) and point at `pip install 'formamech[verify,workbench]'`, instead of stopping on an import error.
 - Reuse-gate timings only count fast predictions as inference, so certified and exact runs (which include a FEM solve) no longer skew it.
+
+### Added (Run #4)
+
+- **UMAT export of a neural material.** New harness capability `export.umat` (and `piginot.export.export_pann_umat`) writes a finite-strain hyperelastic neural material (`PolyconvexNeuralMaterial`, both invariant bases, any width and depth) as a free-form Fortran 90 user material for Abaqus and CalculiX 3D solid elements, with an input-deck snippet and a JSON report. The weights are embedded as `DATA` statements, and one exact forward-mode pass gives the energy gradient and Hessian in `(I1, I2, J)`, so the Cauchy stress and the Abaqus Jacobian (Jaumann rate of the Kirchhoff stress over `J`, engineering shear columns) are analytic. `J <= 0` and non-finite results request a cutback through `PNEWDT`. When a Fortran compiler is installed the export compiles the file and compares it with the PyTorch material at random finite deformations (stress to `1e-9`, tangent to `1e-6`, both relative; measured about `1e-15` and `2e-10`), and a failed check raises an error. The Deliver page has a "Hand a material to your solver" card and the Material page points to it. CI installs gfortran on Linux so the check runs there. Not run inside Abaqus or CalculiX: the check is a material-point comparison, not an experimental validation. Hyperelastic and stateless only; the stateful viscoelastic neural material has no solver export yet. See `docs/umat-export.md`.
 
 ### Added (Run #3)
 
