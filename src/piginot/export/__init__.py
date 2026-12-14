@@ -27,6 +27,7 @@ from piginot.export.onnx_export import (
     build_onnx_export_module,
     export_bundle_to_onnx,
 )
+from piginot.export.usd_export import USD_EXPORT_SCHEMA, export_deformed_usd
 from piginot.export.vtu_export import (
     GLB_EXPORT_SCHEMA,
     VTU_EXPORT_SCHEMA,
@@ -58,6 +59,7 @@ __all__ = (
     "GLB_EXPORT_SCHEMA",
     "ONNX_EXPORT_SCHEMA",
     "ONNX_PARITY_MACHINE",
+    "USD_EXPORT_SCHEMA",
     "VTU_EXPORT_SCHEMA",
     "WEBGPU_ONNX_RELPATH",
     "WEBGPU_PARITY_RELPATH",
@@ -86,6 +88,7 @@ __all__ = (
     "export_bundle_to_fmu",
     "export_bundle_to_onnx",
     "export_deformed_glb",
+    "export_deformed_usd",
     "export_fields_to_vtu",
     "export_fmb_for_webgpu",
     "export_parametric_3d_to_fmu",
