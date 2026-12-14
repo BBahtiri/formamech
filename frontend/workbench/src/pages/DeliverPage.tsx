@@ -2,6 +2,7 @@ import { CapabilityTool } from "../components/CapabilityTool";
 import { ExportCard } from "../components/ExportCard";
 import { FmuExport } from "../components/FmuExport";
 import { ReadinessCard } from "../components/ReadinessCard";
+import { UmatExport } from "../components/UmatExport";
 import { EmptyState } from "../kit";
 import { useProject } from "../lib/queries";
 import { PageView } from "./PageView";
@@ -27,6 +28,10 @@ export function DeliverPage() {
           <section className="stack">
             <h2>Export a surrogate as FMU</h2>
             <FmuExport />
+          </section>
+          <section className="stack">
+            <h2>Hand a material to your solver</h2>
+            <UmatExport />
           </section>
           <section className="stack">
             <h2>Hand a compliant link to a robot simulator</h2>

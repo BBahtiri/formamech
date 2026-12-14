@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { MaterialResult, materialChecks } from "../components/MaterialResult";
 import { OodGauge, PredictionResult, servingLabel, servingTone } from "../components/PredictionResult";
@@ -61,7 +62,11 @@ describe("MaterialResult", () => {
   });
 
   it("shows the checks, the curve and the unvalidated claim", () => {
-    render(<MaterialResult env={{ ...base, result: IDENT as unknown as Record<string, unknown> }} />);
+    render(
+      <MemoryRouter>
+        <MaterialResult env={{ ...base, result: IDENT as unknown as Record<string, unknown> }} />
+      </MemoryRouter>,
+    );
     expect(screen.getByText("admissible")).toBeInTheDocument();
     expect(screen.getByText("unvalidated")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: /Uniaxial nominal stress/ })).toBeInTheDocument();
@@ -70,7 +75,11 @@ describe("MaterialResult", () => {
   });
 
   it("renders nothing for a dry run", () => {
-    const { container } = render(<MaterialResult env={{ ...base, dry_run: true, result: {} }} />);
+    const { container } = render(
+      <MemoryRouter>
+        <MaterialResult env={{ ...base, dry_run: true, result: {} }} />
+      </MemoryRouter>,
+    );
     expect(container).toBeEmptyDOMElement();
   });
 });

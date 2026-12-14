@@ -547,6 +547,75 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         _export_usd_3d,
     )
 
+    def _export_umat(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.export.umat_export import export_pann_umat
+        from piginot.materials.neural_polyconvex import load_neural_material
+
+        material = load_neural_material(ctx.resolve_path(str(args["material_path"])))
+        out_dir = ctx.resolve_path(str(args.get("output_dir", "exports/umat")))
+        report = export_pann_umat(
+            material,
+            out_dir,
+            name=str(args.get("name", "pann")),
+            verify=bool(args.get("verify", True)),
+        )
+        files = [
+            out_dir / str(report["source_file"]),
+            out_dir / str(report["inp_file"]),
+            out_dir / str(report["report_file"]),
+        ]
+        for path in files:
+            ctx.record_artifact(path)
+        ctx.set_receipt(str(report["source_sha256"]))
+        return {
+            **report,
+            "output_dir": ctx.relative_path(out_dir),
+            "files": [ctx.relative_path(p) for p in files],
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="export.umat",
+            domain=CapabilityDomain.EXPORT,
+            summary="Export a neural hyperelastic material as an Abaqus/CalculiX UMAT (Fortran 90) and check it against FormaMech.",
+            description=(
+                "Writes the identified polyconvex neural material as a self-contained free-form Fortran "
+                "user material for 3D solid elements, plus an input-deck snippet and a report. The weights "
+                "are embedded, and stress and tangent come from one exact forward-mode pass, so there is "
+                "no finite difference in the solver. When a Fortran compiler is installed it compiles the "
+                "file and compares stress and Jacobian with the PyTorch material at random finite "
+                "deformations; a failed check raises an error. It is a material-point check of the "
+                "generated code, not a run inside Abaqus or CalculiX and not an experimental validation."
+            ),
+            input_schema={
+                "type": "object",
+                "required": ["material_path"],
+                "properties": {
+                    "material_path": {
+                        "type": "string",
+                        "description": "A saved neural material (.safetensors), for example from identify.amortized_material.",
+                    },
+                    "output_dir": {"type": "string", "default": "exports/umat"},
+                    "name": {
+                        "type": "string",
+                        "pattern": r"^[A-Za-z][A-Za-z0-9_]{0,31}$",
+                        "default": "pann",
+                        "description": "Material name used in the file names and the input-deck snippet.",
+                    },
+                    "verify": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "Compile the file and check it against FormaMech when a Fortran compiler is available.",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("export", "umat", "abaqus", "calculix", "constitutive", "interop"),
+        ),
+        _export_umat,
+    )
+
     def _export_fmu(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.export import (
             Parametric3DFmuInstance,
