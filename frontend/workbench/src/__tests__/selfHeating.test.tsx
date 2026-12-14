@@ -11,6 +11,7 @@ const result = (over: Record<string, unknown> = {}): Record<string, unknown> => 
   adiabatic_rise_per_cycle_k_max: 0.007,
   total_dissipation_mj: 18.2,
   activation_temperature_k: 6000,
+  initial_temperature_k: 293.15,
   warnings: [],
   scope: "Numerical agreement with the discrete model. Not an experimental validation.",
   heat_balance: { heat_released_j: 0.0182, stored_thermal_j: 0.0182, convective_loss_j: 0, residual_rel: 2.5e-11 },
@@ -77,6 +78,7 @@ describe("parseSelfHeating", () => {
     expect(r?.audit.levelTotals).toEqual([15.8, 2.4]);
     expect(r?.heat.residualRel).toBeCloseTo(2.5e-11);
     expect(r?.steps.force).toHaveLength(4);
+    expect(r?.initialK).toBe(293.15);
   });
 
   it("returns null for another result or a result with a missing part", () => {
@@ -85,6 +87,11 @@ describe("parseSelfHeating", () => {
     expect(parseSelfHeating(result({ steps: undefined }))).toBeNull();
     expect(parseSelfHeating(result({ steps: { time_s: [1], displacement_mm: ["x"] } }))).toBeNull();
     expect(parseSelfHeating(result({ heat_balance: { heat_released_j: 1 } }))).toBeNull();
+  });
+
+  it("falls back to the first mean temperature for a result without the initial temperature", () => {
+    const { initial_temperature_k: _dropped, ...rest } = result();
+    expect(parseSelfHeating(rest)?.initialK).toBe(293.15);
   });
 
   it("skips cycles with a missing number and keeps a run without cycle rows", () => {

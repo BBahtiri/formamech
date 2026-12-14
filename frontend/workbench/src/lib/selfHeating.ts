@@ -31,6 +31,8 @@ export interface SelfHeating {
   };
   heat: { releasedJ: number; storedJ: number; lossJ: number; residualRel: number };
   activationK: number;
+  /** Temperature the part started at (K). */
+  initialK: number;
   warnings: string[];
   scope: string;
 }
@@ -112,6 +114,7 @@ export function parseSelfHeating(result: Record<string, unknown> | null): SelfHe
     },
     heat: { releasedJ: released, storedJ: stored, lossJ: loss, residualRel },
     activationK: num(result.activation_temperature_k) ?? 0,
+    initialK: num(result.initial_temperature_k) ?? meanT[0] ?? 0,
     warnings: Array.isArray(result.warnings) ? result.warnings.filter((w): w is string => typeof w === "string") : [],
     scope: typeof result.scope === "string" ? result.scope : "",
   };

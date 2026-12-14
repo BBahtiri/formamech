@@ -216,12 +216,13 @@ class CyclicSelfHeatingResult:
     ledger: EnergyLedger
     heat_balance: HeatBalance
     heat_fraction: float
+    initial_temperature_k: float
     activation_temperature_k: float
     wall_time_s: float
 
     @property
     def peak_temperature_rise_k(self) -> float:
-        return float(np.max(self.max_temperature_k) - self.mean_temperature_k[0])
+        return float(np.max(self.max_temperature_k) - self.initial_temperature_k)
 
     def document(self, *, include_steps: bool = True) -> dict[str, Any]:
         ledger_doc = self.ledger.document()
@@ -243,6 +244,7 @@ class CyclicSelfHeatingResult:
             "step_count": int(self.time_s.size),
             "steps_per_cycle": self.steps_per_cycle,
             "frequency_hz": float(self.frequency_hz),
+            "initial_temperature_k": float(self.initial_temperature_k),
             "activation_temperature_k": float(self.activation_temperature_k),
             "heat_fraction": float(self.heat_fraction),
             "max_temperature_k": float(np.max(self.max_temperature_k)),
@@ -548,6 +550,7 @@ def solve_cyclic_self_heating_3d(
         ledger=traj.energy_ledger,
         heat_balance=heat.balance(),
         heat_fraction=thermal_spec.heat_fraction,
+        initial_temperature_k=thermal_spec.initial_temperature_k,
         activation_temperature_k=law.activation_temperature_k,
         wall_time_s=time.perf_counter() - t0,
     )

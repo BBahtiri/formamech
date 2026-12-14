@@ -16,7 +16,7 @@ export function SelfHeatingResult({ env }: { env: Envelope }) {
   const r = parseSelfHeating(env.result);
   if (!r) return null;
   const { audit, heat } = r;
-  const t0 = r.steps.meanT[0] ?? 0;
+  const t0 = r.initialK;
   const shares = levelShares(audit.levelTotals);
   const loopArea = r.cycles.length > 0 ? r.cycles[r.cycles.length - 1] : null;
   const thermalOk = heat.residualRel < 1e-6;
