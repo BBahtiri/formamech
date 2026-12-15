@@ -6,7 +6,8 @@ can audit.
 
 The brief and the check are available everywhere the rest of FormaMech is: the Workbench (Geometry and Certify
 pages), the command line (`formamech agent invoke`), the Python harness and any MCP client (through
-`invoke_capability`). They are the same three capabilities underneath.
+`invoke_capability`). They are the same three capabilities underneath. A fourth and fifth, `design.rank_candidates_3d`
+and `design.adopt_candidate_3d`, check several candidate parts against the same brief and rank them (section 3).
 
 ## 1. State the problem once: the design brief
 
@@ -120,7 +121,96 @@ timestamp). The same part under the same brief therefore gets the same receipt, 
 `piginot.certify.part_check.part_check_receipt(report)` recomputes it from a saved file to show it was not edited.
 The call also lands in the hash-chained session ledger like any other capability.
 
-## 3. What the verdict does not say
+## 3. Compare candidates against the brief
+
+A brief answers "does *this* part carry the load?". The usual next question is "is there a lighter part that
+does?". `design.rank_candidates_3d` takes the brief of the part in the workspace and checks several candidates
+against it, then ranks them. On the Design page it is the card **Compare candidates against your brief**.
+
+### What can be a candidate
+
+- **The current part** (`include_current`, on by default). It is checked exactly as `certify.check_part_3d` checks
+  it, and its row carries the same safety factor to the last digit.
+- **Variants drawn from the three built-in parametric families** (holed block, L-bracket, mounting lug), a
+  deterministic Halton design of experiments per family (`families`: `family`, `count`, `seed_offset`). The STEP
+  file of every variant is kept under `<workspace>/candidates_3d/steps/`.
+- **STEP files of the project** (`step_paths`), meshed at the same `mesh_size_mm` as the variants.
+
+At most `max_candidates` (default 16, never more than 24) are accepted per call. Asking for more is refused rather
+than cut, so the table never silently shows less than you asked for.
+
+### How the brief is carried to another part
+
+Face names mean nothing on another solid (`face-0004` is a different face of every STEP file). The brief is
+therefore turned into **selectors**: the side of the bounding box each briefed face lies on (`x_min` ... `z_max`).
+A candidate is matched by those sides:
+
+- A **force** keeps its total. It is spread over every matched face, so a wider loaded face carries the same load
+  at a lower stress. A **pressure** pushes into each matched face along its outward normal.
+- A candidate with **no face on a needed side** is reported `UNMATCHED` and is **not solved**. The same goes for a
+  candidate that would need one face to be both clamped and loaded. A face is never guessed.
+- A brief that cannot be written as selectors (a face on a cylinder or a slanted face, or a side of which the brief
+  covers only some faces) is refused for the whole call, before any solve, with the face named. Compare such parts
+  one at a time with `certify.check_part_3d`.
+
+### What each row is
+
+Every matched candidate gets the same certified check as a single part, with the material, the allowable stress and
+the safety-factor target **of the brief** (1 exact solve, or 3 with the held-out loads; the face sensitivities are
+not run). A row reports the verdict, the safety factor, the lowest held-out safety factor, the peak stress, the
+mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
+cones, as against B-splines and other freeform faces), whether the stress peaks on a clamped or loaded face, and the
+receipt of its own check.
+
+Ranking: parts that **PASS** come first, then **NEAR_MISS**, then **FAIL**, then the ones that were refused,
+unmatched or not run, which carry no rank. Within PASS the order is the criterion you pick (`rank_by`): the
+`lightest` part (default), the highest `safety_factor`, or the highest safety factor per volume (`sf_per_volume`).
+Ties go to the order the candidates were given in, so the same call gives the same table.
+
+### What it costs, and what happens when it runs out
+
+The call spends exact solves from the session budget and is bound by the per-call wall-time ceiling of the harness
+(120 s by default). It does not fail when either runs out in the middle. The candidates it reached are ranked, the
+rest are listed as `SKIPPED` with the reason (`FEM solve budget exhausted`, or `not started: the per-call time limit
+would be reached`), and the summary says `time_limited`. A budget that cannot pay for even the first candidate
+refuses the call. Run the remaining candidates in a second call.
+
+The summary also states the **yield of the run**: how many candidates passed and how many exact solves it took
+(`certified_parts`, `solves_per_certified_part`). Checking every candidate exactly is the baseline; a cheaper
+screening step (a surrogate, a router) is worth its cost only if it finds the passing parts in fewer exact solves
+than this number.
+
+### What it writes, and taking a candidate over
+
+Under `<workspace>/candidates_3d/`: `ranking.json` (schema `formamech.candidate-ranking-3d-v1`), `ranking.csv`
+(one line per candidate in rank order, numbers at full precision) and `steps/`. The `receipt_sha256` of the ranking
+is the SHA-256 of its canonical JSON, which holds no wall time, so the same call on the same part gives the same
+receipt; `piginot.certify.candidate_ranking.ranking_receipt(doc)` recomputes it from the file.
+
+`design.adopt_candidate_3d` imports one ranked candidate into a workspace of its own (`study_3d_<id>` by default)
+and applies the brief of the ranking to it, by the same selectors. It refuses a ranking file whose receipt no longer
+matches, a candidate that was not checked and the current part. The new workspace reads like any other: Analysis,
+Certify and export work on it, and `certify.check_part_3d` there reproduces the ranked safety factor, because the
+mesh and the boundary conditions are the same. On the Design page this is the button **Use this part**.
+
+```bash
+formamech agent invoke design.rank_candidates_3d --workspace ./study --args-json '{
+  "workspace_dir": "box",
+  "families": [{"family": "parametric-holed-block", "count": 2}],
+  "mesh_size_mm": 6.0, "rank_by": "lightest"
+}'
+formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json '{
+  "workspace_dir": "box", "candidate_id": "holed-block-3d-s1-v000"
+}'
+```
+
+!!! warning "Compare like with like"
+    Safety factors are only comparable at the **same mesh size**. The current part keeps the mesh it was imported
+    with; the variants and STEP files use `mesh_size_mm`. A peak on a clamped or loaded face grows as the mesh is
+    refined, so when many candidates peak there their order is soft: the ranking says so in its warnings. Without
+    the held-out loads a PASS only means the nominal load is carried with the margin.
+
+## 4. What the verdict does not say
 
 !!! warning "Numerical verification, not experimental validation"
     A PASS means: *the discrete FEM model of this part, under this brief, meets the margin, and that model's strain
@@ -138,8 +228,9 @@ The call also lands in the hash-chained session ledger like any other capability
     - It is **not a regulatory certificate** and not a substitute for the sign-off your process requires. The
       Certify page's engineer sign-off is the place where a person takes that responsibility.
 
-## 4. Related
+## 5. Related
 
 - [Workbench](workbench.md): the pages these capabilities appear on.
+- [Advanced workflows](advanced-workflows.md): the parametric 3D families the variants come from (`cad.parametric_3d_sample` draws the same ones).
 - [Deterministic certification](deterministic-certification.md): what Tier 1.25 does and does not bound.
 - [AI-ready agent harness](v4-agent-harness.md): budgets, the ledger and `allowed_next_actions`.

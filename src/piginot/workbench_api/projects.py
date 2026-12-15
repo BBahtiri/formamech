@@ -27,6 +27,13 @@ _SKIP_DIRS: Final = {
     ".venv",
 }
 _MAX_SCAN_FILES: Final = 5000
+# Variants written while ranking candidates. They are alternatives under test, not the
+# project's geometry, so they neither list as geometry nor make results look stale.
+_CANDIDATE_STEP_DIR: Final = "candidates_3d/steps/"
+
+
+def _is_candidate_step(rel: str) -> bool:
+    return rel.startswith(_CANDIDATE_STEP_DIR) or f"/{_CANDIDATE_STEP_DIR}" in rel
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -88,6 +95,33 @@ def _scan_part_checks(files: Sequence[Path], root: Path) -> list[dict[str, Any]]
                 "path": path.relative_to(root).as_posix(),
                 "workspace": ws_dir.relative_to(root).as_posix() or ".",
                 "verdict": doc.get("verdict"),
+                "receipt_sha256": doc.get("receipt_sha256"),
+                "mtime": path.stat().st_mtime,
+            }
+        )
+    rows.sort(key=lambda r: float(r["mtime"]), reverse=True)
+    return rows
+
+
+def _scan_rankings(files: Sequence[Path], root: Path) -> list[dict[str, Any]]:
+    """Saved candidate rankings: where, for which workspace, and what they found."""
+    rows: list[dict[str, Any]] = []
+    for path in files:
+        if path.name != "ranking.json":
+            continue
+        doc = _read_json(path)
+        if doc is None or doc.get("schema") != "formamech.candidate-ranking-3d-v1":
+            continue
+        summary = doc.get("summary")
+        summary = summary if isinstance(summary, dict) else {}
+        ws_dir = path.parent.parent
+        rows.append(
+            {
+                "path": path.relative_to(root).as_posix(),
+                "workspace": ws_dir.relative_to(root).as_posix() or ".",
+                "n_candidates": summary.get("n_candidates"),
+                "certified_parts": summary.get("certified_parts"),
+                "best_candidate_id": summary.get("best_candidate_id"),
                 "receipt_sha256": doc.get("receipt_sha256"),
                 "mtime": path.stat().st_mtime,
             }
@@ -201,7 +235,7 @@ class ProjectStore:
         geometry = [
             {"path": r, "kind": p.suffix.lower().lstrip("."), "bytes": p.stat().st_size}
             for p, r in rel
-            if p.suffix.lower() in _GEOMETRY_SUFFIXES
+            if p.suffix.lower() in _GEOMETRY_SUFFIXES and not _is_candidate_step(r)
         ]
         bundles = sorted(
             {
@@ -226,8 +260,8 @@ class ProjectStore:
             [p.stat().st_mtime for p, _ in preview_files]
             + [
                 p.stat().st_mtime
-                for p, _ in rel
-                if p.suffix.lower() in _GEOMETRY_SUFFIXES
+                for p, r in rel
+                if p.suffix.lower() in _GEOMETRY_SUFFIXES and not _is_candidate_step(r)
             ],
             default=0.0,
         )
@@ -237,6 +271,7 @@ class ProjectStore:
 
         briefs = _scan_briefs(self.root, [p for p, _ in rel])
         part_checks = _scan_part_checks([p for p, _ in rel], self.root)
+        rankings = _scan_rankings([p for p, _ in rel], self.root)
 
         ledger = self.root / "audit-ledger.jsonl"
         harness_ledger = self.root / ".formamech-agent" / "ledger.jsonl"
@@ -259,6 +294,7 @@ class ProjectStore:
             "results": results,
             "briefs": briefs,
             "part_checks": part_checks,
+            "rankings": rankings,
             "stale_results": stale_results,
             "bundles": bundles,
             "receipts": receipts[:200],

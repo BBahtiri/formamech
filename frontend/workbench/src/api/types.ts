@@ -76,6 +76,7 @@ export interface Project {
   /** Absent on servers that predate design briefs. */
   briefs?: BriefRow[];
   part_checks?: PartCheckRow[];
+  rankings?: RankingRow[];
   stale_results: string[];
   bundles: string[];
   receipts: string[];
@@ -187,6 +188,84 @@ export interface PartCheckRow {
   verdict: PartVerdict | null;
   receipt_sha256: string | null;
   mtime: number;
+}
+
+export interface RankingRow {
+  path: string;
+  workspace: string;
+  n_candidates: number | null;
+  certified_parts: number | null;
+  best_candidate_id: string | null;
+  receipt_sha256: string | null;
+  mtime: number;
+}
+
+/** A candidate that was checked takes a part verdict; the other two say why it was not. */
+export type CandidateVerdict = PartVerdict | "UNMATCHED" | "SKIPPED";
+export type CandidateSource = "current" | "family" | "step";
+export type CandidateRankBy = "lightest" | "safety_factor" | "sf_per_volume";
+
+export interface CandidateRow {
+  rank: number | null;
+  candidate_id: string;
+  label: string;
+  source: CandidateSource;
+  verdict: CandidateVerdict;
+  reasons: string[];
+  parameters: Record<string, number>;
+  step_file: string | null;
+  n_faces: number;
+  face_kind_counts: Record<string, number>;
+  analytic_face_ratio: number | null;
+  volume_mm3: number | null;
+  mass_g: number | null;
+  n_dofs: number;
+  clamped_faces: string[];
+  loaded_faces: string[];
+  mesh_id: string;
+  safety_factor: number | null;
+  held_out_min_sf: number | null;
+  peak_von_mises_mpa: number | null;
+  sf_per_cm3: number | null;
+  hotspot_face: string | null;
+  hotspot_on_support: boolean;
+  certificate_passed: boolean | null;
+  verification_tier: string | null;
+  receipt_sha256: string | null;
+  fem_solves: number;
+  warnings: string[];
+}
+
+export interface RankingSummary {
+  n_candidates: number;
+  verdict_counts: Record<CandidateVerdict, number>;
+  fem_solves: number;
+  certified_parts: number;
+  certified_parts_per_solve: number | null;
+  solves_per_certified_part: number | null;
+  best_candidate_id: string | null;
+  held_out_run: boolean;
+  time_limited: boolean;
+}
+
+export interface RankingDoc {
+  schema: string;
+  rank_by: CandidateRankBy;
+  held_out: boolean;
+  requirement: PartCheckDoc["requirement"];
+  material: { name: string; youngs_modulus_mpa: number; poisson_ratio: number; density_g_per_cm3: number };
+  selectors: {
+    clamped_sides: string[];
+    loads: { side: string; force_n: number[] | null; pressure_mpa: number | null }[];
+  } | null;
+  mesh_size_mm: number;
+  candidates: CandidateRow[];
+  summary: RankingSummary;
+  warnings: string[];
+  receipt_sha256: string;
+  ranking_path?: string;
+  csv_path?: string;
+  workspace_dir?: string;
 }
 
 export type PartVerdict = "PASS" | "NEAR_MISS" | "FAIL" | "REFUSED";

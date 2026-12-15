@@ -25,6 +25,7 @@ import numpy as np
 import numpy.typing as npt
 
 from piginot.certify.material_presets import MATERIAL_PRESETS
+from piginot.certify.part_check import face_outward_normals
 from piginot.contracts import canonical_json_bytes
 from piginot.ui.workbench_3d.state_3d import (
     FaceAssignment3D,
@@ -261,21 +262,7 @@ def _face_outward_normals(
     mesh = ws.load_mesh()
     if mesh is None:
         raise BriefError("no 3D geometry in this workspace; import a part first")
-    nodes = np.asarray(mesh.nodes, dtype=np.float64)
-    tris = np.asarray(mesh.surface_triangles, dtype=np.int64)
-    out: dict[str, npt.NDArray[np.float64]] = {}
-    for tag, ids in mesh.semantic_face_tags.items():
-        if not ids:
-            continue
-        sub = tris[np.asarray(ids, dtype=np.int64)]
-        cross = np.cross(
-            nodes[sub[:, 1]] - nodes[sub[:, 0]], nodes[sub[:, 2]] - nodes[sub[:, 0]]
-        )
-        vec = np.sum(cross, axis=0)
-        norm = float(np.linalg.norm(vec))
-        if norm > 1.0e-15:
-            out[tag] = vec / norm
-    return out
+    return face_outward_normals(mesh)
 
 
 def derive_tractions_mpa(

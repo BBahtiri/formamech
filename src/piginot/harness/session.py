@@ -764,9 +764,18 @@ class FormaMechAgentHarness:
                 "fem.solve_3d_solid",
             ),
             "certify.check_part_3d": (
+                "design.rank_candidates_3d",
                 "cad.set_design_brief_3d",
                 "export.vtu_or_glb_3d",
                 "governance.verify_session_ledger",
+            ),
+            "design.rank_candidates_3d": (
+                "design.adopt_candidate_3d",
+                "governance.verify_session_ledger",
+            ),
+            "design.adopt_candidate_3d": (
+                "certify.check_part_3d",
+                "fem.solve_3d_solid",
             ),
             "validate.discover_neural_femu": (
                 "materials.admit_neural_pann",
