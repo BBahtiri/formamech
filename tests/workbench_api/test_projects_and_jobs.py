@@ -103,3 +103,116 @@ def test_job_runs_capability_end_to_end(tmp_path: Path) -> None:
         assert result is not None and result["ok"] is True
     finally:
         store.shutdown()
+
+
+def _write_brief_workspace(
+    root: Path, *, geometry_id: str = "g1", revision: str = "r1"
+) -> Path:
+    ws = root / "study_3d"
+    (ws / "geometry_3d").mkdir(parents=True)
+    (ws / "geometry_3d" / "preview_3d.json").write_text(
+        json.dumps({"geometry_id": "g1"})
+    )
+    (ws / "state_3d.json").write_text(json.dumps({"draft_revision": "r1"}))
+    (ws / "design_brief_3d.json").write_text(
+        json.dumps(
+            {
+                "geometry_id": geometry_id,
+                "state_revision": revision,
+                "faces": [{"face_tag": "a"}, {"face_tag": "b"}],
+                "material": {"name": "Structural steel S355"},
+                "safety_factor_target": 1.5,
+            }
+        )
+    )
+    return ws
+
+
+def test_project_lists_briefs_and_recommends_checking_the_part(tmp_path: Path) -> None:
+    _write_brief_workspace(tmp_path)
+    doc = ProjectStore(tmp_path).describe()
+    (row,) = doc["briefs"]
+    assert row["workspace"] == "study_3d"
+    assert row["status"] == "present"
+    assert row["face_count"] == 2
+    assert row["material"] == "Structural steel S355"
+    assert doc["part_checks"] == []
+    assert doc["next_action"]["page"] == "certify"
+    assert doc["next_action"]["title"] == "Check your part"
+
+
+def test_a_checked_part_no_longer_asks_to_be_checked(tmp_path: Path) -> None:
+    ws = _write_brief_workspace(tmp_path)
+    (ws / "certification_3d").mkdir()
+    (ws / "certification_3d" / "part_check.json").write_text(
+        json.dumps(
+            {
+                "schema": "formamech.part-check-3d-v1",
+                "verdict": "FAIL",
+                "receipt_sha256": "ab",
+            }
+        )
+    )
+    # Not a report of ours: ignored.
+    (ws / "other").mkdir()
+    (ws / "other" / "part_check.json").write_text(
+        json.dumps({"schema": "x", "verdict": "PASS"})
+    )
+    doc = ProjectStore(tmp_path).describe()
+    (check,) = doc["part_checks"]
+    assert check["workspace"] == "study_3d"
+    assert check["verdict"] == "FAIL"
+    assert doc["next_action"]["title"] != "Check your part"
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "status"),
+    [({"geometry_id": "other"}, "stale"), ({"revision": "edited"}, "drifted")],
+)
+def test_a_brief_that_no_longer_fits_is_not_offered_for_checking(
+    tmp_path: Path, kwargs: dict[str, str], status: str
+) -> None:
+    _write_brief_workspace(tmp_path, **kwargs)
+    doc = ProjectStore(tmp_path).describe()
+    assert doc["briefs"][0]["status"] == status
+    assert doc["next_action"]["title"] != "Check your part"
+
+
+def test_project_lists_candidate_rankings_and_keeps_variants_out_of_the_geometry(
+    tmp_path: Path,
+) -> None:
+    ws = _write_brief_workspace(tmp_path)
+    (ws / "candidates_3d" / "steps" / "family-s1").mkdir(parents=True)
+    (ws / "candidates_3d" / "steps" / "family-s1" / "v000.step").write_text("ISO-10303")
+    (ws / "candidates_3d" / "ranking.json").write_text(
+        json.dumps(
+            {
+                "schema": "formamech.candidate-ranking-3d-v1",
+                "receipt_sha256": "cd",
+                "summary": {
+                    "n_candidates": 4,
+                    "certified_parts": 2,
+                    "best_candidate_id": "family-s1-v000",
+                },
+            }
+        )
+    )
+    (ws / "other").mkdir()
+    (ws / "other" / "ranking.json").write_text(json.dumps({"schema": "x"}))
+    doc = ProjectStore(tmp_path).describe()
+    (row,) = doc["rankings"]
+    assert row["workspace"] == "study_3d"
+    assert row["path"] == "study_3d/candidates_3d/ranking.json"
+    assert (row["n_candidates"], row["certified_parts"]) == (4, 2)
+    assert row["best_candidate_id"] == "family-s1-v000"
+    # the variants are alternatives under test: not project geometry, never a reason for "stale"
+    assert all("candidates_3d" not in g["path"] for g in doc["geometry"])
+    files = ProjectStore(tmp_path).list_files([".step"])
+    assert any("candidates_3d" in f["path"] for f in files)
+
+
+def test_an_unreadable_brief_does_not_break_the_scan(tmp_path: Path) -> None:
+    ws = tmp_path / "w"
+    ws.mkdir()
+    (ws / "design_brief_3d.json").write_text("{not json")
+    assert ProjectStore(tmp_path).describe()["briefs"] == []

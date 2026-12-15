@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { ApiError, api } from "../api/client";
 import type { Job } from "../api/types";
+import { BriefEditor } from "../components/BriefEditor";
 import { JobCard } from "../components/JobCard";
 import { MeshPanel } from "../components/MeshPanel";
 import { Button, Card, EmptyState, EpistemicBanner } from "../kit";
@@ -53,7 +54,8 @@ export function GeometryPage() {
         </p>
       </div>
 
-      {project ? <MeshPanel project={project} /> : null}
+      {project && project.previews.length === 0 ? <MeshPanel project={project} /> : null}
+      {project && project.previews.length > 0 ? <BriefEditor project={project} /> : null}
 
       <section className="stack">
         <h2>Add a part</h2>

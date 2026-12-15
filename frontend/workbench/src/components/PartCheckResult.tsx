@@ -1,0 +1,275 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Suspense, lazy, useState } from "react";
+import { ApiError, api } from "../api/client";
+import type { FaceSensitivityRow, FieldSet, PartCheckDoc, PartCheckScenario, PartVerdict, PreviewMesh } from "../api/types";
+import { Bar, Button, Card, EpistemicBanner, ReceiptChip, Spinner, Stat, StatusBadge, type Tone } from "../kit";
+import { inWorkspace } from "../lib/faceRoles";
+import { formatNumber } from "../lib/run";
+import { downloadJson } from "./ReceiptVerify";
+
+const Viewer3D = lazy(() => import("./Viewer3D"));
+
+export const VERDICT_LABEL: Record<PartVerdict, string> = {
+  PASS: "passes",
+  NEAR_MISS: "near miss",
+  FAIL: "fails",
+  REFUSED: "refused",
+};
+
+/** The trust tone of a verdict: certified only when the Tier 1.25 certificate also held. */
+export function verdictTone(verdict: PartVerdict, tier: string): Tone {
+  if (verdict === "PASS") return tier === "HYPERCIRCLE_CERTIFIED" ? "certified" : "ok";
+  if (verdict === "NEAR_MISS") return "fallback";
+  return "refused";
+}
+
+const SCENARIO_LABEL: Record<PartCheckScenario["name"], string> = {
+  nominal: "Your load",
+  overload: "Load turned up",
+  direction_shift: "Load direction turned",
+};
+
+export function scenarioLabel(s: PartCheckScenario): string {
+  if (s.name === "overload") return `Load +${formatNumber((s.load_factor - 1) * 100)}%`;
+  if (s.name === "direction_shift") return `Load direction turned ${formatNumber(s.shift_deg)}°`;
+  return SCENARIO_LABEL[s.name];
+}
+
+const TIER0_LABEL: Record<string, string> = {
+  mesh_health: "Mesh is healthy",
+  incompressibility_locking: "No locking risk",
+  converged: "Solver converged",
+  positive_jacobian: "No element inverted",
+  clamp_compliance: "Clamped faces did not move",
+};
+
+/** Whether a Tier 0 check passed; mesh health reports `passed`, the others `ok`. */
+const tierOk = (c: { ok?: boolean; passed?: boolean }): boolean => (c.ok ?? c.passed) === true;
+
+function PassportVerify({ path }: { path: string }) {
+  const qc = useQueryClient();
+  const [state, setState] = useState<{ verified: boolean; errors: string[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const env = await api.invoke("governance.verify_credibility_passport", { target_path: path }, false);
+      if (!env.ok || !env.result) setError(env.error_message ?? "The passport could not be checked.");
+      else setState(env.result as unknown as { verified: boolean; errors: string[] });
+      void qc.invalidateQueries({ queryKey: ["ledger"] });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="row">
+      <Button variant="tertiary" disabled={busy} onClick={() => void run()}>
+        Verify passport
+      </Button>
+      {state ? (
+        <StatusBadge tone={state.verified ? "ok" : "refused"}>
+          {state.verified ? "passport verified" : "passport does not match"}
+        </StatusBadge>
+      ) : null}
+      {error ? <span className="muted">{error}</span> : null}
+    </span>
+  );
+}
+
+function Fields({ doc }: { doc: PartCheckDoc }) {
+  const ws = doc.workspace_dir;
+  const preview = useQuery({
+    queryKey: ["preview-mesh", ws],
+    queryFn: () => api.artifactJson<PreviewMesh>(inWorkspace(ws ?? ".", "geometry_3d/preview_3d.json")),
+    enabled: ws !== undefined && doc.fields_npz !== undefined,
+  });
+  const fields = useQuery<FieldSet>({
+    queryKey: ["fields", doc.fields_npz],
+    queryFn: () => api.fields(doc.fields_npz as string),
+    enabled: doc.fields_npz !== undefined,
+    retry: false,
+  });
+  if (!doc.fields_npz) return null;
+  if (preview.isLoading || fields.isLoading) return <Spinner />;
+  if (!preview.data || !fields.data) return null;
+  return (
+    <Suspense fallback={<Spinner />}>
+      <Viewer3D mesh={preview.data} fieldSet={fields.data} height={380} />
+    </Suspense>
+  );
+}
+
+function Sensitivities({ doc }: { doc: PartCheckDoc }) {
+  const s = doc.sensitivities;
+  if (!s) return null;
+  if ("skipped" in s) {
+    return <p className="muted">Face sensitivities were skipped: {s.skipped}.</p>;
+  }
+  const rows: FaceSensitivityRow[] = s.face_sensitivities;
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <h4 style={{ margin: 0 }}>What to change first</h4>
+      <p className="muted">
+        Free faces nearest the stress peak, ranked by how much moving each one changes it. Each row is one extra exact
+        solve.
+      </p>
+      <table className="table" aria-label="Face sensitivities">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Face</th>
+            <th>Edit</th>
+            <th>Peak stress per mm</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.face_tag}>
+              <td>{r.priority_rank}</td>
+              <td className="mono">{r.face_tag}</td>
+              <td>{r.recommended_action}</td>
+              <td className="mono">{formatNumber(r.d_peak_vm_mpa_per_mm)} MPa</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The verdict of a part check with the numbers behind it, the checks that ran, and what to do next. */
+export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
+  const tone = verdictTone(doc.verdict, doc.claim.verification_tier);
+  const req = doc.requirement;
+  const nominal = doc.scenarios.find((s) => s.name === "nominal");
+  const limit = req.allowable_von_mises_mpa / req.safety_factor_target;
+  const stresses = doc.scenarios.map((s) => s.stress_for_sf_mpa ?? 0);
+  const max = Math.max(req.allowable_von_mises_mpa, ...stresses) * 1.1;
+  const tier0 = Object.entries(doc.tier0);
+  return (
+    <Card featured>
+      <div className="stack">
+        <div className="row spread">
+          <div className="row">
+            <StatusBadge tone={tone}>{VERDICT_LABEL[doc.verdict]}</StatusBadge>
+            <span className="muted">{doc.claim.verification_tier.toLowerCase().replace(/_/g, " ")}</span>
+            <ReceiptChip sha={doc.receipt_sha256} />
+          </div>
+          <span className="muted mono">{doc.fem_solves_executed} exact solves</span>
+        </div>
+
+        <ul className="stack" style={{ gap: 4, margin: 0, paddingLeft: 18 }} aria-label="Why">
+          {doc.reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+        {doc.warnings.map((w) => (
+          <div key={w} className="banner" role="note">
+            {w}
+          </div>
+        ))}
+
+        {nominal ? (
+          <div className="grid grid-3">
+            <Card>
+              <Stat
+                label="Safety factor (target)"
+                value={nominal.safety_factor !== null ? formatNumber(nominal.safety_factor) : "none"}
+                hint={`target ${formatNumber(req.safety_factor_target)}`}
+              />
+            </Card>
+            <Card>
+              <Stat
+                label="Peak von Mises (MPa)"
+                value={nominal.stress_for_sf_mpa !== null ? formatNumber(nominal.stress_for_sf_mpa) : "none"}
+                hint={`allowable ${formatNumber(req.allowable_von_mises_mpa)}`}
+              />
+            </Card>
+            <Card>
+              <Stat label="Mass (g)" value={formatNumber(doc.part.mass_g)} hint={`${formatNumber(doc.part.volume_mm3)} mm³`} />
+            </Card>
+          </div>
+        ) : null}
+
+        {doc.scenarios.length > 0 ? (
+          <div className="stack" style={{ gap: 6 }}>
+            <h4 style={{ margin: 0 }}>Stress under each load</h4>
+            {doc.scenarios.map((s) => {
+              const stress = s.stress_for_sf_mpa;
+              const sf = s.safety_factor;
+              const barTone = stress === null || !s.converged ? "bad" : stress <= limit ? "ok" : stress <= req.allowable_von_mises_mpa ? "warn" : "bad";
+              return (
+                <Bar
+                  key={s.name}
+                  label={scenarioLabel(s)}
+                  value={stress ?? 0}
+                  max={max}
+                  tone={barTone}
+                  display={stress === null ? "no solution" : `${formatNumber(stress)} MPa · SF ${sf !== null ? formatNumber(sf) : "none"}`}
+                  marker={{ at: limit, label: `limit for the target, ${formatNumber(limit)} MPa` }}
+                />
+              );
+            })}
+            <span className="muted">
+              The tick is the stress at which the safety factor equals the target. The turned loads are held out: the
+              part was not adjusted to them.
+            </span>
+          </div>
+        ) : null}
+
+        <div className="stack" style={{ gap: 6 }}>
+          <h4 style={{ margin: 0 }}>Checks that ran</h4>
+          <ul className="stack" style={{ gap: 2, margin: 0, padding: 0, listStyle: "none" }} aria-label="Tier 0 checks">
+            {tier0.map(([key, c]) => (
+              <li key={key} className="row" style={{ gap: 8 }}>
+                <StatusBadge tone={tierOk(c) ? "ok" : "refused"}>{tierOk(c) ? "ok" : "failed"}</StatusBadge>
+                <span>{TIER0_LABEL[key] ?? key}</span>
+                {c.reason && !tierOk(c) ? <span className="muted">{c.reason}</span> : null}
+              </li>
+            ))}
+            {doc.tier1_25 ? (
+              <li className="row" style={{ gap: 8 }}>
+                <StatusBadge tone={doc.tier1_25.passed_tolerance ? "certified" : "fallback"}>
+                  {doc.tier1_25.passed_tolerance ? "certified" : "not reached"}
+                </StatusBadge>
+                <span>Prager–Synge bound on the energy</span>
+                {doc.tier1_25.bound.relative_half_width !== null ? (
+                  <span className="muted">±{formatNumber(doc.tier1_25.bound.relative_half_width * 100)}%</span>
+                ) : null}
+              </li>
+            ) : null}
+          </ul>
+        </div>
+
+        {doc.hotspot ? (
+          <p>
+            The stress peaks on face <span className="mono">{doc.hotspot.face_tag}</span>
+            {doc.hotspot.on_clamped_face ? ", which is clamped" : doc.hotspot.on_loaded_face ? ", which is loaded" : ""}.
+          </p>
+        ) : null}
+        <Sensitivities doc={doc} />
+        <Fields doc={doc} />
+
+        <div className="row">
+          {doc.passport_path ? <PassportVerify path={doc.passport_path} /> : null}
+          <Button variant="tertiary" onClick={() => downloadJson(`part-check-${doc.receipt_sha256.slice(0, 12)}.json`, doc)}>
+            Download report
+          </Button>
+          {doc.credibility_passport ? (
+            <Button
+              variant="tertiary"
+              onClick={() => downloadJson(`credibility-passport-${doc.passport_sha256.slice(0, 12)}.json`, doc.credibility_passport)}
+            >
+              Download passport
+            </Button>
+          ) : null}
+        </div>
+        <EpistemicBanner>{doc.claim.scope}</EpistemicBanner>
+      </div>
+    </Card>
+  );
+}

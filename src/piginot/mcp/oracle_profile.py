@@ -17,7 +17,7 @@ import math
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
-from piginot.contracts import CanonicalQuantity, MaterialSpec, Unit
+from piginot.contracts import MaterialSpec
 
 if TYPE_CHECKING:
     from piginot.geometry.mesh3d import CanonicalMesh3D
@@ -33,31 +33,10 @@ ORACLE_TOOL_NAMES: Final[tuple[str, ...]] = (
 
 
 def _neo_hookean_spec(youngs_modulus_mpa: float, poisson_ratio: float) -> MaterialSpec:
-    e_val = float(youngs_modulus_mpa)
-    nu_val = float(poisson_ratio)
-    if 1.0 <= e_val <= 10_000.0:
-        return MaterialSpec(
-            name="neo-hookean-oracle",
-            model="compressible_neo_hookean",
-            properties={
-                "elastic_modulus": CanonicalQuantity(e_val, Unit.MPA),
-                "poisson_ratio": CanonicalQuantity(nu_val, Unit.ONE),
-            },
-        )
-    # Soft elastomers (E < 1 MPa) and structural metals (E > 10 GPa) use exact
-    # decoupled Neo-Hookean via the registered Yeoh formula (c20 = c30 = 0).
-    mu = e_val / (2.0 * (1.0 + nu_val))
-    bulk = e_val / (3.0 * (1.0 - 2.0 * nu_val))
-    return MaterialSpec(
-        name="neo-hookean-metal-oracle",
-        model="yeoh",
-        properties={
-            "c10": CanonicalQuantity(0.5 * mu, Unit.MPA),
-            "c20": CanonicalQuantity(0.0, Unit.MPA),
-            "c30": CanonicalQuantity(0.0, Unit.MPA),
-            "bulk_modulus": CanonicalQuantity(bulk, Unit.MPA),
-        },
-    )
+    """Same material law as the brief-driven part check (one definition for both)."""
+    from piginot.certify.part_check import neo_hookean_material_spec
+
+    return neo_hookean_material_spec(youngs_modulus_mpa, poisson_ratio)
 
 
 def _load_or_build_mesh_3d(

@@ -48,6 +48,8 @@ _PREFIX: Final[tuple[tuple[str, str], ...]] = (
     ("control.", "robotics"),
     ("robotics.", "robotics"),
     ("governance.", "certify"),
+    ("certify.", "certify"),
+    ("design.", "design"),
     ("export.", "deliver"),
     ("discover.", "discover"),
 )

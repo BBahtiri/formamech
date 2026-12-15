@@ -27,6 +27,107 @@ _SKIP_DIRS: Final = {
     ".venv",
 }
 _MAX_SCAN_FILES: Final = 5000
+# Variants written while ranking candidates. They are alternatives under test, not the
+# project's geometry, so they neither list as geometry nor make results look stale.
+_CANDIDATE_STEP_DIR: Final = "candidates_3d/steps/"
+
+
+def _is_candidate_step(rel: str) -> bool:
+    return rel.startswith(_CANDIDATE_STEP_DIR) or f"/{_CANDIDATE_STEP_DIR}" in rel
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _scan_briefs(root: Path, files: Sequence[Path]) -> list[dict[str, Any]]:
+    """Design briefs in the project with whether each still matches its geometry."""
+    rows: list[dict[str, Any]] = []
+    for path in files:
+        if path.name != "design_brief_3d.json":
+            continue
+        doc = _read_json(path)
+        if doc is None:
+            continue
+        preview = _read_json(path.parent / "geometry_3d" / "preview_3d.json")
+        current = preview is not None and str(preview.get("geometry_id")) == str(
+            doc.get("geometry_id")
+        )
+        state = _read_json(path.parent / "state_3d.json")
+        in_sync = state is not None and str(state.get("draft_revision")) == str(
+            doc.get("state_revision")
+        )
+        faces = doc.get("faces")
+        material = doc.get("material")
+        rows.append(
+            {
+                "path": path.relative_to(root).as_posix(),
+                "workspace": path.parent.relative_to(root).as_posix() or ".",
+                "status": ("present" if in_sync else "drifted") if current else "stale",
+                "face_count": len(faces) if isinstance(faces, list) else 0,
+                "material": material.get("name")
+                if isinstance(material, dict)
+                else None,
+                "safety_factor_target": doc.get("safety_factor_target"),
+                "mtime": path.stat().st_mtime,
+            }
+        )
+    rows.sort(key=lambda r: float(r["mtime"]), reverse=True)
+    return rows
+
+
+def _scan_part_checks(files: Sequence[Path], root: Path) -> list[dict[str, Any]]:
+    """Saved part checks: where, for which workspace, and the verdict."""
+    rows: list[dict[str, Any]] = []
+    for path in files:
+        if path.name != "part_check.json":
+            continue
+        doc = _read_json(path)
+        if doc is None or doc.get("schema") != "formamech.part-check-3d-v1":
+            continue
+        ws_dir = path.parent.parent
+        rows.append(
+            {
+                "path": path.relative_to(root).as_posix(),
+                "workspace": ws_dir.relative_to(root).as_posix() or ".",
+                "verdict": doc.get("verdict"),
+                "receipt_sha256": doc.get("receipt_sha256"),
+                "mtime": path.stat().st_mtime,
+            }
+        )
+    rows.sort(key=lambda r: float(r["mtime"]), reverse=True)
+    return rows
+
+
+def _scan_rankings(files: Sequence[Path], root: Path) -> list[dict[str, Any]]:
+    """Saved candidate rankings: where, for which workspace, and what they found."""
+    rows: list[dict[str, Any]] = []
+    for path in files:
+        if path.name != "ranking.json":
+            continue
+        doc = _read_json(path)
+        if doc is None or doc.get("schema") != "formamech.candidate-ranking-3d-v1":
+            continue
+        summary = doc.get("summary")
+        summary = summary if isinstance(summary, dict) else {}
+        ws_dir = path.parent.parent
+        rows.append(
+            {
+                "path": path.relative_to(root).as_posix(),
+                "workspace": ws_dir.relative_to(root).as_posix() or ".",
+                "n_candidates": summary.get("n_candidates"),
+                "certified_parts": summary.get("certified_parts"),
+                "best_candidate_id": summary.get("best_candidate_id"),
+                "receipt_sha256": doc.get("receipt_sha256"),
+                "mtime": path.stat().st_mtime,
+            }
+        )
+    rows.sort(key=lambda r: float(r["mtime"]), reverse=True)
+    return rows
 
 
 def _utc_now() -> str:
@@ -134,7 +235,7 @@ class ProjectStore:
         geometry = [
             {"path": r, "kind": p.suffix.lower().lstrip("."), "bytes": p.stat().st_size}
             for p, r in rel
-            if p.suffix.lower() in _GEOMETRY_SUFFIXES
+            if p.suffix.lower() in _GEOMETRY_SUFFIXES and not _is_candidate_step(r)
         ]
         bundles = sorted(
             {
@@ -159,14 +260,18 @@ class ProjectStore:
             [p.stat().st_mtime for p, _ in preview_files]
             + [
                 p.stat().st_mtime
-                for p, _ in rel
-                if p.suffix.lower() in _GEOMETRY_SUFFIXES
+                for p, r in rel
+                if p.suffix.lower() in _GEOMETRY_SUFFIXES and not _is_candidate_step(r)
             ],
             default=0.0,
         )
         stale_results = [
             r for p, r in result_files if p.stat().st_mtime < newest_geometry
         ]
+
+        briefs = _scan_briefs(self.root, [p for p, _ in rel])
+        part_checks = _scan_part_checks([p for p, _ in rel], self.root)
+        rankings = _scan_rankings([p for p, _ in rel], self.root)
 
         ledger = self.root / "audit-ledger.jsonl"
         harness_ledger = self.root / ".formamech-agent" / "ledger.jsonl"
@@ -187,6 +292,9 @@ class ProjectStore:
             "geometry": geometry,
             "previews": previews,
             "results": results,
+            "briefs": briefs,
+            "part_checks": part_checks,
+            "rankings": rankings,
             "stale_results": stale_results,
             "bundles": bundles,
             "receipts": receipts[:200],
@@ -202,6 +310,11 @@ class ProjectStore:
                 stale=bool(stale_results),
                 has_bundle=bool(bundles),
                 has_receipt=bool(receipts),
+                has_open_brief=any(
+                    b["status"] == "present"
+                    and not any(c["workspace"] == b["workspace"] for c in part_checks)
+                    for b in briefs
+                ),
             ),
         }
 
@@ -213,6 +326,7 @@ def _next_action(
     stale: bool,
     has_bundle: bool,
     has_receipt: bool,
+    has_open_brief: bool = False,
 ) -> dict[str, str]:
     """One recommended next step, shown on the Home page."""
     if not has_geometry:
@@ -220,6 +334,12 @@ def _next_action(
             "page": "geometry",
             "title": "Add geometry",
             "detail": "Generate a sample part or import a STEP file.",
+        }
+    if has_open_brief:
+        return {
+            "page": "certify",
+            "title": "Check your part",
+            "detail": "You stated the supports, loads and material. Check the part against them.",
         }
     if stale:
         return {

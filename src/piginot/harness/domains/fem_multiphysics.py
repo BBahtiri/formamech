@@ -52,7 +52,44 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
             )
         )
         snap_mode = str(args.get("snap_mode", "auto"))
+        # The material the person stated in the design brief is the fallback when the
+        # call names no material of its own and the workspace has no identified one.
+        brief_material = None
+        brief_sha = None
+        tolerance: float | None = None
+        if (
+            mat_art_path is None
+            and "youngs_modulus_mpa" not in args
+            and "poisson_ratio" not in args
+            and not (use_active_mat and ws.active_material_path.is_file())
+        ):
+            from piginot.certify.part_check import neo_hookean_material_spec
+            from piginot.ui.workbench_3d.brief_3d import (
+                brief_in_sync,
+                load_design_brief,
+            )
+
+            loaded_brief = load_design_brief(ws)
+            if loaded_brief is not None and brief_in_sync(ws, loaded_brief[1]):
+                brief, brief_doc = loaded_brief
+                brief_material = neo_hookean_material_spec(
+                    brief.material.youngs_modulus_mpa, brief.material.poisson_ratio
+                )
+                brief_sha = str(brief_doc["brief_sha256"])
+                # A stiff metal needs the residual tolerance scaled with its modulus,
+                # the same scaling the part check uses, or Newton stalls just above 1e-9.
+                tolerance = max(
+                    1.0e-9, 1.0e-12 * max(brief.material.youngs_modulus_mpa, 1.0)
+                )
+                ctx.record_resolved_argument(
+                    "youngs_modulus_mpa", brief.material.youngs_modulus_mpa
+                )
+                ctx.record_resolved_argument(
+                    "poisson_ratio", brief.material.poisson_ratio
+                )
+                ctx.record_resolved_argument("brief_sha256", brief_sha)
         resolved_mat, _ = ws.resolve_material(
+            material=brief_material,
             material_artifact=mat_art_path,
             use_active_material=use_active_mat,
             youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 100.0)),
@@ -65,6 +102,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
             linear_solver=ls_cfg,
             material=resolved_mat,
             snap_mode=snap_mode,
+            solver_tolerance=tolerance,
         )
         # Save nodal fields for downstream export capabilities
         res_dir = ws.results_dir
@@ -82,6 +120,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
             "material_model": resolved_mat.model,
             "snap_mode": snap_mode,
             "fields_npz": ctx.relative_path(npz_path),
+            "design_brief_sha256": brief_sha,
         }
 
     reg.register(

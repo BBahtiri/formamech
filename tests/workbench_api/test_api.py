@@ -314,3 +314,40 @@ def test_ledger_tail_returns_the_newest_entries(client: TestClient) -> None:
     assert [e["index"] for e in tail["entries"]] == [
         e["index"] for e in everything["entries"][-2:]
     ]
+
+
+def test_part_check_capabilities_are_listed_on_their_pages(client: TestClient) -> None:
+    items = {
+        c["name"]: c
+        for c in client.get(f"{API_PREFIX}/capabilities", headers=AUTH).json()
+    }
+    assert items["cad.set_design_brief_3d"]["page"] == "geometry"
+    assert items["cad.list_faces_3d"]["page"] == "geometry"
+    assert items["certify.check_part_3d"]["page"] == "certify"
+    assert items["certify.check_part_3d"]["cost_class"] == "SOLVER_ORACLE"
+    doc = client.get(
+        f"{API_PREFIX}/capabilities/cad.set_design_brief_3d", headers=AUTH
+    ).json()
+    presets = doc["input_schema"]["properties"]["material"]["properties"]["preset"][
+        "x-presets"
+    ]
+    assert presets["steel-s355"]["allowable_von_mises_mpa"] == 355.0
+
+
+def test_candidate_capabilities_are_listed_on_the_design_page(
+    client: TestClient,
+) -> None:
+    items = {
+        c["name"]: c
+        for c in client.get(f"{API_PREFIX}/capabilities", headers=AUTH).json()
+    }
+    assert items["design.rank_candidates_3d"]["page"] == "design"
+    assert items["design.rank_candidates_3d"]["cost_class"] == "SOLVER_ORACLE"
+    assert items["design.adopt_candidate_3d"]["page"] == "design"
+    doc = client.get(
+        f"{API_PREFIX}/capabilities/design.rank_candidates_3d", headers=AUTH
+    ).json()
+    family = doc["input_schema"]["properties"]["families"]["items"]["properties"][
+        "family"
+    ]
+    assert "parametric-l-bracket" in family["enum"]

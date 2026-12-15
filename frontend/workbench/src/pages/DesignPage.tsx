@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CapabilityRunner } from "../components/CapabilityRunner";
+import { CandidatesSection } from "../components/CandidatesSection";
 import { DesignResult } from "../components/DesignResult";
 import { DesignViewer } from "../components/DesignViewer";
 import { JobCard } from "../components/JobCard";
@@ -117,6 +118,7 @@ export function DesignPage() {
               <EmptyState title="Choose a goal" detail="Each option runs in the background and shows the result here." />
             )}
           </section>
+          <CandidatesSection />
           <PastDesigns />
           <h2>All design capabilities</h2>
         </>

@@ -1,0 +1,236 @@
+# Design brief and certified part check
+
+Most engineering questions are not "solve this sample block". They are *"will my part carry this load?"*. A design
+brief states that question once, on your own 3D part, and the certified part check answers it with a verdict you
+can audit.
+
+The brief and the check are available everywhere the rest of FormaMech is: the Workbench (Geometry and Certify
+pages), the command line (`formamech agent invoke`), the Python harness and any MCP client (through
+`invoke_capability`). They are the same three capabilities underneath. A fourth and fifth, `design.rank_candidates_3d`
+and `design.adopt_candidate_3d`, check several candidate parts against the same brief and rank them (section 3).
+
+## 1. State the problem once: the design brief
+
+| Capability | Cost | What it does |
+| --- | --- | --- |
+| `cad.list_faces_3d` | no solve | Lists the faces of the imported part: kind (plane, cylinder, ...), area, outward normal, which side of the bounding box it lies on, and its current role. |
+| `cad.set_design_brief_3d` | no solve | Writes `design_brief_3d.json` beside the workspace and sets the face assignments from it. |
+| `certify.check_part_3d` | 3 exact solves (more with sensitivities) | Checks the part against the brief. |
+
+A brief names:
+
+- **Clamped faces.** Held fixed in all three directions.
+- **Loaded faces.** Either a total *force* in N, spread evenly over the face, or a *pressure* in MPa pushing into
+  the face. A load on a face is the force divided by that face's area, so the number you type is the number the part
+  carries.
+- **Material.** A preset (aluminium 6061-T6 and 7075-T6, titanium Ti-6Al-4V, steel S355, stainless 316L) or your own
+  Young's modulus, Poisson's ratio and density. The preset numbers are typical handbook values, not a material
+  certificate.
+- **Allowable von Mises stress.** Your decision. A preset suggests the yield strength; derate it as your standard
+  requires.
+- **Safety factor to reach** (default 1.5, between 1 and 20).
+
+Every face you do not name is free. Faces are referred to by tag (`face-0004`), and a brief that names a face the
+part does not have is refused rather than guessed. The brief is tied to the geometry it was written for: change the
+part and it is reported as stale instead of being applied to different faces.
+
+Saving a brief also sets the supports and loads of the workspace. `fem.solve_3d_solid` then solves the same
+problem, and when the call names no material of its own, with the brief's material (the ledger records that as a
+resolved argument). A material identified from data (`active_material.json`) or named in the call wins over the
+brief.
+
+!!! note "One statement of the problem"
+    If another surface changes the face assignments after the brief was saved (for example the classic
+    interface), the brief and the analysis no longer agree. The check then refuses and the Workbench shows the
+    brief as out of date, so a verdict is never stated for a different problem than the one solved.
+
+### In the Workbench
+
+On the **Geometry** page the part is shown with every face coloured by its role (blue clamped, orange loaded, grey
+free). Click a face, or use the table, and choose *Clamp it* or *Load it*. Yellow arrows show the direction of each
+load, so a wrong sign shows up in the picture before it shows up in a result. **Save brief** writes it. The
+**Analysis** page says which supports and loads the next solve uses.
+
+### On the command line
+
+```text
+formamech agent invoke cad.generate_sample_3d --workspace ./study --args-json '{"workspace_dir":"box","template":"box"}'
+formamech agent invoke cad.list_faces_3d       --workspace ./study --args-json '{"workspace_dir":"box"}'
+formamech agent invoke cad.set_design_brief_3d --workspace ./study --args-json '{
+  "workspace_dir": "box",
+  "faces": [
+    {"face_tag": "face-0001", "role": "clamped"},
+    {"face_tag": "face-0002", "role": "loaded", "force_n": [0, 0, -500]}
+  ],
+  "material": {"preset": "steel-s355"},
+  "safety_factor_target": 1.5
+}'
+formamech agent invoke certify.check_part_3d   --workspace ./study --args-json '{"workspace_dir":"box"}'
+```
+
+## 2. The check
+
+`certify.check_part_3d` runs, in order:
+
+1. **Tier 0, before any solve.** Mesh health (no slivers or inverted elements), a locking check for linear
+   tetrahedra at a high Poisson's ratio. A part that fails is **refused** with the reason and no solve is spent.
+2. **An exact nonlinear FEM solve** under the briefed loads. Tier 0 continues on the result: the solver converged,
+   no element inverted, the clamped faces did not move.
+3. **Tier 1.25**: the Prager-Synge hypercircle certificate on the strain energy of that solution (see
+   [Deterministic certification](deterministic-certification.md)).
+4. **Two held-out solves**, warm-started from the first: the load scaled up (default +10%) and every load vector
+   turned (default 10 degrees about one fixed axis). They test whether the answer survives a load that is a little
+   off, which is the usual way a part that passes on paper fails in service.
+5. **The hotspot**: the face where the stress peaks, and a warning when that face is clamped or loaded.
+6. **Face sensitivities**, only when the part does not pass (or when asked for): for the free faces nearest the
+   hotspot, how much moving each face along its normal changes the peak stress and the mass, ranked, with a plain
+   edit ("offset face-0005 outward"). Each face costs one more exact solve and is skipped, not faked, when the
+   solve budget is out.
+
+### The verdict
+
+| Verdict | Meaning |
+| --- | --- |
+| **PASS** | The safety factor under your load meets the target **and** both held-out solves keep at least 95% of it. |
+| **NEAR_MISS** | The nominal safety factor is within 15% below the target, **or** it meets the target but a held-out load does not keep the margin. |
+| **FAIL** | The nominal safety factor is more than 15% below the target. |
+| **REFUSED** | A Tier 0 check failed, so no safety factor is claimed. |
+
+The safety factor is the allowable stress divided by the *larger* of the nodal peak and the Gauss-point peak von
+Mises stress, so it errs on the safe side of the two. With `held_out` switched off the check solves once and says
+that the margin to a changed load was not checked.
+
+The held-out numbers are fixed in the request (`overload_factor`, `direction_shift_deg`, `held_out_margin`) and
+recorded in the report. The direction shift is one deterministic axis, perpendicular to the resultant load, not a
+sweep of directions.
+
+### What it writes
+
+Under `<workspace>/certification_3d/`:
+
+- `part_check.json`: the report, with the numbers of every solve, the checks that ran, the verdict and its reasons.
+- `credibility_passport.json`: an ASME V&V 40 style credibility passport that
+  `governance.verify_credibility_passport` verifies as it is.
+
+and under `<workspace>/results_3d/`: `part_check_fields.npz` (and `latest_fem_3d.npz`, so
+`export.vtu_or_glb_3d` and the surrogate capabilities can use the certified solution without a second solve).
+
+The report's `receipt_sha256` is the SHA-256 of its canonical JSON without the fields that change from run to run
+(`receipt_excludes`: the time the certificate took, its own hash, and the passport hash, which carries a
+timestamp). The same part under the same brief therefore gets the same receipt, and
+`piginot.certify.part_check.part_check_receipt(report)` recomputes it from a saved file to show it was not edited.
+The call also lands in the hash-chained session ledger like any other capability.
+
+## 3. Compare candidates against the brief
+
+A brief answers "does *this* part carry the load?". The usual next question is "is there a lighter part that
+does?". `design.rank_candidates_3d` takes the brief of the part in the workspace and checks several candidates
+against it, then ranks them. On the Design page it is the card **Compare candidates against your brief**.
+
+### What can be a candidate
+
+- **The current part** (`include_current`, on by default). It is checked exactly as `certify.check_part_3d` checks
+  it, and its row carries the same safety factor to the last digit.
+- **Variants drawn from the three built-in parametric families** (holed block, L-bracket, mounting lug), a
+  deterministic Halton design of experiments per family (`families`: `family`, `count`, `seed_offset`). The STEP
+  file of every variant is kept under `<workspace>/candidates_3d/steps/`.
+- **STEP files of the project** (`step_paths`), meshed at the same `mesh_size_mm` as the variants.
+
+At most `max_candidates` (default 16, never more than 24) are accepted per call. Asking for more is refused rather
+than cut, so the table never silently shows less than you asked for.
+
+### How the brief is carried to another part
+
+Face names mean nothing on another solid (`face-0004` is a different face of every STEP file). The brief is
+therefore turned into **selectors**: the side of the bounding box each briefed face lies on (`x_min` ... `z_max`).
+A candidate is matched by those sides:
+
+- A **force** keeps its total. It is spread over every matched face, so a wider loaded face carries the same load
+  at a lower stress. A **pressure** pushes into each matched face along its outward normal.
+- A candidate with **no face on a needed side** is reported `UNMATCHED` and is **not solved**. The same goes for a
+  candidate that would need one face to be both clamped and loaded. A face is never guessed.
+- A brief that cannot be written as selectors (a face on a cylinder or a slanted face, or a side of which the brief
+  covers only some faces) is refused for the whole call, before any solve, with the face named. Compare such parts
+  one at a time with `certify.check_part_3d`.
+
+### What each row is
+
+Every matched candidate gets the same certified check as a single part, with the material, the allowable stress and
+the safety-factor target **of the brief** (1 exact solve, or 3 with the held-out loads; the face sensitivities are
+not run). A row reports the verdict, the safety factor, the lowest held-out safety factor, the peak stress, the
+mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
+cones, as against B-splines and other freeform faces), whether the stress peaks on a clamped or loaded face, and the
+receipt of its own check.
+
+Ranking: parts that **PASS** come first, then **NEAR_MISS**, then **FAIL**, then the ones that were refused,
+unmatched or not run, which carry no rank. Within PASS the order is the criterion you pick (`rank_by`): the
+`lightest` part (default), the highest `safety_factor`, or the highest safety factor per volume (`sf_per_volume`).
+Ties go to the order the candidates were given in, so the same call gives the same table.
+
+### What it costs, and what happens when it runs out
+
+The call spends exact solves from the session budget and is bound by the per-call wall-time ceiling of the harness
+(120 s by default). It does not fail when either runs out in the middle. The candidates it reached are ranked, the
+rest are listed as `SKIPPED` with the reason (`FEM solve budget exhausted`, or `not started: the per-call time limit
+would be reached`), and the summary says `time_limited`. A budget that cannot pay for even the first candidate
+refuses the call. Run the remaining candidates in a second call.
+
+The summary also states the **yield of the run**: how many candidates passed and how many exact solves it took
+(`certified_parts`, `solves_per_certified_part`). Checking every candidate exactly is the baseline; a cheaper
+screening step (a surrogate, a router) is worth its cost only if it finds the passing parts in fewer exact solves
+than this number.
+
+### What it writes, and taking a candidate over
+
+Under `<workspace>/candidates_3d/`: `ranking.json` (schema `formamech.candidate-ranking-3d-v1`), `ranking.csv`
+(one line per candidate in rank order, numbers at full precision) and `steps/`. The `receipt_sha256` of the ranking
+is the SHA-256 of its canonical JSON, which holds no wall time, so the same call on the same part gives the same
+receipt; `piginot.certify.candidate_ranking.ranking_receipt(doc)` recomputes it from the file.
+
+`design.adopt_candidate_3d` imports one ranked candidate into a workspace of its own (`study_3d_<id>` by default)
+and applies the brief of the ranking to it, by the same selectors. It refuses a ranking file whose receipt no longer
+matches, a candidate that was not checked and the current part. The new workspace reads like any other: Analysis,
+Certify and export work on it, and `certify.check_part_3d` there reproduces the ranked safety factor, because the
+mesh and the boundary conditions are the same. On the Design page this is the button **Use this part**.
+
+```bash
+formamech agent invoke design.rank_candidates_3d --workspace ./study --args-json '{
+  "workspace_dir": "box",
+  "families": [{"family": "parametric-holed-block", "count": 2}],
+  "mesh_size_mm": 6.0, "rank_by": "lightest"
+}'
+formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json '{
+  "workspace_dir": "box", "candidate_id": "holed-block-3d-s1-v000"
+}'
+```
+
+!!! warning "Compare like with like"
+    Safety factors are only comparable at the **same mesh size**. The current part keeps the mesh it was imported
+    with; the variants and STEP files use `mesh_size_mm`. A peak on a clamped or loaded face grows as the mesh is
+    refined, so when many candidates peak there their order is soft: the ranking says so in its warnings. Without
+    the held-out loads a PASS only means the nominal load is carried with the margin.
+
+## 4. What the verdict does not say
+
+!!! warning "Numerical verification, not experimental validation"
+    A PASS means: *the discrete FEM model of this part, under this brief, meets the margin, and that model's strain
+    energy is enclosed by a deterministic bound.* The claim stays at `UNVALIDATED` on the experimental side (ASME
+    V&V 10). Specifically:
+
+    - **The Tier 1.25 certificate bounds the strain energy, not the peak stress.** The safety factor rests on the
+      peak stress of the FEM solution on this mesh, which is a local value the certificate does not bound.
+    - **Stress at a rigid clamp edge, or at the edge of a loaded face, depends on the mesh** and grows as it is
+      refined. When the hotspot is on such a face the report warns and says to re-check on a smaller mesh size.
+    - The model is finite-strain hyperelastic, equal to linear elasticity at small strain. There is **no plasticity,
+      fatigue, buckling, contact or thermal** assessment, and no welded or bolted joint model.
+    - The allowable stress and the material numbers are inputs you chose. FormaMech does not check them against a
+      standard.
+    - It is **not a regulatory certificate** and not a substitute for the sign-off your process requires. The
+      Certify page's engineer sign-off is the place where a person takes that responsibility.
+
+## 5. Related
+
+- [Workbench](workbench.md): the pages these capabilities appear on.
+- [Advanced workflows](advanced-workflows.md): the parametric 3D families the variants come from (`cad.parametric_3d_sample` draws the same ones).
+- [Deterministic certification](deterministic-certification.md): what Tier 1.25 does and does not bound.
+- [AI-ready agent harness](v4-agent-harness.md): budgets, the ledger and `allowed_next_actions`.

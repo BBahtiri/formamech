@@ -33,13 +33,13 @@ npm --prefix frontend/workbench run build
 
 | Page | What you do there |
 | --- | --- |
-| **Geometry** | Start from a sample part, or upload STEP/STP. See the mesh in 3D. |
+| **Geometry** | Start from a sample part, or upload STEP/STP. See the mesh in 3D, then click faces to say which are clamped and which are loaded, what the part is made of and the safety factor it must reach (the [design brief](design-brief-and-part-check.md)). |
 | **Material** | See which material is active and admitted. Identify a hyperelastic material from a full-field measurement. |
 | **Analysis** | Choose the physics (structural, multiphysics, cyclic self-heating, soft-robot actuators and arms), run it as a job and see the fields on the part. Self-heating also shows the hysteresis loop, the temperature history and the energy accounts ([details](self-heating.md)). |
 | **Surrogate** | Train a parametric surrogate, drag its parameters and watch the trust tier, qualify it on unseen designs, check it across mesh sizes (agreement with FEM on independent remeshes, not an error bound), and decide with the reuse gate whether serving, adapting or re-solving is cheapest. |
-| **Design** | Lighten a part with topology optimisation, reshape it with FFD, or create an exact CAD part, each checked by a final FEM solve and exported as STEP. |
+| **Design** | Lighten a part with topology optimisation, reshape it with FFD, or create an exact CAD part, each checked by a final FEM solve and exported as STEP. Or compare candidate parts (variants of the built-in families, STEP files of the project, the current part) against your design brief: each is checked as one part is on Certify, then ranked, and one click takes a candidate into its own workspace with the brief applied (see [Design brief and certified part check](design-brief-and-part-check.md#3-compare-candidates-against-the-brief)). |
 | **Validate** | Choose the reference solver your accuracy claims are stated against (the built-in FEM or CalculiX), then bring physical evidence in: ground a simulation with tests and plan the next ones, calibrate a material from coupons, qualify a surrogate built elsewhere, screen an archive of CAE results. Each tool can load a synthetic example file that shows the layout. |
-| **Certify** | Release readiness, a browsable audit ledger with a live hash-chain check, receipt verification and engineer sign-off. |
+| **Certify** | Check your part against its design brief (exact solve, Tier 0 and Tier 1.25 checks, load turned up and turned, ranked face edits when it does not pass; see [Design brief and certified part check](design-brief-and-part-check.md)), then release readiness, a browsable audit ledger with a live hash-chain check, receipt verification and engineer sign-off. |
 | **Robotics** | Soft-robot physics, MPC behind the contact safety filter, tendon-arm shape control around an obstacle, tactile slip, a one-way against two-way tool and object co-simulation (with the Newton solver when installed), and import of contact logs from MuJoCo, Newton or ROS 2. |
 | **Deliver** | Export the 3D result (ParaView, glTF, OpenUSD), a surrogate as an FMU, an identified neural material as an Abaqus/CalculiX UMAT, and MuJoCo or ROS 2 interface files. |
 
@@ -125,7 +125,8 @@ both themes were checked with axe-core on every page for WCAG 2 A and AA issues.
 ## 3. How a project hangs together
 
 Pages share the project folder, so work flows between them: a geometry made on the Geometry page is what the
-Analysis page solves, a calibrated material on the Validate page suggests the modulus for an analysis, a trained
+Analysis page solves (with the supports, loads and material of its design brief when one is saved, and the Certify
+page checks the part against the same brief), a calibrated material on the Validate page suggests the modulus for an analysis, a trained
 surrogate appears on the Surrogate and Deliver pages, and every invocation, whichever page made it, lands in the
 same hash-chained ledger that Certify verifies.
 

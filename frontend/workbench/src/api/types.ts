@@ -73,6 +73,10 @@ export interface Project {
   geometry: { path: string; kind: string; bytes: number }[];
   previews: TimedFile[];
   results: TimedFile[];
+  /** Absent on servers that predate design briefs. */
+  briefs?: BriefRow[];
+  part_checks?: PartCheckRow[];
+  rankings?: RankingRow[];
   stale_results: string[];
   bundles: string[];
   receipts: string[];
@@ -146,12 +150,214 @@ export interface ReuseCurves {
   decision: ReuseDecision;
 }
 
+export interface FaceGroup {
+  face_tag: string;
+  area_mm2: number;
+  triangle_indices: number[];
+  /** Newer previews also carry these; older ones are labelled from the bounding box sides. */
+  centroid_mm?: number[];
+  normal_mm?: number[];
+  kind?: string;
+}
+
 export interface PreviewMesh {
   nodes_mm: number[][];
   triangles: number[][];
-  face_groups: { face_tag: string; area_mm2: number; triangle_indices: number[] }[];
+  face_groups: FaceGroup[];
+  /** Face tags by the side of the bounding box they lie on (x_min, x_max, ...). */
+  bbox_classification?: Record<string, string[]>;
+  geometry_id?: string;
   node_count: number;
   cell_count: number;
+}
+
+export interface BriefRow {
+  path: string;
+  workspace: string;
+  /** `drifted`: the supports or loads were changed elsewhere after the brief was saved. */
+  status: "present" | "drifted" | "stale";
+  face_count: number;
+  material: string | null;
+  safety_factor_target: number | null;
+  mtime: number;
+}
+
+export interface PartCheckRow {
+  path: string;
+  workspace: string;
+  verdict: PartVerdict | null;
+  receipt_sha256: string | null;
+  mtime: number;
+}
+
+export interface RankingRow {
+  path: string;
+  workspace: string;
+  n_candidates: number | null;
+  certified_parts: number | null;
+  best_candidate_id: string | null;
+  receipt_sha256: string | null;
+  mtime: number;
+}
+
+/** A candidate that was checked takes a part verdict; the other two say why it was not. */
+export type CandidateVerdict = PartVerdict | "UNMATCHED" | "SKIPPED";
+export type CandidateSource = "current" | "family" | "step";
+export type CandidateRankBy = "lightest" | "safety_factor" | "sf_per_volume";
+
+export interface CandidateRow {
+  rank: number | null;
+  candidate_id: string;
+  label: string;
+  source: CandidateSource;
+  verdict: CandidateVerdict;
+  reasons: string[];
+  parameters: Record<string, number>;
+  step_file: string | null;
+  n_faces: number;
+  face_kind_counts: Record<string, number>;
+  analytic_face_ratio: number | null;
+  volume_mm3: number | null;
+  mass_g: number | null;
+  n_dofs: number;
+  clamped_faces: string[];
+  loaded_faces: string[];
+  mesh_id: string;
+  safety_factor: number | null;
+  held_out_min_sf: number | null;
+  peak_von_mises_mpa: number | null;
+  sf_per_cm3: number | null;
+  hotspot_face: string | null;
+  hotspot_on_support: boolean;
+  certificate_passed: boolean | null;
+  verification_tier: string | null;
+  receipt_sha256: string | null;
+  fem_solves: number;
+  warnings: string[];
+}
+
+export interface RankingSummary {
+  n_candidates: number;
+  verdict_counts: Record<CandidateVerdict, number>;
+  fem_solves: number;
+  certified_parts: number;
+  certified_parts_per_solve: number | null;
+  solves_per_certified_part: number | null;
+  best_candidate_id: string | null;
+  held_out_run: boolean;
+  time_limited: boolean;
+}
+
+export interface RankingDoc {
+  schema: string;
+  rank_by: CandidateRankBy;
+  held_out: boolean;
+  requirement: PartCheckDoc["requirement"];
+  material: { name: string; youngs_modulus_mpa: number; poisson_ratio: number; density_g_per_cm3: number };
+  selectors: {
+    clamped_sides: string[];
+    loads: { side: string; force_n: number[] | null; pressure_mpa: number | null }[];
+  } | null;
+  mesh_size_mm: number;
+  candidates: CandidateRow[];
+  summary: RankingSummary;
+  warnings: string[];
+  receipt_sha256: string;
+  ranking_path?: string;
+  csv_path?: string;
+  workspace_dir?: string;
+}
+
+export type PartVerdict = "PASS" | "NEAR_MISS" | "FAIL" | "REFUSED";
+export type FaceRoleName = "clamped" | "loaded";
+
+export interface MaterialPreset {
+  name: string;
+  youngs_modulus_mpa: number;
+  poisson_ratio: number;
+  density_g_per_cm3: number;
+  allowable_von_mises_mpa: number;
+}
+
+export interface BriefFaceDoc {
+  face_tag: string;
+  role: FaceRoleName;
+  force_n: number[] | null;
+  pressure_mpa: number | null;
+}
+
+export interface DesignBriefDoc {
+  schema: string;
+  geometry_id: string;
+  faces: BriefFaceDoc[];
+  material: MaterialPreset;
+  safety_factor_target: number;
+  derived_tractions_mpa?: Record<string, number[]>;
+  brief_sha256: string;
+}
+
+export interface PartCheckScenario {
+  name: "nominal" | "overload" | "direction_shift";
+  load_factor: number;
+  shift_deg: number;
+  converged: boolean;
+  reason: string;
+  peak_von_mises_mpa: number | null;
+  stress_for_sf_mpa: number | null;
+  safety_factor: number | null;
+  min_det_f: number | null;
+  max_displacement_mm: number | null;
+}
+
+export interface FaceSensitivityRow {
+  face_tag: string;
+  area_mm2: number;
+  d_peak_vm_mpa_per_mm: number;
+  d_mass_g_per_mm: number;
+  recommended_action: string;
+  priority_rank: number;
+}
+
+export interface PartCheckDoc {
+  schema: string;
+  verdict: PartVerdict;
+  reasons: string[];
+  warnings: string[];
+  requirement: {
+    allowable_von_mises_mpa: number;
+    safety_factor_target: number;
+    overload_factor: number;
+    direction_shift_deg: number;
+    held_out_margin: number;
+    near_miss_floor: number;
+  };
+  material: { youngs_modulus_mpa: number; poisson_ratio: number; model: string; stress_basis: string };
+  part: {
+    n_cells: number;
+    cell_type: string;
+    dof_count: number;
+    volume_mm3: number;
+    mass_g: number;
+    clamped_faces: string[];
+    loaded_faces: string[];
+  };
+  tier0: Record<string, { ok?: boolean; passed?: boolean; reason?: string }>;
+  tier1_25: { passed_tolerance: boolean; bound: { relative_half_width: number | null; reason: string } } | null;
+  scenarios: PartCheckScenario[];
+  hotspot: { face_tag: string; on_clamped_face: boolean; on_loaded_face: boolean } | null;
+  sensitivities:
+    | { skipped: string }
+    | { candidate_faces: string[]; face_sensitivities: FaceSensitivityRow[]; note: string }
+    | null;
+  claim: { verification_tier: string; experimental_validation_tier: string; scope: string };
+  fem_solves_executed: number;
+  receipt_sha256: string;
+  passport_sha256: string;
+  credibility_passport?: Record<string, unknown>;
+  workspace_dir?: string;
+  report_path?: string;
+  passport_path?: string;
+  fields_npz?: string;
 }
 
 export interface FieldArray {
