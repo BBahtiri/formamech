@@ -744,15 +744,29 @@ class FormaMechAgentHarness:
     def _suggest_next(spec: CapabilitySpec) -> tuple[str, ...]:
         suggestions = {
             "cad.generate_sample_3d": (
+                "cad.list_faces_3d",
+                "cad.set_design_brief_3d",
                 "validate.discover_neural_femu",
                 "fem.solve_3d_solid",
                 "multiphysics.solve_modal_3d",
                 "multiphysics.solve_thermo_mechanical_3d",
             ),
             "cad.import_3d": (
+                "cad.list_faces_3d",
+                "cad.set_design_brief_3d",
                 "validate.discover_neural_femu",
                 "fem.solve_3d_solid",
                 "multiphysics.solve_modal_3d",
+            ),
+            "cad.list_faces_3d": ("cad.set_design_brief_3d",),
+            "cad.set_design_brief_3d": (
+                "certify.check_part_3d",
+                "fem.solve_3d_solid",
+            ),
+            "certify.check_part_3d": (
+                "cad.set_design_brief_3d",
+                "export.vtu_or_glb_3d",
+                "governance.verify_session_ledger",
             ),
             "validate.discover_neural_femu": (
                 "materials.admit_neural_pann",
