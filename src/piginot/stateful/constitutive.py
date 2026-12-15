@@ -37,6 +37,10 @@ class MaterialUpdate:
     det_f: torch.Tensor  # (...,) det(F_new)
     admissible: bool
     guards: dict[str, bool]
+    # Optional split of ``dissipation`` over the law's internal-variable levels (for
+    # example the Maxwell branches), shape ``(..., L)`` with ``sum(-1) == dissipation``.
+    # ``None`` for laws that report only the total.
+    dissipation_by_level: torch.Tensor | None = None
 
 
 class ConstitutiveModel(Protocol):

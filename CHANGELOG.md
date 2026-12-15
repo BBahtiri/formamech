@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (cyclic self-heating and energy audit)
+
+- **Cyclic self-heating of a viscoelastic part.** New capability `multiphysics.solve_cyclic_self_heating_3d` (module `piginot.fem.self_heating_3d`) drives a finite-strain generalized-Maxwell part through a cyclic displacement, releases each step's dissipation as heat at the Gauss points, solves transient conduction with convection, and hands the temperature back to the law. It reports the hysteresis loop, dissipation per cycle and per relaxation level, the temperature field, the adiabatic rise per cycle and the entropy production. The budget is charged one solve per load cycle. The Analysis page shows it as **Cyclic self-heating**, with the loop, the temperature history, the energy per cycle and both energy verdicts, and the temperature rise as a field on the part.
+- **Energy-balance audit for stateful laws** (`piginot.stateful.energy_audit`, exported from `piginot.stateful`). An `EnergyLedger` records external work (trapezoid and implicit end-point), stored free energy and dissipation per step, and checks the second law, the closure of `W - dPsi - D` (first order in the step, flagged when the step is too coarse) and the non-negative net work of a closed cycle from the virgin state. It carries per-cycle sums and the dissipation of each internal-variable level. `audit_material_path` audits any `ConstitutiveModel` at one material point; `EnergyLedgerBuilder` takes any driver.
+- **Temperature-dependent relaxation.** `GeneralizedMaxwellConfig` takes `activation_temperature_k` and `reference_temperature_k` (Arrhenius shift of every relaxation time). The default of zero leaves the law, its tangent and its configuration hash unchanged. `MaterialUpdate` gained the optional `dissipation_by_level`, filled by the Maxwell law for each branch.
+- `solve_incremental_fem_3d_trajectory` takes `temperature_provider`, `step_observer` and `record_energy`. Without them the run, its document and its hashes are unchanged.
+- The thermal side of the self-heating solver uses a lumped heat capacity and element-wise heat distribution, so the temperature stays within its bounds on coarse `TET4` and `TET10` meshes where the consistent matrix undershoots the ambient temperature.
+- Scope: dissipation is the only heat source (no thermoelastic coupling, no thermal expansion); the coupling is lagged by one step; only the Maxwell law depends on temperature; cycles are resolved one by one (12 per call). Numerical verification only. See [Cyclic self-heating](docs/self-heating.md).
+
 ### Fixed
 
 - **Legacy Streamlit job history:** the recorded-job picker keeps the job you chose when a background job finishes and its label changes. A rebuilt picker that briefly reports no choice no longer sends you back to the newest job. The two browser tests that watch job polling now wait for the page to finish its run before they look at it, which removes a flake on slow runners.

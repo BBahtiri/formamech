@@ -22,6 +22,15 @@ from piginot.stateful.constitutive import (
     TangentCheckResult,
     verify_algorithmic_tangent,
 )
+from piginot.stateful.energy_audit import (
+    ENERGY_AUDIT_SCHEMA,
+    CycleSummary,
+    EnergyAuditConfig,
+    EnergyLedger,
+    EnergyLedgerBuilder,
+    EnergyStepRecord,
+    audit_material_path,
+)
 from piginot.stateful.j2_plasticity import (
     J2_PLASTICITY_MODEL_ID,
     J2IsotropicPlasticity,
@@ -114,6 +123,7 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = (
+    "ENERGY_AUDIT_SCHEMA",
     "J2_PLASTICITY_MODEL_ID",
     "PLASTICITY_OPERATOR_ARCH_ID",
     "STATEFUL_NEURAL_MODEL_ID",
@@ -127,7 +137,12 @@ __all__ = (
     "VISCOELASTIC_OPERATOR_ARCH_ID",
     "CandidateStepOutput",
     "ConstitutiveModel",
+    "CycleSummary",
     "DirichletHistoryBC",
+    "EnergyAuditConfig",
+    "EnergyLedger",
+    "EnergyLedgerBuilder",
+    "EnergyStepRecord",
     "GeneralizedMaxwellConfig",
     "GeneralizedMaxwellViscoelastic",
     "GuardedStatefulStepper",
@@ -158,6 +173,7 @@ __all__ = (
     "ViscoelasticOperatorConfig",
     "ViscoelasticTrainingSummary",
     "analytical_uniaxial_j2_response",
+    "audit_material_path",
     "evaluate_plasticity_discrete_residual",
     "extract_local_plastic_features",
     "extract_local_viscous_features",

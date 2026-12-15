@@ -4,6 +4,7 @@ import { BriefNotice } from "../components/BriefNotice";
 import { MeshPanel } from "../components/MeshPanel";
 import { CapabilityRunner } from "../components/CapabilityRunner";
 import { JobCard } from "../components/JobCard";
+import { SelfHeatingResult } from "../components/SelfHeatingResult";
 import { ResultView } from "./ResultView";
 import { Card, CostChip, EmptyState, EpistemicBanner, Spinner, Stat, StatusBadge } from "../kit";
 import type { Envelope } from "../api/types";
@@ -27,6 +28,7 @@ const TITLES: Record<string, string> = {
   "multiphysics.solve_transient_dynamics_3d": "Transient dynamics",
   "multiphysics.solve_phase_field_fracture_3d": "Fracture (phase field)",
   "multiphysics.solve_stateful_j2_3d": "Plasticity (J2)",
+  "multiphysics.solve_cyclic_self_heating_3d": "Cyclic self-heating",
   "multiphysics.evaluate_fatigue_rainflow": "Fatigue (rainflow)",
 };
 
@@ -117,12 +119,14 @@ function Runner({ name, prefill }: { name: string; prefill?: Record<string, unkn
             <>
               <ConvergenceNotice env={e} />
               <SolveSummary env={e} />
+              <SelfHeatingResult env={e} />
             </>
           )} /> : null}
       {env ? (
         <>
           <ConvergenceNotice env={env} />
           <SolveSummary env={env} />
+          <SelfHeatingResult env={env} />
           <ResultView env={env} />
         </>
       ) : null}

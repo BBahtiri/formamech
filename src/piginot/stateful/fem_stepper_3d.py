@@ -30,6 +30,11 @@ from piginot.fem.backend_3d import (
 from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.stateful.constitutive import ConstitutiveModel
+from piginot.stateful.energy_audit import (
+    EnergyAuditConfig,
+    EnergyLedger,
+    EnergyLedgerBuilder,
+)
 
 FloatArray = NDArray[np.float64]
 STATEFUL_3D_TRAJECTORY_SCHEMA: Final = "formamech.stateful-3d-trajectory-v1"
@@ -65,6 +70,31 @@ class StatefulStep3DRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class StepEnergySnapshot:
+    """What a converged step did, handed to a ``step_observer`` (a co-simulation hook).
+
+    Energies are in mJ (``N*mm``) and densities in mJ/mm^3 (``MPa``); ``dissipation_q``
+    is the step's dissipation per unit reference volume at every quadrature point, so
+    ``sum(weights_q * dissipation_q) == dissipation_total``.
+    """
+
+    step_index: int
+    time_s: float
+    dt_s: float
+    converged: bool
+    free_energy_total: float
+    dissipation_total: float
+    external_work: float
+    dissipation_q: FloatArray  # (E, Q)
+    weights_q: FloatArray  # (E, Q) reference volume of each quadrature point
+    temperature_q: FloatArray | None  # (E, Q) temperature the law saw, if any
+    nodal_displacement: FloatArray  # (N, 3)
+    internal_force: (
+        FloatArray  # (3 N,) applied load plus reactions at the converged state
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class Stateful3DTrajectory:
     """Immutable trajectory result with per-step BLAKE2b state digests."""
 
@@ -73,8 +103,17 @@ class Stateful3DTrajectory:
     steps: tuple[StatefulStep3DRecord, ...]
     final_state: Mapping[str, torch.Tensor]
     wall_time_s: float
+    # Present only when the run asked for it (``record_energy`` or a step observer), so
+    # the document of an ordinary run is exactly what it was.
+    energy_ledger: EnergyLedger | None = None
 
     def document(self) -> dict[str, Any]:
+        doc = self._base_document()
+        if self.energy_ledger is not None:
+            doc["energy_audit"] = self.energy_ledger.document()
+        return doc
+
+    def _base_document(self) -> dict[str, Any]:
         return {
             "schema": STATEFUL_3D_TRAJECTORY_SCHEMA,
             "mesh_id": self.mesh_id,
@@ -119,8 +158,23 @@ def solve_incremental_fem_3d_trajectory(
     linear_solver: LinearSolverConfig | None = None,
     surrogate_predictor: Callable[[LoadStep3D, FloatArray], FloatArray] | None = None,
     guard_residual_threshold: float | None = None,
+    temperature_provider: Callable[[LoadStep3D], float | FloatArray | None]
+    | None = None,
+    step_observer: Callable[[StepEnergySnapshot], None] | None = None,
+    record_energy: bool = False,
+    energy_config: EnergyAuditConfig | None = None,
+    energy_steps_per_cycle: int | None = None,
 ) -> Stateful3DTrajectory:
-    """Run incremental 3D ``TET4``/``TET10`` FEM (or guarded surrogate + FEM fallback) rollout."""
+    """Run incremental 3D ``TET4``/``TET10`` FEM (or guarded surrogate + FEM fallback) rollout.
+
+    ``temperature_provider`` is called before each step and returns the temperature the
+    law sees: a number, an ``(E, Q)`` array of quadrature-point values, or ``None``;
+    without it the step's own ``temperature_k`` is used. ``step_observer`` is called
+    after each step with a :class:`StepEnergySnapshot`; it is how a thermal solve takes
+    the step's dissipation as a heat source and updates the temperature for the next
+    step. Either hook, or ``record_energy=True``, adds an energy ledger to the result
+    (see :mod:`piginot.stateful.energy_audit`); without them the run is unchanged.
+    """
     t0 = time.perf_counter()
     n_nodes = len(mesh.nodes)
     n_dofs = 3 * n_nodes
@@ -137,10 +191,16 @@ def solve_incremental_fem_3d_trajectory(
     f_old = torch.eye(3, dtype=torch.float64).expand((n_elem, n_q, 3, 3)).clone()
     records: list[StatefulStep3DRecord] = []
 
+    last_update: list[Any] = []
+    want_energy = record_energy or step_observer is not None
+    builder = EnergyLedgerBuilder(config=energy_config)
+    f_int_prev: FloatArray = np.zeros(n_dofs, dtype=np.float64)
+    boundary_returned = True
+
     def _eval_step_state(
         u_vec: FloatArray,
         dt: float,
-        temp_k: float | None,
+        temp_k: float | FloatArray | None,
     ) -> tuple[FloatArray, Any, Mapping[str, torch.Tensor], float, float, bool]:
         u_e = u_vec.reshape(n_nodes, 3)[cells]
         f_np = (
@@ -148,12 +208,17 @@ def solve_incremental_fem_3d_trajectory(
             + np.eye(3, dtype=np.float64)[None, None, :, :]
         )
         f_t = torch.from_numpy(np.ascontiguousarray(f_np))
-        temp_t = (
-            torch.full((n_elem, n_q), float(temp_k), dtype=torch.float64)
-            if temp_k is not None
-            else None
-        )
+        temp_t: torch.Tensor | None
+        if temp_k is None:
+            temp_t = None
+        elif isinstance(temp_k, (int, float)):
+            temp_t = torch.full((n_elem, n_q), float(temp_k), dtype=torch.float64)
+        else:
+            temp_t = torch.from_numpy(
+                np.array(np.broadcast_to(temp_k, (n_elem, n_q)), dtype=np.float64)
+            )
         upd = model.update(f_old, f_t, state_curr, dt, temperature=temp_t)
+        last_update[:] = [upd]
         p_np = upd.stress.detach().numpy()
         c_np = upd.algorithmic_tangent.detach().numpy()
         f_elem = np.einsum("eq,eqij,eqnj->eni", w_vol, p_np, d_phys)
@@ -176,7 +241,95 @@ def solve_incremental_fem_3d_trajectory(
             upd.admissible,
         )
 
+    def _virgin_free_energy(dt: float, temp_k: float | FloatArray | None) -> float:
+        eye_q = torch.eye(3, dtype=torch.float64).expand((n_elem, n_q, 3, 3)).clone()
+        temp0: torch.Tensor | None = None
+        if temp_k is not None:
+            temp0 = torch.from_numpy(
+                np.array(np.broadcast_to(temp_k, (n_elem, n_q)), dtype=np.float64)
+            )
+        upd0 = model.update(eye_q, eye_q, state_curr, dt, temperature=temp0)
+        return float(np.sum(upd0.free_energy.detach().numpy() * w_vol))
+
+    def _observe_step(
+        step: LoadStep3D,
+        u_sol: FloatArray,
+        step_temp: float | FloatArray | None,
+        converged: bool,
+    ) -> None:
+        """Re-evaluate the converged state once and record its energy bookkeeping."""
+        nonlocal f_int_prev
+        f_end, _, _, diss_end, _, _ = _eval_step_state(u_sol, step.dt_s, step_temp)
+        upd = last_update[0]
+        psi_total = float(np.sum(upd.free_energy.detach().numpy() * w_vol))
+        du = u_sol - u_prev
+        work_trap = 0.5 * float(np.dot(f_int_prev + f_end, du))
+        work_end = float(np.dot(f_end, du))
+        levels = upd.dissipation_by_level
+        level_totals = (
+            None
+            if levels is None
+            else [
+                float(v)
+                for v in np.einsum(
+                    "eq,eql->l", w_vol, levels.detach().numpy().reshape(n_elem, n_q, -1)
+                )
+            ]
+        )
+        builder.add_step(
+            step_index=step.step_index,
+            time_s=step.time_s,
+            external_work=work_trap,
+            free_energy=psi_total,
+            dissipation=diss_end,
+            external_work_end_point=work_end,
+            level_dissipation=level_totals,
+        )
+        f_int_prev = f_end
+        if step_observer is not None:
+            temp_q = (
+                None
+                if step_temp is None
+                else np.array(
+                    np.broadcast_to(step_temp, (n_elem, n_q)), dtype=np.float64
+                )
+            )
+            step_observer(
+                StepEnergySnapshot(
+                    step_index=step.step_index,
+                    time_s=step.time_s,
+                    dt_s=step.dt_s,
+                    converged=converged,
+                    free_energy_total=psi_total,
+                    dissipation_total=diss_end,
+                    external_work=work_trap,
+                    dissipation_q=np.array(
+                        upd.dissipation.detach().numpy(), dtype=np.float64
+                    ),
+                    weights_q=w_vol,
+                    temperature_q=temp_q,
+                    nodal_displacement=u_sol.reshape(n_nodes, 3).copy(),
+                    internal_force=np.array(f_end, dtype=np.float64),
+                )
+            )
+
+    if want_energy and load_steps:
+        first_temp = (
+            temperature_provider(load_steps[0])
+            if temperature_provider is not None
+            else load_steps[0].temperature_k
+        )
+        builder = EnergyLedgerBuilder(
+            initial_free_energy=_virgin_free_energy(load_steps[0].dt_s, first_temp),
+            config=energy_config,
+        )
+
     for step in load_steps:
+        step_temp: float | FloatArray | None = (
+            temperature_provider(step)
+            if temperature_provider is not None
+            else step.temperature_k
+        )
         f_ext = assemble_surface_tractions_3d(mesh, step.traction_bcs).reshape(-1)
         target_d: dict[int, float] = {}
         for bc in step.dirichlet_bcs:
@@ -189,6 +342,10 @@ def solve_incremental_fem_3d_trajectory(
         for dof in target_d:
             constrained[dof] = True
         free_dofs = np.nonzero(~constrained)[0]
+        boundary_returned = bool(
+            all(abs(v) <= 1.0e-12 for v in target_d.values())
+            and not np.any(f_ext != 0.0)
+        )
 
         # Guarded surrogate path: accept iff admissible & equilibrium residual <= guard_threshold
         used_fallback = True
@@ -203,12 +360,14 @@ def solve_incremental_fem_3d_trajectory(
             for dof, val in target_d.items():
                 u_cand[dof] = val
             f_int_s, _, st_s, diss_s, det_s, adm_s = _eval_step_state(
-                u_cand, step.dt_s, step.temperature_k
+                u_cand, step.dt_s, step_temp
             )
             res_s = float(np.linalg.norm((f_int_s - f_ext)[free_dofs]))
             if adm_s and res_s <= guard_residual_threshold:
                 used_fallback = False
                 u_sol = u_cand
+                if want_energy:
+                    _observe_step(step, u_sol, step_temp, True)
                 state_curr = {k: v.detach().clone() for k, v in st_s.items()}
                 u_e_new = u_sol.reshape(n_nodes, 3)[cells]
                 f_old = torch.from_numpy(
@@ -245,9 +404,7 @@ def solve_incremental_fem_3d_trajectory(
         if len(free_dofs) > 0 and (
             np.any(du_dirichlet != 0.0) or np.any(f_ext[free_dofs] != 0.0)
         ):
-            f_pred, k_pred, _, _, _, _ = _eval_step_state(
-                u_prev, step.dt_s, step.temperature_k
-            )
+            f_pred, k_pred, _, _, _, _ = _eval_step_state(u_prev, step.dt_s, step_temp)
             rhs_pred = (
                 f_ext[free_dofs]
                 - f_pred[free_dofs]
@@ -275,7 +432,7 @@ def solve_incremental_fem_3d_trajectory(
         converged = False
         n_iters = 0
         f_int, k_mat, last_state, last_diss, last_det, _ = _eval_step_state(
-            u_sol, step.dt_s, step.temperature_k
+            u_sol, step.dt_s, step_temp
         )
         res_free = (f_int - f_ext)[free_dofs]
         last_res = float(np.linalg.norm(res_free))
@@ -309,7 +466,7 @@ def solve_incremental_fem_3d_trajectory(
                     u_ls = u_sol.copy()
                     u_ls[free_dofs] += alpha * du_free
                     f_c, k_c, st_c, diss_c, det_c, _ = _eval_step_state(
-                        u_ls, step.dt_s, step.temperature_k
+                        u_ls, step.dt_s, step_temp
                     )
                     res_c_vec = (f_c - f_ext)[free_dofs]
                     res_c = float(np.linalg.norm(res_c_vec))
@@ -353,6 +510,8 @@ def solve_incremental_fem_3d_trajectory(
                     converged = True
                     break
 
+        if want_energy:
+            _observe_step(step, u_sol, step_temp, converged)
         state_curr = {k: v.detach().clone() for k, v in last_state.items()}
         u_e_new = u_sol.reshape(n_nodes, 3)[cells]
         f_old = torch.from_numpy(
@@ -386,6 +545,14 @@ def solve_incremental_fem_3d_trajectory(
         steps=tuple(records),
         final_state=state_curr,
         wall_time_s=time.perf_counter() - t0,
+        energy_ledger=(
+            builder.build(
+                cycle_closed=boundary_returned and bool(records),
+                steps_per_cycle=energy_steps_per_cycle,
+            )
+            if want_energy
+            else None
+        ),
     )
 
 
@@ -394,5 +561,6 @@ __all__ = (
     "LoadStep3D",
     "Stateful3DTrajectory",
     "StatefulStep3DRecord",
+    "StepEnergySnapshot",
     "solve_incremental_fem_3d_trajectory",
 )
