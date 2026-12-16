@@ -15,12 +15,15 @@ Archive layout::
     resources/bundle/neural_material.safetensors   (only for neural materials)
     resources/qualification.json    (only when a matching, passing report is given)
     resources/discretization_check.json   (only when a matching mesh-size check exists)
+    resources/red_team.json         (only when a matching red-team search exists)
 
 Every step runs the ``fast`` serving mode, the only one cheap enough for
 co-simulation, and reports whether the design point lies inside the envelope the
 surrogate was trained on. Outside it the step is refused: the numeric ports read
 zero and ``in_envelope`` and ``admissible`` read false. A step never invents a
-number for a design it cannot vouch for.
+number for a design it cannot vouch for. Inside a red-team fence (a region where
+exact FEM showed the surrogate wrong) the step still answers, but its claim reads
+``NOT_VERIFIED`` and its reason names the counterexample.
 
 Scope: numerical agreement with the discrete FEM model on the qualification
 holdout, never experimental validation. The FMU needs Python and FormaMech at
@@ -381,6 +384,16 @@ def export_parametric_3d_to_fmu(
         )
         manifest_doc["discretization_summary"] = discretization_summary(discretization)
 
+    from piginot.training.parametric_3d_bundle_info import (
+        read_red_team,
+        red_team_summary,
+    )
+
+    red_team, _ = read_red_team(root, bundle_hash=bundle_hash)
+    if red_team is not None:
+        manifest_doc["red_team_sha256"] = _sha256(canonical_json_bytes(red_team))
+        manifest_doc["red_team_summary"] = red_team_summary(red_team)
+
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -400,6 +413,10 @@ def export_parametric_3d_to_fmu(
             zf.writestr(
                 "resources/discretization_check.json",
                 canonical_json_bytes(discretization) + b"\n",
+            )
+        if red_team is not None:
+            zf.writestr(
+                "resources/red_team.json", canonical_json_bytes(red_team) + b"\n"
             )
     return FmuExportResult(
         fmu_path=out,
@@ -444,6 +461,18 @@ class Parametric3DFmuInstance:
                         f"embedded {name} does not match its recorded SHA-256"
                     )
                 self._payload[name] = data
+            # Fences of a red-team search, verified against the manifest like the
+            # bundle itself; a design inside one is served as NOT_VERIFIED.
+            self._red_team: dict[str, Any] | None = None
+            rt_digest = self.manifest.get("red_team_sha256")
+            if rt_digest is not None:
+                rt_bytes = zf.read("resources/red_team.json")
+                rt_doc = json.loads(rt_bytes)
+                if _sha256(canonical_json_bytes(rt_doc)) != rt_digest:
+                    raise ValueError(
+                        "embedded red_team.json does not match its recorded SHA-256"
+                    )
+                self._red_team = rt_doc
         bounds = self.manifest["parameter_bounds"]
         self._inputs: dict[str, float] = {
             k: float(v["initial"]) for k, v in bounds.items()
@@ -550,6 +579,18 @@ class Parametric3DFmuInstance:
         def number(value: float | None) -> float:
             return float(value) if (accepted and value is not None) else 0.0
 
+        from piginot.training.parametric_3d_red_team import fence_containing
+
+        fence = fence_containing(self._red_team, dict(self._inputs))
+        reason = "accepted" if accepted else str(report.reason)
+        if fence is not None and accepted:
+            claim = "NOT_VERIFIED"
+            reason = (
+                "accepted, inside red-team fence of counterexample "
+                f"{fence['counterexample_id']} (exact FEM showed the surrogate wrong "
+                "near this design)"
+            )
+
         step = Fmu3DStepResult(
             current_time=now,
             step_size=dt,
@@ -563,7 +604,7 @@ class Parametric3DFmuInstance:
             bundle_hash=bundle_hash,
             claim_level=claim,
             serving_path=str(report.serving_path),
-            reason="accepted" if accepted else str(report.reason),
+            reason=reason,
             receipt_sha256=str(report.trust_receipt_sha256 or ""),
         )
         self._outputs = step.document()

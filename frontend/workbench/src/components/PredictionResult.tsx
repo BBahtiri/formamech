@@ -80,6 +80,9 @@ export function PredictionResult({ env, claim }: { env: Envelope; claim?: string
   const p = env.result as unknown as ParametricPrediction;
   if (!p.serving_path) return null;
   const tone = servingTone(p);
+  // A red-team fence lowers whatever the bundle earned, for this design only.
+  const fence = p.red_team_fence ?? null;
+  const shownClaim = fence ? "NOT_VERIFIED" : (claim ?? p.claim_level);
   const shown = QOIS.filter((q) => typeof p[q.key] === "number");
   return (
     <Card featured>
@@ -87,8 +90,11 @@ export function PredictionResult({ env, claim }: { env: Envelope; claim?: string
         <div className="row spread">
           <div className="row">
             <StatusBadge tone={tone}>{servingLabel(p)}</StatusBadge>
-            <span className="muted" title={claim ? "From this surrogate's qualification report" : undefined}>
-              claim: {(claim ?? p.claim_level).toLowerCase().replace(/_/g, " ")}
+            <span
+              className="muted"
+              title={fence ? "Inside a red-team fence" : claim ? "From this surrogate's qualification report" : undefined}
+            >
+              claim: {shownClaim.toLowerCase().replace(/_/g, " ")}
             </span>
             <span className="muted mono">{p.serving_path}</span>
             <ReceiptChip sha={p.trust_receipt_sha256} />
@@ -103,6 +109,16 @@ export function PredictionResult({ env, claim }: { env: Envelope; claim?: string
               check applies in every mode. Move the sliders closer to the training designs, or train on more
               designs.
             </p>
+          </div>
+        ) : null}
+        {fence && p.accepted && p.mode !== "exact" ? (
+          <div className="banner" role="note" data-testid="red-team-fence">
+            <span className="eyebrow">Red team</span>
+            <span>
+              This design is inside the fence of counterexample <span className="mono">{fence.counterexample_id}</span>, where exact
+              FEM showed the surrogate wrong by {fence.score.toFixed(1)}× the tolerance. Treat this number as not verified and use
+              Exact for this design.
+            </span>
           </div>
         ) : null}
         {p.reference_solver ? (

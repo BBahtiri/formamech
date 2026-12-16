@@ -252,7 +252,7 @@ def _spread(h: Hypothesis, fit: _Fit) -> FloatArray:
     or above means the answer for it is mostly prior or noise.
     """
     post = np.sqrt(np.diag(fit.cov))
-    out = post / fit.prior_std
+    out: FloatArray = post / fit.prior_std
     k = 0
     for _face in h.load_faces:
         n = 3 if h.parametrization == "force" else 1

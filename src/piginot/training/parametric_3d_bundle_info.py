@@ -18,6 +18,18 @@ under the same rule: it names its bundle by content hash, lives outside the
 bundle manifest and is ignored when the hashes disagree. It adds evidence about
 remeshing and never changes the claim level granted by qualification.
 
+A third sidecar, ``red_team.json``, holds the report of a red-team search from
+:func:`piginot.training.parametric_3d_red_team.red_team_parametric_3d` under the
+same binding rule. Unlike the other two it can lower a claim, locally: a design
+inside one of its fences (a box around an FEM-confirmed counterexample) is
+``NOT_VERIFIED`` whatever qualification granted. It never raises a claim. Because
+removing or breaking it could otherwise raise the claim back, it is read fail
+closed: the file carries the SHA-256 of its own report, every counterexample the
+hash of its body and every fence the hash of its counterexample, and a file that
+fails any check raises :class:`RedTeamReportInvalid`, which callers turn into
+``NOT_VERIFIED`` for the whole bundle (and a refused FMU export). This catches
+corruption and hand edits; it is not a signature.
+
 Scope: numerical agreement with the discrete FEM model on unseen designs, never
 experimental validation.
 """
@@ -26,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
@@ -34,6 +47,7 @@ from piginot.contracts import canonical_json_bytes
 PARAMETRIC_3D_MANIFEST_NAME: Final = "bundle.json"
 QUALIFICATION_NAME: Final = "qualification.json"
 DISCRETIZATION_NAME: Final = "discretization_check.json"
+RED_TEAM_NAME: Final = "red_team.json"
 NOT_VERIFIED: Final = "NOT_VERIFIED"
 
 SCOPE_NOTE: Final = (
@@ -144,6 +158,156 @@ def discretization_summary(report: dict[str, Any] | None) -> dict[str, Any] | No
     }
 
 
+class RedTeamReportInvalid(ValueError):
+    """A ``red_team.json`` exists beside the bundle but cannot be trusted."""
+
+
+def _sha256(document: dict[str, Any]) -> str:
+    return hashlib.sha256(canonical_json_bytes(document)).hexdigest()
+
+
+def write_red_team(bundle_dir: Path | str, document: dict[str, Any]) -> Path:
+    """Store a red-team report beside the bundle it names, with its own hash."""
+    body = {k: v for k, v in document.items() if k != "report_sha256"}
+    out = Path(bundle_dir) / RED_TEAM_NAME
+    out.write_bytes(
+        canonical_json_bytes({**body, "report_sha256": _sha256(body)}) + b"\n"
+    )
+    return out
+
+
+def _check_red_team(doc: dict[str, Any]) -> str | None:
+    """Why a parsed red-team report cannot be trusted, or ``None`` when it can."""
+    body = {k: v for k, v in doc.items() if k != "report_sha256"}
+    if doc.get("report_sha256") != _sha256(body):
+        return "its report_sha256 does not match its content"
+    cxs = doc.get("counterexamples")
+    fences = doc.get("fences")
+    if not isinstance(cxs, list) or not isinstance(fences, list):
+        return "counterexamples or fences are missing"
+    by_sha: dict[str, dict[str, Any]] = {}
+    for cx in cxs:
+        if not isinstance(cx, dict):
+            return "a counterexample is not an object"
+        cx_body = {k: v for k, v in cx.items() if k != "sha256"}
+        if cx.get("sha256") != _sha256(cx_body):
+            return f"counterexample {cx.get('id')!r} does not match its sha256"
+        by_sha[str(cx["sha256"])] = cx
+    if len(fences) != len(by_sha):
+        return "the number of fences differs from the number of counterexamples"
+    fenced: set[str] = set()
+    for fence in fences:
+        if not isinstance(fence, dict):
+            return "a fence is not an object"
+        cx = by_sha.get(str(fence.get("counterexample_sha256")))
+        params = None if cx is None else cx.get("parameters")
+        if not isinstance(params, dict):
+            return "a fence names no counterexample of this report"
+        if fence_containing({"fences": [fence]}, params) is None:
+            return f"the fence of {cx.get('id') if cx else '?'!r} does not hold it"
+        fenced.add(str(fence["counterexample_sha256"]))
+    if fenced != set(by_sha):
+        return "a counterexample has no fence"
+    return None
+
+
+def read_red_team(
+    bundle_dir: Path | str, *, bundle_hash: str
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The red-team report for this bundle, or ``(None, why)`` when none applies.
+
+    Raises :class:`RedTeamReportInvalid` when ``red_team.json`` exists but cannot
+    be read, has another schema, or fails its hash checks: its fences are then
+    unknown, so callers must not treat the bundle as having no red team.
+    """
+    from piginot.training.parametric_3d_red_team import PARAMETRIC_3D_RED_TEAM_SCHEMA
+
+    path = Path(bundle_dir) / RED_TEAM_NAME
+    if not path.is_file():
+        return None, "no red-team search"
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RedTeamReportInvalid(f"{RED_TEAM_NAME} is unreadable: {exc}") from exc
+    if not isinstance(doc, dict) or doc.get("schema") != PARAMETRIC_3D_RED_TEAM_SCHEMA:
+        raise RedTeamReportInvalid(f"{RED_TEAM_NAME} has an unexpected schema")
+    if doc.get("bundle_hash") != bundle_hash:
+        return None, "red-team report belongs to a different bundle"
+    problem = _check_red_team(doc)
+    if problem is not None:
+        raise RedTeamReportInvalid(f"{RED_TEAM_NAME} cannot be trusted: {problem}")
+    return doc, None
+
+
+def red_team_summary(report: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The few fields of a red-team report worth showing next to a claim."""
+    if report is None:
+        return None
+    summary = report.get("summary")
+    summary = summary if isinstance(summary, dict) else {}
+    fences = report.get("fences")
+    return {
+        "verdict": report.get("verdict"),
+        "probes": summary.get("probes"),
+        "counterexamples": summary.get("counterexamples"),
+        "fences": len(fences) if isinstance(fences, list) else 0,
+        "worst_field_error": summary.get("worst_field_error"),
+        "worst_peak_stress_error": summary.get("worst_peak_stress_error"),
+        "findings": report.get("findings"),
+        "sha256": hashlib.sha256(canonical_json_bytes(report)).hexdigest(),
+    }
+
+
+def fence_containing(
+    report: Mapping[str, Any] | None, parameters: Mapping[str, float]
+) -> dict[str, Any] | None:
+    """The first fence of ``report`` that holds ``parameters``, or ``None``.
+
+    Works on the stored document (``red_team.json``) so every surface (harness,
+    Workbench, FMU) applies the same rule. A design is inside a fence when every
+    parameter the fence names lies within its bounds.
+    """
+    if report is None:
+        return None
+    fences = report.get("fences")
+    if not isinstance(fences, list):
+        return None
+    for fence in fences:
+        if not isinstance(fence, dict):
+            continue
+        lower = fence.get("lower")
+        upper = fence.get("upper")
+        if not isinstance(lower, dict) or not isinstance(upper, dict) or not lower:
+            continue
+        inside = True
+        for name, lo in lower.items():
+            hi = upper.get(name)
+            value = parameters.get(name)
+            if value is None or hi is None or not lo <= float(value) <= hi:
+                inside = False
+                break
+        if inside:
+            return dict(fence)
+    return None
+
+
+def claim_at_design(
+    qualification: dict[str, Any] | None,
+    red_team: dict[str, Any] | None,
+    parameters: dict[str, float],
+) -> tuple[str, dict[str, Any] | None]:
+    """The claim a prediction at ``parameters`` may carry, and the fence that lowered it.
+
+    Qualification grants the bundle-wide claim; a red-team fence holding the design
+    lowers it to ``NOT_VERIFIED`` there. Nothing here ever raises a claim.
+    """
+    claim = verified_claim_level(qualification)
+    fence = fence_containing(red_team, parameters)
+    if fence is not None:
+        return NOT_VERIFIED, fence
+    return claim, None
+
+
 def verified_claim_level(qualification: dict[str, Any] | None) -> str:
     """The claim a qualification report grants; ``NOT_VERIFIED`` unless it passed."""
     if qualification is None or qualification.get("passed") is not True:
@@ -165,6 +329,13 @@ def inspect_parametric_3d_bundle(bundle_dir: Path | str) -> dict[str, Any]:
     discretization, discretization_note = read_discretization_check(
         root, bundle_hash=bundle.bundle_hash
     )
+    red_team_invalid = False
+    try:
+        red_team, red_team_note = read_red_team(root, bundle_hash=bundle.bundle_hash)
+    except RedTeamReportInvalid as exc:
+        # Fences unknown: nothing about this bundle is verified until it is fixed.
+        red_team, red_team_note, red_team_invalid = None, str(exc), True
+        verified = NOT_VERIFIED
 
     files: dict[str, dict[str, Any]] = {}
     for name in sorted(p.name for p in root.iterdir() if p.is_file()):
@@ -198,6 +369,9 @@ def inspect_parametric_3d_bundle(bundle_dir: Path | str) -> dict[str, Any]:
         "qualification_note": qualification_note,
         "discretization": discretization_summary(discretization),
         "discretization_note": discretization_note,
+        "red_team": red_team_summary(red_team),
+        "red_team_note": red_team_note,
+        "red_team_invalid": red_team_invalid,
         "envelope": {
             "parameters": [
                 {
@@ -239,13 +413,20 @@ __all__ = (
     "NOT_VERIFIED",
     "PARAMETRIC_3D_MANIFEST_NAME",
     "QUALIFICATION_NAME",
+    "RED_TEAM_NAME",
     "SCOPE_NOTE",
+    "RedTeamReportInvalid",
+    "claim_at_design",
     "discretization_summary",
+    "fence_containing",
     "inspect_parametric_3d_bundle",
     "is_parametric_3d_bundle",
     "read_discretization_check",
     "read_qualification",
+    "read_red_team",
+    "red_team_summary",
     "verified_claim_level",
     "write_discretization_check",
     "write_qualification",
+    "write_red_team",
 )

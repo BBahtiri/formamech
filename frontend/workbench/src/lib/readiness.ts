@@ -1,4 +1,13 @@
-import type { LedgerEntry, Project } from "../api/types";
+import type { LedgerEntry, Project, RedTeamVerdict } from "../api/types";
+
+/** What the red team of the project's surrogate found; null when it was not run. */
+export interface RedTeamState {
+  /** null when red_team.json exists but could not be read. */
+  verdict: RedTeamVerdict | null;
+  counterexamples: number;
+  /** FEM solves that could be compared. */
+  probes: number;
+}
 
 export type ReadinessState = "done" | "todo" | "warn";
 
@@ -27,6 +36,7 @@ export function readiness(
   project: Project,
   entries: LedgerEntry[],
   ledgerVerified: boolean | null,
+  redTeam: RedTeamState | null = null,
 ): { items: ReadinessItem[]; ready: boolean } {
   const hasGeometry = project.geometry.length > 0 || project.previews.length > 0;
   const hasResults = project.results.length > 0;
@@ -60,6 +70,26 @@ export function readiness(
       required: false,
       page: "surrogate",
     },
+    ...(project.bundles.length
+      ? [
+          {
+            id: "red-team",
+            label: "Surrogate red-teamed",
+            detail: !redTeam
+              ? "Not searched yet: qualification shows the typical error, the red team looks for the worst."
+              : redTeam.verdict === null
+                ? "red_team.json could not be read, so its fences are unknown and predictions read not verified."
+                : redTeam.verdict === "COUNTEREXAMPLES_FOUND"
+                ? `${redTeam.counterexamples} counterexample${redTeam.counterexamples === 1 ? "" : "s"} fenced as not verified. Retrain with them, or use Exact there.`
+                : redTeam.verdict === "NONE_FOUND"
+                  ? `None found in ${redTeam.probes} compared FEM solves (not a proof).`
+                  : "The last search was incomplete: not every budgeted FEM solve could be compared.",
+            state: (!redTeam ? "todo" : redTeam.verdict === "NONE_FOUND" ? "done" : "warn") as ReadinessState,
+            required: false,
+            page: "surrogate",
+          },
+        ]
+      : []),
     {
       id: "ledger",
       label: "An intact audit trail",

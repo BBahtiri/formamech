@@ -10,7 +10,7 @@ formamech mcp serve --workspace /path/to/workspace --max-dofs 150000
 ```
 - **Tools:** 18 tools including `discover_capabilities`, `describe_capability`, `invoke_capability`, `session_status`, `describe_state_machines`, plus direct CAD/FEM/optimization/verification tools.
 - **Resources:** `formamech://capabilities`, `formamech://state-machines`, `formamech://session/status`, `formamech://session/ledger`, `formamech://workspace/tree`, `formamech://artifact/{relpath}`.
-- **Prompts:** `cad-to-verified-surrogate`, `multiphysics-3d-audit`, `experimental-vv10-calibration`, `generative-lightweighting`, `diagnose-refusal-or-ood`.
+- **Prompts:** `cad-to-verified-surrogate`, `multiphysics-3d-audit`, `experimental-vv10-calibration`, `generative-lightweighting`, `diagnose-refusal-or-ood`, `red-team-surrogate` (Claude runs it through MCP in `examples/claude_red_team`).
 
 ### Option B — CLI Machine-Readable Agent Harness
 ```bash
