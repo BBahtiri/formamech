@@ -84,6 +84,9 @@ class TwinSettings:
     # known loads (see :func:`calibrate`). It scales the model's response at the
     # sensors and its displacements; stresses follow the loads.
     response_scale: float = 1.0
+    # Model error per sensor id, measured by :func:`calibrate`; a sensor not listed
+    # gets ``model_error_fraction``. A gage where the model is worse counts less.
+    model_error_by_sensor: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -295,6 +298,11 @@ def reconstruct(
     """Rank ``hypotheses`` against the readings and reconstruct the selected one."""
     cfg = settings or TwinSettings()
     m = obs.count
+    if len({r.group or r.sensor_id for r in obs.readings}) < 2 or m < 3:
+        raise ObservationError(
+            f"{m} reading(s) cannot be checked against each other; at least three, from "
+            "two or more sensors, are needed"
+        )
     values = np.array([r.value for r in obs.readings])
     kinds = np.array([r.kind for r in obs.readings])
     groups = [r.group for r in obs.readings]
@@ -334,14 +342,20 @@ def reconstruct(
             )
 
     noise_sigma = sigma.copy()
-    if cfg.model_error_fraction > 0.0:
+    fractions = np.array(
+        [
+            float(cfg.model_error_by_sensor.get(r.sensor_id, cfg.model_error_fraction))
+            for r in obs.readings
+        ]
+    )
+    if np.any(fractions > 0.0):
         for kind in ("strain", "displacement"):
             sel = kinds == kind
             if not np.any(sel):
                 continue
             rms = float(np.sqrt(np.mean(values[sel] ** 2)))
             floor = 0.1 * rms
-            model_sd = cfg.model_error_fraction * np.maximum(np.abs(values[sel]), floor)
+            model_sd = fractions[sel] * np.maximum(np.abs(values[sel]), floor)
             sigma[sel] = np.sqrt(sigma[sel] ** 2 + model_sd**2)
     b = values / sigma
     folds = _folds(groups, max(2, min(cfg.folds, len(set(groups)))), cfg.seed)
@@ -915,13 +929,14 @@ def calibrate(cases: Sequence[KnownLoadCase]) -> dict[str, Any]:
             "material or support rather than a model error"
         )
 
-    def share(resid: FloatArray) -> float:
+    def share(resid: FloatArray, sel: NDArray[np.bool_] | None = None) -> float:
         # Maximum likelihood of r_i ~ N(0, sigma_i^2 + f^2 w_i^2): readings the noise
         # swamps say little about f, readings well above it say a lot.
+        mask = np.ones(resid.size, dtype=bool) if sel is None else sel
         grid = np.concatenate(([0.0], np.logspace(-4.0, 0.5, 451)))
-        var = s_all[None, :] ** 2 + (grid[:, None] * w_all[None, :]) ** 2
+        var = s_all[None, mask] ** 2 + (grid[:, None] * w_all[None, mask]) ** 2
         var = np.maximum(var, 1.0e-300)
-        loglik = -0.5 * np.sum(np.log(var) + resid[None, :] ** 2 / var, axis=1)
+        loglik = -0.5 * np.sum(np.log(var) + resid[None, mask] ** 2 / var, axis=1)
         return float(grid[int(np.argmax(loglik))])
 
     resid = y_all - scale * p_all
@@ -932,6 +947,11 @@ def calibrate(cases: Sequence[KnownLoadCase]) -> dict[str, Any]:
             {
                 "sensor_id": sid,
                 "readings": int(sel.sum()),
+                # With a handful of readings a sensor's own share is noise; it then
+                # takes the shared one.
+                "model_error_fraction": max(share(resid, sel), 0.005)
+                if sel.sum() >= 10
+                else None,
                 "rms_relative_residual": float(
                     np.sqrt(
                         np.mean((resid[sel] / np.maximum(w_all[sel], 1.0e-300)) ** 2)

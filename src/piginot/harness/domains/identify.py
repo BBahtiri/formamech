@@ -15,6 +15,8 @@ a load case written in words into the same proposed brief.
 from __future__ import annotations
 
 import dataclasses
+import json
+import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,7 @@ from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 _REPORT_NAME = "sensor_twin_report.json"
+_CALIBRATION_NAME = "sensor_twin_calibration.json"
 _FIELDS_NAME = "sensor_twin_fields.npz"
 _MAX_CANDIDATE_FACES = 30
 
@@ -144,6 +147,63 @@ def _supports(raw: Any, what: str, mesh: Any) -> tuple[str, ...]:
     return tuple(dict.fromkeys(specs))
 
 
+def _load_calibration(ws: Any, material: Any) -> dict[str, Any] | None:
+    """The part's calibration, when it was made for this geometry and this modulus."""
+    path = ws.root / "identification" / _CALIBRATION_NAME
+    preview = ws.load_preview()
+    if not path.is_file() or preview is None:
+        return None
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if str(doc.get("geometry_id")) != str(preview["geometry_id"]):
+        return None
+    e_cal = float(doc.get("youngs_modulus_mpa", 0.0))
+    if not math.isclose(e_cal, float(material.youngs_modulus_mpa), rel_tol=1.0e-9):
+        return None
+    return dict(doc)
+
+
+def _known_loads(raw: Any, brief: Any, scale: float, mesh: Any) -> list[Any]:
+    """Loaded faces of a calibration case as brief face roles."""
+    from piginot.ui.workbench_3d.brief_3d import BriefError, FaceRole
+
+    if raw is None:
+        if brief is None:
+            raise BriefError(
+                "say what the known loads were: pass loads for each case or save a "
+                "design brief whose loads the test applied"
+            )
+        roles = [f for f in brief.faces if f.role == "loaded"]
+    else:
+        if not isinstance(raw, Sequence) or isinstance(raw, str) or not raw:
+            raise BriefError(
+                "loads must be a list of {face_tag, force_n | pressure_mpa}"
+            )
+        roles = [
+            FaceRole.from_document({**dict(item), "role": "loaded"}) for item in raw
+        ]
+    out = []
+    for f in roles:
+        if f.face_tag not in mesh.semantic_face_tags:
+            raise BriefError(
+                f"loads: unknown face {f.face_tag!r}; see cad.list_faces_3d"
+            )
+        out.append(
+            FaceRole(
+                face_tag=f.face_tag,
+                role="loaded",
+                force_n=None
+                if f.force_n is None
+                else (
+                    scale * f.force_n[0],
+                    scale * f.force_n[1],
+                    scale * f.force_n[2],
+                ),
+                pressure_mpa=None if f.pressure_mpa is None else scale * f.pressure_mpa,
+            )
+        )
+    return out
+
+
 def _register(reg: CapabilityRegistry) -> None:
     def _reconstruct(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.contracts import canonical_json_bytes
@@ -234,6 +294,31 @@ def _register(reg: CapabilityRegistry) -> None:
             ),
             model_error_fraction=float(args.get("model_error_fraction", 0.02)),
         )
+        calibration = None
+        if bool(args.get("use_calibration", True)):
+            calibration = _load_calibration(ws, material)
+        if calibration is not None:
+            settings = dataclasses.replace(
+                settings,
+                response_scale=float(calibration["response_scale"]),
+                model_error_fraction=(
+                    float(args["model_error_fraction"])
+                    if "model_error_fraction" in args
+                    else float(calibration["model_error_fraction"])
+                ),
+                model_error_by_sensor=(
+                    {}
+                    if "model_error_fraction" in args
+                    else {
+                        str(p["sensor_id"]): float(p["model_error_fraction"])
+                        for p in calibration.get("per_sensor", [])
+                        if p.get("model_error_fraction") is not None
+                    }
+                ),
+            )
+            ctx.record_resolved_argument(
+                "model_error_fraction", settings.model_error_fraction
+            )
 
         ctx.check_dofs(len(mesh.nodes) * 3)
         ctx.check_mesh_3d(mesh)
@@ -265,6 +350,19 @@ def _register(reg: CapabilityRegistry) -> None:
             "nodes": len(mesh.nodes),
         }
         report["readings_path"] = ctx.relative_path(readings_path)
+        report["calibration"] = (
+            None
+            if calibration is None
+            else {
+                "path": ctx.relative_path(
+                    ws.root / "identification" / _CALIBRATION_NAME
+                ),
+                "receipt_sha256": calibration["receipt_sha256"],
+                "response_scale": calibration["response_scale"],
+                "model_error_fraction": calibration["model_error_fraction"],
+                "cases": calibration["cases"],
+            }
+        )
 
         out_dir = ws.root / "identification"
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -411,6 +509,16 @@ def _register(reg: CapabilityRegistry) -> None:
                         "default": 200,
                     },
                     "seed": {"type": "integer", "minimum": 0, "default": 0},
+                    "use_calibration": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "Use the calibration of this part from "
+                            "identify.calibrate_sensor_twin_3d when there is one: its "
+                            "response scale, and its model error unless "
+                            "model_error_fraction is given."
+                        ),
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -426,6 +534,183 @@ def _register(reg: CapabilityRegistry) -> None:
             ),
         ),
         _reconstruct,
+    )
+
+    def _calibrate(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.contracts import canonical_json_bytes
+        from piginot.identify.response import LinearPartModel, LoadColumn
+        from piginot.identify.sensor_twin import KnownLoadCase, calibrate
+        from piginot.identify.sensors import read_sensor_file
+        from piginot.ui.workbench_3d.brief_3d import BriefError
+
+        ws, mesh, brief, brief_doc = _load_context(ctx, args)
+        material = _material(args, brief)
+        default_support = _brief_supports(brief)
+        raw_cases = args["cases"]
+        models: dict[tuple[str, ...], Any] = {}
+        specs: list[tuple[Any, tuple[str, ...], list[Any], str]] = []
+        for i, case in enumerate(raw_cases):
+            if "clamped_faces" in case or "supported_faces" in case:
+                support = _supports(
+                    [*case.get("clamped_faces", []), *case.get("supported_faces", [])],
+                    f"cases[{i}] supports",
+                    mesh,
+                )
+            elif default_support:
+                support = default_support
+            else:
+                raise BriefError(
+                    f"cases[{i}]: say how the part was held, or save a design brief first"
+                )
+            path = ctx.resolve_path(str(case["readings_path"]))
+            obs = read_sensor_file(path)
+            loads = _known_loads(
+                case.get("loads"), brief, float(case.get("load_scale", 1.0)), mesh
+            )
+            specs.append((obs, support, loads, ctx.relative_path(path)))
+            models.setdefault(support, None)
+        ctx.check_dofs(len(mesh.nodes) * 3)
+        ctx.check_mesh_3d(mesh)
+        ctx.consume_fem_solves(len(models))
+        for support in models:
+            models[support] = LinearPartModel(
+                mesh, material.youngs_modulus_mpa, material.poisson_ratio, support
+            )
+        cases: list[KnownLoadCase] = []
+        provenance: list[dict[str, Any]] = []
+        for obs, support, loads, rel in specs:
+            model = models[support]
+            cols: list[LoadColumn] = []
+            amps: list[float] = []
+            for f in loads:
+                if f.force_n is not None:
+                    for comp, val in zip("xyz", f.force_n, strict=True):
+                        cols.append(LoadColumn(f.face_tag, "force", comp))
+                        amps.append(float(val))
+                else:
+                    cols.append(LoadColumn(f.face_tag, "pressure"))
+                    amps.append(float(f.pressure_mpa or 0.0))
+            cases.append(KnownLoadCase(obs, model, tuple(cols), tuple(amps)))
+            provenance.append(
+                {
+                    "readings_path": rel,
+                    "observation_sha256": obs.observation_sha256,
+                    "held_faces": list(support),
+                    "loads": [
+                        {k: v for k, v in f.document().items() if v is not None}
+                        for f in loads
+                    ],
+                }
+            )
+        doc = calibrate(cases)
+        preview = ws.load_preview()
+        doc.pop("receipt_sha256")
+        doc.update(
+            {
+                "geometry_id": None if preview is None else str(preview["geometry_id"]),
+                "brief_sha256": None
+                if brief_doc is None
+                else str(brief_doc.get("brief_sha256")),
+                "youngs_modulus_mpa": float(material.youngs_modulus_mpa),
+                "poisson_ratio": float(material.poisson_ratio),
+                "known_load_cases": provenance,
+                "experimental_validation": False,
+            }
+        )
+        from piginot.identify.contracts import identification_receipt
+
+        doc["receipt_sha256"] = identification_receipt(doc)
+        out_dir = ws.root / "identification"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / _CALIBRATION_NAME
+        path.write_bytes(canonical_json_bytes(doc) + b"\n")
+        ctx.record_artifact(path)
+        ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
+        ctx.set_receipt(str(doc["receipt_sha256"]))
+        scale = float(doc["response_scale"])
+        return {
+            **doc,
+            "workspace_dir": ctx.relative_path(ws.root),
+            "calibration_path": ctx.relative_path(path),
+            "note": (
+                f"The part reads {scale:.3f} times what the model predicts, and the model "
+                f"is off by about {100 * float(doc['model_error_fraction']):.1f}% of a "
+                "reading after that. identify.reconstruct_from_sensors_3d now uses both "
+                "for this part."
+            ),
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="identify.calibrate_sensor_twin_3d",
+            domain=CapabilityDomain.INGEST_VALIDATE,
+            summary="Measure how far the part's model is from the part, from readings under known loads.",
+            description=(
+                "Takes one or more readings files taken while known loads acted on the "
+                "part (a proof-load or lab test with load cells) and compares them with "
+                "the model's prediction for those loads. Returns one response scale (the "
+                "part reads this many times what the model predicts) and the model error "
+                "left after it, as a share of each reading. The sensor twin of this part "
+                "then uses both, so its bands carry the real model error instead of an "
+                "assumed 2%. Loads default to the design brief's, times load_scale."
+            ),
+            input_schema={
+                "type": "object",
+                "required": ["cases"],
+                "properties": {
+                    "workspace_dir": {"type": "string"},
+                    "cases": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 500,
+                        "items": {
+                            "type": "object",
+                            "required": ["readings_path"],
+                            "properties": {
+                                "readings_path": {"type": "string"},
+                                "loads": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "required": ["face_tag"],
+                                        "properties": {
+                                            "face_tag": {"type": "string"},
+                                            "force_n": {
+                                                "type": "array",
+                                                "items": {"type": "number"},
+                                                "minItems": 3,
+                                                "maxItems": 3,
+                                            },
+                                            "pressure_mpa": {"type": "number"},
+                                        },
+                                    },
+                                    "description": "The known loads; the brief's loads when left out.",
+                                },
+                                "load_scale": {
+                                    "type": "number",
+                                    "default": 1.0,
+                                    "description": "Factor on the brief's loads, for a test at part of the design load.",
+                                },
+                                "clamped_faces": _FACE_LIST,
+                                "supported_faces": _SUPPORT_LIST,
+                            },
+                            "additionalProperties": False,
+                        },
+                    },
+                    "material": _MATERIAL,
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=1,
+            tags=("identify", "3d", "sensors", "digital-twin", "calibration"),
+            epistemic_scope=(
+                "A comparison of readings with the linear-elastic model of the part under "
+                "the stated loads and supports. It sizes the model error for the sensor "
+                "twin; it is not an experimental validation of the model."
+            ),
+        ),
+        _calibrate,
     )
 
     def _simulate(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -547,6 +832,15 @@ def _register(reg: CapabilityRegistry) -> None:
             "workspace_dir": ctx.relative_path(ws.root),
             "readings_path": ctx.relative_path(out_path),
             "count": len(readings),
+            "requested": count,
+            "warnings": (
+                []
+                if len(readings) >= count
+                else [
+                    f"only {len(readings)} of {count} sensors fit on the free faces, clear "
+                    "of the held faces; a finer mesh or a larger part leaves more room"
+                ]
+            ),
             "kind": kind,
             "noise_sigma": sigma,
             "loads_used": truth,

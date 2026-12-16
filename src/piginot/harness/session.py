@@ -776,7 +776,11 @@ class FormaMechAgentHarness:
             "identify.simulate_sensor_readings_3d": (
                 "identify.reconstruct_from_sensors_3d",
             ),
+            "identify.calibrate_sensor_twin_3d": (
+                "identify.reconstruct_from_sensors_3d",
+            ),
             "identify.reconstruct_from_sensors_3d": (
+                "identify.calibrate_sensor_twin_3d",
                 "cad.set_design_brief_3d",
                 "certify.check_part_3d",
                 "export.vtu_or_glb_3d",

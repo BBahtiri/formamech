@@ -1843,8 +1843,11 @@ class FormaMechMcpServer:
                 "Reconstruct the loads and field of an instrumented part from its sensor readings.",
                 f"In workspace '{ws}': 1) cad.list_faces_3d to see the faces and the current brief; "
                 "2) if there are no readings yet, identify.simulate_sensor_readings_3d to try a sensor layout; "
+                "if readings under known loads exist (a proof-load test, load cells), identify.calibrate_sensor_twin_3d "
+                "with them first, so the twin uses the measured model error; "
                 f"3) identify.reconstruct_from_sensors_3d with readings_path='{args.get('readings_path', 'readings.csv')}' "
-                "(clamped faces and candidate load faces default to the brief); "
+                "(clamped and supported faces and candidate load faces default to the brief; pins and rollers are "
+                "'face:yz' entries in supported_faces); "
                 "4) report the verdict, the identified loads with their 90% bands and the peak stress band. "
                 "If REFUSED or AMBIGUOUS, relay the reasons and the sensor that would help; do not retry with looser settings. "
                 "5) Only if IDENTIFIED and the person agrees, pass proposed_brief to cad.set_design_brief_3d and run "

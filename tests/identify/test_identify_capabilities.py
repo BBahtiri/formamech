@@ -203,3 +203,103 @@ def test_mcp_prompts_cover_both_flows(tmp_path: Path) -> None:
     body = mcp.get_prompt("sensors-to-certified-field", {"readings_path": "gauges.csv"})
     text = body["messages"][0]["content"]["text"]
     assert "identify.reconstruct_from_sensors_3d" in text and "gauges.csv" in text
+
+
+def test_a_known_load_test_calibrates_the_twin_of_the_part(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+    assert h.invoke("cad.set_design_brief_3d", CANTILEVER).ok
+    paths = []
+    for i, scale in enumerate((0.5, 1.0)):
+        sim = h.invoke(
+            "identify.simulate_sensor_readings_3d",
+            {
+                "workspace_dir": "box",
+                "count": 10,
+                "load_scale": scale,
+                "seed": i,
+                "output_path": f"identification/proof_{i}.csv",
+            },
+        )
+        assert sim.ok, sim.error_message
+        paths.append(sim.result["readings_path"])
+    cal = h.invoke(
+        "identify.calibrate_sensor_twin_3d",
+        {
+            "workspace_dir": "box",
+            "cases": [
+                {"readings_path": paths[0], "load_scale": 0.5},
+                {"readings_path": paths[1]},
+            ],
+        },
+    )
+    assert cal.ok, cal.error_message
+    # Readings made by the model itself: no scale and no model error to speak of.
+    assert cal.result["response_scale"] == pytest.approx(1.0, abs=0.02)
+    assert cal.result["model_error_fraction"] < 0.03
+    assert cal.result["experimental_validation"] is False
+    assert (h.workspace_root / cal.result["calibration_path"]).is_file()
+    assert len(cal.result["known_load_cases"]) == 2
+
+    env = h.invoke(
+        "identify.reconstruct_from_sensors_3d",
+        {"workspace_dir": "box", "readings_path": paths[1]},
+    )
+    assert env.ok, env.error_message
+    used = env.result["calibration"]
+    assert used is not None and used["receipt_sha256"] == cal.result["receipt_sha256"]
+    assert env.result["settings"]["response_scale"] == pytest.approx(
+        cal.result["response_scale"]
+    )
+    off = h.invoke(
+        "identify.reconstruct_from_sensors_3d",
+        {"workspace_dir": "box", "readings_path": paths[1], "use_calibration": False},
+    )
+    assert off.ok and off.result["calibration"] is None
+    assert "identify.calibrate_sensor_twin_3d" in env.allowed_next_actions
+
+
+def test_a_pin_in_the_brief_reaches_the_twin(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+    beam = h.invoke(
+        "cad.generate_sample_3d",
+        {"workspace_dir": "box", "template": "box", "lx": 80.0, "mesh_size_mm": 6.0},
+    )
+    assert beam.ok, beam.error_message
+    brief = {
+        **CANTILEVER,
+        "faces": [
+            {"face_tag": "face-0001", "role": "clamped"},
+            {"face_tag": "face-0002", "role": "supported", "fixed": ["z"]},
+            {"face_tag": "face-0006", "role": "loaded", "pressure_mpa": 1.0},
+        ],
+    }
+    set_env = h.invoke("cad.set_design_brief_3d", brief)
+    assert set_env.ok, set_env.error_message
+    assert set_env.result["supported_faces"] == [
+        {"face_tag": "face-0002", "fixed": ["z"]}
+    ]
+    sim = h.invoke(
+        "identify.simulate_sensor_readings_3d", {"workspace_dir": "box", "count": 12}
+    )
+    assert sim.ok, sim.error_message
+    env = h.invoke(
+        "identify.reconstruct_from_sensors_3d",
+        {
+            "workspace_dir": "box",
+            "readings_path": sim.result["readings_path"],
+            "alternative_supports": [["face-0001"]],
+        },
+    )
+    assert env.ok, env.error_message
+    chosen = next(c for c in env.result["candidates"] if c["selected"])
+    assert chosen["clamped_faces"] == ["face-0001", "face-0002:z"]
+    bad = h.invoke(
+        "identify.reconstruct_from_sensors_3d",
+        {
+            "workspace_dir": "box",
+            "readings_path": sim.result["readings_path"],
+            "clamped_faces": [],
+            "supported_faces": ["face-0002:z"],
+        },
+    )
+    assert not bad.ok and "rigid body" in (bad.error_message or "")

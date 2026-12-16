@@ -67,6 +67,33 @@ export interface SensorTwinResultDoc {
   latest_fields_npz?: string | null;
   proposed_brief?: Record<string, unknown> | null;
   note?: string;
+  settings?: { model_error_fraction: number; response_scale?: number };
+  calibration?: { response_scale: number; model_error_fraction: number; cases: number; receipt_sha256: string } | null;
+}
+
+export interface CalibrationDoc {
+  response_scale: number;
+  model_error_fraction: number;
+  model_error_fraction_without_scale: number;
+  cases: number;
+  readings: number;
+  per_sensor: { sensor_id: string; readings: number; rms_relative_residual: number }[];
+  calibration_path: string;
+  receipt_sha256: string;
+  note: string;
+}
+
+export function isCalibration(r: unknown): r is CalibrationDoc {
+  return typeof r === "object" && r !== null && "response_scale" in r && "per_sensor" in r;
+}
+
+/** One line on how far the model is trusted: measured on a known-load test, or assumed. */
+export function modelErrorLine(doc: SensorTwinResultDoc): string {
+  const mef = doc.settings?.model_error_fraction;
+  if (doc.calibration) {
+    return `Calibrated on ${doc.calibration.cases} known-load reading set(s): the part reads ${fmt(doc.calibration.response_scale, 3)} times the model, and the bands allow a model error of ${fmt(100 * (mef ?? doc.calibration.model_error_fraction), 2)}% of each reading.`;
+  }
+  return `Not calibrated: the bands assume the model is within ${fmt(100 * (mef ?? 0.02), 2)}% of each reading. A test under known loads measures this instead.`;
 }
 
 export function isSensorTwinResult(r: unknown): r is SensorTwinResultDoc {
@@ -189,6 +216,9 @@ export function SensorTwinResult({ doc }: { doc: SensorTwinResultDoc }) {
             </ul>
           </div>
         ) : null}
+        <p className="muted" style={{ margin: 0 }}>
+          {modelErrorLine(doc)}
+        </p>
         <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
           <Stat label="Peak von Mises" value={`${fmt(peak.mean, 3)} MPa`} hint={`90%: ${fmt(peak.p05, 3)} to ${fmt(peak.p95, 3)} MPa`} />
           {safety ? (
@@ -349,6 +379,66 @@ function ReadingsUpload({ onDone }: { onDone: (path: string) => void }) {
   );
 }
 
+/** Readings taken under known loads tell how far the model is from the part; the twin then uses that, not 2%. */
+function CalibrateTwin({ workspace }: { workspace: string }) {
+  const [path, setPath] = useState<string | null>(null);
+  const [scale, setScale] = useState(1);
+  return (
+    <details>
+      <summary className="muted" style={{ cursor: "pointer" }}>
+        Have readings under known loads? Calibrate the model of this part
+      </summary>
+      <div className="stack" style={{ gap: 8 }}>
+        <p className="muted" style={{ margin: 0 }}>
+          A proof-load or lab test with load cells tells how far the part's model is from the part. The twin then uses the
+          measured model error for its bands instead of assuming 2%. Several tests, or one test with other loads, go in
+          through the agent or the command line.
+        </p>
+        <div className="row">
+          <ReadingsUpload onDone={setPath} />
+          <label className="row" style={{ gap: 6 }}>
+            <span className="muted">The test applied the brief's loads times</span>
+            <input
+              type="number"
+              step="any"
+              aria-label="Share of the brief's loads in the test"
+              value={Number.isFinite(scale) ? scale : ""}
+              onChange={(e) => setScale(Number(e.target.value))}
+              style={{ width: 90 }}
+            />
+          </label>
+        </div>
+        {path ? (
+          <CapabilityTool
+            key={`${workspace}|${path}|${scale}`}
+            capability="identify.calibrate_sensor_twin_3d"
+            title="Calibrate"
+            intro={<>Compares the readings with the model under the brief's loads, on the brief's supports.</>}
+            initial={{ workspace_dir: workspace, cases: [{ readings_path: path, load_scale: scale }] }}
+            runLabel="Calibrate"
+            view={(r) =>
+              isCalibration(r) ? (
+                <div className="stack" style={{ gap: 6 }}>
+                  <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+                    <Stat label="Part reads, per model reading" value={fmt(r.response_scale, 3)} />
+                    <Stat
+                      label="Model error after that"
+                      value={`${fmt(100 * r.model_error_fraction, 2)}%`}
+                      hint={`${fmt(100 * r.model_error_fraction_without_scale, 2)}% without the scale`}
+                    />
+                    <Stat label="Readings used" value={String(r.readings)} hint={`${r.cases} test(s)`} />
+                  </div>
+                  <span className="muted">{r.note}</span>
+                </div>
+              ) : null
+            }
+          />
+        ) : null}
+      </div>
+    </details>
+  );
+}
+
 /**
  * Validate → "Sensor readings of a part": find the loads an instrumented part really carries and the full stress
  * field behind its gauges. Without readings yet, a layout can be tried on simulated readings from the brief.
@@ -423,6 +513,7 @@ export function SensorTwinTool() {
           ) : null
         }
       />
+      <CalibrateTwin workspace={ws} />
       <details>
         <summary className="muted" style={{ cursor: "pointer" }}>
           No readings yet? Try a sensor layout on simulated readings

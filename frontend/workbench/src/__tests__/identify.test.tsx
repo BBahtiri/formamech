@@ -4,7 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../api/types";
-import { SensorTwinResult, SensorTwinTool, isSensorTwinResult, type SensorTwinResultDoc } from "../components/SensorTwin";
+import {
+  SensorTwinResult,
+  SensorTwinTool,
+  isCalibration,
+  isSensorTwinResult,
+  modelErrorLine,
+  type SensorTwinResultDoc,
+} from "../components/SensorTwin";
 import { StatementProposal } from "../components/StatementProposal";
 
 vi.mock("../components/Viewer3D", () => ({ default: () => <div data-testid="viewer-3d" /> }));
@@ -213,6 +220,21 @@ describe("SensorTwinResult", () => {
     expect(screen.getByText("refused")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("do not fix the y component");
     expect(screen.queryByRole("button", { name: /design brief/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("model error", () => {
+  it("says whether the bands rest on a measured or an assumed model error", () => {
+    expect(modelErrorLine({ ...TWIN, settings: { model_error_fraction: 0.02 } })).toMatch(/Not calibrated: the bands assume the model is within 2%/);
+    const calibrated = {
+      ...TWIN,
+      settings: { model_error_fraction: 0.069, response_scale: 0.964 },
+      calibration: { response_scale: 0.964, model_error_fraction: 0.069, cases: 120, receipt_sha256: "cd".repeat(32) },
+    };
+    expect(modelErrorLine(calibrated)).toMatch(/Calibrated on 120 known-load reading set\(s\): the part reads 0.964 times the model/);
+    expect(modelErrorLine(calibrated)).toMatch(/6.9% of each reading/);
+    expect(isCalibration({ response_scale: 1, per_sensor: [] })).toBe(true);
+    expect(isCalibration(TWIN)).toBe(false);
   });
 });
 

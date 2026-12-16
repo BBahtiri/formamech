@@ -396,6 +396,8 @@ def test_a_test_with_known_loads_calibrates_the_twin(beams) -> None:  # type: ig
     assert cal["model_error_fraction"] < 0.05
     assert cal["model_error_fraction_without_scale"] > cal["model_error_fraction"]
     assert len(cal["per_sensor"]) == 12 and cal["receipt_sha256"]
+    # Three readings per gage are too few for a gage's own share; it takes the shared one.
+    assert all(p["model_error_fraction"] is None for p in cal["per_sensor"])
 
     obs = _observe(real, layout, cols, (0.25,), sigma=2.0e-6, seed=99)
     hyps = enumerate_hypotheses([("x_min",)], CANDIDATES, max_faces=1)
@@ -428,3 +430,27 @@ def test_a_test_with_known_loads_calibrates_the_twin(beams) -> None:  # type: ig
     ]
     with pytest.raises(ObservationError, match="factor of two"):
         calibrate(wrong_unit)
+
+
+def test_a_sensor_the_model_gets_worse_counts_less(beams) -> None:  # type: ignore[no-untyped-def]
+    fine, coarse = beams
+    cols = (LoadColumn("z_max", "pressure"),)
+    layout = place_sensors(
+        coarse, cols, (0.2,), count=12, exclude_faces=("x_min", "z_max"), seed=4
+    )
+    obs = _observe(fine, layout, cols, (0.2,), sigma=2.0e-6, seed=3)
+    hyps = enumerate_hypotheses([("x_min",)], CANDIDATES, max_faces=1)
+    op = build_sensor_operator(coarse.mesh, obs.readings)
+    worst = obs.readings[0].sensor_id
+    out = reconstruct(
+        [coarse],
+        op,
+        obs,
+        hyps,
+        settings=TwinSettings(draws=40, model_error_by_sensor={worst: 0.5}),
+    )
+    base = reconstruct([coarse], op, obs, hyps, settings=TwinSettings(draws=40))
+    sigma = {s["sensor_id"]: s["sigma"] for s in out.report["sensors"]}
+    sigma0 = {s["sensor_id"]: s["sigma"] for s in base.report["sensors"]}
+    assert sigma[worst] > 2.5 * sigma0[worst]
+    assert all(sigma[k] == pytest.approx(sigma0[k]) for k in sigma if k != worst)

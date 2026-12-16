@@ -1,0 +1,76 @@
+{
+  "blind": {
+    "known setup": {
+      "identified_but_wrong": 1,
+      "jack_load_rms_error_kn": 0.8246504727475534,
+      "moments": 40,
+      "top_reasons": [
+        [
+          "4 readings are too few to test explanations with up to 6 unknown loads; at least 8 are needed, and more spread over the ",
+          13
+        ],
+        [
+          "the explanation that fits the readings best, a force on face-0044, face-0047; held at face-0035, face-0051 (y, z held), ",
+          5
+        ],
+        [
+          "the explanation that fits the readings best, a force on face-0047; held at face-0035, face-0051 (y, z held), face-0055 (",
+          1
+        ]
+      ],
+      "total_load_median_relative_error": 0.06689737530038438,
+      "true_jack_load_inside_90_band": [
+        18,
+        31
+      ],
+      "verdicts": {
+        "IDENTIFIED": 21,
+        "REFUSED": 19
+      }
+    },
+    "open": {
+      "identified_but_wrong": 0,
+      "jack_load_rms_error_kn": null,
+      "moments": 40,
+      "top_reasons": [
+        [
+          "the explanation that fits the readings best, a pressure on face-0041, face-0044, face-0047; held at face-0035, face-0051",
+          11
+        ],
+        [
+          "the readings also fit a pressure on face-0041, face-0044; held at face-0035, face-0051 (y, z held) (it passes the held-o",
+          6
+        ],
+        [
+          "the readings also fit a pressure on face-0044; held at face-0035, face-0051 (y, z held) (it passes the held-out check to",
+          5
+        ]
+      ],
+      "total_load_median_relative_error": null,
+      "true_jack_load_inside_90_band": [
+        0,
+        0
+      ],
+      "verdicts": {
+        "AMBIGUOUS": 20,
+        "REFUSED": 20
+      }
+    }
+  },
+  "calibration": {
+    "model_error_fraction": 0.06918309709189363,
+    "model_error_fraction_without_scale": 0.08317637711026708,
+    "per_sensor": {
+      "CH4": 0.07413102413009177,
+      "CH5": 0.03162277660168379,
+      "CH7": 0.05011872336272725,
+      "CH8": 0.10232929922807546
+    },
+    "readings": 480,
+    "response_scale": 0.9642029236387255
+  },
+  "dataset": "SUM4Re FOS steel beam, doi:10.5281/zenodo.22686007, CC-BY-4.0",
+  "dataset_sha256": "31133a36999d34384dc686dbd2040ec3e95f0251297bbfc411236a710b40722b",
+  "mesh_size_mm": 64.0,
+  "nodes": 12428
+}
