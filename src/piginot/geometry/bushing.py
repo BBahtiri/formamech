@@ -191,22 +191,28 @@ def make_bushing_mesh(
         raise ValueError("the voids removed every element")
 
     # Boundary triangles: faces used by exactly one tetrahedron, oriented outward.
+    # The orientation test of every face, vectorised: faces (a,c,b), (a,b,d), (a,d,c), (b,c,d)
+    # of each tetrahedron, flipped where the normal points at the opposite vertex.
+    tet_arr = np.asarray(tets, dtype=np.int64)
+    local = np.asarray(
+        [[0, 2, 1, 3], [0, 1, 3, 2], [0, 3, 2, 1], [1, 2, 3, 0]], dtype=np.int64
+    )
+    all_faces = tet_arr[
+        :, local
+    ]  # (n_tets, 4, 4): three face vertices, then the opposite one
+    xyz = np.asarray(nodes, dtype=np.float64)
+    p0, p1, p2, po = (xyz[all_faces[..., i]] for i in range(4))
+    flip = np.einsum("tfi,tfi->tf", np.cross(p1 - p0, p2 - p0), po - p0) > 0.0
     face_count: dict[tuple[int, int, int], int] = {}
     face_oriented: dict[tuple[int, int, int], tuple[int, int, int]] = {}
-    for a, b, c, d in tets:
-        for tri, opp in (
-            ((a, c, b), d),
-            ((a, b, d), c),
-            ((a, d, c), b),
-            ((b, c, d), a),
-        ):
-            key: tuple[int, int, int] = tuple(sorted(tri))  # type: ignore[assignment]
+    for t_idx in range(tet_arr.shape[0]):
+        for f_idx in range(4):
+            v0, v1, v2 = (int(v) for v in all_faces[t_idx, f_idx, :3])
+            key: tuple[int, int, int] = tuple(sorted((v0, v1, v2)))  # type: ignore[assignment]
             face_count[key] = face_count.get(key, 0) + 1
-            p0, p1, p2 = (np.asarray(nodes[v]) for v in tri)
-            normal = np.cross(p1 - p0, p2 - p0)
-            if float(normal @ (np.asarray(nodes[opp]) - p0)) > 0.0:
-                tri = (tri[0], tri[2], tri[1])
-            face_oriented[key] = tri
+            face_oriented[key] = (
+                (v0, v2, v1) if bool(flip[t_idx, f_idx]) else (v0, v1, v2)
+            )
     surface: list[tuple[int, int, int]] = []
     tags: dict[str, list[int]] = {t: [] for t in FACE_TAGS}
     tol = 1.0e-6 * max(ro, length)

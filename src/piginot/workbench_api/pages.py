@@ -43,6 +43,8 @@ _EXACT: Final[dict[str, str]] = {
     "cad.generate_bushing_3d": "bushing",
     "validate.calibrate_bushing_twin": "bushing",
     "export.bushing_material": "bushing",
+    "design.bushing_for_hysteresis": "bushing",
+    "design.adopt_bushing_design": "bushing",
 }
 
 _PREFIX: Final[tuple[tuple[str, str], ...]] = (
