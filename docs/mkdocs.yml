@@ -49,7 +49,7 @@ nav:
       - Real-Data Robotics Validation Studies (Studies R1-R10): robotics-studies.md
       - SNAP Nonlinear Preconditioning: snap_preconditioning.md
       - Finite-Strain PANN & Hyperreduced FEMU: neural_femu.md
-      - Neural materials in Abaqus and CalculiX (UMAT): umat-export.md
+      - Neural materials as a user material (UMAT): umat-export.md
       - Unified Architecture & Interoperability: architecture_interoperability.md
   - Train with your own inputs:
       - Own 2D CAD: campaigns/own-cad-workflow.md

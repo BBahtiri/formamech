@@ -1,4 +1,4 @@
-"""Abaqus / CalculiX ``UMAT`` export of a polyconvex neural material (PANN).
+"""Abaqus and CalculiX ``UMAT`` export of a polyconvex neural material (PANN).
 
 A :class:`~piginot.materials.neural_polyconvex.PolyconvexNeuralMaterial` is a strain-energy
 density ``W(I1, I2, J)`` built from a small input-convex network. This module writes that
@@ -11,20 +11,33 @@ elements, so a material identified in FormaMech can be used in the solver of rec
 * the value, gradient and Hessian of ``W`` with respect to ``(I1, I2, J)`` come from one
   exact forward-mode pass through the network, so the first Piola stress and the first
   elasticity tensor are analytic, with no finite differences and no autograd at run time;
-* the stress returned in ``STRESS`` is the Cauchy stress ``sigma = P F^T / J`` in Abaqus
-  Voigt order (11, 22, 33, 12, 13, 23);
-* ``DDSDDE`` is the Abaqus finite-strain Jacobian, the Jaumann rate of the Kirchhoff stress
-  divided by ``J``, with engineering shear strains in the columns;
+* for the ``abaqus`` target the stress returned in ``STRESS`` is the Cauchy stress
+  ``sigma = P F^T / J`` in Abaqus Voigt order (11, 22, 33, 12, 13, 23), and ``DDSDDE`` is the
+  Abaqus finite-strain Jacobian, the Jaumann rate of the Kirchhoff stress divided by ``J``,
+  with engineering shear strains in the columns;
+* for the ``calculix`` target both are expressed in the corotational frame, ``R^T sigma R``
+  and the tangent rotated the same way, where ``F = R U``: see below;
 * an inadmissible deformation (``J <= 0``) or a non-finite result asks the solver to cut the
   increment back through ``PNEWDT`` instead of returning a stress.
 
 The numbers are in the units of the material: a material identified in MPa and mm is an
 N-mm-MPa material, and the model's mesh must use the same system.
 
+Why two targets: Abaqus stores the Cauchy stress of a solid element in the fixed global basis and
+rotates it before the call, so a routine that computes ``sigma`` from ``DFGRD1`` returns the spatial
+stress. CalculiX's nonlinear Abaqus adapter (``ABAQUSNL``, ``umat_abaqusnl.f``) instead hands the
+routine the corotational Cauchy stress ``R^T sigma R`` and turns what comes back into a second
+Piola-Kirchhoff stress with ``S = J U^-1 s' U^-T``, which its solver then pushes forward with
+``F = R U``. A routine that returns the spatial stress is therefore rotated twice: the result is
+right for a pure stretch (``R = I``) and wrong as soon as the deformation contains a rotation.
+The ``calculix`` target rotates ``STRESS`` and ``DDSDDE`` back with ``R`` from a polar
+decomposition of ``DFGRD1`` so that the two rotations cancel.
+
 :func:`verify_umat_parity` compiles the generated file with ``gfortran`` and compares it
 with the PyTorch material at random deformations. That is a material-point check of the
 generated code. It is not a run inside Abaqus or CalculiX, and it is not an experimental
-validation of the material (ASME V&V 10: numerical verification only).
+validation of the material (ASME V&V 10: numerical verification only). The ``calculix`` target
+has been run in CalculiX separately, see ``scripts/verify_umat_calculix.py``.
 """
 
 from __future__ import annotations
@@ -54,6 +67,11 @@ FloatArray = NDArray[np.float64]
 UMAT_EXPORT_SCHEMA: Final = "formamech.umat-export-v1"
 UMAT_ROUTINE: Final = "umat"
 _HELPER_ROUTINE: Final = "fm_pann_derivs"
+_POLAR_ROUTINE: Final = "fm_pann_polar"
+#: ``abaqus``: spatial Cauchy stress (Abaqus convention). ``calculix``: corotational Cauchy stress
+#: ``R^T sigma R``, the frame CalculiX's ``ABAQUSNL`` adapter expects.
+UMAT_TARGETS: Final = ("abaqus", "calculix")
+DEFAULT_TARGET: Final = "abaqus"
 _NAME_RE: Final = re.compile(r"[^A-Za-z0-9_]")
 _MAX_PER_LINE: Final = 4
 SCOPE_NOTE: Final = (
@@ -66,6 +84,8 @@ SCOPE_NOTE: Final = (
 # PyTorch Kirchhoff stress, whose own truncation error sets the floor.
 DEFAULT_STRESS_TOLERANCE: Final = 1.0e-9
 DEFAULT_TANGENT_TOLERANCE: Final = 1.0e-6
+# The corotational output of the calculix target must not change when the whole body is rotated, F -> Q F.
+DEFAULT_OBJECTIVITY_TOLERANCE: Final = 1.0e-9
 
 
 def _d(value: float) -> str:
@@ -347,7 +367,7 @@ def _helper_source(weights: dict[str, Any], basis: str) -> list[str]:
     return lines
 
 
-_UMAT_BODY: Final[tuple[str, ...]] = (
+_UMAT_BODY_HEAD: Final[tuple[str, ...]] = (
     "subroutine umat(stress, statev, ddsdde, sse, spd, scd, rpl, ddsddt, drplde, drpldt, &",
     "                stran, dstran, time, dtime, temp, dtemp, predef, dpred, cmname, ndi, nshr, &",
     "                ntens, nstatv, props, nprops, coords, drot, pnewdt, celent, dfgrd0, dfgrd1, &",
@@ -478,6 +498,9 @@ _UMAT_BODY: Final[tuple[str, ...]] = (
     "    end do",
     "  end do",
     "",
+)
+
+_UMAT_BODY_TAIL: Final[tuple[str, ...]] = (
     "  do i = 1, 6",
     "    stress(i) = tau(vi(i), vj(i)) / detj",
     "    do j = 1, 6",
@@ -493,15 +516,152 @@ _UMAT_BODY: Final[tuple[str, ...]] = (
 )
 
 
+def _polar_source() -> list[str]:
+    """Fortran ``fm_pann_polar(f, rr, ok)``: the rotation ``R`` of ``F = R U``.
+
+    Higham's scaled Newton iteration ``R <- (g R + R^-T / g) / 2`` with ``g = sqrt(|R^-1| / |R|)``
+    (Frobenius norms). It converges for every non-singular ``F``, needs no eigenvalues, and ``ok``
+    is false when it does not settle or the result is not orthogonal, so the caller can ask the
+    solver for a smaller increment instead of handing it a wrong rotation.
+    """
+    inverse = [
+        "    rinv(1,1) = (rr(2,2) * rr(3,3) - rr(2,3) * rr(3,2)) / detr",
+        "    rinv(1,2) = (rr(1,3) * rr(3,2) - rr(1,2) * rr(3,3)) / detr",
+        "    rinv(1,3) = (rr(1,2) * rr(2,3) - rr(1,3) * rr(2,2)) / detr",
+        "    rinv(2,1) = (rr(2,3) * rr(3,1) - rr(2,1) * rr(3,3)) / detr",
+        "    rinv(2,2) = (rr(1,1) * rr(3,3) - rr(1,3) * rr(3,1)) / detr",
+        "    rinv(2,3) = (rr(1,3) * rr(2,1) - rr(1,1) * rr(2,3)) / detr",
+        "    rinv(3,1) = (rr(2,1) * rr(3,2) - rr(2,2) * rr(3,1)) / detr",
+        "    rinv(3,2) = (rr(1,2) * rr(3,1) - rr(1,1) * rr(3,2)) / detr",
+        "    rinv(3,3) = (rr(1,1) * rr(2,2) - rr(1,2) * rr(2,1)) / detr",
+    ]
+    return [
+        f"subroutine {_POLAR_ROUTINE}(f, rr, ok)",
+        "  implicit none",
+        "  integer, parameter :: dp = kind(1.0d0)",
+        "  real(dp), intent(in) :: f(3,3)",
+        "  real(dp), intent(out) :: rr(3,3)",
+        "  logical, intent(out) :: ok",
+        "  real(dp) :: rinv(3,3), rn(3,3), chk(3,3), detr, gam, nr, ni, step",
+        "  integer :: it",
+        "  ok = .false.",
+        "  rr = f",
+        "  do it = 1, 100",
+        "    detr = rr(1,1) * (rr(2,2) * rr(3,3) - rr(2,3) * rr(3,2)) &",
+        "         - rr(1,2) * (rr(2,1) * rr(3,3) - rr(2,3) * rr(3,1)) &",
+        "         + rr(1,3) * (rr(2,1) * rr(3,2) - rr(2,2) * rr(3,1))",
+        "    if (.not. (abs(detr) > 1.0d-300)) return",
+        *inverse,
+        "    nr = sqrt(sum(rr * rr))",
+        "    ni = sqrt(sum(rinv * rinv))",
+        "    gam = sqrt(ni / nr)",
+        "    rn = 0.5_dp * (gam * rr + transpose(rinv) / gam)",
+        "    step = maxval(abs(rn - rr))",
+        "    rr = rn",
+        "    if (step < 1.0d-14) then",
+        "      chk = matmul(transpose(rr), rr)",
+        "      chk(1,1) = chk(1,1) - 1.0_dp",
+        "      chk(2,2) = chk(2,2) - 1.0_dp",
+        "      chk(3,3) = chk(3,3) - 1.0_dp",
+        "      ok = maxval(abs(chk)) < 1.0d-12",
+        "      return",
+        "    end if",
+        "  end do",
+        f"end subroutine {_POLAR_ROUTINE}",
+        "",
+    ]
+
+
+def _rotate_index_lines(dst: str, src: str, position: int) -> list[str]:
+    """Fortran that rotates one index of a fourth-order tensor: ``dst = R^T`` applied at ``position``."""
+    out_idx = ["i", "j", "k", "n"]
+    src_idx = list(out_idx)
+    src_idx[position] = "m"
+    return [
+        "  do i = 1, 3",
+        "    do j = 1, 3",
+        "      do k = 1, 3",
+        "        do n = 1, 3",
+        "          val = 0.0_dp",
+        "          do m = 1, 3",
+        f"            val = val + rr(m,{out_idx[position]}) * {src}({','.join(src_idx)})",
+        "          end do",
+        f"          {dst}(i,j,k,n) = val",
+        "        end do",
+        "      end do",
+        "    end do",
+        "  end do",
+    ]
+
+
+def _corotational_block() -> list[str]:
+    """Fortran that turns ``tau`` and ``c4`` into their corotational form before they are copied out."""
+    return [
+        "  ! CalculiX target: STRESS and DDSDDE are expressed in the corotational frame, F = R U.",
+        "  ! CalculiX's ABAQUSNL adapter rotates them back with R itself, so they must not be rotated twice.",
+        f"  call {_POLAR_ROUTINE}(f, rr, polar_ok)",
+        "  if (.not. polar_ok) then",
+        "    stress = 0.0_dp",
+        "    ddsdde = 0.0_dp",
+        "    pnewdt = 0.25_dp",
+        "    return",
+        "  end if",
+        "  tau = matmul(transpose(rr), matmul(tau, rr))",
+        "  ! c4(i,j,k,n) <- R(m,i) R(l,j) R(r,k) R(c,n) c4(m,l,r,c), one index at a time.",
+        *_rotate_index_lines("y", "c4", 0),
+        *_rotate_index_lines("c4", "y", 1),
+        *_rotate_index_lines("y", "c4", 2),
+        *_rotate_index_lines("c4", "y", 3),
+    ]
+
+
+def _umat_body(target: str) -> list[str]:
+    head = list(_UMAT_BODY_HEAD)
+    if target != "calculix":
+        return head + list(_UMAT_BODY_TAIL)
+    anchor = "  real(dp) :: i1, delta(3,3), val"
+    at = head.index(anchor)
+    head[at + 1 : at + 1] = ["  real(dp) :: rr(3,3)", "  logical :: polar_ok"]
+    return head + _corotational_block() + list(_UMAT_BODY_TAIL)
+
+
+def _check_target(target: str) -> str:
+    if target not in UMAT_TARGETS:
+        raise ValueError(f"target must be one of {UMAT_TARGETS}, got {target!r}")
+    return target
+
+
 def render_umat_source(
-    material: PolyconvexNeuralMaterial, *, name: str = "pann"
+    material: PolyconvexNeuralMaterial,
+    *,
+    name: str = "pann",
+    target: str = DEFAULT_TARGET,
 ) -> str:
-    """The free-form Fortran 90 source of ``material`` as an Abaqus/CalculiX ``UMAT``."""
+    """The free-form Fortran 90 source of ``material`` as an Abaqus-style ``UMAT``.
+
+    ``target="abaqus"`` returns the spatial Cauchy stress. ``target="calculix"`` returns the
+    corotational stress CalculiX's ``ABAQUSNL`` adapter expects (see the module docstring).
+    """
     if not isinstance(material, PolyconvexNeuralMaterial):
         raise TypeError("material must be a PolyconvexNeuralMaterial")
+    _check_target(target)
     basis = material.config.invariant_basis
     weights = _weights(material)
     stem = _ident(name)
+    if target == "calculix":
+        frame_lines = [
+            "! target        : calculix (the ABAQUSNL adapter of CalculiX, see docs/umat-export.md)",
+            "! stress        : Cauchy stress in the corotational frame, R^T sigma R with F = R U,",
+            "!                 Abaqus order 11 22 33 12 13 23",
+            "! DDSDDE        : tangent of that stress rotated with R, engineering shear columns",
+            f"! CalculiX      : name the material ABAQUSNL_{stem.upper()}; no *ORIENTATION; link this",
+            "!                 file ahead of the ccx archive so that it replaces the stub umat.f",
+        ]
+    else:
+        frame_lines = [
+            "! stress        : Cauchy stress, Abaqus order 11 22 33 12 13 23",
+            "! DDSDDE        : Jaumann rate of the Kirchhoff stress / J, engineering shear columns",
+        ]
     header = [
         f"! FormaMech UMAT export ({UMAT_EXPORT_SCHEMA})",
         f"! material      : {stem}",
@@ -509,8 +669,7 @@ def render_umat_source(
         f"! content hash : {material.content_hash}",
         f"! basis        : {basis}, hidden dims {list(material.config.hidden_dims)}, "
         f"softplus beta {material.config.softplus_beta}",
-        "! stress        : Cauchy stress, Abaqus order 11 22 33 12 13 23",
-        "! DDSDDE        : Jaumann rate of the Kirchhoff stress / J, engineering shear columns",
+        *frame_lines,
         "! elements      : 3D solids only (NDI = 3, NSHR = 3). PROPS is not used.",
         "! units         : those of the identified material (MPa with mm for N-mm-MPa models)",
         "! SSE/SPD/SCD   : not set (the energy is not reported to the solver)",
@@ -522,11 +681,28 @@ def render_umat_source(
         ),
         "",
     ]
-    body = _helper_source(weights, basis) + list(_UMAT_BODY)
+    helpers = _helper_source(weights, basis)
+    if target == "calculix":
+        helpers = helpers + _polar_source()
+    body = helpers + _umat_body(target)
     return "\n".join(header + body) + "\n"
 
 
-def _inp_snippet(stem: str, source_name: str) -> str:
+def _inp_snippet(stem: str, source_name: str, target: str = DEFAULT_TARGET) -> str:
+    if target == "calculix":
+        return "\n".join(
+            [
+                f"** Material {stem} (FormaMech UMAT export, target calculix).",
+                "** CalculiX calls a user material through its nonlinear Abaqus adapter only when the",
+                "** material name starts with ABAQUSNL. Do not combine it with *ORIENTATION.",
+                f"** Compile {source_name} and link it ahead of the ccx archive, so that it replaces",
+                "** the stub umat.f, then rebuild ccx (see docs/umat-export.md).",
+                f"*MATERIAL, NAME=ABAQUSNL_{stem.upper()}",
+                "*USER MATERIAL, CONSTANTS=1",
+                "0.,",
+                "",
+            ]
+        )
     return "\n".join(
         [
             f"** Material {stem} (FormaMech UMAT export). Compile and link {source_name}",
@@ -620,6 +796,47 @@ def _abaqus_tangent_reference(
     return jac
 
 
+def _polar_rotation(f: FloatArray) -> FloatArray:
+    """The rotation ``R`` of ``F = R U`` (``det F > 0``), from the singular value decomposition."""
+    u, _, vt = np.linalg.svd(f)
+    return np.asarray(u @ vt)
+
+
+def _tangent_tensor(jac: FloatArray) -> FloatArray:
+    """The fourth-order tensor behind a 6x6 Abaqus Jacobian (engineering shear columns)."""
+    c4 = np.zeros((3, 3, 3, 3), dtype=np.float64)
+    for row, (i, j) in enumerate(_VOIGT):
+        for col, (k, n) in enumerate(_VOIGT):
+            for a, b in ((i, j), (j, i)):
+                for c, d in ((k, n), (n, k)):
+                    c4[a, b, c, d] = jac[row, col]
+    return c4
+
+
+def _tangent_voigt(c4: FloatArray) -> FloatArray:
+    jac = np.zeros((6, 6), dtype=np.float64)
+    for row, (i, j) in enumerate(_VOIGT):
+        for col, (k, n) in enumerate(_VOIGT):
+            jac[row, col] = c4[i, j, k, n]
+    return jac
+
+
+def _to_corotational(
+    sigma: FloatArray, jac: FloatArray, rot: FloatArray
+) -> tuple[FloatArray, FloatArray]:
+    """``R^T sigma R`` and the Jacobian rotated the same way: what the calculix target returns."""
+    c4 = np.einsum("mi,lj,rk,cn,mlrc->ijkn", rot, rot, rot, rot, _tangent_tensor(jac))
+    return rot.T @ sigma @ rot, _tangent_voigt(c4)
+
+
+def _random_rotation(rng: np.random.Generator) -> FloatArray:
+    q, r = np.linalg.qr(rng.normal(size=(3, 3)))
+    q = q * np.sign(np.diag(r))
+    if np.linalg.det(q) < 0.0:
+        q[:, 0] = -q[:, 0]
+    return np.asarray(q)
+
+
 def _call_umat(lib: ctypes.CDLL, f: FloatArray) -> tuple[FloatArray, FloatArray, float]:
     """Call the compiled ``umat_`` once; returns ``(stress, ddsdde, pnewdt)``."""
     c_double = ctypes.c_double
@@ -697,6 +914,8 @@ def verify_umat_parity(
     seed: int = 20261214,
     stress_tolerance: float = DEFAULT_STRESS_TOLERANCE,
     tangent_tolerance: float = DEFAULT_TANGENT_TOLERANCE,
+    objectivity_tolerance: float = DEFAULT_OBJECTIVITY_TOLERANCE,
+    target: str = DEFAULT_TARGET,
 ) -> dict[str, Any]:
     """Compile ``source`` and compare it with ``material`` at random deformations.
 
@@ -704,7 +923,13 @@ def verify_umat_parity(
     central difference of the PyTorch Kirchhoff stress, the definition Abaqus uses. Errors
     are relative to the largest stress or stiffness over all test points. Returns ``status`` ``"verified"``,
     ``"failed"`` or ``"not_run"`` (no Fortran compiler on this machine).
+
+    For ``target="calculix"`` both references are rotated with the ``R`` of ``F = R U``, and the
+    routine is also called at ``Q F`` for a random rotation ``Q``: the corotational stress and
+    tangent must not change (``max_relative_objectivity_error``), which is the property that
+    keeps CalculiX from rotating the stress twice.
     """
+    _check_target(target)
     compiler = _find_compiler()
     if compiler is None:
         return {
@@ -744,8 +969,10 @@ def verify_umat_parity(
             abs_stress = 0.0
             abs_tangent = 0.0
             abs_symmetry = 0.0
+            abs_objectivity = 0.0
             scale_s = 1.0e-12
             scale_t = 1.0e-12
+            rng = np.random.default_rng(seed + 1)
             for f in _random_deformations(n_points, seed):
                 stress, ddsdde, pnewdt = _call_umat(lib, f)
                 if pnewdt < 1.0:
@@ -759,6 +986,26 @@ def verify_umat_parity(
                 sigma = tau / float(np.linalg.det(f))
                 ref_stress = np.array([sigma[i, j] for i, j in _VOIGT])
                 ref_tangent = _abaqus_tangent_reference(material, f)
+                if target == "calculix":
+                    sigma_c, ref_tangent = _to_corotational(
+                        sigma, ref_tangent, _polar_rotation(f)
+                    )
+                    ref_stress = np.array([sigma_c[i, j] for i, j in _VOIGT])
+                    stress_q, ddsdde_q, pnewdt_q = _call_umat(
+                        lib, _random_rotation(rng) @ f
+                    )
+                    if pnewdt_q < 1.0:
+                        return {
+                            "status": "failed",
+                            "reason": "the UMAT asked for a cutback at a rotated, admissible deformation",
+                            "compiler": _compiler_version(compiler),
+                            "scope": SCOPE_NOTE,
+                        }
+                    abs_objectivity = max(
+                        abs_objectivity,
+                        float(np.max(np.abs(stress_q - stress))),
+                        float(np.max(np.abs(ddsdde_q - ddsdde))),
+                    )
                 scale_s = max(scale_s, float(np.max(np.abs(ref_stress))))
                 scale_t = max(scale_t, float(np.max(np.abs(ref_tangent))))
                 abs_stress = max(abs_stress, float(np.max(np.abs(stress - ref_stress))))
@@ -773,6 +1020,7 @@ def verify_umat_parity(
             worst_stress = abs_stress / scale_s
             worst_tangent = abs_tangent / scale_t
             worst_symmetry = abs_symmetry / scale_t
+            worst_objectivity = abs_objectivity / max(scale_s, scale_t)
             # The solver must be asked for a cutback, never handed a stress, at J <= 0.
             _, _, cut = _call_umat(lib, np.diag([1.0, 1.0, -1.0]))
             cutback_ok = cut < 1.0
@@ -782,9 +1030,19 @@ def verify_umat_parity(
         worst_stress <= stress_tolerance
         and worst_tangent <= tangent_tolerance
         and cutback_ok
+        and (target != "calculix" or worst_objectivity <= objectivity_tolerance)
+    )
+    extra: dict[str, Any] = (
+        {
+            "max_relative_objectivity_error": worst_objectivity,
+            "objectivity_tolerance": objectivity_tolerance,
+        }
+        if target == "calculix"
+        else {}
     )
     return {
         "status": "verified" if ok else "failed",
+        "target": target,
         "n_points": int(n_points),
         "seed": int(seed),
         "max_relative_stress_error": worst_stress,
@@ -793,9 +1051,23 @@ def verify_umat_parity(
         "stress_tolerance": stress_tolerance,
         "tangent_tolerance": tangent_tolerance,
         "cutback_at_inadmissible_deformation": bool(cutback_ok),
+        **extra,
         "compiler": _compiler_version(compiler),
         "scope": SCOPE_NOTE,
     }
+
+
+_CONVENTIONS: Final = {
+    "abaqus": {
+        "stress": "Cauchy, Abaqus order 11 22 33 12 13 23",
+        "ddsdde": "Jaumann rate of Kirchhoff stress / J, engineering shear columns",
+    },
+    "calculix": {
+        "stress": "corotational Cauchy stress R^T sigma R (F = R U), Abaqus order 11 22 33 12 13 23",
+        "ddsdde": "Jaumann rate of Kirchhoff stress / J rotated with R, engineering shear columns",
+        "deck": "material name must start with ABAQUSNL; no *ORIENTATION",
+    },
+}
 
 
 def export_pann_umat(
@@ -805,8 +1077,13 @@ def export_pann_umat(
     name: str = "pann",
     verify: bool = True,
     n_points: int = 24,
+    target: str = DEFAULT_TARGET,
 ) -> dict[str, Any]:
     """Write the ``UMAT`` source, an input-deck snippet and a report to ``output_dir``.
+
+    ``target`` is ``"abaqus"`` (spatial Cauchy stress, the default) or ``"calculix"`` (the
+    corotational stress that CalculiX's ``ABAQUSNL`` adapter expects). A CalculiX export gets
+    ``_calculix`` in its file names, so both can sit in one directory.
 
     Returns the report document. When ``verify`` is true and a Fortran compiler is
     available the material-point check runs, and a failed check raises ``ValueError``
@@ -814,14 +1091,16 @@ def export_pann_umat(
     """
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    _check_target(target)
     stem = _ident(name)
-    source = render_umat_source(material, name=stem)
-    source_path = out_dir / f"umat_{stem}.f90"
+    tag = "_calculix" if target == "calculix" else ""
+    source = render_umat_source(material, name=stem, target=target)
+    source_path = out_dir / f"umat_{stem}{tag}.f90"
     source_path.write_text(source, encoding="utf-8")
-    inp_path = out_dir / f"{stem}_material.inp"
-    inp_path.write_text(_inp_snippet(stem, source_path.name), encoding="utf-8")
+    inp_path = out_dir / f"{stem}{tag}_material.inp"
+    inp_path.write_text(_inp_snippet(stem, source_path.name, target), encoding="utf-8")
     parity = (
-        verify_umat_parity(material, source, n_points=n_points)
+        verify_umat_parity(material, source, n_points=n_points, target=target)
         if verify
         else {
             "status": "not_run",
@@ -832,6 +1111,7 @@ def export_pann_umat(
     report: dict[str, Any] = {
         "schema": UMAT_EXPORT_SCHEMA,
         "name": stem,
+        "target": target,
         "model_name": material.model_name,
         "material_content_hash": material.content_hash,
         "invariant_basis": material.config.invariant_basis,
@@ -840,8 +1120,7 @@ def export_pann_umat(
         "source_sha256": hashlib.sha256(source.encode("utf-8")).hexdigest(),
         "inp_file": inp_path.name,
         "conventions": {
-            "stress": "Cauchy, Abaqus order 11 22 33 12 13 23",
-            "ddsdde": "Jaumann rate of Kirchhoff stress / J, engineering shear columns",
+            **_CONVENTIONS[target],
             "elements": "3D solids (NDI=3, NSHR=3)",
             "props": "unused, one placeholder constant",
             "state_variables": 0,
@@ -849,7 +1128,7 @@ def export_pann_umat(
         "parity": parity,
         "scope": SCOPE_NOTE,
     }
-    report_path = out_dir / f"{stem}_umat_report.json"
+    report_path = out_dir / f"{stem}{tag}_umat_report.json"
     report_path.write_bytes(canonical_json_bytes(report))
     report["report_file"] = report_path.name
     if parity["status"] == "failed":
@@ -861,10 +1140,13 @@ def export_pann_umat(
 
 
 __all__ = (
+    "DEFAULT_OBJECTIVITY_TOLERANCE",
     "DEFAULT_STRESS_TOLERANCE",
     "DEFAULT_TANGENT_TOLERANCE",
+    "DEFAULT_TARGET",
     "SCOPE_NOTE",
     "UMAT_EXPORT_SCHEMA",
+    "UMAT_TARGETS",
     "export_pann_umat",
     "render_umat_source",
     "verify_umat_parity",

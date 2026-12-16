@@ -552,13 +552,19 @@ export interface MaterialIdentification {
   epistemic_note: string;
 }
 
+export type UmatTarget = "abaqus" | "calculix";
+
 export interface UmatParity {
   status: "verified" | "failed" | "not_run";
   reason?: string;
+  target?: UmatTarget;
   n_points?: number;
   max_relative_stress_error?: number;
   max_relative_tangent_error?: number;
   max_relative_tangent_asymmetry?: number;
+  /** calculix target only: the corotational stress and tangent must not change when the body is rotated. */
+  max_relative_objectivity_error?: number;
+  objectivity_tolerance?: number;
   stress_tolerance?: number;
   tangent_tolerance?: number;
   cutback_at_inadmissible_deformation?: boolean;
@@ -568,6 +574,7 @@ export interface UmatParity {
 
 export interface UmatExportResult {
   name: string;
+  target?: UmatTarget;
   model_name: string;
   material_content_hash: string;
   invariant_basis: string;
