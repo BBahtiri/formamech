@@ -28,7 +28,9 @@ from piginot.identify.response import (
     build_sensor_operator,
 )
 from piginot.identify.sensor_twin import (
+    KnownLoadCase,
     TwinSettings,
+    calibrate,
     enumerate_hypotheses,
     place_sensors,
     reconstruct,
@@ -322,3 +324,107 @@ def test_hypotheses_are_bounded() -> None:
     hyps = enumerate_hypotheses([("a",)], ["b", "c"], max_faces=1)
     assert [h.n_params for h in hyps] == [1, 3, 1, 3]
     assert IdentificationVerdict("IDENTIFIED") is IdentificationVerdict.IDENTIFIED
+
+
+def test_a_beam_on_a_roller_is_identified_with_its_roller(beams) -> None:  # type: ignore[no-untyped-def]
+    fine_c, coarse_c = beams
+    held = ("x_min", "x_max:z")
+    fine = LinearPartModel(fine_c.mesh, E_STEEL, NU, held)
+    coarse = LinearPartModel(coarse_c.mesh, E_STEEL, NU, held)
+    assert coarse.held_tags == ("x_min", "x_max")
+    cols = (LoadColumn("z_max", "pressure"),)
+    layout = place_sensors(
+        coarse,
+        cols,
+        (2.0,),
+        count=12,
+        exclude_faces=("x_min", "x_max", "z_max"),
+        seed=4,
+    )
+    obs = _observe(fine, layout, cols, (2.0,), sigma=2.0e-6, seed=3)
+    cantilever = LinearPartModel(coarse_c.mesh, E_STEEL, NU, ("x_min",))
+    hyps = enumerate_hypotheses([held, ("x_min",)], ("z_max", "y_max"), max_faces=1)
+    out = reconstruct(
+        [coarse, cantilever],
+        build_sensor_operator(coarse.mesh, obs.readings),
+        obs,
+        hyps,
+        allowable_von_mises_mpa=355.0,
+        settings=TwinSettings(draws=60),
+    )
+    assert out.report["verdict"] == "IDENTIFIED", out.report["reasons"]
+    chosen = next(c for c in out.report["candidates"] if c["selected"])
+    assert chosen["clamped_faces"] == ["x_min", "x_max:z"]
+    assert "x_max (z held)" in chosen["label"]
+    (load,) = out.report["estimate"]["loads"]
+    assert abs(load["pressure_mpa"] - 2.0) < 0.1
+    assert out.proposed_brief is not None
+    assert {
+        "face_tag": "x_max",
+        "role": "supported",
+        "fixed": ["z"],
+    } in out.proposed_brief["faces"]
+
+
+def test_supports_that_let_the_part_move_freely_are_refused(beams) -> None:  # type: ignore[no-untyped-def]
+    _, coarse = beams
+    with pytest.raises(ObservationError, match="rigid body"):
+        LinearPartModel(coarse.mesh, E_STEEL, NU, ("x_max:z",))
+    with pytest.raises(ObservationError, match="unknown held face"):
+        LinearPartModel(coarse.mesh, E_STEEL, NU, ("nowhere:z",))
+
+
+def test_a_test_with_known_loads_calibrates_the_twin(beams) -> None:  # type: ignore[no-untyped-def]
+    fine_c, coarse = beams
+    # The real part is 10% softer than the model says (a wrong modulus, say).
+    real = LinearPartModel(fine_c.mesh, E_STEEL / 1.1, NU, ("x_min",))
+    cols = (LoadColumn("z_max", "pressure"),)
+    layout = place_sensors(
+        coarse, cols, (0.2,), count=12, exclude_faces=("x_min", "z_max"), seed=4
+    )
+    cases = [
+        KnownLoadCase(
+            _observe(real, layout, cols, (p,), sigma=2.0e-6, seed=10 + i),
+            coarse,
+            cols,
+            (p,),
+        )
+        for i, p in enumerate((0.1, 0.2, 0.3))
+    ]
+    cal = calibrate(cases)
+    assert cal["response_scale"] == pytest.approx(1.1, rel=0.02)
+    assert cal["model_error_fraction"] < 0.05
+    assert cal["model_error_fraction_without_scale"] > cal["model_error_fraction"]
+    assert len(cal["per_sensor"]) == 12 and cal["receipt_sha256"]
+
+    obs = _observe(real, layout, cols, (0.25,), sigma=2.0e-6, seed=99)
+    hyps = enumerate_hypotheses([("x_min",)], CANDIDATES, max_faces=1)
+    op = build_sensor_operator(coarse.mesh, obs.readings)
+
+    def pressure(settings: TwinSettings) -> float:
+        out = reconstruct([coarse], op, obs, hyps, settings=settings)
+        (load,) = out.report["estimate"]["loads"]
+        return float(load["pressure_mpa"])
+
+    calibrated = TwinSettings(
+        draws=40,
+        response_scale=cal["response_scale"],
+        model_error_fraction=cal["model_error_fraction"],
+    )
+    assert pressure(calibrated) == pytest.approx(0.25, rel=0.03)
+    assert pressure(TwinSettings(draws=40)) == pytest.approx(0.275, rel=0.03)
+
+    wrong_unit = [
+        dataclasses.replace(
+            c,
+            observation=SensorObservation(
+                readings=tuple(
+                    dataclasses.replace(r, value=r.value * 1000.0)
+                    for r in c.observation.readings
+                )
+            ),
+        )
+        for c in cases
+    ]
+    with pytest.raises(ObservationError, match="factor of two"):
+        calibrate(wrong_unit)

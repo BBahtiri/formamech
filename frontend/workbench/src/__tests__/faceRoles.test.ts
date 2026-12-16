@@ -126,9 +126,24 @@ describe("briefArguments", () => {
     });
   });
 
+  it("sends a pin or roller with the directions it holds, and counts it as holding the part", () => {
+    const out = briefArguments({
+      ...base,
+      drafts: {
+        "face-0001": draft({ role: "supported", fixed: ["z", "y"] }),
+        "face-0002": draft({ role: "loaded", force: [0, 0, -500] }),
+      },
+    });
+    expect(out.ok && out.args.faces).toContainEqual({ face_tag: "face-0001", role: "supported", fixed: ["y", "z"] });
+    const none = briefArguments({ ...base, drafts: { ...base.drafts, "face-0001": draft({ role: "supported" }) } });
+    expect(none).toMatchObject({ ok: false, error: expect.stringMatching(/directions the support holds/) });
+    const all = briefArguments({ ...base, drafts: { ...base.drafts, "face-0001": draft({ role: "supported", fixed: ["x", "y", "z"] }) } });
+    expect(all).toMatchObject({ ok: false, error: expect.stringMatching(/clamp it instead/) });
+  });
+
   it("names the first thing still missing", () => {
     const no = (patch: object) => briefArguments({ ...base, ...patch });
-    expect(no({ drafts: { a: draft({ role: "loaded", force: [0, 0, 1] }) } })).toMatchObject({ ok: false, error: expect.stringMatching(/Clamp at least one/) });
+    expect(no({ drafts: { a: draft({ role: "loaded", force: [0, 0, 1] }) } })).toMatchObject({ ok: false, error: expect.stringMatching(/Clamp or support at least one/) });
     expect(no({ drafts: { a: draft({ role: "clamped" }) } })).toMatchObject({ ok: false, error: expect.stringMatching(/Load at least one/) });
     expect(no({ drafts: { ...base.drafts, "face-0002": draft({ role: "loaded" }) } })).toMatchObject({ ok: false, error: expect.stringMatching(/force other than zero/) });
     expect(no({ drafts: { ...base.drafts, "face-0002": draft({ role: "loaded", mode: "pressure" }) } })).toMatchObject({ ok: false, error: expect.stringMatching(/pressure other than zero/) });
@@ -158,6 +173,11 @@ describe("saved brief", () => {
     expect(d["face-0001"]?.role).toBe("clamped");
     expect(d["face-0002"]).toMatchObject({ role: "loaded", mode: "pressure", pressure: 3 });
     expect(draftsFromBrief(faces, null)["face-0001"]?.role).toBe("free");
+    const pinned = draftsFromBrief(faces, {
+      ...brief,
+      faces: [{ face_tag: "face-0001", role: "supported", force_n: null, pressure_mpa: null, fixed: ["y", "z"] }, ...brief.faces.slice(1)],
+    });
+    expect(pinned["face-0001"]).toMatchObject({ role: "supported", fixed: ["y", "z"] });
   });
 
   it("recognises a preset and falls back to custom numbers", () => {

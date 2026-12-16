@@ -46,6 +46,25 @@ _GAGE_POINTS: Final = 5
 # A gage point counts when it is at most this fraction of the median edge length
 # further outside the mesh than the gage centre.
 _OVERHANG_FRACTION: Final = 0.05
+_DIRECTIONS: Final = ("x", "y", "z")
+
+
+def parse_support(spec: str) -> tuple[str, tuple[str, ...]]:
+    """Split a held face into its tag and the directions it holds.
+
+    ``"face-0035"`` is clamped (x, y and z held). ``"face-0051:yz"`` is a pin or a
+    roller that holds only y and z, so the face may slide along x.
+    """
+    tag, sep, tail = spec.rpartition(":")
+    if sep and tail and set(tail) <= set(_DIRECTIONS) and len(set(tail)) == len(tail):
+        return tag, tuple(c for c in _DIRECTIONS if c in tail)
+    return spec, _DIRECTIONS
+
+
+def describe_support(spec: str) -> str:
+    """``face-0035`` for a clamp, ``face-0051 (y, z held)`` for a partial support."""
+    tag, comps = parse_support(spec)
+    return tag if comps == _DIRECTIONS else f"{tag} ({', '.join(comps)} held)"
 
 
 def face_areas_mm2(mesh: CanonicalMesh3D) -> dict[str, float]:
@@ -97,7 +116,11 @@ class LoadColumn:
 
 @dataclass
 class LinearPartModel:
-    """Linear-elastic model of a meshed part with clamped faces, factorized once."""
+    """Linear-elastic model of a meshed part on its supports, factorized once.
+
+    ``clamped_faces`` lists the held faces: a plain tag is clamped, ``tag:yz``
+    holds only the named directions (a pin or a roller).
+    """
 
     mesh: CanonicalMesh3D
     youngs_modulus_mpa: float
@@ -117,10 +140,11 @@ class LinearPartModel:
         if not (math.isfinite(nu) and -1.0 < nu < 0.5):
             raise ValueError("Poisson's ratio must lie in (-1, 0.5)")
         if not self.clamped_faces:
-            raise ObservationError("the part needs at least one clamped face")
-        unknown = sorted(set(self.clamped_faces) - set(self.mesh.semantic_face_tags))
+            raise ObservationError("the part needs at least one held face")
+        held = [parse_support(s) for s in self.clamped_faces]
+        unknown = sorted({t for t, _ in held} - set(self.mesh.semantic_face_tags))
         if unknown:
-            raise ObservationError(f"unknown clamped face(s): {', '.join(unknown)}")
+            raise ObservationError(f"unknown held face(s): {', '.join(unknown)}")
         self.lame_lambda = e_mod * nu / ((1.0 + nu) * (1.0 - 2.0 * nu))
         self.lame_mu = e_mod / (2.0 * (1.0 + nu))
         backend = TorchFemBackend3D()
@@ -145,14 +169,24 @@ class LinearPartModel:
         )
         k_sym = (0.5 * (k_mat + k_mat.T)).tocsr()
         constrained = np.zeros(self.n_dofs, dtype=bool)
-        for nid in face_node_indices_3d(self.mesh, self.clamped_faces):
-            constrained[3 * nid : 3 * nid + 3] = True
+        for tag, comps in held:
+            for nid in face_node_indices_3d(self.mesh, (tag,)):
+                for c in comps:
+                    constrained[3 * nid + _DIRECTIONS.index(c)] = True
         self._free = np.nonzero(~constrained)[0]
         if self._free.size == 0:
-            raise ObservationError("every node of the part is clamped")
+            raise ObservationError("every node of the part is held")
+        _require_no_free_motion(
+            np.asarray(self.mesh.nodes, dtype=np.float64), constrained
+        )
         self._lu = splu(k_sym[self._free][:, self._free].tocsc())
         self._areas = face_areas_mm2(self.mesh)
         self._normals = face_mean_normals(self.mesh)
+
+    @property
+    def held_tags(self) -> tuple[str, ...]:
+        """The tags of the held faces, without the directions."""
+        return tuple(dict.fromkeys(parse_support(s)[0] for s in self.clamped_faces))
 
     # -- loads --------------------------------------------------------------------------
 
@@ -256,6 +290,27 @@ class LinearPartModel:
 
 
 # -- sensor operator ------------------------------------------------------------------------
+
+
+def _require_no_free_motion(nodes: FloatArray, constrained: NDArray[np.bool_]) -> None:
+    """Refuse supports that leave the part free to slide or spin as a rigid body."""
+    centre = nodes.mean(axis=0)
+    r = nodes - centre
+    scale = float(np.max(np.abs(r))) or 1.0
+    modes = np.zeros((3 * len(nodes), 6))
+    for k in range(3):
+        modes[k::3, k] = 1.0
+    # Rotations about x, y and z: u = w x r, scaled so every mode is of order one.
+    modes[1::3, 3], modes[2::3, 3] = -r[:, 2] / scale, r[:, 1] / scale
+    modes[0::3, 4], modes[2::3, 4] = r[:, 2] / scale, -r[:, 0] / scale
+    modes[0::3, 5], modes[1::3, 5] = -r[:, 1] / scale, r[:, 0] / scale
+    held = modes[constrained]
+    sv = np.linalg.svd(held, compute_uv=False) if held.size else np.zeros(1)
+    if sv.size < 6 or sv[-1] < 1.0e-8 * max(sv[0], 1.0e-300):
+        raise ObservationError(
+            "the supports leave the part free to move as a rigid body; hold more "
+            "faces or more directions"
+        )
 
 
 @dataclass(frozen=True)

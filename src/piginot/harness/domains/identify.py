@@ -37,6 +37,25 @@ _FACE_LIST: dict[str, Any] = {
 }
 
 
+_SUPPORT_LIST: dict[str, Any] = {
+    "type": "array",
+    "items": {
+        "anyOf": [
+            {"type": "string"},
+            {
+                "type": "object",
+                "properties": {
+                    "face_tag": {"type": "string"},
+                    "fixed": {"type": "array", "items": {"enum": ["x", "y", "z"]}},
+                },
+                "required": ["face_tag", "fixed"],
+            },
+        ]
+    },
+    "minItems": 1,
+}
+
+
 def _load_context(
     ctx: HarnessContext, args: Mapping[str, Any]
 ) -> tuple[Any, Any, Any, Any]:
@@ -82,10 +101,57 @@ def _faces(raw: Any, what: str, mesh: Any) -> tuple[str, ...]:
     return tags
 
 
+def _brief_supports(brief: Any) -> tuple[str, ...]:
+    """The held faces of a brief as support specs: ``tag`` (clamped) or ``tag:yz``."""
+    if brief is None:
+        return ()
+    out: list[str] = []
+    for f in brief.faces:
+        if f.role == "clamped":
+            out.append(f.face_tag)
+        elif f.role == "supported":
+            out.append(f"{f.face_tag}:{''.join(f.fixed or ())}")
+    return tuple(out)
+
+
+def _supports(raw: Any, what: str, mesh: Any) -> tuple[str, ...]:
+    """Support specs from ``["face", "face:yz", {"face_tag": ..., "fixed": [...]}]``."""
+    from piginot.identify.response import parse_support
+    from piginot.ui.workbench_3d.brief_3d import BriefError
+
+    if not isinstance(raw, Sequence) or isinstance(raw, str):
+        raise BriefError(f"{what} must be a list of faces")
+    specs: list[str] = []
+    for item in raw:
+        if isinstance(item, Mapping):
+            tag = str(item.get("face_tag", ""))
+            fixed = item.get("fixed", "xyz")
+            held = "".join(str(c).strip().lower() for c in fixed)
+            spec = tag if sorted(held) == ["x", "y", "z"] else f"{tag}:{held}"
+        else:
+            spec = str(item)
+        tag, comps = parse_support(spec)
+        if ":" in spec and len(comps) == 3 and not spec.endswith(":xyz"):
+            raise BriefError(
+                f"{what}: {spec!r} must name the held directions as x, y and z, "
+                "such as 'face-0051:yz'"
+            )
+        if tag not in mesh.semantic_face_tags:
+            raise BriefError(f"{what}: unknown face {tag!r}; see cad.list_faces_3d")
+        specs.append(tag if len(comps) == 3 else f"{tag}:{''.join(comps)}")
+    if not specs:
+        raise BriefError(f"{what} must name at least one face")
+    return tuple(dict.fromkeys(specs))
+
+
 def _register(reg: CapabilityRegistry) -> None:
     def _reconstruct(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.contracts import canonical_json_bytes
-        from piginot.identify.response import LinearPartModel, build_sensor_operator
+        from piginot.identify.response import (
+            LinearPartModel,
+            build_sensor_operator,
+            parse_support,
+        )
         from piginot.identify.sensor_twin import (
             TwinSettings,
             enumerate_hypotheses,
@@ -99,28 +165,29 @@ def _register(reg: CapabilityRegistry) -> None:
         obs = read_sensor_file(readings_path)
         material = _material(args, brief)
 
-        brief_clamped = (
-            ()
-            if brief is None
-            else tuple(f.face_tag for f in brief.faces if f.role == "clamped")
-        )
+        brief_clamped = _brief_supports(brief)
         brief_loaded = (
             ()
             if brief is None
             else tuple(f.face_tag for f in brief.faces if f.role == "loaded")
         )
-        if "clamped_faces" in args:
-            clamped = _faces(args["clamped_faces"], "clamped_faces", mesh)
+        if "clamped_faces" in args or "supported_faces" in args:
+            clamped = _supports(
+                [*args.get("clamped_faces", []), *args.get("supported_faces", [])],
+                "clamped_faces and supported_faces",
+                mesh,
+            )
         elif brief_clamped:
             clamped = brief_clamped
             ctx.record_resolved_argument("clamped_faces", list(clamped))
         else:
             raise BriefError(
-                "say which faces are held: pass clamped_faces or save a design brief first"
+                "say which faces are held: pass clamped_faces (and supported_faces for "
+                "pins and rollers) or save a design brief first"
             )
         supports: list[tuple[str, ...]] = [clamped]
         for alt in args.get("alternative_supports", []) or []:
-            alt_tags = _faces(alt, "alternative_supports", mesh)
+            alt_tags = _supports(alt, "alternative_supports", mesh)
             if alt_tags not in supports:
                 supports.append(alt_tags)
 
@@ -133,7 +200,7 @@ def _register(reg: CapabilityRegistry) -> None:
             candidates = brief_loaded
             ctx.record_resolved_argument("candidate_load_faces", list(candidates))
         else:
-            held = {t for s in supports for t in s}
+            held = {parse_support(t)[0] for s in supports for t in s}
             candidates = tuple(
                 sorted(t for t in mesh.semantic_face_tags if t not in held)
             )
@@ -291,11 +358,21 @@ def _register(reg: CapabilityRegistry) -> None:
                         "description": "Sensor file in the project: gage table, DIC points or fibre line CSV, or observation JSON.",
                     },
                     "clamped_faces": _FACE_LIST,
+                    "supported_faces": {
+                        **_SUPPORT_LIST,
+                        "description": (
+                            "Pins and rollers: faces held only in some directions, "
+                            "as 'face-0051:yz' or {face_tag, fixed: ['y', 'z']}."
+                        ),
+                    },
                     "alternative_supports": {
                         "type": "array",
-                        "items": _FACE_LIST,
+                        "items": _SUPPORT_LIST,
                         "maxItems": 3,
-                        "description": "Other sets of clamped faces to test against the readings.",
+                        "description": (
+                            "Other ways the part may be held, each a list of faces: a "
+                            "plain tag is clamped, 'tag:yz' holds only y and z."
+                        ),
                     },
                     "candidate_load_faces": {
                         **_FACE_LIST,
@@ -366,10 +443,12 @@ def _register(reg: CapabilityRegistry) -> None:
             raise FileNotFoundError(
                 "simulated readings follow the design brief; call cad.set_design_brief_3d first"
             )
-        clamped = tuple(f.face_tag for f in brief.faces if f.role == "clamped")
+        clamped = _brief_supports(brief)
         loaded = [f for f in brief.faces if f.role == "loaded"]
         if not clamped or not loaded:
-            raise BriefError("the design brief needs a clamped face and a loaded face")
+            raise BriefError(
+                "the design brief needs a held face (clamped or supported) and a loaded face"
+            )
         scale = float(args.get("load_scale", 1.0))
         columns: list[LoadColumn] = []
         amplitudes: list[float] = []

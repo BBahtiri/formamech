@@ -44,6 +44,9 @@ from piginot.identify.response import (
     LoadColumn,
     PointLocator,
     SensorOperator,
+    build_sensor_operator,
+    describe_support,
+    parse_support,
     von_mises_from_voigt,
 )
 
@@ -77,6 +80,10 @@ class TwinSettings:
     # holds). This share of each reading is added to its noise, so a model error
     # of that size is not mistaken for a wrong explanation.
     model_error_fraction: float = 0.02
+    # Readings of the real part per reading of the model, measured on a test with
+    # known loads (see :func:`calibrate`). It scales the model's response at the
+    # sensors and its displacements; stresses follow the loads.
+    response_scale: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -106,7 +113,8 @@ class Hypothesis:
     def label(self) -> str:
         how = "a force on" if self.parametrization == "force" else "a pressure on"
         faces = ", ".join(self.load_faces)
-        return f"{how} {faces}; held at {', '.join(self.clamped_faces)}"
+        held = ", ".join(describe_support(c) for c in self.clamped_faces)
+        return f"{how} {faces}; held at {held}"
 
 
 def enumerate_hypotheses(
@@ -125,7 +133,8 @@ def enumerate_hypotheses(
     out: list[Hypothesis] = []
     for s_idx, support in enumerate(support_sets):
         clamped = tuple(dict.fromkeys(support))
-        usable = tuple(f for f in faces if f not in clamped)
+        held = {parse_support(c)[0] for c in clamped}
+        usable = tuple(f for f in faces if f not in held)
         for size in range(1, min(max_faces, len(usable)) + 1):
             for subset in itertools.combinations(usable, size):
                 for how in ("pressure", "force"):
@@ -139,7 +148,7 @@ def enumerate_hypotheses(
                         )
                     )
     if not out:
-        raise ObservationError("every candidate load face is also clamped")
+        raise ObservationError("every candidate load face is also held")
     if len(out) > max_hypotheses:
         raise ObservationError(
             f"{len(out)} hypotheses is more than {max_hypotheses}; name fewer candidate "
@@ -174,6 +183,33 @@ def _fit(a: FloatArray, b: FloatArray, prior_std: FloatArray) -> _Fit:
     quad = float(b @ b - rhs @ mean)
     log_ev = -0.5 * (quad + logdet + b.size * math.log(2.0 * math.pi))
     return _Fit(mean=mean, cov=cov, prior_std=prior_std, chi2=chi2, log_evidence=log_ev)
+
+
+def _face_forces(
+    h: Hypothesis,
+    model: LinearPartModel,
+    mean: FloatArray,
+    cov: FloatArray | None,
+) -> dict[str, tuple[FloatArray, float]]:
+    """Resultant force (N) on each loaded face of ``h``, with its spread when ``cov`` is given."""
+    out: dict[str, tuple[FloatArray, float]] = {}
+    k = 0
+    for face in h.load_faces:
+        if h.parametrization == "force":
+            vec = np.asarray(mean[k : k + 3], dtype=np.float64)
+            sd = (
+                0.0
+                if cov is None
+                else float(np.sqrt(np.trace(cov[k : k + 3, k : k + 3])))
+            )
+            k += 3
+        else:
+            area = model.face_area_mm2(face)
+            vec = -float(mean[k]) * area * np.asarray(model.face_normal(face))
+            sd = 0.0 if cov is None else float(np.sqrt(cov[k, k])) * area
+            k += 1
+        out[face] = (vec, sd)
+    return out
 
 
 def _describe(c: LoadColumn) -> str:
@@ -265,10 +301,14 @@ def reconstruct(
     h_mat = operator.matrix
 
     # Responses of every hypothesis, reused across folds.
+    scale = float(cfg.response_scale)
+    if not (math.isfinite(scale) and scale > 0.0):
+        raise ObservationError("response_scale must be a positive number")
+
     def design(h: Hypothesis) -> FloatArray:
         model = models[h.support_index]
         u_cols = np.stack([model.response(c)[0] for c in h.columns], axis=1)
-        return np.asarray(h_mat @ u_cols, dtype=np.float64)
+        return np.asarray(scale * (h_mat @ u_cols), dtype=np.float64)
 
     designs = {h.hypothesis_id: design(h) for h in hypotheses}
 
@@ -475,7 +515,7 @@ def reconstruct(
 
     # Fields of the selected hypothesis, with the spread carried by posterior draws.
     cols = chosen.columns
-    u_basis = np.stack([model.response(c)[0] for c in cols], axis=1)
+    u_basis = scale * np.stack([model.response(c)[0] for c in cols], axis=1)
     s_basis = np.stack([model.response(c)[1] for c in cols], axis=0)  # (p, n, 6)
     u_mean = u_basis @ fit.mean
     s_mean = np.einsum("p,pnk->nk", fit.mean, s_basis)
@@ -549,6 +589,67 @@ def reconstruct(
             f"{m} readings are too few to test explanations with up to {most} unknown "
             f"loads; at least {most + 2} are needed, and more spread over the part help",
         )
+    # An answer is unique only if nothing else the readings allow would change it.
+    # Simplicity picks the selected explanation, but simplicity is a preference, not
+    # evidence: another explanation that fits the readings and is not rejected by the
+    # held-out check (or cannot be checked with this few readings) and that moves a
+    # load or the peak stress by more than the selected answer's own band makes the
+    # answer depend on an assumption the readings do not test.
+    alternatives: list[dict[str, Any]] = []
+    if not reasons and len(tied) == 1:
+        peak_lo, peak_hi = np.percentile(peak_draws, [5.0, 95.0])
+        chosen_forces = _face_forces(chosen, model, fit.mean, fit.cov)
+        total = sum(float(np.linalg.norm(v)) for v, _ in chosen_forces.values())
+        slack = cfg.model_error_fraction
+        for r in rows:
+            if r is chosen_row or r["n_params"] >= m:
+                continue
+            if r["fit_misfit_ratio"] > explain_limit:
+                continue
+            checked = r["every_load_informed"]
+            if checked and r["heldout_calibrated_misfit"] > cfg.max_heldout_misfit:
+                continue
+            h = next(x for x in hypotheses if x.hypothesis_id == r["hypothesis_id"])
+            alt_fit = fits[h.hypothesis_id]
+            # Only an alternative whose loads the readings do fix says something
+            # definite; one with loads left open is the rivals rule's concern.
+            if not bool(np.all(_spread(h, alt_fit) < cfg.informed_ratio)):
+                continue
+            alt_model = models[h.support_index]
+            _, s_alt = combined_response(alt_model, h.columns, alt_fit.mean)
+            alt_peak = float(von_mises_from_voigt(s_alt).max())
+            alt_forces = _face_forces(h, alt_model, alt_fit.mean, alt_fit.cov)
+            moved: list[str] = []
+            for face in sorted(set(chosen_forces) | set(alt_forces)):
+                v_c, sd_c = chosen_forces.get(face, (np.zeros(3), 0.0))
+                v_a, sd_a = alt_forces.get(face, (np.zeros(3), 0.0))
+                band = 1.645 * math.hypot(sd_c, sd_a) + slack * total
+                gap = abs(float(np.linalg.norm(v_a)) - float(np.linalg.norm(v_c)))
+                if gap > band:
+                    moved.append(
+                        f"{face} {np.linalg.norm(v_a):.0f} N instead of "
+                        f"{np.linalg.norm(v_c):.0f} N"
+                    )
+            peak_out = not (
+                peak_lo * (1.0 - slack) <= alt_peak <= peak_hi * (1.0 + slack)
+            )
+            if not moved and not peak_out:
+                continue
+            alternatives.append(
+                {
+                    "hypothesis_id": h.hypothesis_id,
+                    "label": r["label"],
+                    "peak_von_mises_mpa": alt_peak,
+                    "fit_misfit_ratio": r["fit_misfit_ratio"],
+                    "checked_by_held_out_readings": checked,
+                    "why_not_ruled_out": (
+                        "it passes the held-out check too" if checked else _lack(r)
+                    ),
+                    "loads_that_differ": moved,
+                }
+            )
+        alternatives.sort(key=lambda x: -abs(x["peak_von_mises_mpa"] - peak_mean))
+
     if reasons:
         verdict = IdentificationVerdict.REFUSED
     elif len(tied) > 1:
@@ -557,6 +658,20 @@ def reconstruct(
             "more than one equally simple explanation fits the readings; add a sensor "
             "that tells them apart, or fix the load faces in the brief"
         )
+    elif alternatives:
+        verdict = IdentificationVerdict.AMBIGUOUS
+        a0 = alternatives[0]
+        detail = "; ".join(a0["loads_that_differ"][:2])
+        reasons.append(
+            f"the readings also fit {a0['label']} ({a0['why_not_ruled_out']}), which puts "
+            f"the peak von Mises stress at {a0['peak_von_mises_mpa']:.1f} MPa against "
+            f"{peak_mean:.1f} MPa for the selected explanation"
+            + (f" and the loads at {detail}" if detail else "")
+            + "; the readings cannot tell these apart. Add sensors that respond to the "
+            "difference, or narrow the candidate load faces and supports"
+        )
+        for alt in alternatives:
+            tied_peaks[alt["hypothesis_id"]] = alt["peak_von_mises_mpa"]
 
     loads: list[dict[str, Any]] = []
     sd = np.sqrt(np.diag(fit.cov))
@@ -661,6 +776,7 @@ def reconstruct(
             "max_principal_strain": cfg.max_principal_strain,
             "prior_force_n": cfg.prior_force_n,
             "model_error_fraction": cfg.model_error_fraction,
+            "response_scale": scale,
             "draws": cfg.draws,
             "seed": cfg.seed,
         },
@@ -679,6 +795,7 @@ def reconstruct(
             "informed_fraction_of_nodes": float(np.mean(informed > 0.5)),
             "peak_von_mises_of_equal_explanations_mpa": tied_peaks,
         },
+        "plausible_alternatives": alternatives,
         "sensors": sensors,
         "heldout": {
             "misfit_ratio": chosen_row["heldout_misfit_ratio"],
@@ -702,9 +819,15 @@ def reconstruct(
 
     proposed = None
     if verdict is not IdentificationVerdict.REFUSED:
-        faces: list[dict[str, Any]] = [
-            {"face_tag": f, "role": "clamped"} for f in chosen.clamped_faces
-        ]
+        faces: list[dict[str, Any]] = []
+        for spec in chosen.clamped_faces:
+            tag, comps = parse_support(spec)
+            if len(comps) == 3:
+                faces.append({"face_tag": tag, "role": "clamped"})
+            else:
+                faces.append(
+                    {"face_tag": tag, "role": "supported", "fixed": list(comps)}
+                )
         for ld in loads:
             if ld["kind"] == "force":
                 faces.append(
@@ -724,6 +847,115 @@ def reconstruct(
                 )
         proposed = {"faces": faces}
     return TwinOutcome(report=report, fields=fields, proposed_brief=proposed)
+
+
+CALIBRATION_SCHEMA: Final = "formamech.sensor-twin-calibration-v1"
+
+
+@dataclass(frozen=True)
+class KnownLoadCase:
+    """Readings taken while known loads act on the part: a proof-load or a lab test."""
+
+    observation: SensorObservation
+    model: LinearPartModel
+    columns: tuple[LoadColumn, ...]
+    amplitudes: tuple[float, ...]
+
+
+def calibrate(cases: Sequence[KnownLoadCase]) -> dict[str, Any]:
+    """How far the model is from the part, measured on readings under known loads.
+
+    One factor maps the model's readings onto the measured ones (a stiffness or a
+    gage factor the model does not have). What remains after that factor, less the
+    sensor noise, is the model error, as a share of each reading in the same form
+    the twin adds it: ``f * max(|y|, 0.1 * rms)``. Both go into :class:`TwinSettings`
+    as ``response_scale`` and ``model_error_fraction``.
+    """
+    if not cases:
+        raise ObservationError("calibration needs at least one test with known loads")
+    measured: list[FloatArray] = []
+    predicted: list[FloatArray] = []
+    sigmas: list[FloatArray] = []
+    floors: list[FloatArray] = []
+    ids: list[str] = []
+    for case in cases:
+        obs = case.observation
+        operator = build_sensor_operator(case.model.mesh, obs.readings)
+        u, _ = combined_response(case.model, case.columns, case.amplitudes)
+        y = np.array([r.value for r in obs.readings], dtype=np.float64)
+        kinds = np.array([r.kind for r in obs.readings])
+        floor = np.zeros_like(y)
+        for kind in ("strain", "displacement"):
+            sel = kinds == kind
+            if np.any(sel):
+                floor[sel] = 0.1 * float(np.sqrt(np.mean(y[sel] ** 2)))
+        measured.append(y)
+        predicted.append(operator.apply(u))
+        sigmas.append(
+            np.array([r.sigma or 0.0 for r in obs.readings], dtype=np.float64)
+        )
+        floors.append(np.maximum(np.abs(y), floor))
+        ids.extend(r.sensor_id for r in obs.readings)
+    y_all = np.concatenate(measured)
+    p_all = np.concatenate(predicted)
+    s_all = np.concatenate(sigmas)
+    w_all = np.concatenate(floors)
+    if y_all.size < 3:
+        raise ObservationError("calibration needs at least three readings")
+    denom = float(p_all @ p_all)
+    if denom <= 0.0:
+        raise ObservationError(
+            "the known loads give no response at the sensors; check the load faces"
+        )
+    scale = float(p_all @ y_all) / denom
+    if not (0.5 <= scale <= 2.0):
+        raise ObservationError(
+            f"the part reads {scale:.2f} times what the model predicts for the known "
+            "loads; more than a factor of two points to a wrong unit, sensor position, "
+            "material or support rather than a model error"
+        )
+
+    def share(resid: FloatArray) -> float:
+        # Maximum likelihood of r_i ~ N(0, sigma_i^2 + f^2 w_i^2): readings the noise
+        # swamps say little about f, readings well above it say a lot.
+        grid = np.concatenate(([0.0], np.logspace(-4.0, 0.5, 451)))
+        var = s_all[None, :] ** 2 + (grid[:, None] * w_all[None, :]) ** 2
+        var = np.maximum(var, 1.0e-300)
+        loglik = -0.5 * np.sum(np.log(var) + resid[None, :] ** 2 / var, axis=1)
+        return float(grid[int(np.argmax(loglik))])
+
+    resid = y_all - scale * p_all
+    per_sensor = []
+    for sid in dict.fromkeys(ids):
+        sel = np.array([i == sid for i in ids])
+        per_sensor.append(
+            {
+                "sensor_id": sid,
+                "readings": int(sel.sum()),
+                "rms_relative_residual": float(
+                    np.sqrt(
+                        np.mean((resid[sel] / np.maximum(w_all[sel], 1.0e-300)) ** 2)
+                    )
+                ),
+            }
+        )
+    fraction = max(share(resid), 0.005)
+    doc: dict[str, Any] = {
+        "schema": CALIBRATION_SCHEMA,
+        "response_scale": scale,
+        "model_error_fraction": fraction,
+        "model_error_fraction_without_scale": share(y_all - p_all),
+        "cases": len(cases),
+        "readings": int(y_all.size),
+        "per_sensor": per_sensor,
+        "note": (
+            "The scale maps the model's readings onto the part's; the model error is "
+            "what remains of each reading after it, less the stated sensor noise. The "
+            "per-sensor residuals include the noise."
+        ),
+    }
+    doc["receipt_sha256"] = identification_receipt(doc)
+    return doc
 
 
 def combined_response(
@@ -816,7 +1048,7 @@ def place_sensors(
     from piginot.fem.backend_3d import face_node_indices_3d
 
     clamp_nodes = np.asarray(model.mesh.nodes, dtype=np.float64)[
-        list(face_node_indices_3d(model.mesh, model.clamped_faces))
+        list(face_node_indices_3d(model.mesh, model.held_tags))
     ]
     clear = max(2.0 * gage_length_mm, 2.0 * locator.h)
     if clamp_nodes.size:
