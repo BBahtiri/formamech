@@ -1,6 +1,6 @@
 """Identify loads and fields of a 3D part from its sensor readings.
 
-``identify.simulate_sensor_readings_3d`` places strain gauges or displacement
+``identify.simulate_sensor_readings_3d`` places strain gages or displacement
 sensors on the part and writes the readings its design brief would give, with
 noise, so a sensor layout can be tried before anything is bonded.
 ``identify.reconstruct_from_sensors_3d`` takes real (or simulated) readings and
@@ -270,7 +270,7 @@ def _register(reg: CapabilityRegistry) -> None:
             domain=CapabilityDomain.INGEST_VALIDATE,
             summary="Find the loads and the full stress field of a 3D part from a few sensor readings.",
             description=(
-                "Reads strain gauges, DIC points or a fibre line (CSV, or an observation "
+                "Reads strain gages, DIC points or a fibre line (CSV, or an observation "
                 "JSON) and fits every candidate explanation, which face is loaded and "
                 "whether by a force or a pressure, with exact linear FEM responses of the "
                 "part. Explanations are compared on readings they did not see; the simplest "
@@ -288,7 +288,7 @@ def _register(reg: CapabilityRegistry) -> None:
                     "workspace_dir": {"type": "string"},
                     "readings_path": {
                         "type": "string",
-                        "description": "Sensor file in the project: gauge table, DIC points or fibre line CSV, or observation JSON.",
+                        "description": "Sensor file in the project: gage table, DIC points or fibre line CSV, or observation JSON.",
                     },
                     "clamped_faces": _FACE_LIST,
                     "alternative_supports": {
@@ -358,7 +358,7 @@ def _register(reg: CapabilityRegistry) -> None:
             build_sensor_operator,
         )
         from piginot.identify.sensor_twin import place_sensors, simulate_readings
-        from piginot.identify.sensors import write_gauge_table
+        from piginot.identify.sensors import write_gage_table
         from piginot.ui.workbench_3d.brief_3d import BriefError
 
         ws, mesh, brief, _ = _load_context(ctx, args)
@@ -417,7 +417,7 @@ def _register(reg: CapabilityRegistry) -> None:
             count=count,
             kind=kind,
             exclude_faces=exclude,
-            gauge_length_mm=float(args.get("gauge_length_mm", 5.0)),
+            gage_length_mm=float(args.get("gage_length_mm", 5.0)),
             seed=seed,
         )
         operator = build_sensor_operator(mesh, placed)
@@ -452,7 +452,7 @@ def _register(reg: CapabilityRegistry) -> None:
             )
             for t in truth
         )
-        write_gauge_table(
+        write_gage_table(
             Path(out_path),
             readings,
             comment=(
@@ -494,9 +494,9 @@ def _register(reg: CapabilityRegistry) -> None:
             domain=CapabilityDomain.INGEST_VALIDATE,
             summary="Place sensors on the 3D part and write the readings its design brief would give.",
             description=(
-                "Spreads strain gauges (or displacement sensors) over the free faces, each "
+                "Spreads strain gages (or displacement sensors) over the free faces, each "
                 "along the direction the briefed load strains it most, and writes the "
-                "readings with noise to a gauge-table CSV. Use it to try a sensor layout "
+                "readings with noise to a gage-table CSV. Use it to try a sensor layout "
                 "before bonding anything, or to see the sensor twin work without hardware. "
                 "The file says it is simulated."
             ),
@@ -515,7 +515,7 @@ def _register(reg: CapabilityRegistry) -> None:
                         "enum": ["strain", "displacement"],
                         "default": "strain",
                     },
-                    "gauge_length_mm": {
+                    "gage_length_mm": {
                         "type": "number",
                         "minimum": 0,
                         "maximum": 100,
@@ -534,7 +534,7 @@ def _register(reg: CapabilityRegistry) -> None:
                     "state_sigma": {
                         "type": "boolean",
                         "default": True,
-                        "description": "Write the noise level into the file, as a calibrated gauge would state it.",
+                        "description": "Write the noise level into the file, as a calibrated gage would state it.",
                     },
                     "load_scale": {
                         "type": "number",

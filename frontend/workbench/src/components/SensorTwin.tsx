@@ -384,7 +384,7 @@ export function SensorTwinTool() {
         ) : null}
         <ReadingsUpload onDone={(path) => setReadings({ path, simulated: false })} />
         <span className="muted">
-          A gauge table (sensor_id, kind, x_mm, y_mm, z_mm, dx, dy, dz, value, unit, sigma), DIC points (x_mm … uz_mm) or
+          A gage table (sensor_id, kind, x_mm, y_mm, z_mm, dx, dy, dz, value, unit, sigma), DIC points (x_mm … uz_mm) or
           a fibre line (x_mm, y_mm, z_mm, microstrain) as CSV, in the part's coordinates.
         </span>
       </div>

@@ -158,7 +158,7 @@ def test_sensors_on_one_line_cannot_see_a_sideways_load(beams) -> None:  # type:
     truth = (10.0, 40.0, -200.0)
     line = tuple(
         SensorReading(
-            f"T{i}", "strain", (x, 5.0, 10.0), (1.0, 0.0, 0.0), 0.0, gauge_length_mm=5.0
+            f"T{i}", "strain", (x, 5.0, 10.0), (1.0, 0.0, 0.0), 0.0, gage_length_mm=5.0
         )
         for i, x in enumerate((15.0, 30.0, 45.0, 60.0, 75.0, 90.0))
     )
@@ -300,7 +300,7 @@ def test_placement_keeps_gauges_on_the_part(beams) -> None:  # type: ignore[no-u
         (0.0, 0.0, -100.0),
         count=20,
         exclude_faces=("x_min",),
-        gauge_length_mm=5.0,
+        gage_length_mm=5.0,
         seed=0,
     )
     op = build_sensor_operator(coarse.mesh, layout)

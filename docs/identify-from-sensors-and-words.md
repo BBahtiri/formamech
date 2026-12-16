@@ -25,14 +25,14 @@ through each flow.
 
 ### What goes in
 
-A sensor file in the project, UTF-8, one of four layouts. Positions are in the part's own coordinates (the frame of
+A sensor file in the project, UTF-8, one of four layouts. Column names use the ASTM spelling *gage*. Positions are in the part's own coordinates (the frame of
 the STEP file), in mm unless a column says `_cm`, `_m` or `_in`.
 
 | Layout | Columns | Notes |
 | --- | --- | --- |
-| Gauge table | `sensor_id, kind, x_mm, y_mm, z_mm, dx, dy, dz, value, unit` and optionally `sigma`, `gauge_length_mm`, `group` | `kind` is `strain` or `displacement`; `(dx, dy, dz)` is the measuring direction. Strain units: `microstrain` (`ue`, `µε`), `strain`, `mm/m`, `%`. Displacement units: `mm`, `um`, `m`, `in`. |
+| Gage table | `sensor_id, kind, x_mm, y_mm, z_mm, dx, dy, dz, value, unit` and optionally `sigma`, `gage_length_mm`, `group` | `kind` is `strain` or `displacement`; `(dx, dy, dz)` is the measuring direction. Strain units: `microstrain` (`ue`, `µε`), `strain`, `mm/m`, `%`. Displacement units: `mm`, `um`, `m`, `in`. |
 | DIC points | `x_mm, y_mm, z_mm, ux_mm, uy_mm, uz_mm` and optionally `sigma_mm`, `point_id` | Each point gives three readings that are held out together. |
-| Fibre line | `x_mm, y_mm, z_mm, microstrain` and optionally `sigma_microstrain`, `gauge_length_mm` | The points of one fibre in order; the direction follows the fibre. |
+| Fibre line | `x_mm, y_mm, z_mm, microstrain` and optionally `sigma_microstrain`, `gage_length_mm` | The points of one fibre in order; the direction follows the fibre. |
 | Observation JSON | a `formamech.observation-v1` document | What the readers produce, for exchange with other tools. |
 
 `sigma` is the standard deviation of the measurement noise, in the unit of `value`. Without it, a fibre's noise is

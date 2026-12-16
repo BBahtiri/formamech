@@ -19,7 +19,7 @@ from piginot.identify.sensors import (
     parse_sensor_text,
     read_sensor_file,
     second_difference_sigma,
-    write_gauge_table,
+    write_gage_table,
 )
 
 GAUGES = """# two rosette arms and a dial gauge
@@ -32,7 +32,7 @@ D1,displacement,100,5,5,0,0,1,-1.2,mm,0.01
 
 def test_gauge_table_converts_units_and_keeps_sigma() -> None:
     obs = parse_sensor_text(GAUGES)
-    assert obs.source["layout"] == "gauge-table"
+    assert obs.source["layout"] == "gage-table"
     assert obs.count == 3
     sg1, sg2, d1 = obs.readings
     assert sg1.kind == "strain" and math.isclose(sg1.value, 2.5e-4)
@@ -79,7 +79,7 @@ def test_second_difference_sigma_recovers_white_noise() -> None:
 def test_write_then_read_round_trips(tmp_path: Path) -> None:
     obs = parse_sensor_text(GAUGES)
     path = tmp_path / "back.csv"
-    write_gauge_table(path, obs.readings, comment="made by a test")
+    write_gage_table(path, obs.readings, comment="made by a test")
     again = read_sensor_file(path)
     assert again.count == obs.count
     for a, b in zip(obs.readings, again.readings, strict=True):
@@ -137,7 +137,7 @@ def test_layout_detection() -> None:
                 "unit",
             ]
         )
-        == "gauge-table"
+        == "gage-table"
     )
     assert (
         detect_layout(["x_mm", "y_mm", "z_mm", "ux_mm", "uy_mm", "uz_mm"])

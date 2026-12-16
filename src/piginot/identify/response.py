@@ -9,7 +9,7 @@ one back-substitution.
 
 The sensor operator maps the nodal displacement vector to what each sensor
 reads: displacement along a direction at a point, or normal strain along a
-direction averaged over the gauge length.
+direction averaged over the gage length.
 """
 
 from __future__ import annotations
@@ -42,9 +42,9 @@ FloatArray = NDArray[np.float64]
 # coordinate is above this. Surface sensors sit on faceted curved faces, so a
 # small negative value is allowed and clipped.
 _BARY_TOLERANCE: Final = -0.15
-_GAUGE_POINTS: Final = 5
-# A gauge point counts when it is at most this fraction of the median edge length
-# further outside the mesh than the gauge centre.
+_GAGE_POINTS: Final = 5
+# A gage point counts when it is at most this fraction of the median edge length
+# further outside the mesh than the gage centre.
 _OVERHANG_FRACTION: Final = 0.05
 
 
@@ -263,9 +263,7 @@ class SensorOperator:
     """Sparse map from the nodal displacement vector to the sensor readings."""
 
     matrix: csr_matrix
-    located: tuple[
-        int, ...
-    ]  # number of gauge points found inside the part, per reading
+    located: tuple[int, ...]  # number of gage points found inside the part, per reading
     distance_outside_mm: tuple[float, ...]
 
     def apply(self, u_flat: FloatArray) -> FloatArray:
@@ -348,13 +346,13 @@ def build_sensor_operator(
                 f"sensor {r.sensor_id!r} at {tuple(round(v, 3) for v in r.position_mm)} mm "
                 "is not on the part; check the position unit and the coordinate frame"
             )
-        if r.kind == "strain" and r.gauge_length_mm > 0.0:
-            ts = np.linspace(-0.5, 0.5, _GAUGE_POINTS) * r.gauge_length_mm
+        if r.kind == "strain" and r.gage_length_mm > 0.0:
+            ts = np.linspace(-0.5, 0.5, _GAGE_POINTS) * r.gage_length_mm
             points = [p0 + t * d for t in ts]
         else:
             points = [p0]
-        # A gauge end that overhangs an edge measures nothing: only the length of the
-        # grid that lies on the part counts. The margin keeps a gauge on a faceted
+        # A gage end that overhangs an edge measures nothing: only the length of the
+        # grid that lies on the part counts. The margin keeps a gage on a faceted
         # curved face whole.
         end_tol = centre[2] + _OVERHANG_FRACTION * loc.h
         acc: dict[int, float] = {}

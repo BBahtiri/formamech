@@ -1,7 +1,7 @@
 """Shared contracts of the identification layer.
 
 ``formamech.observation-v1`` is the one envelope every identification input
-uses. This release fills two of its kinds: ``sensors`` (gauge, fibre-optic and
+uses. This release fills two of its kinds: ``sensors`` (gage, fibre-optic and
 DIC readings on a part) and ``statement`` (a load case written in words).
 ``examples`` (tests on specimens of one material) is reserved for the
 law-from-examples feature.
@@ -63,7 +63,7 @@ class SensorReading:
 
     ``displacement`` readings are in mm along ``direction``. ``strain`` readings
     are dimensionless normal strain along ``direction`` (a reading of 250
-    microstrain is stored as ``2.5e-4``), averaged over ``gauge_length_mm``
+    microstrain is stored as ``2.5e-4``), averaged over ``gage_length_mm``
     when that is positive. ``sigma`` is the standard deviation of the
     measurement noise in the same unit, or ``None`` when the file does not
     state it. Readings that share a ``group`` (the three components of one DIC
@@ -76,7 +76,7 @@ class SensorReading:
     direction: tuple[float, float, float]
     value: float
     sigma: float | None = None
-    gauge_length_mm: float = 0.0
+    gage_length_mm: float = 0.0
     group: str = ""
 
     def __post_init__(self) -> None:
@@ -107,16 +107,16 @@ class SensorReading:
                     f"sensor {self.sensor_id!r}: sigma must be positive and finite"
                 )
             object.__setattr__(self, "sigma", sig)
-        gl = float(self.gauge_length_mm)
+        gl = float(self.gage_length_mm)
         if not math.isfinite(gl) or gl < 0.0:
             raise ObservationError(
-                f"sensor {self.sensor_id!r}: gauge length must be zero or positive"
+                f"sensor {self.sensor_id!r}: gage length must be zero or positive"
             )
         if self.kind == "displacement" and gl > 0.0:
             raise ObservationError(
-                f"sensor {self.sensor_id!r}: a displacement reading has no gauge length"
+                f"sensor {self.sensor_id!r}: a displacement reading has no gage length"
             )
-        object.__setattr__(self, "gauge_length_mm", gl)
+        object.__setattr__(self, "gage_length_mm", gl)
         if not self.group:
             object.__setattr__(self, "group", self.sensor_id)
 
@@ -128,7 +128,7 @@ class SensorReading:
             "direction": list(self.direction),
             "value": self.value,
             "sigma": self.sigma,
-            "gauge_length_mm": self.gauge_length_mm,
+            "gage_length_mm": self.gage_length_mm,
             "group": self.group,
         }
 
@@ -144,7 +144,7 @@ class SensorReading:
                 direction=tuple(float(v) for v in doc["direction"]),  # type: ignore[arg-type]
                 value=float(doc["value"]),
                 sigma=None if sigma is None else float(sigma),
-                gauge_length_mm=float(doc.get("gauge_length_mm", 0.0)),
+                gage_length_mm=float(doc.get("gage_length_mm", 0.0)),
                 group=str(doc.get("group", "")),
             )
         except (KeyError, TypeError, ValueError) as exc:

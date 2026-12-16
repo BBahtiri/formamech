@@ -450,7 +450,7 @@ def reconstruct(
             "support or load is probably not among the hypotheses, or the sensor "
             "positions, directions or units are off"
             + (f"; furthest off: {', '.join(worst)}" if worst else "")
-            + ". A gauge close to a clamp or a sharp corner sees stresses a coarse mesh "
+            + ". A gage close to a clamp or a sharp corner sees stresses a coarse mesh "
             "does not resolve"
         )
     if fixed and rivals and chosen_row["fit_misfit_ratio"] <= explain_limit:
@@ -788,15 +788,15 @@ def place_sensors(
     count: int,
     kind: str = "strain",
     exclude_faces: Sequence[str] = (),
-    gauge_length_mm: float = 5.0,
+    gage_length_mm: float = 5.0,
     seed: int = 0,
 ) -> list[SensorReading]:
     """Spread ``count`` sensors over the free faces, each pointing where the load strains it most.
 
     Positions are a farthest-point sample of the surface nodes away from face
     edges, from ``exclude_faces`` (typically the clamped and loaded faces) and at
-    least two gauge lengths or two elements from the clamped faces.
-    A strain gauge points along the in-plane principal strain of the given
+    least two gage lengths or two elements from the clamped faces.
+    A strain gage points along the in-plane principal strain of the given
     load, the way one would bond it; a displacement sensor points along the
     displacement there. The readings carry value 0; fill them with
     :func:`simulate_readings`.
@@ -810,7 +810,7 @@ def place_sensors(
     locator = PointLocator(model.mesh)
     tol = 0.01 * locator.h
     # Keep clear of the clamp: right next to it the stress is singular and depends on
-    # the mesh, so a gauge there tells more about the model than about the load.
+    # the mesh, so a gage there tells more about the model than about the load.
     from scipy.spatial import cKDTree  # type: ignore[import-untyped]
 
     from piginot.fem.backend_3d import face_node_indices_3d
@@ -818,7 +818,7 @@ def place_sensors(
     clamp_nodes = np.asarray(model.mesh.nodes, dtype=np.float64)[
         list(face_node_indices_3d(model.mesh, model.clamped_faces))
     ]
-    clear = max(2.0 * gauge_length_mm, 2.0 * locator.h)
+    clear = max(2.0 * gage_length_mm, 2.0 * locator.h)
     if clamp_nodes.size:
         d_clamp, _ = cKDTree(clamp_nodes).query(pts)
         while clear > 1.0e-9 and not np.any(d_clamp >= clear):
@@ -845,9 +845,9 @@ def place_sensors(
         return np.asarray(-d if nz.size and nz[0] < 0.0 else d, dtype=np.float64)
 
     def fits(c: int, d: FloatArray) -> bool:
-        if kind != "strain" or gauge_length_mm <= 0.0:
+        if kind != "strain" or gage_length_mm <= 0.0:
             return True
-        half = 0.5 * gauge_length_mm * d
+        half = 0.5 * gage_length_mm * d
         return locator.inside(pts[c] + half, tol) and locator.inside(pts[c] - half, tol)
 
     rng = np.random.default_rng(seed)
@@ -855,7 +855,7 @@ def place_sensors(
     start = next((int(c) for c in order if fits(int(c), direction(int(c)))), None)
     if start is None:
         raise ObservationError(
-            f"no gauge of {gauge_length_mm:g} mm fits on the free faces; use a shorter gauge"
+            f"no gage of {gage_length_mm:g} mm fits on the free faces; use a shorter gage"
         )
     chosen = [start]
     dirs = [direction(start)]
@@ -866,7 +866,7 @@ def place_sensors(
             break
         d = direction(nxt)
         if not fits(nxt, d):
-            dist[nxt] = -1.0  # never again: the gauge would overhang an edge
+            dist[nxt] = -1.0  # never again: the gage would overhang an edge
             continue
         chosen.append(nxt)
         dirs.append(d)
@@ -880,7 +880,7 @@ def place_sensors(
                 position_mm=(float(pts[c][0]), float(pts[c][1]), float(pts[c][2])),
                 direction=(float(d[0]), float(d[1]), float(d[2])),
                 value=0.0,
-                gauge_length_mm=gauge_length_mm if kind == "strain" else 0.0,
+                gage_length_mm=gage_length_mm if kind == "strain" else 0.0,
                 group=f"{tags[c]}:{k + 1}",
             )
         )

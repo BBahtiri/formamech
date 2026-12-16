@@ -1774,7 +1774,7 @@ class FormaMechMcpServer:
             },
             {
                 "name": "sensors-to-certified-field",
-                "description": "Turn strain gauge, DIC or fibre readings of an instrumented 3D part into identified loads, the full stress field with its spread, and a certified part check.",
+                "description": "Turn strain gage, DIC or fibre readings of an instrumented 3D part into identified loads, the full stress field with its spread, and a certified part check.",
                 "arguments": [
                     {"name": "workspace_dir", "required": False},
                     {"name": "readings_path", "required": False},

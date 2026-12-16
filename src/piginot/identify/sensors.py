@@ -2,10 +2,10 @@
 
 Four layouts are understood, each a UTF-8 file inside the workspace:
 
-``gauge table`` (CSV)
+``gage table`` (CSV)
     One row per sensor: ``sensor_id, kind, x_mm, y_mm, z_mm, dx, dy, dz, value,
     unit`` and optionally ``sigma`` (in the same unit as ``value``),
-    ``gauge_length_mm`` and ``group``. ``kind`` is ``strain`` or
+    ``gage_length_mm`` and ``group``. ``kind`` is ``strain`` or
     ``displacement``. Strain units: ``microstrain`` (also ``ue``, ``µε``),
     ``strain``, ``mm/m``, ``%``. Displacement units: ``mm``, ``um`` (``µm``),
     ``m``, ``in``.
@@ -18,7 +18,7 @@ Four layouts are understood, each a UTF-8 file inside the workspace:
 ``fibre line`` (CSV)
     The points of one optical fibre in order along it: ``x_mm, y_mm, z_mm`` and
     ``microstrain`` (or ``strain``), optionally ``sigma_microstrain`` and
-    ``gauge_length_mm``. The measuring direction of each point follows the
+    ``gage_length_mm``. The measuring direction of each point follows the
     fibre. Without a stated sigma the noise is estimated from second
     differences along the fibre.
 
@@ -169,7 +169,7 @@ def _opt_num(row: Mapping[str, str], col: str, line: int) -> float | None:
     return _num(row, col, line)
 
 
-def _read_gauge_table(
+def _read_gage_table(
     header: Sequence[str], rows: Sequence[Mapping[str, str]]
 ) -> list[SensorReading]:
     pos_cols, pos_scale = _position_columns(header)
@@ -177,9 +177,7 @@ def _read_gauge_table(
     needed = (id_col, "kind", "dx", "dy", "dz", "value", "unit")
     missing = [c for c in needed if c not in header]
     if missing:
-        raise ObservationError(
-            f"gauge table is missing column(s): {', '.join(missing)}"
-        )
+        raise ObservationError(f"gage table is missing column(s): {', '.join(missing)}")
     out: list[SensorReading] = []
     for line, row in enumerate(rows, start=2):
         kind = row.get("kind", "").lower()
@@ -193,7 +191,7 @@ def _read_gauge_table(
                 f"row {line}: kind must be 'strain' or 'displacement'"
             )
         sigma = _opt_num(row, "sigma", line)
-        gauge = _opt_num(row, "gauge_length_mm", line)
+        gage = _opt_num(row, "gage_length_mm", line)
         out.append(
             SensorReading(
                 sensor_id=row[id_col],
@@ -206,9 +204,7 @@ def _read_gauge_table(
                 ),
                 value=_num(row, "value", line) * scale,
                 sigma=None if sigma is None else abs(sigma) * scale,
-                gauge_length_mm=0.0
-                if gauge is None or kind == "displacement"
-                else gauge,
+                gage_length_mm=0.0 if gage is None or kind == "displacement" else gage,
                 group=row.get("group", ""),
             )
         )
@@ -287,7 +283,7 @@ def _read_fibre(
         a = pts[max(i - 1, 0)]
         b = pts[min(i + 1, len(pts) - 1)]
         direction = (b[0] - a[0], b[1] - a[1], b[2] - a[2])
-        gauge = _opt_num(row, "gauge_length_mm", i + 2)
+        gage = _opt_num(row, "gage_length_mm", i + 2)
         sig = sigmas[i]
         out.append(
             SensorReading(
@@ -297,23 +293,23 @@ def _read_fibre(
                 direction=direction,
                 value=values[i],
                 sigma=None if sig is None else abs(sig) * scale,
-                gauge_length_mm=0.0 if gauge is None else gauge,
+                gage_length_mm=0.0 if gage is None else gage,
             )
         )
     return out, noise
 
 
 def detect_layout(header: Sequence[str]) -> str:
-    """``gauge-table``, ``dic-points`` or ``fibre-line`` from a CSV header."""
+    """``gage-table``, ``dic-points`` or ``fibre-line`` from a CSV header."""
     cols = set(header)
     if "kind" in cols and "value" in cols:
-        return "gauge-table"
+        return "gage-table"
     if any(c.startswith("ux_") for c in cols):
         return "dic-points"
     if "microstrain" in cols or "strain" in cols:
         return "fibre-line"
     raise ObservationError(
-        "cannot tell the layout of this sensor file: expected a gauge table "
+        "cannot tell the layout of this sensor file: expected a gage table "
         "(kind, value, unit columns), DIC points (ux_mm, uy_mm, uz_mm) or a fibre "
         "line (microstrain column)"
     )
@@ -342,8 +338,8 @@ def parse_sensor_text(
     header, rows = _rows(text)
     layout = detect_layout(header)
     noise: dict[str, Any] = {}
-    if layout == "gauge-table":
-        readings = _read_gauge_table(header, rows)
+    if layout == "gage-table":
+        readings = _read_gage_table(header, rows)
     elif layout == "dic-points":
         readings = _read_dic(header, rows)
     else:
@@ -378,10 +374,10 @@ def read_sensor_file(path: Path) -> SensorObservation:
     )
 
 
-def write_gauge_table(
+def write_gage_table(
     path: Path, readings: Sequence[SensorReading], *, comment: str = ""
 ) -> None:
-    """Write readings as a gauge table that :func:`read_sensor_file` reads back unchanged."""
+    """Write readings as a gage table that :func:`read_sensor_file` reads back unchanged."""
     buf = io.StringIO()
     for line in comment.splitlines():
         buf.write(f"# {line}\n")
@@ -399,7 +395,7 @@ def write_gauge_table(
             "value",
             "unit",
             "sigma",
-            "gauge_length_mm",
+            "gage_length_mm",
             "group",
         ]
     )
@@ -421,7 +417,7 @@ def write_gauge_table(
                 f"{value:.9g}",
                 unit,
                 "" if sigma is None else f"{sigma:.6g}",
-                f"{r.gauge_length_mm:.6g}" if r.kind == "strain" else "",
+                f"{r.gage_length_mm:.6g}" if r.kind == "strain" else "",
                 "" if r.group == r.sensor_id else r.group,
             ]
         )
@@ -437,5 +433,5 @@ __all__ = (
     "read_sensor_file",
     "second_difference_sigma",
     "strain_scale_to_one",
-    "write_gauge_table",
+    "write_gage_table",
 )
