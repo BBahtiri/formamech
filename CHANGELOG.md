@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Documentation (architecture)
+
+- **Architecture at the top of the README.** A diagram of the whole system (Workbench, CLI, MCP server, Serving REST API and Python SDK, the Agent Harness and its ledger, the capability registry and the engine packages) and a second one of a typical job from geometry to an exported FMU, in light and dark versions that follow the reader's GitHub theme. Interactive, self-contained HTML versions link every box to the source lines it was traced from (`docs/assets/architecture/`), and the same diagrams open `docs/architecture.md`.
+
 ### Added (loads from sensors, and a brief from words)
 
 - **Sensor twin for instrumented parts.** New capability `identify.reconstruct_from_sensors_3d` reads strain gauges, DIC points or an optical fibre (CSV, or a `formamech.observation-v1` JSON) and finds the loads that explain them, with the full stress field and its spread. Every candidate explanation (support set, one or two loaded faces, a force of any direction or a pressure on each) is fitted to exact linear FEM responses of the part (one factorization, one back-substitution per unit load) with a broad prior, the stated noise and a 2% allowance for the error of the model itself, then scored on readings it did not see (five folds). Explanations the readings cannot pin down are no answer; among those that predict as well as the best, the simplest wins. The verdict is `IDENTIFIED`, `AMBIGUOUS` (with the peak stress of each explanation) or `REFUSED` with the reason: too few readings, a load the sensors cannot see, another explanation that fits as well, a misfit beyond the noise (the worst sensors are named) or a result past the allowable stress or small strain. Loads, peak stress and safety factor come with 90% bands; a field file adds the stress spread and how much the data fix it at each node. Only an identified result becomes the workspace's latest field, and it comes with a proposed design brief, so the certified check can run on the loads the part really saw. Clamped faces and candidate load faces default to the design brief.

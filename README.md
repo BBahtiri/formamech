@@ -4,7 +4,34 @@
 
 [![PyPI](https://img.shields.io/pypi/v/formamech?color=1648c7)](https://pypi.org/project/formamech/) [![Python 3.11–3.13](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![MIT License](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE) [![Release 0.4.0](https://img.shields.io/badge/release-v0.4.0-0969da)](CHANGELOG.md)
 
-[Core Pillars](#core-pillars) · [Real-World Validation](#real-world-validation--reproducible-studies) · [Installation](#installation) · [Quick Start](#quick-start) · [Showcase Demos](docs/showcase-demos.md) · [Viscoelastic Showcase](#end-to-end-viscoelastic-cad-showcase) · [AI-Agent & MCP Harness](#autonomous-ai-agent--mcp-harness) · [Train & Qualify](#train-and-qualify-on-your-own-cad) · [Capabilities & Guides](#complete-capability--documentation-map) · [Limitations](docs/limitations.md) · [Cite](#how-to-cite)
+[Architecture](#architecture) · [Core Pillars](#core-pillars) · [Real-World Validation](#real-world-validation--reproducible-studies) · [Installation](#installation) · [Quick Start](#quick-start) · [Showcase Demos](docs/showcase-demos.md) · [Viscoelastic Showcase](#end-to-end-viscoelastic-cad-showcase) · [AI-Agent & MCP Harness](#autonomous-ai-agent--mcp-harness) · [Train & Qualify](#train-and-qualify-on-your-own-cad) · [Capabilities & Guides](#complete-capability--documentation-map) · [Limitations](docs/limitations.md) · [Cite](#how-to-cite)
+
+## Architecture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BBahtiri/formamech/main/docs/assets/architecture/formamech-architecture-dark.svg">
+  <img alt="FormaMech architecture: the Workbench (React + FastAPI with background jobs), the formamech CLI, the MCP server, the Serving REST API and the Python SDK all call one Agent Harness. The harness checks budgets and the mesh circuit breaker, writes a SHA-256 receipt to the session ledger and dispatches through the capability registry (84 capabilities) to the engine packages: CAD and geometry, materials and physics, FEM solvers, design optimisation, operators and training, verified bundles, the serving funnel, certify/qualify/verify, Identify with the Sensor Twin, V&amp;V 10 validation, robotics, and export and governance." src="https://raw.githubusercontent.com/BBahtiri/formamech/main/docs/assets/architecture/formamech-architecture-light.svg" width="100%">
+</picture>
+
+- **Every way in goes through one door.** The Workbench, the `formamech` CLI, the MCP server for AI agents, the Serving REST API and the Python SDK (`piginot.harness`) all run work through the same **Agent Harness**, so every surface sees the same 84 capabilities, the same budgets and the same receipts.
+- **Fail-closed before anything runs.** The harness checks the session state, the FEM-solve, training-epoch and DOF budgets and the mesh circuit breaker, then appends a SHA-256 receipt to a hash-chained session ledger that refuses to resume if it was tampered with.
+- **Engines on demand.** The capability registry imports each engine package only when one of its capabilities is called. The engine rows follow the Workbench journey: Build and Design, Learn, Serve and Certify, then Validate, Robotics and Deliver.
+- **Honest claims.** Numerical claims stop at `HOLDOUT_VERIFIED` (agreement with converged FEM). Physical validation is tracked separately through ASME V&V 10.
+
+<details>
+<summary><b>How a typical job flows through FormaMech</b> (geometry → material → FEM → surrogate → qualification → serving → FMU)</summary>
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BBahtiri/formamech/main/docs/assets/architecture/formamech-job-flow-dark.svg">
+  <img alt="A typical FormaMech job: 1 Geometry (cad.generate_sample_3d), 2 Discover material (validate.discover_neural_femu), 3 Admit material (materials.admit_neural_pann, which records whether it passed), 4 Solve 3D FEM (fem.solve_3d_solid), 5 Train surrogate (surrogate.train_parametric_3d), 6 Qualify (surrogate.qualify_parametric_3d, grants HOLDOUT_VERIFIED and writes qualification.json), 7 Predict (surrogate.predict_parametric_3d: fast, certified or exact; a design outside the envelope gets a refused receipt instead of a number), 8 Export FMU (export.fmu carries the claim), 9 Verify ledger (governance.verify_session_ledger)." src="https://raw.githubusercontent.com/BBahtiri/formamech/main/docs/assets/architecture/formamech-job-flow-light.svg" width="100%">
+</picture>
+
+Each step is one capability. The same chain runs from the Workbench pages, from `formamech agent invoke`, from an MCP client through `invoke_capability`, or from Python, and every step returns `ok`, its artifacts, a receipt and the allowed next actions.
+
+</details>
+
+Every box in these diagrams links to the source lines behind it in the interactive versions: [architecture](https://github.com/BBahtiri/formamech/blob/main/docs/assets/architecture/formamech-architecture.html) and [job flow](https://github.com/BBahtiri/formamech/blob/main/docs/assets/architecture/formamech-job-flow.html) (self-contained HTML in [`docs/assets/architecture`](https://github.com/BBahtiri/formamech/tree/main/docs/assets/architecture); download and open in any browser).
 
 FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-strain hyperelasticity, viscoelasticity, elastoplasticity, fracture, contact, coupled electro-thermal-mechanical multiphysics, and soft/continuum robotics. Every prediction, adapter, optimized CAD part, and agent action runs inside a deterministic, CPU-accessible, cryptographically auditable verification architecture governed by **ASME V&V 10** epistemic discipline and conservative conformal bounds (informed by the unpublished draft SAE ARP6983 / EUROCAE ED-324; not a compliance claim).
 

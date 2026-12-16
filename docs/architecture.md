@@ -1,8 +1,40 @@
 # Architecture and Research Lineage
 
-This page documents FormaMech's technical lineage from the foundational
-`PI-GINOT-DogBone` study, its physics loss formulations, hardware execution
-boundaries, and epistemic verification model.
+This page shows how FormaMech is put together today, then documents its
+technical lineage from the foundational `PI-GINOT-DogBone` study, its physics
+loss formulations, hardware execution boundaries, and epistemic verification
+model.
+
+## 0. System architecture
+
+![FormaMech architecture: every surface (Workbench, CLI, MCP server, Serving REST API, Python SDK) calls one Agent Harness, which checks budgets, writes the session ledger and dispatches through the capability registry to the engine packages.](assets/architecture/formamech-architecture-light.svg)
+
+Every surface goes through `FormaMechAgentHarness.invoke`
+(`src/piginot/harness/session.py`). The harness checks the session state
+machine, the FEM-solve, training-epoch and DOF budgets and the CloakFEM mesh
+circuit breaker, runs the capability in a workspace-sandboxed context and
+appends a SHA-256 receipt to `.formamech-agent/ledger.jsonl`. The capability
+registry (`src/piginot/harness/domains/__init__.py`) holds 84 capabilities and
+imports each engine package only when one of its capabilities runs. Workbench
+background jobs run `formamech agent invoke` in a child process, one at a time
+per project, so the ledger's hash chain never forks.
+
+### A typical job, end to end
+
+![A typical FormaMech job: geometry, material discovery and admission, 3D FEM, surrogate training, qualification, serving and FMU export, with its fail-closed refusal.](assets/architecture/formamech-job-flow-light.svg)
+
+Each step is one harness capability; the same chain runs from the Workbench
+pages, the CLI, an MCP client or Python. The admission result is stored with
+the material, a design outside the bundle's envelope gets a refused Trust
+Receipt instead of a number, and only a passed qualification grants
+`HOLDOUT_VERIFIED`, which the exported FMU then carries.
+
+Interactive versions, where every box shows what it does and links to the
+source lines behind it:
+[architecture](assets/architecture/formamech-architecture.html) and
+[job flow](assets/architecture/formamech-job-flow.html). Both pages are
+self-contained HTML. Their sources are the `*.archify.json` files next to them,
+pinned to the commit they were traced from.
 
 ## 1. Lineage from `PI-GINOT-DogBone` to FormaMech `v0.2.0.dev0`
 
