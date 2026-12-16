@@ -372,7 +372,7 @@ def verify_visco_umat_parity(
             got[n] = stress
             prev = strains[n]
         if sys.platform == "win32":
-            free = ctypes.WinDLL("kernel32").FreeLibrary  # type: ignore[attr-defined]
+            free = ctypes.WinDLL("kernel32").FreeLibrary
             free.argtypes = [ctypes.c_void_p]
             free(lib._handle)
         del lib
