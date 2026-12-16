@@ -214,6 +214,11 @@ def selectors_from_roles(
     loaded: dict[str, list[Mapping[str, Any]]] = {}
     for role in roles:
         tag = str(role["face_tag"])
+        if str(role["role"]) == "supported":
+            raise SelectorError(
+                f"face {tag!r} is a pin or roller support; only clamped and loaded "
+                "faces can be carried over to another part so far"
+            )
         side = _side_of(tag, bbox_classification, kinds)
         if str(role["role"]) == "clamped":
             clamped.setdefault(side, set()).add(tag)

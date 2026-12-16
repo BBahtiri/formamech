@@ -1,0 +1,788 @@
+{
+ "schema": "formamech.statement-set-v0",
+ "note": "Twenty load cases, each written two ways. Wording 'a' was used while the reader was built; wording 'b' is the held-out check. All statements were written by the FormaMech developers, not collected from users, so the score says how the reader handles these phrasings, not how it handles any user's text.",
+ "parts": {
+  "bar": [
+   {
+    "face_tag": "face-0001",
+    "kind": "plane",
+    "area_mm2": 200.0,
+    "centroid_mm": [
+     0,
+     10,
+     5
+    ],
+    "normal_mm": [
+     -1,
+     0,
+     0
+    ],
+    "bbox_sides": [
+     "x_min"
+    ]
+   },
+   {
+    "face_tag": "face-0002",
+    "kind": "plane",
+    "area_mm2": 200.0,
+    "centroid_mm": [
+     100,
+     10,
+     5
+    ],
+    "normal_mm": [
+     1,
+     0,
+     0
+    ],
+    "bbox_sides": [
+     "x_max"
+    ]
+   },
+   {
+    "face_tag": "face-0003",
+    "kind": "plane",
+    "area_mm2": 1000.0,
+    "centroid_mm": [
+     50,
+     0,
+     5
+    ],
+    "normal_mm": [
+     0,
+     -1,
+     0
+    ],
+    "bbox_sides": [
+     "y_min"
+    ]
+   },
+   {
+    "face_tag": "face-0004",
+    "kind": "plane",
+    "area_mm2": 1000.0,
+    "centroid_mm": [
+     50,
+     20,
+     5
+    ],
+    "normal_mm": [
+     0,
+     1,
+     0
+    ],
+    "bbox_sides": [
+     "y_max"
+    ]
+   },
+   {
+    "face_tag": "face-0005",
+    "kind": "plane",
+    "area_mm2": 2000.0,
+    "centroid_mm": [
+     50,
+     10,
+     0
+    ],
+    "normal_mm": [
+     0,
+     0,
+     -1
+    ],
+    "bbox_sides": [
+     "z_min"
+    ]
+   },
+   {
+    "face_tag": "face-0006",
+    "kind": "plane",
+    "area_mm2": 2000.0,
+    "centroid_mm": [
+     50,
+     10,
+     10
+    ],
+    "normal_mm": [
+     0,
+     0,
+     1
+    ],
+    "bbox_sides": [
+     "z_max"
+    ]
+   }
+  ],
+  "lug": [
+   {
+    "face_tag": "face-0001",
+    "kind": "plane",
+    "area_mm2": 200.0,
+    "centroid_mm": [
+     0,
+     10,
+     5
+    ],
+    "normal_mm": [
+     -1,
+     0,
+     0
+    ],
+    "bbox_sides": [
+     "x_min"
+    ]
+   },
+   {
+    "face_tag": "face-0002",
+    "kind": "plane",
+    "area_mm2": 200.0,
+    "centroid_mm": [
+     100,
+     10,
+     5
+    ],
+    "normal_mm": [
+     1,
+     0,
+     0
+    ],
+    "bbox_sides": [
+     "x_max"
+    ]
+   },
+   {
+    "face_tag": "face-0003",
+    "kind": "plane",
+    "area_mm2": 1000.0,
+    "centroid_mm": [
+     50,
+     0,
+     5
+    ],
+    "normal_mm": [
+     0,
+     -1,
+     0
+    ],
+    "bbox_sides": [
+     "y_min"
+    ]
+   },
+   {
+    "face_tag": "face-0004",
+    "kind": "plane",
+    "area_mm2": 1000.0,
+    "centroid_mm": [
+     50,
+     20,
+     5
+    ],
+    "normal_mm": [
+     0,
+     1,
+     0
+    ],
+    "bbox_sides": [
+     "y_max"
+    ]
+   },
+   {
+    "face_tag": "face-0005",
+    "kind": "plane",
+    "area_mm2": 1700.0,
+    "centroid_mm": [
+     50,
+     10,
+     0
+    ],
+    "normal_mm": [
+     0,
+     0,
+     -1
+    ],
+    "bbox_sides": [
+     "z_min"
+    ]
+   },
+   {
+    "face_tag": "face-0006",
+    "kind": "plane",
+    "area_mm2": 1700.0,
+    "centroid_mm": [
+     50,
+     10,
+     10
+    ],
+    "normal_mm": [
+     0,
+     0,
+     1
+    ],
+    "bbox_sides": [
+     "z_max"
+    ]
+   },
+   {
+    "face_tag": "face-0007",
+    "kind": "cylinder",
+    "area_mm2": 300.0,
+    "centroid_mm": [
+     15,
+     10,
+     5
+    ],
+    "normal_mm": null,
+    "bbox_sides": []
+   },
+   {
+    "face_tag": "face-0008",
+    "kind": "cylinder",
+    "area_mm2": 300.0,
+    "centroid_mm": [
+     85,
+     10,
+     5
+    ],
+    "normal_mm": null,
+    "bbox_sides": []
+   }
+  ]
+ },
+ "cases": [
+  {
+   "case_id": "S01",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0002",
+      "force_n": [
+       0,
+       0,
+       -500
+      ]
+     }
+    ],
+    "material": {
+     "preset": "steel-s355"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "A steel S355 bar is clamped at the left end and carries a 500 N downward load at the right end.",
+    "b": "Fixed support on the left face. 0.5 kN pushes down on the right face. Material: S355 steel."
+   }
+  },
+  {
+   "case_id": "S02",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0002",
+      "force_n": [
+       0,
+       0,
+       -2000
+      ]
+     }
+    ],
+    "material": {
+     "preset": "aluminium-6061-t6"
+    },
+    "safety_factor_target": 2.0
+   },
+   "wordings": {
+    "a": "Aluminium 6061-T6 cantilever, built in at the left, 2 kN vertical load downwards at the free end, safety factor 2.",
+    "b": "6061-T6 aluminum beam fixed at x_min with a tip load of 2000 N pointing in -z. Factor of safety 2.0."
+   }
+  },
+  {
+   "case_id": "S03",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0002",
+      "force_n": [
+       3000,
+       0,
+       0
+      ]
+     }
+    ],
+    "material": {
+     "preset": "titanium-ti-6al-4v"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "A Ti-6Al-4V tie rod is held at the left end and pulled with 3 kN at the right end.",
+    "b": "Titanium Ti6Al4V rod: left face fixed, right face under 3000 N axial tension."
+   }
+  },
+  {
+   "case_id": "S04",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0006",
+      "pressure_mpa": 5.0
+     }
+    ],
+    "material": {
+     "preset": "steel-s355"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "S355 plate clamped on the left side with a pressure of 5 MPa on the top face.",
+    "b": "The top surface sees 5 MPa of pressure; the left end is fixed. Steel S355."
+   }
+  },
+  {
+   "case_id": "S05",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0005"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0006",
+      "force_n": [
+       0,
+       800,
+       0
+      ]
+     }
+    ],
+    "material": {
+     "preset": "steel-316l"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "316L stainless block bolted to the floor by its bottom face; the top face takes 800 N in the +y direction.",
+    "b": "Stainless steel 316L. Bottom face fixed. Top face: force of 0.8 kN along +y."
+   }
+  },
+  {
+   "case_id": "S06",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001",
+     "face-0002"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0006",
+      "force_n": [
+       0,
+       0,
+       -1500
+      ]
+     }
+    ],
+    "material": {
+     "preset": "steel-s355"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "S355 beam fixed at both ends with a 1.5 kN load pressing down on the top face.",
+    "b": "Both the left and right ends are clamped. 1500 N downward on the top surface. Steel S355."
+   }
+  },
+  {
+   "case_id": "S07",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0002",
+      "force_n": [
+       0,
+       0,
+       -490.3325
+      ]
+     }
+    ],
+    "material": {
+     "preset": "aluminium-6061-t6"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "A 50 kg mass hangs from the right end of a 6061-T6 aluminium arm that is clamped at the left end.",
+    "b": "Aluminium 6061-T6 arm, clamped left; it carries the weight of 50 kg at its right end."
+   }
+  },
+  {
+   "case_id": "S08",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0002",
+      "force_n": [
+       0,
+       0,
+       -1000
+      ]
+     }
+    ],
+    "material": {
+     "youngs_modulus_mpa": 70000.0,
+     "poisson_ratio": 0.33,
+     "allowable_von_mises_mpa": 200.0
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "Material with E = 70 GPa, Poisson's ratio 0.33 and allowable stress 200 MPa. Clamped at the left end, 1 kN downward at the right end.",
+    "b": "Young's modulus 70000 MPa, nu = 0.33, allowable 200 MPa. Left face fixed; right face loaded with 1000 N in -z."
+   }
+  },
+  {
+   "case_id": "S09",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0002",
+      "force_n": [
+       0,
+       0,
+       -4448.2216152605
+      ]
+     }
+    ],
+    "material": {
+     "preset": "steel-s355"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "S355 steel cantilever clamped at the left, 1000 lbf downward at the right end.",
+    "b": "Left end fixed. Right end: 1 kip pointing down. Steel S355."
+   }
+  },
+  {
+   "case_id": "S10",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0003"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0004",
+      "pressure_mpa": 2.0
+     }
+    ],
+    "material": {
+     "preset": "aluminium-7075-t6"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "7075-T6 aluminium part held on its front face with 20 bar pressure on the back face.",
+    "b": "Front face clamped, back face pressurised to 2 MPa. Aluminium 7075-T6."
+   }
+  },
+  {
+   "case_id": "S11",
+   "part": "lug",
+   "expected": {
+    "clamped": [
+     "face-0007"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0008",
+      "force_n": [
+       5000,
+       0,
+       0
+      ]
+     }
+    ],
+    "material": {
+     "preset": "titanium-ti-6al-4v"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "A titanium Ti-6Al-4V lug is pinned at the left hole and pulled to the right with 5 kN through the right hole.",
+    "b": "Ti-6Al-4V lug: left hole fixed, right hole loaded with 5000 N along +x."
+   }
+  },
+  {
+   "case_id": "S12",
+   "part": "lug",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0008",
+      "force_n": [
+       0,
+       0,
+       -1200
+      ]
+     }
+    ],
+    "material": {
+     "preset": "steel-s355"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "Steel S355 lug welded at its left end; the right hole carries 1.2 kN downward.",
+    "b": "S355 lug, left face fixed, 1200 N in -z on the right hole."
+   }
+  },
+  {
+   "case_id": "S13",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0002",
+      "force_n": [
+       0,
+       0,
+       -300
+      ]
+     },
+     {
+      "face_tag": "face-0006",
+      "pressure_mpa": 1.0
+     }
+    ],
+    "material": {
+     "preset": "steel-s355"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "S355 bar clamped at the left end, 300 N downward at the right end and 1 MPa pressure on the top face.",
+    "b": "Left end fixed. Loads: right end 300 N in -z; top face 1 MPa pressure. Steel S355."
+   }
+  },
+  {
+   "case_id": "S14",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0002",
+      "force_n": [
+       100,
+       -200,
+       -400
+      ]
+     }
+    ],
+    "material": {
+     "preset": "steel-316l"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "316L part fixed on the left; the right face carries a force of (100, -200, -400) N.",
+    "b": "Stainless 316L. Clamp: left face. Load on right face: Fx = 100 N, Fy = -200 N, Fz = -400 N."
+   }
+  },
+  {
+   "case_id": "S15",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0003"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0004",
+      "force_n": [
+       0,
+       600,
+       0
+      ]
+     }
+    ],
+    "material": {
+     "preset": "steel-s355"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "Clamp face-0003 and put 600 N on face-0004 in +y. Steel S355.",
+    "b": "face-0003 fixed, face-0004 loaded with 0.6 kN along +y, material S355."
+   }
+  },
+  {
+   "case_id": "S16",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0002",
+      "force_n": [
+       -2500,
+       0,
+       0
+      ]
+     }
+    ],
+    "material": {
+     "preset": "aluminium-6061-t6"
+    },
+    "safety_factor_target": 3.0
+   },
+   "wordings": {
+    "a": "A 6061-T6 aluminium strut is fixed at the left end and compressed by 2.5 kN at the right end; we need a safety factor of 3.",
+    "b": "Aluminium 6061-T6, left face fixed, right face pushed axially with 2500 N, required safety factor 3."
+   }
+  },
+  {
+   "case_id": "S17",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0002",
+      "force_n": [
+       0,
+       0,
+       -800
+      ]
+     }
+    ],
+    "material": {
+     "preset": "steel-s355",
+     "allowable_von_mises_mpa": 250.0
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "S355 steel with an allowable stress of 250 MPa, clamped at the left, 800 N downward at the right end.",
+    "b": "Steel S355 but limit von Mises to 250 MPa. Left end fixed, right end 0.8 kN down."
+   }
+  },
+  {
+   "case_id": "S18",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0005"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0006",
+      "force_n": [
+       0,
+       0,
+       1000
+      ]
+     }
+    ],
+    "material": {
+     "preset": "aluminium-7075-t6"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "Al 7075-T6 block mounted on its bottom face and pulled upwards by 1 kN at the top face.",
+    "b": "Bottom face fixed, top face 1000 N in +z, aluminium 7075-T6."
+   }
+  },
+  {
+   "case_id": "S19",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0005"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0006",
+      "force_n": [
+       1500,
+       0,
+       0
+      ]
+     }
+    ],
+    "material": {
+     "preset": "steel-s355"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "S355 pad glued down by its bottom face; a 1.5 kN shear force acts on the top face towards the right.",
+    "b": "Bottom face fixed. Top face: 1500 N in +x. Steel S355."
+   }
+  },
+  {
+   "case_id": "S20",
+   "part": "bar",
+   "expected": {
+    "clamped": [
+     "face-0001"
+    ],
+    "loads": [
+     {
+      "face_tag": "face-0004",
+      "pressure_mpa": 0.5
+     }
+    ],
+    "material": {
+     "preset": "titanium-ti-6al-4v"
+    },
+    "safety_factor_target": null
+   },
+   "wordings": {
+    "a": "Titanium Ti-6Al-4V bracket clamped at the left end with 500 kPa pressure on the back face.",
+    "b": "Ti-6Al-4V. Left face fixed; back face under 0.5 MPa pressure."
+   }
+  }
+ ]
+}

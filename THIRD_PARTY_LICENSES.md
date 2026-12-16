@@ -54,7 +54,54 @@ or PSF-compatible licenses. Zero GPL or AGPL packages are permitted in these ext
 
 ---
 
-## 4. Bundled Third-Party Data
+## 4. Algorithm Provenance (Ideas From Papers)
+
+`piginot.operators.surface_operator_3d` (`Surface3DEnergyOperator`) adopts published
+architectural ideas: physics-slice attention and a locally adaptive slice temperature
+(Transolver, Transolver++), linear-attention neural operators (LinearNO), anchor-token
+subsampling (AB-UPT, arXiv:2502.09692) and low-rank query compression (LRQ-Solver). It
+imports only `torch`, and no other module in `src` imports `noether` or PhysicsNeMo.
+
+**Code-similarity check (16 Dec 2026).** The current module and its first version
+(commit `a071f5e`, 21 Nov 2026) were compared with the public reference code below by
+8-token sequence overlap, shared code lines, shared comments and shared identifiers.
+
+| Reference repository | Licence |
+| :--- | :--- |
+| `thuml/Transolver` | MIT |
+| `thuml/Transolver_plus` | MIT |
+| `Emmi-AI/noether` (AB-UPT, Transolver, Transolver++ modules) | Emmi AI Non-Production License |
+| `NVIDIA/physicsnemo` (Transolver, experimental AB-UPT) | Apache-2.0 |
+| `HiPRL/LinearNO` | no licence file |
+| `LilaKen/LRQ-Solver` | no licence file |
+
+- No shared code lines and no shared comments were found.
+- The largest overlap with any reference file is 1.4 % of the module's 8-token
+  sequences (3.0 % for the first version), and the shared sequences are generic PyTorch
+  idioms such as `super().__init__()` and type annotations. Reference files of the
+  Transolver repositories themselves overlap by at most 0.4 %. For scale, PhysicsNeMo's
+  Transolver, which adapts the original, shares 15 % with `thuml/Transolver`.
+- The only distinctive shared identifier is `slice_weights`, the paper's own term.
+- The formulation differs from every reference: one slice projection shared by all
+  heads instead of per-head projections, measure-weighted and masked pooling that can
+  be accumulated chunk by chunk, an adaptive temperature `softplus(Linear(x)) + 0.25`
+  without Gumbel noise (Transolver++ uses `Linear(x)` plus a learnable bias with Gumbel
+  softmax), explicit attention for double backward, and deterministic anchor
+  subsampling instead of AB-UPT's anchor-attention branches.
+
+This supports that the module was written independently from the papers. It cannot
+rule out code that was rewritten line by line from a reference, or sources other than
+the six listed.
+
+The shipped `bundles/foundation/struct3d-base-v1` checkpoint declares FormaMech's own
+architecture (`formamech-surface-3d-slice-energy-v1`) and label-free energy training in
+its manifest, so it is not a third-party checkpoint. A model from another framework
+enters FormaMech only through `piginot.qualify.external` (predictions in, dossier out)
+and keeps its own licence.
+
+---
+
+## 5. Bundled Third-Party Data
 
 | Data | Licence (SPDX) | Where | Notes |
 | :--- | :--- | :--- | :--- |

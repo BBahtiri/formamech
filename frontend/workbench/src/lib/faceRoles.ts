@@ -1,7 +1,7 @@
-import type { BriefFaceDoc, DesignBriefDoc, FaceGroup, MaterialPreset, PreviewMesh } from "../api/types";
+import type { Axis, BriefFaceDoc, DesignBriefDoc, FaceGroup, MaterialPreset, PreviewMesh } from "../api/types";
 
 /** What a face is for in the design brief. Faces not named are free. */
-export type Role = "free" | "clamped" | "loaded";
+export type Role = "free" | "clamped" | "supported" | "loaded";
 export type LoadMode = "force" | "pressure";
 
 export interface FaceDraft {
@@ -11,21 +11,25 @@ export interface FaceDraft {
   force: [number, number, number];
   /** Pressure in MPa pushing into the face. */
   pressure: number;
+  /** Directions a supported face holds: a pin or a roller lets the others slide. */
+  fixed: Axis[];
 }
 
-export const emptyDraft = (): FaceDraft => ({ role: "free", mode: "force", force: [0, 0, 0], pressure: 0 });
+export const emptyDraft = (): FaceDraft => ({ role: "free", mode: "force", force: [0, 0, 0], pressure: 0, fixed: [] });
 
 export type Rgb = [number, number, number];
 
 export const ROLE_COLOR: Record<Role, Rgb> = {
   free: [0.55, 0.57, 0.65],
   clamped: [0.25, 0.55, 0.95],
+  supported: [0.2, 0.75, 0.65],
   loaded: [0.95, 0.55, 0.2],
 };
 
 export const ROLE_LABEL: Record<Role, string> = {
   free: "free",
   clamped: "clamped (fixed)",
+  supported: "supported (pin or roller)",
   loaded: "loaded",
 };
 
@@ -128,6 +132,7 @@ export function draftsFromBrief(faces: FaceInfo[], brief: DesignBriefDoc | null)
     const d = out[b.face_tag];
     if (!d) continue;
     d.role = b.role;
+    if (b.role === "supported") d.fixed = [...(b.fixed ?? [])];
     if (b.role === "loaded") {
       if (b.pressure_mpa !== null && b.pressure_mpa !== undefined) {
         d.mode = "pressure";
@@ -197,6 +202,12 @@ export function briefArguments(input: {
     if (d.role === "clamped") {
       clamped += 1;
       faces.push({ face_tag: tag, role: "clamped" });
+    } else if (d.role === "supported") {
+      const held = (["x", "y", "z"] as const).filter((a) => d.fixed.includes(a));
+      if (held.length === 0) return { ok: false, error: `Face ${tag}: tick the directions the support holds.` };
+      if (held.length === 3) return { ok: false, error: `Face ${tag}: a support that holds x, y and z is a clamp; clamp it instead.` };
+      clamped += 1;
+      faces.push({ face_tag: tag, role: "supported", fixed: held });
     } else if (d.role === "loaded") {
       loaded += 1;
       if (d.mode === "pressure") {
@@ -212,7 +223,7 @@ export function briefArguments(input: {
       }
     }
   }
-  if (clamped === 0) return { ok: false, error: "Clamp at least one face, so the part cannot move freely." };
+  if (clamped === 0) return { ok: false, error: "Clamp or support at least one face, so the part cannot move freely." };
   if (loaded === 0) return { ok: false, error: "Load at least one face." };
   if (!(material.youngs_modulus_mpa >= 1)) return { ok: false, error: "Young's modulus must be at least 1 MPa." };
   if (!(material.poisson_ratio >= 0 && material.poisson_ratio <= 0.49)) {
@@ -287,7 +298,8 @@ export function loadArrows(faces: FaceInfo[], drafts: Record<string, FaceDraft>)
 export const briefFaceSummary = (faces: BriefFaceDoc[]): string => {
   const c = faces.filter((f) => f.role === "clamped").length;
   const l = faces.filter((f) => f.role === "loaded").length;
-  return `${c} clamped, ${l} loaded`;
+  const s = faces.filter((f) => f.role === "supported").length;
+  return s > 0 ? `${c} clamped, ${s} supported, ${l} loaded` : `${c} clamped, ${l} loaded`;
 };
 
 /** Material presets the capability offers, read from its input schema so the numbers have one source. */

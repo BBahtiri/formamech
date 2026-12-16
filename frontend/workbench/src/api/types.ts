@@ -271,7 +271,7 @@ export interface RankingDoc {
 }
 
 export type PartVerdict = "PASS" | "NEAR_MISS" | "FAIL" | "REFUSED";
-export type FaceRoleName = "clamped" | "loaded";
+export type FaceRoleName = "clamped" | "supported" | "loaded";
 
 export interface MaterialPreset {
   name: string;
@@ -286,7 +286,11 @@ export interface BriefFaceDoc {
   role: FaceRoleName;
   force_n: number[] | null;
   pressure_mpa: number | null;
+  /** Directions a supported face holds (a pin or a roller); absent for other roles. */
+  fixed?: Axis[];
 }
+
+export type Axis = "x" | "y" | "z";
 
 export interface DesignBriefDoc {
   schema: string;

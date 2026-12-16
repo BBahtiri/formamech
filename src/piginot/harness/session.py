@@ -806,6 +806,7 @@ class FormaMechAgentHarness:
             "cad.generate_sample_3d": (
                 "cad.list_faces_3d",
                 "cad.set_design_brief_3d",
+                "cad.propose_brief_from_text",
                 "validate.discover_neural_femu",
                 "fem.solve_3d_solid",
                 "multiphysics.solve_modal_3d",
@@ -814,14 +815,36 @@ class FormaMechAgentHarness:
             "cad.import_3d": (
                 "cad.list_faces_3d",
                 "cad.set_design_brief_3d",
+                "cad.propose_brief_from_text",
                 "validate.discover_neural_femu",
                 "fem.solve_3d_solid",
                 "multiphysics.solve_modal_3d",
             ),
-            "cad.list_faces_3d": ("cad.set_design_brief_3d",),
+            "cad.list_faces_3d": (
+                "cad.set_design_brief_3d",
+                "cad.propose_brief_from_text",
+            ),
+            "cad.propose_brief_from_text": (
+                "cad.set_design_brief_3d",
+                "cad.list_faces_3d",
+            ),
             "cad.set_design_brief_3d": (
                 "certify.check_part_3d",
                 "fem.solve_3d_solid",
+                "identify.simulate_sensor_readings_3d",
+            ),
+            "identify.simulate_sensor_readings_3d": (
+                "identify.reconstruct_from_sensors_3d",
+            ),
+            "identify.calibrate_sensor_twin_3d": (
+                "identify.reconstruct_from_sensors_3d",
+            ),
+            "identify.reconstruct_from_sensors_3d": (
+                "identify.calibrate_sensor_twin_3d",
+                "cad.set_design_brief_3d",
+                "certify.check_part_3d",
+                "export.vtu_or_glb_3d",
+                "governance.verify_session_ledger",
             ),
             "certify.check_part_3d": (
                 "design.rank_candidates_3d",

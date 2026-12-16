@@ -163,7 +163,7 @@ describe("BriefEditor", () => {
     wrap(<BriefEditor project={project()} />);
     await screen.findByText("No face selected.");
     await userEvent.click(await screen.findByRole("button", { name: "Save brief" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Clamp at least one face");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Clamp or support at least one face");
     expect((fetchMock.mock.calls as unknown as [string][]).some(([u]) => u.includes("/invoke"))).toBe(false);
   });
 

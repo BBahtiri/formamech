@@ -23,6 +23,7 @@ import {
   type Role,
 } from "../lib/faceRoles";
 import { refreshProjectViews, useCapability } from "../lib/queries";
+import { StatementProposal } from "./StatementProposal";
 
 const FacePicker = lazy(() => import("./FacePicker"));
 
@@ -138,7 +139,17 @@ export function BriefEditor({ project }: { project: Project }) {
     setDone(null);
     setDrafts((d) => ({ ...d, [tag]: { ...(d[tag] ?? emptyDraft()), ...patch } }));
   };
-  const setRole = (tag: string, role: Role) => setDraft(tag, { role });
+  const setRole = (tag: string, role: Role) => {
+    const current = drafts[tag] ?? emptyDraft();
+    if (role === "supported" && current.fixed.length === 0) {
+      // A roller holds the direction the face looks along; start there, the user can change it.
+      const n = faces.find((f) => f.face_tag === tag)?.normal_mm ?? null;
+      const axis = n ? (["x", "y", "z"] as const)[n.map(Math.abs).indexOf(Math.max(...n.map(Math.abs)))] : undefined;
+      setDraft(tag, { role, fixed: axis ? [axis] : [] });
+      return;
+    }
+    setDraft(tag, { role });
+  };
 
   const save = async () => {
     const built = briefArguments({ workspace, drafts, material, safetyFactor: safety });
@@ -207,6 +218,7 @@ export function BriefEditor({ project }: { project: Project }) {
         Click a face of the part, or use the table, to say which faces are held fixed and which carry a load. The
         same brief drives the stress analysis and the certified check, so you describe the problem once.
       </p>
+      {workspace ? <StatementProposal key={workspace} workspace={workspace} /> : null}
       {preview.isLoading || saved.isLoading ? <Spinner /> : null}
       {preview.data ? (
         <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1.2fr) minmax(0, 1fr)", alignItems: "start" }}>
@@ -216,6 +228,7 @@ export function BriefEditor({ project }: { project: Project }) {
             </Suspense>
             <div className="row muted" style={{ gap: 12 }} aria-label="Colour key">
               <span><span style={{ color: "rgb(64,140,242)" }}>■</span> clamped</span>
+              <span><span style={{ color: "rgb(51,191,166)" }}>■</span> supported</span>
               <span><span style={{ color: "rgb(242,140,51)" }}>■</span> loaded</span>
               <span><span style={{ color: "rgb(140,145,166)" }}>■</span> free</span>
               <span>Yellow arrows show the direction of each load.</span>
@@ -234,9 +247,9 @@ export function BriefEditor({ project }: { project: Project }) {
               </span>
             </div>
             <div className="row">
-              {(["clamped", "loaded", "free"] as const).map((r) => (
+              {(["clamped", "supported", "loaded", "free"] as const).map((r) => (
                 <Button key={r} variant="secondary" disabled={!sel} onClick={() => sel && setRole(sel.face_tag, r)}>
-                  {r === "free" ? "Make free" : r === "clamped" ? "Clamp it" : "Load it"}
+                  {r === "free" ? "Make free" : r === "clamped" ? "Clamp it" : r === "supported" ? "Support it" : "Load it"}
                 </Button>
               ))}
             </div>
@@ -269,12 +282,34 @@ export function BriefEditor({ project }: { project: Project }) {
                             value={d.role}
                             onChange={(e) => setRole(f.face_tag, e.target.value as Role)}
                           >
-                            {(["free", "clamped", "loaded"] as const).map((r) => (
+                            {(["free", "clamped", "supported", "loaded"] as const).map((r) => (
                               <option key={r} value={r}>
                                 {ROLE_LABEL[r]}
                               </option>
                             ))}
                           </select>
+                          {d.role === "supported" ? (
+                            <fieldset className="row" style={{ gap: 8, border: 0, padding: 0, margin: 0 }}>
+                              <legend className="muted" style={{ padding: 0 }}>
+                                Holds
+                              </legend>
+                              {(["x", "y", "z"] as const).map((a) => (
+                                <label key={a} className="row" style={{ gap: 4 }}>
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`${f.face_tag} holds ${a}`}
+                                    checked={d.fixed.includes(a)}
+                                    onChange={(e) =>
+                                      setDraft(f.face_tag, {
+                                        fixed: e.target.checked ? [...d.fixed, a] : d.fixed.filter((v) => v !== a),
+                                      })
+                                    }
+                                  />
+                                  {a}
+                                </label>
+                              ))}
+                            </fieldset>
+                          ) : null}
                           {d.role === "loaded" ? (
                             <div className="stack" style={{ gap: 6 }}>
                               <select

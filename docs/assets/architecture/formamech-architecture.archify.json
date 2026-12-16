@@ -1,0 +1,724 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "FormaMech architecture",
+    "output": "formamech-architecture.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "repository": {
+      "url": "https://github.com/BBahtiri/formamech",
+      "provider": "github",
+      "revision": "4637b2f0278b681177ad0f2f07c9c930fc214e2e"
+    },
+    "feedback_links": false
+  },
+  "layout": {
+    "mode": "grid",
+    "cols": 4,
+    "cellW": 214,
+    "cellH": 62,
+    "gapX": 34,
+    "gapY": 48
+  },
+  "components": [
+    {
+      "id": "engineer",
+      "type": "external",
+      "label": "Engineer",
+      "sublabel": "browser",
+      "row": 0,
+      "col": 0,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "external",
+      "label": "AI agent",
+      "sublabel": "Claude, GPT, Gemini\u2026",
+      "row": 0,
+      "col": 2,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "pyuser",
+      "type": "external",
+      "label": "Python / CI",
+      "sublabel": "piginot.harness SDK",
+      "row": 2,
+      "col": 2,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "workbench",
+      "type": "frontend",
+      "label": "Workbench",
+      "sublabel": "React \u00b7 10 pages",
+      "explanation": "Single-page app. Pages follow the user's journey: Geometry, Material, Analysis (Build) \u00b7 Surrogate (Learn) \u00b7 Design \u00b7 Validate, Certify (Trust) \u00b7 Robotics \u00b7 Deliver \u00b7 Discover. Every registered capability is mapped to a page, and a test fails if one is missing.",
+      "sources": [
+        {
+          "path": "src/piginot/workbench_api/pages.py",
+          "line": 12,
+          "end_line": 23
+        },
+        {
+          "path": "frontend/workbench/src/api/endpoints.ts",
+          "line": 1,
+          "end_line": 35
+        }
+      ],
+      "row": 1,
+      "col": 0,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "cli",
+      "type": "backend",
+      "label": "formamech CLI",
+      "sublabel": "agent \u00b7 workbench \u00b7 mcp \u00b7 serve-api",
+      "explanation": "`formamech` (and the legacy `piginot`) command. `formamech workbench` starts the React app and its API, `formamech mcp serve` the MCP server, `formamech serve-api` the REST serving API, and `formamech agent invoke` runs one capability on a resumed harness session.",
+      "sources": [
+        {
+          "path": "src/formamech/cli.py",
+          "line": 8,
+          "end_line": 17
+        },
+        {
+          "path": "src/piginot/cli.py",
+          "line": 1255,
+          "end_line": 1313
+        },
+        {
+          "path": "src/piginot/cli.py",
+          "line": 1337,
+          "end_line": 1348
+        }
+      ],
+      "row": 1,
+      "col": 1,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "mcp",
+      "type": "backend",
+      "label": "MCP server",
+      "sublabel": "JSON-RPC \u00b7 stdio or HTTP",
+      "explanation": "18 MCP tools (discover, describe, invoke_capability, session status\u2026), resources and guided prompts. invoke_capability runs through a lazily created harness; a few direct tools call CAD, FEM and certify code themselves.",
+      "sources": [
+        {
+          "path": "src/piginot/mcp_server.py",
+          "line": 321,
+          "end_line": 334
+        },
+        {
+          "path": "src/piginot/mcp_server.py",
+          "line": 609,
+          "end_line": 625
+        }
+      ],
+      "row": 1,
+      "col": 2,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "restapi",
+      "type": "backend",
+      "label": "Serving REST API",
+      "sublabel": "/v1/predict \u00b7 /metrics",
+      "explanation": "Zero-dependency HTTP/JSON server for production serving: /v1/predict serves a verified bundle, /v1/harness/invoke reaches the harness, /v1/verify-receipt and /v1/ledger/verify check provenance, /metrics exposes Prometheus counters.",
+      "sources": [
+        {
+          "path": "src/piginot/serving/api_server.py",
+          "line": 179,
+          "end_line": 250
+        },
+        {
+          "path": "src/piginot/serving/api_server.py",
+          "line": 328,
+          "end_line": 335
+        }
+      ],
+      "row": 1,
+      "col": 3,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "wb_api",
+      "type": "backend",
+      "label": "Workbench API",
+      "sublabel": "FastAPI /api/v1",
+      "explanation": "Lists, describes and invokes capabilities through one shared harness session, refuses a synchronous call while a background job owns the session, and serves the built React app.",
+      "sources": [
+        {
+          "path": "src/piginot/workbench_api/app.py",
+          "line": 88,
+          "end_line": 113
+        },
+        {
+          "path": "src/piginot/workbench_api/app.py",
+          "line": 245,
+          "end_line": 259
+        }
+      ],
+      "row": 2,
+      "col": 0,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "jobs",
+      "type": "backend",
+      "label": "Background jobs",
+      "sublabel": "child process \u00b7 one at a time",
+      "explanation": "Long training or solver runs execute `formamech agent invoke` in a child process, one at a time per project so the hash-chained ledger never forks. Status, logs and results persist under .formamech-workbench/jobs/<id>/.",
+      "sources": [
+        {
+          "path": "src/piginot/workbench_api/jobs.py",
+          "line": 1,
+          "end_line": 12
+        }
+      ],
+      "row": 3,
+      "col": 0,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "harness",
+      "type": "security",
+      "label": "Agent Harness",
+      "sublabel": "budgets \u00b7 circuit breaker \u00b7 state machine",
+      "explanation": "FormaMechAgentHarness.invoke is the single door to every engine: it checks the session state machine, FEM-solve / training-epoch / DOF budgets and the CloakFEM mesh circuit breaker, runs the handler in a workspace-sandboxed context, and returns an envelope with ok, artifacts, receipt and allowed next actions.",
+      "sources": [
+        {
+          "path": "src/piginot/harness/session.py",
+          "line": 317,
+          "end_line": 341
+        },
+        {
+          "path": "src/piginot/harness/session.py",
+          "line": 614,
+          "end_line": 640
+        },
+        {
+          "path": "src/piginot/harness/circuit_breaker.py",
+          "line": 596,
+          "end_line": 600
+        }
+      ],
+      "row": 3,
+      "col": 1,
+      "size": [
+        214,
+        62
+      ],
+      "tag": "fail-closed",
+      "drilldowns": [
+        {
+          "href": "formamech-job-flow.html",
+          "label": "A typical job, end to end",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "ledger",
+      "type": "database",
+      "label": "Session ledger",
+      "sublabel": "SHA-256 hash chain",
+      "explanation": ".formamech-agent/session.json + ledger.jsonl in the workspace. Every invocation appends a receipt; resume refuses a tampered chain.",
+      "sources": [
+        {
+          "path": "src/piginot/harness/session.py",
+          "line": 342,
+          "end_line": 350
+        },
+        {
+          "path": "src/piginot/harness/session.py",
+          "line": 365,
+          "end_line": 412
+        }
+      ],
+      "row": 3,
+      "col": 3,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "registry",
+      "type": "backend",
+      "label": "Capability registry",
+      "sublabel": "84 capabilities in 9 domains \u00b7 plugin entry points \u00b7 each handler imports its engine lazily",
+      "explanation": "Eight domain registrars (discover, cad, fem_multiphysics, surrogate_governance, production_v5, robotics, snap_femu_trust, spine_v2) register 84 capabilities: cad 9, fem 9, multiphysics 8, surrogate 17, optimize 4, ingest/validate 13, governance 13, export 6, discover 5. Third-party plugins register through an entry-point group. Handlers import their engine lazily.",
+      "sources": [
+        {
+          "path": "src/piginot/harness/domains/__init__.py",
+          "line": 22,
+          "end_line": 37
+        },
+        {
+          "path": "src/piginot/harness/registry.py",
+          "line": 148,
+          "end_line": 155
+        }
+      ],
+      "row": 4,
+      "col": 0,
+      "size": [
+        956,
+        56
+      ]
+    },
+    {
+      "id": "cad",
+      "type": "backend",
+      "label": "CAD + geometry",
+      "sublabel": "STEP/DXF \u00b7 OCC B-Rep \u00b7 meshing \u00b7 SimOps",
+      "explanation": "OpenCASCADE STEP/DXF import, parametric CAD, TET4/TET10 meshing with face tags, watertight B-Rep synthesis, and readers for Abaqus/Ansys/LS-DYNA/Nastran archives.",
+      "sources": [
+        {
+          "path": "src/piginot/cad"
+        },
+        {
+          "path": "src/piginot/geometry"
+        },
+        {
+          "path": "src/piginot/ingest"
+        }
+      ],
+      "row": 5,
+      "col": 0,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "materials",
+      "type": "backend",
+      "label": "Materials + physics",
+      "sublabel": "PANN \u00b7 admission gate \u00b7 visco/plasticity",
+      "explanation": "Hyperelastic and polyconvex neural (PANN) materials as tamper-checked MaterialArtifacts, the material admission gate, constitutive kernels, and stateful viscoelastic / plastic models.",
+      "sources": [
+        {
+          "path": "src/piginot/materials"
+        },
+        {
+          "path": "src/piginot/physics"
+        },
+        {
+          "path": "src/piginot/stateful"
+        }
+      ],
+      "row": 5,
+      "col": 1,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "fem",
+      "type": "backend",
+      "label": "FEM solvers",
+      "sublabel": "5 backends \u00b7 2D/3D \u00b7 multiphysics",
+      "explanation": "Exact reference: scikit-fem and torch 2D/3D backends plus a GPU sparse 3D backend, registered as `formamech.fem.backends` entry points; nonlinear finite strain, contact, dynamics, buckling, fatigue, fracture and coupled thermal-electric-mechanical FEM.",
+      "sources": [
+        {
+          "path": "pyproject.toml",
+          "line": 115,
+          "end_line": 120
+        },
+        {
+          "path": "src/piginot/fem"
+        }
+      ],
+      "row": 5,
+      "col": 2,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "operators",
+      "type": "backend",
+      "label": "Operators + training",
+      "sublabel": "energy operators \u00b7 LoRA \u00b7 active FEM",
+      "explanation": "Variational neural operators (Surface3DEnergyOperator, multi-topology, multiphysics) trained from strain energy with exact Dirichlet lifting, 3D LoRA adaptation, and certificate-driven active FEM acquisition.",
+      "sources": [
+        {
+          "path": "src/piginot/operators"
+        },
+        {
+          "path": "src/piginot/training"
+        },
+        {
+          "path": "src/piginot/active"
+        }
+      ],
+      "row": 6,
+      "col": 0,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "design",
+      "type": "backend",
+      "label": "Design optimisation",
+      "sublabel": "SIMP \u00b7 FFD shape \u00b7 DOE",
+      "explanation": "FEM-guarded topology and shape optimisation with manufacturing constraints, morphing families and design-of-experiments contracts.",
+      "sources": [
+        {
+          "path": "src/piginot/optimization"
+        },
+        {
+          "path": "src/piginot/morphing"
+        },
+        {
+          "path": "src/piginot/doe"
+        }
+      ],
+      "row": 5,
+      "col": 3,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "bundle",
+      "type": "database",
+      "label": "Verified bundles",
+      "sublabel": "hash-closed \u00b7 OOD envelope",
+      "explanation": "Self-contained, hash-closed bundles (bundle.json / bundle3d.json) holding the trained operator, its recipe, OOD detector and any embedded neural material; qualification.json is written beside them.",
+      "sources": [
+        {
+          "path": "src/piginot/bundle"
+        }
+      ],
+      "row": 6,
+      "col": 1,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "serving",
+      "type": "security",
+      "label": "Serving funnel",
+      "sublabel": "fast \u2192 certified \u2192 exact \u00b7 SNAP",
+      "explanation": "fast returns the bundle prediction; certified adds the physics certificate and escalates to exact when it is not OK; exact solves the converged FEM warm-started from the prediction (SNAP). Calibrated bounds and OOD refusal sit in front.",
+      "sources": [
+        {
+          "path": "src/piginot/serving/hybrid.py",
+          "line": 1,
+          "end_line": 16
+        },
+        {
+          "path": "src/piginot/serving/dial.py",
+          "line": 1,
+          "end_line": 14
+        },
+        {
+          "path": "src/piginot/bounds"
+        }
+      ],
+      "row": 6,
+      "col": 2,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "certify",
+      "type": "security",
+      "label": "Certify \u00b7 qualify \u00b7 verify",
+      "sublabel": "receipts \u00b7 ClaimLevel \u2264 HOLDOUT_VERIFIED",
+      "explanation": "Per-prediction certificates and part checks, holdout qualification, and the claim-level ladder NOT_VERIFIED \u2192 DEVELOPMENT_VERIFIED \u2192 HOLDOUT_VERIFIED (numerical agreement with FEM, never physical validation).",
+      "sources": [
+        {
+          "path": "src/piginot/verification/status.py",
+          "line": 22,
+          "end_line": 30
+        },
+        {
+          "path": "src/piginot/certify"
+        },
+        {
+          "path": "src/piginot/qualify"
+        }
+      ],
+      "row": 6,
+      "col": 3,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "identify",
+      "type": "backend",
+      "label": "Identify + Sensor Twin",
+      "sublabel": "loads & fields from a few sensors",
+      "explanation": "Reads observations (sensor readings, specimen tests, written statements), ranks hypotheses on exact FEM responses, and returns IDENTIFIED, AMBIGUOUS or REFUSED with its spread. The Sensor Twin recovers loads and the full stress field from a few sensors.",
+      "sources": [
+        {
+          "path": "src/piginot/identify/__init__.py",
+          "line": 1,
+          "end_line": 11
+        },
+        {
+          "path": "src/piginot/identify/sensor_twin.py",
+          "line": 1,
+          "end_line": 21
+        }
+      ],
+      "row": 7,
+      "col": 0,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "validation",
+      "type": "security",
+      "label": "V&V 10 validation",
+      "sublabel": "FEMU \u00b7 calibration \u00b7 lab tests",
+      "explanation": "ASME V&V 10 experimental validation on blind physical holdouts, inverse calibration and FEMU material discovery, kept orthogonal to numerical claim levels.",
+      "sources": [
+        {
+          "path": "src/piginot/validation"
+        }
+      ],
+      "row": 7,
+      "col": 1,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "robotics",
+      "type": "backend",
+      "label": "Robotics",
+      "sublabel": "MPC \u00b7 CBF \u00b7 CLIK \u00b7 co-simulation",
+      "explanation": "Tactile contact, Port-Hamiltonian reduced dynamics, condensed QP-MPC, conformal control-barrier safety filters, operator CLIK and live two-way simulator coupling.",
+      "sources": [
+        {
+          "path": "src/piginot/robotics/__init__.py",
+          "line": 1,
+          "end_line": 8
+        }
+      ],
+      "row": 7,
+      "col": 2,
+      "size": [
+        214,
+        62
+      ]
+    },
+    {
+      "id": "export",
+      "type": "backend",
+      "label": "Export + governance",
+      "sublabel": "FMU \u00b7 USD \u00b7 UMAT \u00b7 ROS 2 \u00b7 Sigstore",
+      "explanation": "FMI 3.0 FMU (with --require-qualified), OpenUSD, glTF/VTU, ONNX, Abaqus UMAT, MuJoCo and ROS 2 exports, HITL sign-off, Annex IV documentation and Sigstore bundle signing.",
+      "sources": [
+        {
+          "path": "src/piginot/export/__init__.py",
+          "line": 1,
+          "end_line": 1
+        },
+        {
+          "path": "src/piginot/governance"
+        },
+        {
+          "path": "src/piginot/security"
+        }
+      ],
+      "row": 7,
+      "col": 3,
+      "size": [
+        214,
+        62
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Build \u00b7 Design",
+      "wraps": [
+        "cad",
+        "materials",
+        "fem",
+        "design"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Learn \u00b7 Serve \u00b7 Certify",
+      "wraps": [
+        "operators",
+        "bundle",
+        "serving",
+        "certify"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Validate \u00b7 Robotics \u00b7 Deliver",
+      "wraps": [
+        "identify",
+        "validation",
+        "robotics",
+        "export"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "engineer-workbench",
+      "from": "engineer",
+      "to": "workbench",
+      "label": "UI",
+      "variant": "emphasis"
+    },
+    {
+      "id": "agent-mcp",
+      "from": "agent",
+      "to": "mcp",
+      "label": "MCP tools"
+    },
+    {
+      "id": "agent-cli",
+      "from": "agent",
+      "to": "cli",
+      "label": "agent invoke"
+    },
+    {
+      "id": "pyuser-harness",
+      "from": "pyuser",
+      "to": "harness",
+      "label": "Python SDK"
+    },
+    {
+      "id": "workbench-wb_api",
+      "from": "workbench",
+      "to": "wb_api",
+      "label": "HTTP /api/v1",
+      "variant": "emphasis"
+    },
+    {
+      "id": "wb_api-harness",
+      "from": "wb_api",
+      "to": "harness",
+      "label": "invoke",
+      "variant": "emphasis"
+    },
+    {
+      "id": "wb_api-jobs",
+      "from": "wb_api",
+      "to": "jobs",
+      "label": "submit job"
+    },
+    {
+      "id": "cli-harness",
+      "from": "cli",
+      "to": "harness",
+      "label": "invoke"
+    },
+    {
+      "id": "mcp-harness",
+      "from": "mcp",
+      "to": "harness",
+      "label": "invoke_capability"
+    },
+    {
+      "id": "restapi-harness",
+      "from": "restapi",
+      "to": "harness",
+      "label": "/v1/harness/invoke"
+    },
+    {
+      "id": "harness-ledger",
+      "from": "harness",
+      "to": "ledger",
+      "label": "receipt"
+    },
+    {
+      "id": "harness-registry",
+      "from": "harness",
+      "to": "registry",
+      "label": "dispatch",
+      "variant": "emphasis"
+    },
+    {
+      "id": "jobs-harness",
+      "from": "jobs",
+      "to": "harness",
+      "label": "agent invoke",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Every surface, one harness",
+      "items": [
+        "Workbench, CLI, MCP server, Serving REST API and the Python SDK all call FormaMechAgentHarness.invoke",
+        "Same 84 capabilities, budgets and receipts everywhere"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Fail-closed",
+      "items": [
+        "Budgets, DOF caps and mesh circuit breaker run before any handler",
+        "Out-of-envelope designs are refused, uncertain predictions escalate to exact FEM",
+        "Claims stop at HOLDOUT_VERIFIED; physical validation is tracked separately"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Engine rows follow the Workbench journey",
+      "items": [
+        "Build \u2192 Learn \u2192 Design \u2192 Validate / Certify \u2192 Robotics \u2192 Deliver",
+        "Engines never call the surfaces; the registry reaches them on demand"
+      ]
+    }
+  ]
+}
