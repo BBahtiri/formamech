@@ -221,8 +221,8 @@ class _DecoderCrossBlock(nn.Module):
         out: torch.Tensor = self.norm1(
             q_tok + self.cross(q_tok, slice_tokens, slice_tokens)
         )
-        out = self.norm2(out + self.ffn(out))
-        return out
+        normed: torch.Tensor = self.norm2(out + self.ffn(out))
+        return normed
 
 
 class Surface3DEnergyOperator(nn.Module):
