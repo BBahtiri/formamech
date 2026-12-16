@@ -23,9 +23,10 @@ export function Preflight() {
               <div className="stack" style={{ gap: 4 }}>
                 <h2 className="h-card">{c.label}</h2>
                 <span className="muted">Licence: {c.license}</span>
+                {c.detail ? <span className="muted">{c.detail}</span> : null}
                 {c.fix ? <code>{c.fix}</code> : null}
               </div>
-              <StatusBadge tone={c.ok ? "ok" : "fallback"}>{c.ok ? "installed" : "missing"}</StatusBadge>
+              <StatusBadge tone={c.ok ? "ok" : "fallback"}>{c.ok ? "installed" : c.detail ? "cannot load" : "missing"}</StatusBadge>
             </div>
           </Card>
         ))}

@@ -1,16 +1,36 @@
 import Form from "@rjsf/core";
-import type { RJSFSchema } from "@rjsf/utils";
+import type { IconButtonProps, RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ApiError, api } from "../api/client";
 import type { CapabilityDoc, Envelope, Job } from "../api/types";
 import { Button, Spinner } from "../kit";
+import { useActiveJob } from "../lib/queries";
 import { runsAsJob } from "../lib/run";
+import { labelledUiSchema } from "../lib/schemaLabels";
 import { ProjectFileWidget, pathUiSchema } from "./ProjectFileWidget";
 
 // Capability schemas are authored for agents; keep unknown keywords non-fatal.
 const validator = customizeValidator({ ajvOptionsOverrides: { strict: false } });
+
+// rjsf draws array buttons as bare icons from a font the Workbench does not ship, which leaves empty
+// boxes. These say what they do.
+const textButton = (text: string) =>
+  function ArrayButton({ onClick, disabled }: IconButtonProps) {
+    return (
+      <Button type="button" variant="secondary" onClick={onClick} disabled={disabled}>
+        {text}
+      </Button>
+    );
+  };
+const BUTTONS = {
+  AddButton: textButton("Add value"),
+  RemoveButton: textButton("Remove"),
+  CopyButton: textButton("Copy"),
+  MoveUpButton: textButton("Move up"),
+  MoveDownButton: textButton("Move down"),
+};
 
 export interface RunnerProps {
   cap: CapabilityDoc;
@@ -31,6 +51,10 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runL
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const asJob = runsAsJob(cap);
+  // A background job keeps running after it is submitted: the buttons stay off until it ends, so the
+  // same solve or meshing run is not started twice.
+  const running = useActiveJob([cap.name]) && asJob;
+  const uiSchema = useMemo(() => labelledUiSchema(cap.input_schema, pathUiSchema(cap.input_schema)), [cap.input_schema]);
 
   const submit = async () => {
     setBusy(true);
@@ -61,7 +85,8 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runL
           schema={cap.input_schema as RJSFSchema}
           validator={validator}
           widgets={{ ProjectFile: ProjectFileWidget }}
-          uiSchema={pathUiSchema(cap.input_schema)}
+          uiSchema={uiSchema}
+          templates={{ ButtonTemplates: BUTTONS }}
           formData={formData}
           // An optional list with a minimum length is left empty (the capability then uses its own
           // default) instead of being filled with blank rows that can never validate.
@@ -72,19 +97,23 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runL
           noHtml5Validate
         >
           <div className="row">
-            <Button type="submit" variant="primary" disabled={busy} onClick={() => setIntent("run")}>
-              {runLabel ?? (asJob ? "Start job" : "Run")}
+            <Button type="submit" variant="primary" disabled={busy || running} onClick={() => setIntent("run")}>
+              {running ? "Running…" : (runLabel ?? (asJob ? "Start job" : "Run"))}
             </Button>
-            <Button type="submit" disabled={busy} onClick={() => setIntent("dry")}>
+            <Button type="submit" disabled={busy || running} onClick={() => setIntent("dry")}>
               Dry run
             </Button>
-            {busy ? <Spinner label="Running" /> : null}
-            {asJob ? <span className="muted">Runs as a background job.</span> : null}
+            {busy || running ? <Spinner label="Running" /> : null}
+            {asJob ? (
+              <span className="muted">
+                {running ? "This runs in the background; the result appears below." : "Runs as a background job."}
+              </span>
+            ) : null}
           </div>
         </Form>
       </div>
       {error ? (
-        <div className="banner" role="alert" style={{ borderLeftColor: "var(--danger)" }}>
+        <div className="banner banner-danger" role="alert">
           {error}
         </div>
       ) : null}

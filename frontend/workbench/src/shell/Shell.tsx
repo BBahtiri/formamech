@@ -3,7 +3,8 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Button, Kbd, StatusBadge } from "../kit";
 import { useMode } from "../lib/mode";
 import { useCapabilities, useJobCompletionSync, useJobs, usePages, useProject } from "../lib/queries";
-import { Palette } from "./Palette";
+import { pageStates } from "../lib/projectState";
+import { Palette, openPalette } from "./Palette";
 
 /** Browser tab title for a route, so history and tab lists say where you are. */
 export function routeTitle(pathname: string, pages: { id: string; title: string }[]): string {
@@ -23,14 +24,14 @@ const GROUP_ORDER = ["Build", "Learn", "Design", "Trust", "Robotics", "Deliver",
 export function Shell() {
   const [mode, toggleMode] = useMode();
   useJobCompletionSync();
-  const pages = usePages().data ?? [];
+  const pageList = usePages().data;
+  const pages = pageList ?? [];
   const caps = useCapabilities().data ?? [];
   const project = useProject().data;
   const jobs = useJobs().data ?? [];
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   const first = useRef(true);
-  const pageList = usePages().data;
   useEffect(() => {
     document.title = routeTitle(pathname, pageList ?? []);
   }, [pathname, pageList]);
@@ -40,8 +41,9 @@ export function Shell() {
     else main.current?.focus({ preventScroll: true });
   }, [pathname]);
   const active = jobs.filter((j) => j.state === "RUNNING" || j.state === "PENDING");
-  const counts = new Map<string, number>();
-  for (const c of caps) if (c.page) counts.set(c.page, (counts.get(c.page) ?? 0) + 1);
+  // The rail counts what this project holds on each page (parts, results, bundles), not how many
+  // capabilities a page has: that is what tells an engineer where the work stands.
+  const states = pageStates(project);
 
   return (
     <div className="app">
@@ -62,16 +64,26 @@ export function Shell() {
           return (
             <div className="rail-group" key={group}>
               <span className="eyebrow">{group}</span>
-              {items.map((p) => (
-                <NavLink
-                  key={p.id}
-                  to={`/p/${p.id}`}
-                  className={({ isActive }) => `rail-link ${isActive ? "active" : ""}`}
-                >
-                  {p.title}
-                  <span className="rail-count">{counts.get(p.id) ?? 0}</span>
-                </NavLink>
-              ))}
+              {items.map((p) => {
+                const state = states.get(p.id);
+                return (
+                  <NavLink
+                    key={p.id}
+                    to={`/p/${p.id}`}
+                    className={({ isActive }) => `rail-link ${isActive ? "active" : ""}`}
+                  >
+                    {p.title}
+                    {state ? (
+                      <span className="rail-count" title={`${state.count} ${state.noun}`}>
+                        <span aria-hidden>{state.count}</span>
+                        <span className="sr-only">
+                          , {state.count} {state.noun}
+                        </span>
+                      </span>
+                    ) : null}
+                  </NavLink>
+                );
+              })}
             </div>
           );
         })}
@@ -111,9 +123,9 @@ export function Shell() {
                 Next: {project.next_action.title}
               </NavLink>
             ) : null}
-            <span className="muted">
+            <Button variant="tertiary" className="search-button" onClick={openPalette} aria-keyshortcuts="Control+K">
               Search <Kbd>Ctrl</Kbd> <Kbd>K</Kbd>
-            </span>
+            </Button>
             <Button variant="tertiary" onClick={toggleMode} aria-label="Toggle light and dark mode">
               {mode === "dark" ? "Light" : "Dark"}
             </Button>

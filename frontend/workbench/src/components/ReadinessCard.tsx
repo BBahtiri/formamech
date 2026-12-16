@@ -1,15 +1,17 @@
 import { Link } from "react-router-dom";
 import { Card, StatusBadge } from "../kit";
 import { readiness, type ReadinessState } from "../lib/readiness";
-import { useLedger, useProject } from "../lib/queries";
+import { useLedger, usePages, useProject } from "../lib/queries";
 import { useLedgerVerification } from "./LedgerPanel";
 
-const MARK: Record<ReadinessState, string> = { done: "✓", warn: "!", todo: "○" };
+const WORD: Record<ReadinessState, string> = { done: "done", warn: "check", todo: "to do" };
 const TONE = { done: "ok", warn: "fallback", todo: "neutral" } as const;
 
 /** Release checklist built from the project itself, with a link to fix each open item. */
-export function ReadinessCard({ heading = "Release readiness" }: { heading?: string }) {
+export function ReadinessCard({ heading = "Release readiness", here }: { heading?: string; here?: string }) {
   const project = useProject().data;
+  const pages = usePages().data ?? [];
+  const titleOf = (id: string) => pages.find((p) => p.id === id)?.title ?? id;
   const ledger = useLedger().data;
   const verify = useLedgerVerification();
   if (!project || !ledger) return null;
@@ -27,14 +29,18 @@ export function ReadinessCard({ heading = "Release readiness" }: { heading?: str
           {items.map((i) => (
             <div key={i.id} className="row spread" data-testid={`ready-${i.id}`}>
               <span className="row" style={{ gap: 10 }}>
-                <StatusBadge tone={TONE[i.state]}>{MARK[i.state]}</StatusBadge>
+                <StatusBadge tone={TONE[i.state]}>{WORD[i.state]}</StatusBadge>
                 <span>
                   {i.label}
                   {i.required ? "" : " (optional)"}
                 </span>
                 <span className="muted">{i.detail}</span>
               </span>
-              {i.state !== "done" ? <Link to={`/p/${i.page}`}>Go to {i.page}</Link> : null}
+              {i.state === "done" ? null : i.page === here ? (
+                <span className="muted">On this page</span>
+              ) : (
+                <Link to={`/p/${i.page}`}>Open {titleOf(i.page)}</Link>
+              )}
             </div>
           ))}
         </div>

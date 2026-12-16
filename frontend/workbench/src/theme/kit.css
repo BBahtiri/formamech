@@ -41,7 +41,7 @@ a.card:hover, .card-interactive:hover { background: var(--surface-2); border-col
 
 .chip {
   display: inline-flex; padding: 1px 6px; border: 1px solid var(--hairline);
-  border-radius: var(--radius-xs); font: 400 11px/1.5 var(--font-mono);
+  border-radius: var(--radius-xs); font: 400 12px/1.5 var(--font-mono);
   color: var(--ink-subtle);
 }
 .chip-cost-ZERO_SOLVE { color: var(--ink-subtle); }
@@ -66,11 +66,12 @@ a.card:hover, .card-interactive:hover { background: var(--surface-2); border-col
   border-radius: var(--radius-md); background: var(--surface-1);
   color: var(--ink-subtle); font-size: 12px;
 }
+.banner-danger { border-left-color: var(--danger); color: var(--ink-muted); }
 
 .kbd {
   display: inline-flex; padding: 0 5px; border: 1px solid var(--hairline-strong);
   border-bottom-width: 2px; border-radius: var(--radius-xs);
-  font: 500 11px/1.6 var(--font-mono); color: var(--ink-subtle);
+  font: 500 12px/1.6 var(--font-mono); color: var(--ink-subtle);
 }
 .spinner {
   width: 14px; height: 14px; border-radius: 50%;
@@ -81,11 +82,11 @@ a.card:hover, .card-interactive:hover { background: var(--surface-2); border-col
 
 input, select, textarea {
   background: var(--surface-1); color: var(--ink); font: 400 14px var(--font-sans);
-  border: 1px solid var(--hairline); border-radius: var(--radius-md);
+  border: 1px solid var(--input-border); border-radius: var(--radius-md);
   padding: 8px 12px; min-height: 36px; width: 100%;
 }
-input:focus, select:focus, textarea:focus { outline: 2px solid var(--focus-ring); }
-input[type="checkbox"] { width: auto; min-height: 0; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+input[type="checkbox"], input[type="radio"] { width: auto; min-height: 0; accent-color: var(--accent); }
 
 .table { width: 100%; border-collapse: collapse; }
 .table th { text-align: left; font-weight: 500; font-size: 12px; color: var(--ink-subtle); padding: 8px 12px; border-bottom: 1px solid var(--hairline); }

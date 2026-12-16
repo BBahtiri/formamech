@@ -214,7 +214,7 @@ export function CandidatesSection() {
               </span>
             </div>
             {tooMany ? (
-              <div className="banner" role="alert" style={{ borderLeftColor: "var(--danger)" }}>
+              <div className="banner banner-danger" role="alert">
                 At most {MAX_CANDIDATES} candidates at a time. Ask for fewer.
               </div>
             ) : null}
@@ -225,7 +225,7 @@ export function CandidatesSection() {
               </div>
             ) : null}
             {error ? (
-              <div className="banner" role="alert" style={{ borderLeftColor: "var(--danger)" }}>
+              <div className="banner banner-danger" role="alert">
                 {error}
               </div>
             ) : null}

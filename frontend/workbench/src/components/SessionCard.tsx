@@ -10,7 +10,7 @@ export function SessionCard({ show }: { show: ("material" | "bundle" | "budget")
       <div className="grid grid-3">
         {show.includes("material") ? (
           <div className="stack" style={{ gap: 4 }}>
-            <span className="eyebrow">Active material</span>
+            <span className="eyebrow">Identified material model</span>
             {meta.active_material_artifact ? (
               <>
                 <span className="mono">{meta.active_material_model ?? meta.active_material_artifact}</span>
@@ -22,7 +22,7 @@ export function SessionCard({ show }: { show: ("material" | "bundle" | "budget")
                 </span>
               </>
             ) : (
-              <span className="muted">None. Analyses use the E and ν you enter.</span>
+              <span className="muted">None active. Analyses use the material in the design brief.</span>
             )}
           </div>
         ) : null}

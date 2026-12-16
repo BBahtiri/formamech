@@ -1,12 +1,18 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ApiError, api } from "../api/client";
 import type { Job } from "../api/types";
 import { BriefEditor } from "../components/BriefEditor";
 import { JobCard } from "../components/JobCard";
 import { MeshPanel } from "../components/MeshPanel";
-import { Button, Card, EmptyState, EpistemicBanner } from "../kit";
-import { useProject } from "../lib/queries";
-import { PageView } from "./PageView";
+import { Link } from "react-router-dom";
+import { Button, Card, EmptyState, EpistemicBanner, Spinner } from "../kit";
+import { useActiveJob, useDoctor, useProject } from "../lib/queries";
+import { AdvancedCapabilities } from "./PageView";
+
+const MESHING = ["cad.generate_sample_3d", "cad.import_3d", "cad.generate_sample_2d"] as const;
+/** Preflight checks the sample parts and STEP import depend on. */
+const MESHING_NEEDS = ["gmsh", "safetensors"];
 
 const TEMPLATES = [
   { id: "box", title: "Block", detail: "A plain rectangular block. The simplest first analysis." },
@@ -17,17 +23,27 @@ const TEMPLATES = [
 /** Geometry hub: see the part, generate a sample, or bring your own STEP file. */
 export function GeometryPage() {
   const project = useProject().data;
+  const qc = useQueryClient();
   const [mesh, setMesh] = useState(8);
   const [jobId, setJobId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [clicked, setClicked] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  // Meshing runs as a background job; the buttons stay off until it ends so it is not started twice.
+  const meshing = useActiveJob(MESHING);
+  const off = busy || meshing;
+  // Say up front when the mesher cannot run, instead of failing deep inside the first job.
+  const doctor = useDoctor().data;
+  const blockers = (doctor?.checks ?? []).filter((c) => MESHING_NEEDS.includes(c.id) && !c.ok);
 
   const start = async (run: () => Promise<Job>) => {
     setBusy(true);
     setError(null);
     try {
       setJobId((await run()).id);
+      // Read the job list now, so the buttons stay off from submission until the job ends.
+      await qc.invalidateQueries({ queryKey: ["jobs"] });
     } catch (e) {
       setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e));
     } finally {
@@ -73,6 +89,14 @@ export function GeometryPage() {
           />
           <span>Smaller is more accurate and slower. The first run loads the CAD kernel and can take a minute.</span>
         </label>
+        {blockers.length > 0 ? (
+          <div className="banner banner-danger" role="alert">
+            <span>
+              Meshing cannot run on this machine yet: {blockers.map((b) => b.label).join("; ")}.{" "}
+              <Link to="/preflight">See Preflight for how to install it</Link>.
+            </span>
+          </div>
+        ) : null}
         <div className="grid grid-3">
           {TEMPLATES.map((t) => (
             <Card key={t.id}>
@@ -81,12 +105,19 @@ export function GeometryPage() {
                 <span className="muted">{t.detail}</span>
                 <Button
                   variant="secondary"
-                  disabled={busy}
-                  onClick={() =>
-                    void start(() => api.submitJob("cad.generate_sample_3d", { template: t.id, mesh_size_mm: mesh }, false))
-                  }
+                  disabled={off}
+                  onClick={() => {
+                    setClicked(t.id);
+                    void start(() => api.submitJob("cad.generate_sample_3d", { template: t.id, mesh_size_mm: mesh }, false));
+                  }}
                 >
-                  Generate
+                  {meshing && clicked === t.id ? (
+                    <>
+                      <Spinner label="Generating" /> Generating…
+                    </>
+                  ) : (
+                    "Generate"
+                  )}
                 </Button>
               </div>
             </Card>
@@ -103,7 +134,7 @@ export function GeometryPage() {
                 aria-label="STEP file"
                 onChange={(e) => onFile(e.target.files?.[0])}
               />
-              <Button variant="primary" disabled={busy} onClick={() => file.current?.click()}>
+              <Button variant="primary" disabled={off} onClick={() => file.current?.click()}>
                 Choose file
               </Button>
             </div>
@@ -113,7 +144,7 @@ export function GeometryPage() {
               <h3>2D bracket</h3>
               <span className="muted">The planar demo part of the 2D plane-stress flow. That flow, with boundary picking, compile and qualify, is in the classic interface: run formamech ui --legacy.</span>
               <Button
-                disabled={busy}
+                disabled={off}
                 onClick={() =>
                   void start(() => api.submitJob("cad.generate_sample_2d", { mesh_size_mm: mesh }, false))
                 }
@@ -124,7 +155,7 @@ export function GeometryPage() {
           </Card>
         </div>
         {error ? (
-          <div className="banner" role="alert">
+          <div className="banner banner-danger" role="alert">
             {error}
           </div>
         ) : null}
@@ -135,10 +166,7 @@ export function GeometryPage() {
         title="DXF and other 2D formats"
         detail="2D import is not available as a capability yet, so it is not offered here instead of pretending."
       />
-      <section className="stack">
-        <h2>All geometry capabilities</h2>
-        <PageView pageId="geometry" embedded />
-      </section>
+      <AdvancedCapabilities pageId="geometry" />
       <EpistemicBanner>
         Meshing and CAD conversion are deterministic operations. They do not validate the physics of the model.
       </EpistemicBanner>

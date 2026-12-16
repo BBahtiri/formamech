@@ -91,6 +91,8 @@ export interface DoctorCheck {
   label: string;
   ok: boolean;
   fix: string | null;
+  /** Why an installed package does not load, for example a missing system library. */
+  detail?: string | null;
   license: string;
 }
 

@@ -1,38 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { BriefNotice } from "../components/BriefNotice";
 import { MeshPanel } from "../components/MeshPanel";
 import { CapabilityRunner } from "../components/CapabilityRunner";
 import { JobCard } from "../components/JobCard";
 import { SelfHeatingResult } from "../components/SelfHeatingResult";
 import { ResultView } from "./ResultView";
-import { Card, CostChip, EmptyState, EpistemicBanner, Spinner, Stat, StatusBadge } from "../kit";
+import { Card, CostChip, EmptyState, EpistemicBanner, Spinner, Stat } from "../kit";
 import type { Envelope } from "../api/types";
-import { formatNumber, humanize } from "../lib/run";
+import { formatNumber } from "../lib/run";
+import { capabilityLabel } from "../lib/labels";
+import { Utilisation } from "../components/Utilisation";
 import { useCapabilities, useCapability, useProject } from "../lib/queries";
 
-// Friendly names for the analysis types; anything new falls back to its own name.
-const TITLES: Record<string, string> = {
-  "fem.solve_3d_solid": "Static stress, 3D solid",
-  "fem.solve_linear_buckling_3d": "Linear buckling",
-  "fem.solve_shell_plate_3d": "Shell and plate bending",
-  "fem.solve_timoshenko_beam_3d": "Beam",
-  "fem.solve_sdf_contact_3d": "Contact",
-  "fem.solve_snap_3d": "Snap-through",
-  "fem.solve_follower_pressure_3d": "Follower pressure",
-  "fem.solve_tendon_continuum_3d": "Tendon-driven continuum",
-  "fem.solve_visco_hysteresis_3d": "Viscoelastic hysteresis",
-  "multiphysics.solve_modal_3d": "Natural frequencies (modal)",
-  "multiphysics.solve_thermo_mechanical_3d": "Thermo-mechanical",
-  "multiphysics.solve_electro_thermal_3d": "Electro-thermal",
-  "multiphysics.solve_transient_dynamics_3d": "Transient dynamics",
-  "multiphysics.solve_phase_field_fracture_3d": "Fracture (phase field)",
-  "multiphysics.solve_stateful_j2_3d": "Plasticity (J2)",
-  "multiphysics.solve_cyclic_self_heating_3d": "Cyclic self-heating",
-  "multiphysics.evaluate_fatigue_rainflow": "Fatigue (rainflow)",
-};
-
-const title = (name: string) => TITLES[name] ?? humanize(name.split(".").pop() ?? name);
+const title = (name: string) => capabilityLabel(name);
 
 // Starting values that converge. The schema defaults suit some analyses but not these: the
 // pneumatic actuator at its default pressure and a single load step does not converge.
@@ -62,18 +43,12 @@ export function SolveSummary({ env }: { env: Envelope }) {
   if (Array.isArray(tip) && tip.length === 3 && tip.every((v) => typeof v === "number")) {
     stats.unshift(["Tip position (mm)", (tip as number[]).map((v) => formatNumber(v)).join(", ")]);
   }
+  if (stats.length === 0) return null;
   return (
-    <div className="stack" style={{ gap: 8 }}>
-      <div className="row">
-        <StatusBadge tone="ok">converged</StatusBadge>
-      </div>
-      {stats.length > 0 ? (
-        <div className="grid grid-3">
-          {stats.map(([label, value]) => (
-            <Stat key={label} label={label} value={value} />
-          ))}
-        </div>
-      ) : null}
+    <div className="grid grid-3">
+      {stats.map(([label, value]) => (
+        <Stat key={label} label={label} value={value} />
+      ))}
     </div>
   );
 }
@@ -92,6 +67,15 @@ export function ConvergenceNotice({ env }: { env: Envelope }) {
 
 function Runner({ name, prefill }: { name: string; prefill?: Record<string, unknown> }) {
   const { data: cap } = useCapability(name);
+  const project = useProject().data;
+  const details = (e: Envelope) => (
+    <>
+      <ConvergenceNotice env={e} />
+      <SolveSummary env={e} />
+      <Utilisation env={e} project={project} />
+      <SelfHeatingResult env={e} />
+    </>
+  );
   const [jobId, setJobId] = useState<string | null>(null);
   const [env, setEnv] = useState<Envelope | null>(null);
   if (!cap) return <Spinner />;
@@ -115,21 +99,8 @@ function Runner({ name, prefill }: { name: string; prefill?: Record<string, unkn
           setEnv(e);
         }}
       />
-      {jobId ? <JobCard jobId={jobId} renderResult={(e) => (
-            <>
-              <ConvergenceNotice env={e} />
-              <SolveSummary env={e} />
-              <SelfHeatingResult env={e} />
-            </>
-          )} /> : null}
-      {env ? (
-        <>
-          <ConvergenceNotice env={env} />
-          <SolveSummary env={env} />
-          <SelfHeatingResult env={env} />
-          <ResultView env={env} />
-        </>
-      ) : null}
+      {jobId ? <JobCard jobId={jobId} renderResult={details} /> : null}
+      {env ? <ResultView env={env}>{details(env)}</ResultView> : null}
       <EpistemicBanner>{cap.epistemic_scope}</EpistemicBanner>
     </div>
   );
@@ -155,6 +126,9 @@ export function AnalysisPage() {
     ["Multiphysics", types.filter((c) => c.name.startsWith("multiphysics."))],
   ];
 
+  // Without a meshed part there is nothing to analyse: one empty state that says where to go, not three.
+  const noPart = !!project && project.previews.length === 0;
+
   return (
     <>
       <div className="page-head">
@@ -174,6 +148,7 @@ export function AnalysisPage() {
           <select
             aria-label="Analysis type"
             value={chosen}
+            disabled={noPart && !chosen}
             onChange={(e) => setChosen(e.target.value)}
             style={{ maxWidth: 420 }}
           >
@@ -193,18 +168,21 @@ export function AnalysisPage() {
 
       {chosen ? (
         <Runner name={chosen} prefill={prefill} />
-      ) : (
+      ) : noPart ? (
         <EmptyState
-          title="Choose an analysis type"
-          detail={
-            project?.previews.length
-              ? "Static stress on a 3D solid is the usual first run."
-              : "Add a part on the Geometry page first, then come back to run an analysis."
+          title="Add a part first"
+          detail="An analysis runs on a meshed part. Generate one from a template or import a CAD file on the Geometry page."
+          action={
+            <Link to="/p/geometry" className="btn btn-primary">
+              Go to Geometry
+            </Link>
           }
         />
+      ) : (
+        <EmptyState title="Choose an analysis type" detail="Static stress on a 3D solid is the usual first run." />
       )}
 
-      {project ? (
+      {project && !(noPart && project.results.length === 0) ? (
         <section className="stack">
           <h2>Results</h2>
           {project.results.length === 0 ? (

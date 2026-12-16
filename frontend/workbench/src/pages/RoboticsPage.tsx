@@ -202,7 +202,6 @@ export function RoboticsPage() {
             <h2>Safety filter on its own</h2>
             <SafetyExplorer />
           </section>
-          <h2>All robotics capabilities</h2>
         </>
       }
     />

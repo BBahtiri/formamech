@@ -93,3 +93,14 @@ export function niceTicks(min: number, max: number, count = 5): number[] {
   }
   return out;
 }
+
+/** Min and max without spreading into Math.min/Math.max, which overflows on long series. */
+export function extent(values: Iterable<number>): [number, number] {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of values) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  return [lo, hi];
+}

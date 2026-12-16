@@ -13,7 +13,7 @@ export function CertifyPage() {
       lead={
         <>
           <PartCheckSection />
-          <ReadinessCard />
+          <ReadinessCard here="certify" />
           <section className="stack">
             <h2>Audit trail</h2>
             <ReferenceSolverNote verb="states its accuracy claims against" />
@@ -23,7 +23,6 @@ export function CertifyPage() {
             <h2>Sign off a release</h2>
             <SignoffForm />
           </section>
-          <h2>All certify capabilities</h2>
         </>
       }
     />

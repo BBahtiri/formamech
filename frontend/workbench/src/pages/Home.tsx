@@ -1,17 +1,18 @@
 import { Link } from "react-router-dom";
-import { Button, Card, EmptyState, EpistemicBanner, Stat, StatusBadge } from "../kit";
-import { useCapabilities, useJobs, usePages, useProject } from "../lib/queries";
+import { Card, EmptyState, EpistemicBanner, Stat, StatusBadge } from "../kit";
+import { capabilityLabel } from "../lib/labels";
+import { useJobs, usePages, useProject } from "../lib/queries";
+import { pageStates } from "../lib/projectState";
 import { GuidedStart } from "../components/GuidedStart";
 import { jobTone } from "./Jobs";
 
 export function Home() {
   const project = useProject().data;
-  const caps = useCapabilities().data ?? [];
   const pages = usePages().data ?? [];
   const jobs = useJobs().data ?? [];
-  const counts = new Map<string, number>();
-  for (const c of caps) if (c.page) counts.set(c.page, (counts.get(c.page) ?? 0) + 1);
   const next = project?.next_action;
+  const states = pageStates(project);
+  const stale = project?.stale_results.length ?? 0;
 
   return (
     <>
@@ -22,16 +23,20 @@ export function Home() {
 
       <div className="grid grid-4">
         <Card>
-          <Stat label="geometry files" value={project?.geometry.length ?? "–"} />
+          <Stat label="parts" value={project?.previews.length ?? "–"} />
+        </Card>
+        <Card>
+          <Stat
+            label="analysis results"
+            value={project?.results.length ?? "–"}
+            hint={stale > 0 ? `${stale} older than the geometry` : undefined}
+          />
         </Card>
         <Card>
           <Stat label="surrogate bundles" value={project?.bundles.length ?? "–"} />
         </Card>
         <Card>
           <Stat label="receipts" value={project?.receipts.length ?? "–"} />
-        </Card>
-        <Card>
-          <Stat label="capabilities" value={caps.length || "–"} />
         </Card>
       </div>
 
@@ -42,24 +47,53 @@ export function Home() {
           title={`Next: ${next.title}`}
           detail={next.detail}
           action={
-            <Link to={`/p/${next.page}`}>
-              <Button variant="primary">Go to {pages.find((p) => p.id === next.page)?.title ?? next.page}</Button>
+            <Link to={`/p/${next.page}`} className="btn btn-primary">
+              Go to {pages.find((p) => p.id === next.page)?.title ?? next.page}
             </Link>
           }
         />
       ) : null}
 
       <section className="stack">
-        <h2>Where things live</h2>
-        <div className="grid grid-3">
-          {pages.map((p) => (
-            <Link key={p.id} to={`/p/${p.id}`} className="card cap-card">
-              <span className="eyebrow">{p.group}</span>
-              <h3>{p.title}</h3>
-              <span className="muted">{counts.get(p.id) ?? 0} {counts.get(p.id) === 1 ? "capability" : "capabilities"}</span>
-            </Link>
-          ))}
-        </div>
+        <h2>Where the project stands</h2>
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Stage</th>
+              <th>Page</th>
+              <th>In this project</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pages.map((p) => {
+              const state = states.get(p.id);
+              const isNext = next?.page === p.id;
+              return (
+                <tr key={p.id}>
+                  <td className="muted">{p.group}</td>
+                  <td>
+                    <Link to={`/p/${p.id}`}>{p.title}</Link>
+                  </td>
+                  <td>
+                    {state ? `${state.count} ${state.noun}` : <span className="muted">Nothing yet</span>}
+                    {p.id === "analysis" && stale > 0 ? (
+                      <>
+                        {" "}
+                        <StatusBadge tone="fallback">{stale} stale</StatusBadge>
+                      </>
+                    ) : null}
+                    {isNext ? (
+                      <>
+                        {" "}
+                        <StatusBadge tone="running">next</StatusBadge>
+                      </>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </section>
 
       <section className="stack">
@@ -70,7 +104,7 @@ export function Home() {
           <div className="stack">
             {jobs.slice(0, 5).map((j) => (
               <Link key={j.id} to={`/jobs/${j.id}`} className="card row spread">
-                <span className="mono">{j.capability}</span>
+                <span>{capabilityLabel(j.capability)}</span>
                 <StatusBadge tone={jobTone(j.state)}>{j.state.toLowerCase()}</StatusBadge>
               </Link>
             ))}

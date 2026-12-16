@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { BriefMaterial } from "../components/BriefMaterial";
 import { CapabilityRunner } from "../components/CapabilityRunner";
 import { JobCard } from "../components/JobCard";
 import { MaterialResult } from "../components/MaterialResult";
@@ -46,9 +47,9 @@ export function MaterialPage() {
       pageId="material"
       lead={
         <>
+          <BriefMaterial />
           <SessionCard show={["material"]} />
           <Identify />
-          <h2>All material capabilities</h2>
         </>
       }
     />

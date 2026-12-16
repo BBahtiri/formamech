@@ -18,7 +18,7 @@ export function signoffArguments(f: {
   sha: string;
   reviewer: string;
   role: string;
-  approved: boolean;
+  approved: boolean | null;
   note: string;
   handNote: string;
   handValue: string;
@@ -27,6 +27,7 @@ export function signoffArguments(f: {
 }): { args: Record<string, unknown> | null; problem: string | null } {
   if (!f.path || !f.sha) return { args: null, problem: "Choose the file you are approving." };
   if (!f.reviewer.trim()) return { args: null, problem: "Enter who is signing." };
+  if (f.approved === null) return { args: null, problem: "Choose approve or reject." };
   if (!f.note.trim()) return { args: null, problem: "Write a short decision note." };
   const args: Record<string, unknown> = {
     artifact_id: f.path,
@@ -60,7 +61,8 @@ export function SignoffForm() {
   const [sha, setSha] = useState("");
   const [reviewer, setReviewer] = useState("");
   const [role, setRole] = useState<string>(ROLES[0][0]);
-  const [approved, setApproved] = useState(true);
+  // No default decision: approving a release must be a deliberate choice, never a pre-ticked one.
+  const [approved, setApproved] = useState<boolean | null>(null);
   const [note, setNote] = useState("");
   const [handNote, setHandNote] = useState("");
   const [handValue, setHandValue] = useState("");
@@ -116,70 +118,76 @@ export function SignoffForm() {
             {sha ? `sha256 ${sha}` : path ? "Could not hash that path." : ""}
           </span>
         </label>
-        <div className="grid grid-3">
-          <label className="stack" style={{ gap: 4 }}>
-            <span className="muted">Your name or id</span>
-            <input aria-label="Reviewer" value={reviewer} onChange={(e) => setReviewer(e.target.value)} />
-          </label>
-          <label className="stack" style={{ gap: 4 }}>
-            <span className="muted">Role</span>
-            <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
-              {ROLES.map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="stack" style={{ gap: 4 }}>
-            <span className="muted">Decision</span>
+        {!sha ? (
+          <p className="muted">Choose the file first. The rest of the form opens once its hash is known.</p>
+        ) : (
+          <>
+            <div className="grid grid-3">
+              <label className="stack" style={{ gap: 4 }}>
+                <span className="muted">Your name or id</span>
+                <input aria-label="Reviewer" value={reviewer} onChange={(e) => setReviewer(e.target.value)} />
+              </label>
+              <label className="stack" style={{ gap: 4 }}>
+                <span className="muted">Role</span>
+                <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
+                  {ROLES.map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="stack" style={{ gap: 4 }}>
+                <span className="muted" id="decision-label">Decision</span>
+                <div className="row" role="radiogroup" aria-labelledby="decision-label">
+                  <label className="row" style={{ gap: 6 }}>
+                    <input type="radio" name="decision" checked={approved === true} onChange={() => setApproved(true)} style={{ width: "auto", minHeight: 0 }} />
+                    Approve
+                  </label>
+                  <label className="row" style={{ gap: 6 }}>
+                    <input type="radio" name="decision" checked={approved === false} onChange={() => setApproved(false)} style={{ width: "auto", minHeight: 0 }} />
+                    Reject
+                  </label>
+                </div>
+              </div>
+            </div>
+            <label className="stack" style={{ gap: 4 }}>
+              <span className="muted">Decision note</span>
+              <textarea aria-label="Decision note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+            </label>
+            {approved ? (
+              <div className="stack" style={{ gap: 8 }}>
+                <span className="eyebrow">Independent hand calculation (required to approve)</span>
+                <div className="grid grid-4">
+                  <label className="stack" style={{ gap: 4 }}>
+                    <span className="muted">What you checked</span>
+                    <input aria-label="Hand calculation note" value={handNote} onChange={(e) => setHandNote(e.target.value)} />
+                  </label>
+                  <label className="stack" style={{ gap: 4 }}>
+                    <span className="muted">Your value</span>
+                    <input aria-label="Hand calculation value" type="number" step="any" value={handValue} onChange={(e) => setHandValue(e.target.value)} />
+                  </label>
+                  <label className="stack" style={{ gap: 4 }}>
+                    <span className="muted">Model&apos;s value</span>
+                    <input aria-label="Model value" type="number" step="any" value={modelValue} onChange={(e) => setModelValue(e.target.value)} />
+                  </label>
+                  <label className="stack" style={{ gap: 4 }}>
+                    <span className="muted">Unit</span>
+                    <input aria-label="Unit" value={unit} onChange={(e) => setUnit(e.target.value)} />
+                  </label>
+                </div>
+              </div>
+            ) : null}
             <div className="row">
-              <label className="row" style={{ gap: 6 }}>
-                <input type="radio" name="decision" checked={approved} onChange={() => setApproved(true)} style={{ width: "auto", minHeight: 0 }} />
-                Approve
-              </label>
-              <label className="row" style={{ gap: 6 }}>
-                <input type="radio" name="decision" checked={!approved} onChange={() => setApproved(false)} style={{ width: "auto", minHeight: 0 }} />
-                Reject
-              </label>
+              <Button variant="primary" disabled={busy || approved === null} onClick={() => void submit()}>
+                {approved === false ? "Record rejection" : "Record approval"}
+              </Button>
+              {env ? <StatusBadge tone={env.ok ? "ok" : "refused"}>{env.ok ? "recorded" : "refused"}</StatusBadge> : null}
             </div>
-          </div>
-        </div>
-        <label className="stack" style={{ gap: 4 }}>
-          <span className="muted">Decision note</span>
-          <textarea aria-label="Decision note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
-        </label>
-        {approved ? (
-          <div className="stack" style={{ gap: 8 }}>
-            <span className="eyebrow">Independent hand calculation (required to approve)</span>
-            <div className="grid grid-4">
-              <label className="stack" style={{ gap: 4 }}>
-                <span className="muted">What you checked</span>
-                <input aria-label="Hand calculation note" value={handNote} onChange={(e) => setHandNote(e.target.value)} />
-              </label>
-              <label className="stack" style={{ gap: 4 }}>
-                <span className="muted">Your value</span>
-                <input aria-label="Hand calculation value" type="number" step="any" value={handValue} onChange={(e) => setHandValue(e.target.value)} />
-              </label>
-              <label className="stack" style={{ gap: 4 }}>
-                <span className="muted">Model&apos;s value</span>
-                <input aria-label="Model value" type="number" step="any" value={modelValue} onChange={(e) => setModelValue(e.target.value)} />
-              </label>
-              <label className="stack" style={{ gap: 4 }}>
-                <span className="muted">Unit</span>
-                <input aria-label="Unit" value={unit} onChange={(e) => setUnit(e.target.value)} />
-              </label>
-            </div>
-          </div>
-        ) : null}
-        <div className="row">
-          <Button variant="primary" disabled={busy} onClick={() => void submit()}>
-            Record sign-off
-          </Button>
-          {env ? <StatusBadge tone={env.ok ? "ok" : "refused"}>{env.ok ? "recorded" : "refused"}</StatusBadge> : null}
-        </div>
+          </>
+        )}
         {error ? (
-          <div className="banner" role="alert">
+          <div className="banner banner-danger" role="alert">
             {error}
           </div>
         ) : null}

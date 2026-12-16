@@ -1,7 +1,8 @@
 import { Link } from "react-router-dom";
 import type { JobState } from "../api/types";
 import { EmptyState, StatusBadge, type Tone } from "../kit";
-import { useJobs } from "../lib/queries";
+import { capabilityLabel, formatDuration, formatTime } from "../lib/labels";
+import { useCapabilities, useJobs, usePages } from "../lib/queries";
 
 export function jobTone(state: JobState): Tone {
   switch (state) {
@@ -20,6 +21,9 @@ export function jobTone(state: JobState): Tone {
 
 export function Jobs() {
   const jobs = useJobs().data ?? [];
+  const pages = usePages().data ?? [];
+  // Each job links back to the page that owns its capability, where its result is used.
+  const pageOf = new Map((useCapabilities().data ?? []).map((c) => [c.name, c.page] as const));
   return (
     <>
       <div className="page-head">
@@ -35,23 +39,32 @@ export function Jobs() {
         <table className="table">
           <thead>
             <tr>
-              <th>Capability</th>
+              <th>Run</th>
               <th>State</th>
-              <th>Created</th>
+              <th>Started</th>
+              <th>Took</th>
+              <th>Where</th>
             </tr>
           </thead>
           <tbody>
             {jobs.map((j) => (
               <tr key={j.id}>
                 <td>
-                  <Link to={`/jobs/${j.id}`} className="mono">
-                    {j.capability}
-                  </Link>
+                  <Link to={`/jobs/${j.id}`}>{capabilityLabel(j.capability)}</Link>
+                  <div className="muted mono job-cap">{j.capability}</div>
                 </td>
                 <td>
                   <StatusBadge tone={jobTone(j.state)}>{j.state.toLowerCase()}</StatusBadge>
                 </td>
-                <td className="muted mono">{j.created_at}</td>
+                <td className="muted mono">{formatTime(j.started_at ?? j.created_at)}</td>
+                <td className="muted mono">{formatDuration(j.started_at, j.finished_at)}</td>
+                <td>
+                  {pageOf.get(j.capability) ? (
+                    <Link to={`/p/${pageOf.get(j.capability)}`} className="muted">
+                      {pages.find((p) => p.id === pageOf.get(j.capability))?.title ?? pageOf.get(j.capability)}
+                    </Link>
+                  ) : null}
+                </td>
               </tr>
             ))}
           </tbody>
