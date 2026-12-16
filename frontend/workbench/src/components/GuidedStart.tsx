@@ -78,8 +78,8 @@ export function GuidedStart({ project }: { project: Project }) {
                     Use a sample block
                   </Button>
                 ) : (
-                  <Link to="/p/analysis?physics=fem.solve_3d_solid">
-                    <Button variant="primary">Open Analysis</Button>
+                  <Link to="/p/analysis?physics=fem.solve_3d_solid" className="btn btn-primary">
+                    Open Analysis
                   </Link>
                 )
               ) : null}
@@ -90,7 +90,7 @@ export function GuidedStart({ project }: { project: Project }) {
           Afterwards, Certify shows the audit trail and what the result does and does not prove.
         </p>
         {error ? (
-          <div className="banner" role="alert" style={{ borderLeftColor: "var(--danger)" }}>
+          <div className="banner banner-danger" role="alert">
             {error}
           </div>
         ) : null}

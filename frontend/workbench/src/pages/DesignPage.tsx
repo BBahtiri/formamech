@@ -101,15 +101,15 @@ export function DesignPage() {
                 <button
                   key={m.cap}
                   type="button"
-                  className={`card cap-card ${chosen === m.cap ? "card-featured" : ""}`}
+                  className={`card cap-card goal-card ${chosen === m.cap ? "card-featured" : ""}`}
                   aria-pressed={chosen === m.cap}
                   onClick={() => setChosen(m.cap)}
-                  style={{ textAlign: "left", cursor: "pointer" }}
                 >
                   <h3>{m.title}</h3>
                   <span className="muted">{m.detail}</span>
-                  <span className="row">
+                  <span className="row spread">
                     <CostChip cost={m.cost} />
+                    <span className="goal-action">{chosen === m.cap ? "Selected" : "Choose"}</span>
                   </span>
                 </button>
               ))}
@@ -120,7 +120,6 @@ export function DesignPage() {
           </section>
           <CandidatesSection />
           <PastDesigns />
-          <h2>All design capabilities</h2>
         </>
       }
     />

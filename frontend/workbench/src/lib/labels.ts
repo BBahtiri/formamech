@@ -1,0 +1,120 @@
+import { humanize } from "./run";
+
+/**
+ * Plain names for capabilities, for people. The dotted capability name stays visible where an
+ * engineer needs it (ledger, receipts, the capability view); everywhere else the Workbench speaks in
+ * tasks. Anything not listed falls back to a readable form of its own name.
+ */
+export const ANALYSIS_TITLES: Record<string, string> = {
+  "fem.solve_3d_solid": "Static stress, 3D solid",
+  "fem.solve_linear_buckling_3d": "Linear buckling",
+  "fem.solve_shell_plate_3d": "Shell and plate bending",
+  "fem.solve_timoshenko_beam_3d": "Beam",
+  "fem.solve_sdf_contact_3d": "Contact",
+  "fem.solve_snap_3d": "Snap-through",
+  "fem.solve_follower_pressure_3d": "Follower pressure",
+  "fem.solve_tendon_continuum_3d": "Tendon-driven continuum",
+  "fem.solve_visco_hysteresis_3d": "Viscoelastic hysteresis",
+  "multiphysics.solve_modal_3d": "Natural frequencies (modal)",
+  "multiphysics.solve_thermo_mechanical_3d": "Thermo-mechanical",
+  "multiphysics.solve_electro_thermal_3d": "Electro-thermal",
+  "multiphysics.solve_transient_dynamics_3d": "Transient dynamics",
+  "multiphysics.solve_phase_field_fracture_3d": "Fracture (phase field)",
+  "multiphysics.solve_stateful_j2_3d": "Plasticity (J2)",
+  "multiphysics.solve_cyclic_self_heating_3d": "Cyclic self-heating",
+  "multiphysics.evaluate_fatigue_rainflow": "Fatigue (rainflow)",
+};
+
+const OTHER_TITLES: Record<string, string> = {
+  "active.recommend_physical_test": "Recommend the next physical test",
+  "cad.connector_generate": "Generate a part from a CAD connector",
+  "cad.generate_sample_2d": "Generate the 2D sample bracket",
+  "cad.generate_sample_3d": "Generate a sample part",
+  "cad.import_3d": "Import a STEP file",
+  "cad.list_faces_3d": "List the faces of the part",
+  "cad.parametric_3d_sample": "Sample a parametric part family",
+  "cad.set_design_brief_3d": "State supports, loads and material",
+  "cad.synthesize_brep_3d": "Build an exact CAD part",
+  "certify.check_part_3d": "Check the part against its brief",
+  "control.filter_rollout_cbf": "Contact safety filter",
+  "control.mpc_track": "Track a target (MPC)",
+  "control.steer_tendon_arm_clik": "Steer a tendon arm",
+  "control.tactile_slip_sweep": "Tactile slip sweep",
+  "design.adopt_candidate_3d": "Adopt a design candidate",
+  "design.rank_candidates_3d": "Rank design candidates",
+  "export.fmu": "Export the surrogate as FMU",
+  "export.mujoco_compliance": "Export for MuJoCo",
+  "export.ros2_safety_node": "Export a ROS 2 safety node interface",
+  "export.umat": "Export the material as UMAT",
+  "export.usd_3d": "Export to OpenUSD",
+  "export.vtu_or_glb_3d": "Export the result for ParaView or glTF",
+  "governance.continual_query_fallbacks": "Review FEM fallbacks",
+  "governance.continual_run_cycle": "Run a qualification cycle",
+  "governance.continual_status": "Qualification status",
+  "governance.decide_reuse": "Decide: re-solve, retrain or adapt",
+  "governance.fleet_submit_3d": "Submit a batch of solves",
+  "governance.record_hitl_signoff": "Record an engineer sign-off",
+  "governance.run_benchmarks_3d": "Run solver benchmarks",
+  "governance.run_industry_benchmarks": "Run industry benchmarks",
+  "governance.verify_credibility_passport": "Verify a credibility passport",
+  "governance.verify_fmb_v2": "Verify a model bundle",
+  "governance.verify_receipt": "Verify a receipt",
+  "governance.verify_session_ledger": "Verify the audit trail",
+  "identify.amortized_material": "Identify a material from measurements",
+  "ingest.screen_cae_archive": "Screen a CAE archive",
+  "materials.admit_neural_pann": "Admit a learned material",
+  "optimize.ffd_shape_3d": "Reshape a part",
+  "optimize.topology_simp_3d": "Lighten a part",
+  "robotics.import_wrench_trace": "Import a simulator log",
+  "robotics.rollout_newton": "Co-simulate with Newton",
+  "surrogate.adapt_foundation_lora_3d": "Adapt the foundation surrogate",
+  "surrogate.check_discretization_3d": "Check surrogate mesh sensitivity",
+  "surrogate.check_regime_guards_3d": "Check regime guards",
+  "surrogate.estimate_archive_breakeven": "Estimate the break-even",
+  "surrogate.inspect_bundle": "Inspect a surrogate bundle",
+  "surrogate.predict_parametric_3d": "Predict a new design",
+  "surrogate.predict_verified": "Predict with a verified surrogate",
+  "surrogate.qualify_parametric_3d": "Qualify a surrogate",
+  "surrogate.train_parametric_3d": "Train a surrogate",
+  "validate.discover_neural_femu": "Discover a material model (FEMU)",
+  "validate.experimental_vv10": "Validate against experiments (V&V 10)",
+  "validate.ground_surrogate_with_tests": "Ground the surrogate with tests",
+  "validate.identify_constitutive_pano": "Identify tissue stiffness by palpation",
+  "validate.list_reference_solvers": "List reference solvers",
+  "validate.qualify_external_picp": "Qualify an external model",
+  "validate.select_reference_solver": "Choose the reference solver",
+  "verify.surface_3d_scaling_benchmark": "Benchmark surrogate scaling",
+};
+
+/** `fem.solve_3d_solid` → `Static stress, 3D solid`. */
+export function capabilityLabel(name: string): string {
+  const known = ANALYSIS_TITLES[name] ?? OTHER_TITLES[name];
+  if (known) return known;
+  const tail = name.split(".").pop() ?? name;
+  return humanize(tail.replace(/_3d$/, " (3D)").replace(/_2d$/, " (2D)"));
+}
+
+/** Where a capability is run in the Workbench: the Analysis picker for analyses, its own form otherwise. */
+export function capabilityHref(name: string): string {
+  if (ANALYSIS_TITLES[name]) return `/p/analysis?physics=${encodeURIComponent(name)}`;
+  return `/c/${encodeURIComponent(name)}`;
+}
+
+/** `2026-12-16T07:54:52Z` → `2026-12-16 07:54` in the viewer's time zone. */
+export function formatTime(iso: string | null | undefined): string {
+  if (!iso) return "–";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Wall time between two timestamps, for a finished job. */
+export function formatDuration(start: string | null | undefined, end: string | null | undefined): string {
+  if (!start || !end) return "–";
+  const s = (new Date(end).getTime() - new Date(start).getTime()) / 1000;
+  if (!Number.isFinite(s) || s < 0) return "–";
+  if (s < 60) return `${s.toFixed(1)} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+  return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+}

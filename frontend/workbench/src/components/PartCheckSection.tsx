@@ -127,7 +127,7 @@ export function PartCheckSection() {
               <CostChip cost="SOLVER_ORACLE" />
             </div>
             {error ? (
-              <div className="banner" role="alert" style={{ borderLeftColor: "var(--danger)" }}>
+              <div className="banner banner-danger" role="alert">
                 {error}
               </div>
             ) : null}

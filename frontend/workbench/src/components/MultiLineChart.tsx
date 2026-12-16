@@ -1,4 +1,5 @@
-import { linePath, linearScale, niceTicks } from "../lib/chartMath";
+import { extent, linePath, linearScale, niceTicks } from "../lib/chartMath";
+import { ChartData, Swatch, dashFor } from "./ChartData";
 import { formatNumber } from "../lib/run";
 
 const W = 640;
@@ -37,8 +38,7 @@ export function MultiLineChart({
   const drawn = series.filter((s) => s.y.length === x.length && x.length > 1);
   if (drawn.length === 0) return null;
   const ys = [...drawn.flatMap((s) => s.y), ...refs.map((r) => r.y)];
-  const yMin = Math.min(...ys);
-  const yMax = Math.max(...ys);
+  const [yMin, yMax] = extent(ys);
   const pad = (yMax - yMin) * 0.08 || 1;
   const xMax = x[x.length - 1] ?? 1;
   const sx = linearScale([x[0] ?? 0, xMax], [M.l, W - M.r]);
@@ -51,7 +51,7 @@ export function MultiLineChart({
         {yt.map((v) => (
           <g key={`y${v}`}>
             <line x1={M.l} x2={W - M.r} y1={sy(v)} y2={sy(v)} stroke="var(--hairline)" />
-            <text x={M.l - 8} y={sy(v) + 4} textAnchor="end" fontSize="11" fill="var(--ink-subtle)">
+            <text x={M.l - 8} y={sy(v) + 4} textAnchor="end" fontSize="12" fill="var(--ink-subtle)">
               {formatNumber(v)}
             </text>
           </g>
@@ -59,19 +59,19 @@ export function MultiLineChart({
         {xt.map((v) => (
           <g key={`x${v}`}>
             <line x1={sx(v)} x2={sx(v)} y1={M.t} y2={H - M.b} stroke="var(--hairline)" />
-            <text x={sx(v)} y={H - M.b + 16} textAnchor="middle" fontSize="11" fill="var(--ink-subtle)">
+            <text x={sx(v)} y={H - M.b + 16} textAnchor="middle" fontSize="12" fill="var(--ink-subtle)">
               {formatNumber(v)}
             </text>
           </g>
         ))}
-        <text x={(M.l + W - M.r) / 2} y={H - 6} textAnchor="middle" fontSize="11" fill="var(--ink-subtle)">
+        <text x={(M.l + W - M.r) / 2} y={H - 6} textAnchor="middle" fontSize="12" fill="var(--ink-subtle)">
           {xLabel}
         </text>
         <text
           x={14}
           y={(M.t + H - M.b) / 2}
           textAnchor="middle"
-          fontSize="11"
+          fontSize="12"
           fill="var(--ink-subtle)"
           transform={`rotate(-90 14 ${(M.t + H - M.b) / 2})`}
         >
@@ -80,33 +80,35 @@ export function MultiLineChart({
         {refs.map((r) => (
           <g key={r.label}>
             <line x1={M.l} x2={W - M.r} y1={sy(r.y)} y2={sy(r.y)} stroke={r.color} strokeDasharray="6 4" strokeWidth={1.5} />
-            <text x={W - M.r - 4} y={sy(r.y) - 5} textAnchor="end" fontSize="11" fill={r.color}>
+            <text x={W - M.r - 4} y={sy(r.y) - 5} textAnchor="end" fontSize="12" fill={r.color}>
               {r.label}
             </text>
           </g>
         ))}
-        {drawn.map((s) => (
+        {drawn.map((s, i) => (
           <path
             key={s.label}
             d={linePath(x, s.y, sx, sy)}
             fill="none"
             stroke={s.color}
             strokeWidth={2}
-            strokeDasharray={s.dashed ? "5 4" : undefined}
+            strokeDasharray={dashFor(i, s.dashed)}
           />
         ))}
       </svg>
       <figcaption className="row" style={{ gap: 16 }}>
-        {drawn.map((s) => (
+        {drawn.map((s, i) => (
           <span key={s.label} className="row" style={{ gap: 6 }}>
-            <span
-              aria-hidden
-              style={{ width: 14, height: 3, background: s.color, display: "inline-block", borderRadius: 2 }}
-            />
+            <Swatch color={s.color} dash={dashFor(i, s.dashed)} />
             <span className="muted">{s.label}</span>
           </span>
         ))}
       </figcaption>
+      <ChartData
+        caption={ariaLabel}
+        columns={[xLabel, ...drawn.map((s) => s.label)]}
+        rows={x.map((xv, i) => [xv, ...drawn.map((s) => s.y[i] as number)])}
+      />
     </figure>
   );
 }

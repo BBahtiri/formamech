@@ -2,7 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { FieldSet, PreviewMesh } from "../api/types";
-import { bounds, colormap, drawableFields, nodalScalar, normalize } from "./viewerMath";
+import { useAppliedMode } from "../lib/mode";
+import { fieldTitle } from "../lib/schemaLabels";
+import { bounds, colormap, drawableFields, maxAbs, nodalScalar, normalize } from "./viewerMath";
+
+function surfaceColour(): THREE.Color {
+  return new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue("--surface-1").trim() || "#0f1011");
+}
 
 interface Props {
   mesh: PreviewMesh;
@@ -20,6 +26,8 @@ export default function Viewer3D({
   emptyHint = "Geometry only. Run an analysis to see fields.",
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const mode = useAppliedMode();
   const names = useMemo(
     () => (fieldSet ? drawableFields(fieldSet.fields, mesh) : []),
     [fieldSet, mesh],
@@ -37,7 +45,8 @@ export default function Viewer3D({
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
-    renderer.setClearColor(new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue("--surface-1").trim() || "#0f1011"));
+    renderer.setClearColor(surfaceColour());
+    rendererRef.current = renderer;
     el.appendChild(renderer.domElement);
 
     const b = bounds(mesh.nodes_mm);
@@ -48,7 +57,7 @@ export default function Viewer3D({
       displacement && displacement.shape[0] === nodes && displacement.shape[1] === 3
         ? displacement.data
         : null;
-    const maxDisp = dispArr ? Math.max(...dispArr.map(Math.abs), 1e-12) : 1;
+    const maxDisp = dispArr ? maxAbs(dispArr, 1e-12) : 1;
     const scale = dispArr && deform > 0 ? (deform / 100) * (b.size * 0.25) / maxDisp : 0;
     for (let i = 0; i < nodes; i++) {
       for (let k = 0; k < 3; k++) {
@@ -118,10 +127,17 @@ export default function Viewer3D({
       geometry.dispose();
       material.dispose();
       renderer.dispose();
+      rendererRef.current = null;
       renderer.domElement.remove();
     };
   }, [mesh, fieldSet, active, wire, deform, displacement, height]);
 
+  // The background follows the light/dark switch without rebuilding the scene or resetting the camera.
+  useEffect(() => {
+    rendererRef.current?.setClearColor(surfaceColour());
+  }, [mode]);
+
+  const unit = active ? fieldTitle(active).unit : null;
   const range = useMemo(() => {
     const f = active && fieldSet ? fieldSet.fields[active] : undefined;
     if (!f) return null;
@@ -142,7 +158,8 @@ export default function Viewer3D({
             >
               {names.map((n) => (
                 <option key={n} value={n}>
-                  {n}
+                  {fieldTitle(n).label}
+                  {fieldTitle(n).unit ? ` (${fieldTitle(n).unit})` : ""}
                 </option>
               ))}
             </select>
@@ -167,7 +184,7 @@ export default function Viewer3D({
           ) : null}
         </div>
         {range ? (
-          <div className="row mono muted" style={{ gap: 8 }}>
+          <div className="row mono muted" style={{ gap: 8 }} role="group" aria-label={`Colour scale for ${fieldTitle(active).label}`}>
             <span>{range.min.toPrecision(3)}</span>
             <span
               style={{
@@ -183,6 +200,7 @@ export default function Viewer3D({
               }}
             />
             <span>{range.max.toPrecision(3)}</span>
+            {unit ? <span>{unit}</span> : null}
           </div>
         ) : null}
       </div>

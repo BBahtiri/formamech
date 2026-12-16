@@ -65,8 +65,13 @@ export function toPreviewMesh(nodes: number[][], triangles: number[][], cellCoun
 }
 
 export function scalarField(path: string, name: string, data: number[]): FieldSet {
-  const min = data.length ? Math.min(...data) : 0;
-  const max = data.length ? Math.max(...data) : 0;
+  // A loop, not Math.min(...data): spreading a large field overflows the call stack.
+  let min = data.length ? Infinity : 0;
+  let max = data.length ? -Infinity : 0;
+  for (const v of data) {
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
   return { path, fields: { [name]: { shape: [data.length], min, max, data } } };
 }
 

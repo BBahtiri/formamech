@@ -52,7 +52,7 @@ describe("capability page", () => {
       "fetch",
       vi.fn(async (url: string, init?: RequestInit) => {
         calls.push({ url, body: init?.body as string | undefined });
-        const payload = url.endsWith("/invoke") ? ENVELOPE : DOC;
+        const payload = url.endsWith("/invoke") ? ENVELOPE : url.endsWith("/jobs") ? [] : DOC;
         return new Response(JSON.stringify(payload), { status: 200 });
       }),
     );
@@ -70,7 +70,9 @@ describe("capability page", () => {
   });
 
   it("blocks a run with a missing required field and shows the error", async () => {
-    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify(DOC), { status: 200 }));
+    const fetchMock = vi.fn(
+      async (url: string) => new Response(JSON.stringify(url.endsWith("/jobs") ? [] : DOC), { status: 200 }),
+    );
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
     await userEvent.click(await screen.findByRole("button", { name: "Run" }));
@@ -93,10 +95,22 @@ describe("result view", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("refused")).toHaveClass("badge-refused");
+    expect(screen.getByText("How to fix it")).toBeInTheDocument();
     expect(screen.getByText("Raise expected_queries.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "fem.solve_3d_solid" })).toHaveAttribute(
+    // A refused run offers its fix, not next steps that assume it worked.
+    expect(screen.queryByRole("link", { name: /Static stress/ })).not.toBeInTheDocument();
+  });
+
+  it("names next steps in words and opens the page that owns them", () => {
+    render(
+      <MemoryRouter>
+        <ResultView env={{ ...ENVELOPE, allowed_next_actions: ["fem.solve_3d_solid"] }} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("completed")).toHaveClass("badge-ok");
+    expect(screen.getByRole("link", { name: "Static stress, 3D solid" })).toHaveAttribute(
       "href",
-      "/c/fem.solve_3d_solid",
+      "/p/analysis?physics=fem.solve_3d_solid",
     );
   });
 });

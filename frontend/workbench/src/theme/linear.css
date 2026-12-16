@@ -70,7 +70,10 @@
   --danger: #f2585d; /* extension, >= 4.5:1 on its tint */
   --danger-tint: rgba(242, 88, 93, 0.16); /* extension */
   --overlay: rgba(0, 0, 0, 0.6);
-  --focus-ring: rgba(94, 105, 209, 0.5);
+  /* Solid ring: >= 3:1 against every surface (WCAG 2.4.13 / 1.4.11). */
+  --focus-ring: #828fff;
+  /* Control boundary: >= 3:1 against canvas and surface-1 (WCAG 1.4.11). */
+  --input-border: #62666d;
 }
 
 /* Light variant derived from Linear's inverse surfaces (extension). */
@@ -103,5 +106,6 @@
   --danger: #b3202a;
   --danger-tint: rgba(179, 32, 42, 0.1);
   --overlay: rgba(0, 0, 0, 0.35);
-  --focus-ring: rgba(94, 105, 209, 0.45);
+  --focus-ring: #4c58bf;
+  --input-border: #878c95;
 }

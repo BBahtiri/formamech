@@ -48,7 +48,6 @@ export function SurrogatePage() {
             <Train />
           </section>
           <ReuseGate />
-          <h2>All surrogate capabilities</h2>
         </>
       }
     />

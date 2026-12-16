@@ -5,12 +5,19 @@ import { ReadinessCard } from "../components/ReadinessCard";
 import { UmatExport } from "../components/UmatExport";
 import { EmptyState } from "../kit";
 import { useProject } from "../lib/queries";
+import { formatNumber } from "../lib/run";
+import { effectiveStiffness, useLatestResult } from "../lib/stiffness";
 import { PageView } from "./PageView";
 
 /** Deliver hub: check readiness, then export what you can hand to someone else. */
 export function DeliverPage() {
   const project = useProject().data;
   const hasStudy = (project?.results.length ?? 0) > 0;
+  // The MuJoCo fragment starts from the part's own stiffness when a static solve exists, not from placeholders.
+  const solve = useLatestResult("fem.solve_3d_solid", (r) => r.converged !== false);
+  const k = solve ? effectiveStiffness(solve.result) : null;
+  const stiffness = [1000, 1000, 1000];
+  if (k) stiffness[k.axis] = Number(k.nPerM.toPrecision(3));
   return (
     <PageView
       pageId="deliver"
@@ -36,18 +43,32 @@ export function DeliverPage() {
           <section className="stack">
             <h2>Hand a compliant link to a robot simulator</h2>
             <CapabilityTool
+              key={k ? `k-${solve?.jobId}` : "placeholder"}
               capability="export.mujoco_compliance"
               title="MuJoCo model fragment"
               intro={
                 <>
                   Writes an MJCF fragment with one sliding joint per axis carrying the stiffness and damping you give,
-                  and a manifest that records the file hash. The values below are placeholders. Replace them with the
-                  stiffness from your analysis and the force limit from your safety case.
+                  and a manifest that records the file hash.{" "}
+                  {k ? (
+                    <>
+                      The {"xyz"[k.axis]} stiffness is filled from your latest static analysis: load{" "}
+                      {formatNumber(k.loadN)} N over peak displacement {formatNumber(k.peakDisplacementMm)} mm, about{" "}
+                      {formatNumber(k.nPerM)} N/m. That is a single secant estimate along the load, not a stiffness
+                      matrix. The other axes and the force limit are placeholders: set them from your own analysis and
+                      safety case.
+                    </>
+                  ) : (
+                    <>
+                      The values below are placeholders. Run a static analysis on the Analysis page to fill the stiffness
+                      along the load from your part, and set the force limit from your safety case.
+                    </>
+                  )}
                 </>
               }
               initial={{
                 component_name: "finger",
-                stiffness_xyz_n_per_m: [1000, 1000, 1000],
+                stiffness_xyz_n_per_m: stiffness,
                 damping_xyz_n_s_per_m: [1, 1, 1],
                 mass_kg: 0.02,
                 max_safe_force_n: 10,
@@ -71,7 +92,6 @@ export function DeliverPage() {
               view={() => null}
             />
           </section>
-          <h2>All deliver capabilities</h2>
         </>
       }
     />

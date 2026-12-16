@@ -96,7 +96,7 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
           </div>
         ))}
         {error ? (
-          <div className="banner" role="alert" style={{ borderLeftColor: "var(--danger)" }}>
+          <div className="banner banner-danger" role="alert">
             {error}
           </div>
         ) : null}

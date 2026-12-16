@@ -241,7 +241,6 @@ export function ValidatePage() {
             {tool === "archive" ? <ArchiveTool /> : null}
             </Tabs>
           </section>
-          <h2>All validate capabilities</h2>
         </>
       }
     />

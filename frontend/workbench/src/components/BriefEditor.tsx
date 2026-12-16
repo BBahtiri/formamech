@@ -2,7 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
-import type { DesignBriefDoc, PreviewMesh, Project } from "../api/types";
+import type { PreviewMesh, Project } from "../api/types";
+import { readBrief } from "../lib/brief";
 import { Button, Card, EmptyState, Spinner, StatusBadge } from "../kit";
 import {
   briefArguments,
@@ -35,16 +36,6 @@ const CUSTOM: MaterialDraft = {
 };
 
 const num = (v: string): number => (v.trim() === "" ? Number.NaN : Number(v));
-
-/** Reads the saved brief of a workspace, or null when there is none. */
-async function readBrief(path: string): Promise<DesignBriefDoc | null> {
-  try {
-    return await api.artifactJson<DesignBriefDoc>(path);
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404) return null;
-    throw e;
-  }
-}
 
 function VectorInput({ value, onChange }: { value: [number, number, number]; onChange: (v: [number, number, number]) => void }) {
   return (
@@ -396,13 +387,14 @@ export function BriefEditor({ project }: { project: Project }) {
           </div>
           <span className="muted">
             Preset values are typical handbook numbers, not a material certificate. The allowable stress is your
-            decision; the preset only suggests yield.
+            decision; the preset only suggests yield. This is the project&apos;s material: Analysis, the utilisation
+            check and the Material page all read it from here.
           </span>
         </div>
       </Card>
 
       {error ? (
-        <div className="banner" role="alert" style={{ borderLeftColor: "var(--danger)" }}>
+        <div className="banner banner-danger" role="alert">
           {error}
         </div>
       ) : null}

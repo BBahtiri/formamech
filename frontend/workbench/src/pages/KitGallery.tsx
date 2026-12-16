@@ -11,7 +11,7 @@ export function KitGallery() {
       </div>
       <Card>
         <div className="stack">
-          <h3>Buttons</h3>
+          <h2 className="h-card">Buttons</h2>
           <div className="row">
             <Button variant="primary">Primary</Button>
             <Button>Secondary</Button>
@@ -24,7 +24,7 @@ export function KitGallery() {
       </Card>
       <Card>
         <div className="stack">
-          <h3>Trust badges</h3>
+          <h2 className="h-card">Trust badges</h2>
           <div className="row">
             <StatusBadge tone="certified">Certified</StatusBadge>
             <StatusBadge tone="heldout">Held out</StatusBadge>
@@ -37,7 +37,7 @@ export function KitGallery() {
       </Card>
       <Card>
         <div className="stack">
-          <h3>Cost chips, receipt, shortcut</h3>
+          <h2 className="h-card">Cost chips, receipt, shortcut</h2>
           <div className="row">
             <CostChip cost="ZERO_SOLVE" />
             <CostChip cost="SURROGATE" />

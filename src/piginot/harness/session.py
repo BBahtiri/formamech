@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
 import time
 import uuid
@@ -50,6 +51,56 @@ def _sha256_doc(doc: object) -> str:
     return hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
 
 
+# Which install brings back a missing package, by its import name.
+_INSTALL_HINTS: dict[str, str] = {
+    "safetensors": "pip install 'formamech[ml]'",
+    "torch": "pip install 'formamech[ml]'",
+    "gmsh": "pip install 'formamech[cad-gpl]'",
+    "build123d": "pip install 'formamech[cad-occ]'",
+    "OCP": "pip install 'formamech[cad-occ]'",
+    "skfem": "pip install 'formamech[fem]'",
+    "onnx": "pip install 'formamech[export]'",
+    "onnxruntime": "pip install 'formamech[export]'",
+    "pyamg": "pip install 'formamech[scale]'",
+    "mcp": "pip install 'formamech[mcp]'",
+}
+_SYSTEM_LIBRARY = re.compile(
+    r"\.so(\.\d+)*\b|\.dll\b|\.dylib\b|shared object", re.IGNORECASE
+)
+
+
+def _missing_dependency(exc: BaseException) -> str | None:
+    """What is missing when a call failed for want of a package or a system library, else None.
+
+    A missing dependency is not a problem with the arguments, so it must not be reported as one:
+    the person would be sent to fix inputs that are fine.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ModuleNotFoundError) and current.name:
+            root = current.name.split(".")[0]
+            hint = _INSTALL_HINTS.get(root)
+            return f"The Python package `{root}` is not installed." + (
+                f" Install it with: {hint}." if hint else ""
+            )
+        if isinstance(current, OSError) and _SYSTEM_LIBRARY.search(str(current)):
+            detail = str(current)
+            extra = (
+                " On Debian or Ubuntu: apt install libglu1-mesa."
+                if "libGLU" in detail
+                else ""
+            )
+            return f"A system library is missing: {detail}.{extra}"
+        if isinstance(current, ImportError):
+            return f"An optional component failed to load: {current}."
+        current = current.__cause__
+    if getattr(exc, "rule", None) == "dependency":
+        return str(exc).removeprefix("[dependency] ")
+    return None
+
+
 def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
     if isinstance(exc, BreakEvenNotMetError):
         return (
@@ -75,6 +126,15 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             f"{exc.recovery_hint} Or choose another reference solver "
             "(validate.list_reference_solvers shows which are ready).",
             ("validate.list_reference_solvers", "discover.backends"),
+        )
+    # After the backend-specific cases above, which carry their own install hint.
+    missing = _missing_dependency(exc)
+    if missing is not None:
+        return (
+            "MISSING_DEPENDENCY",
+            f"{missing} This is an installation issue, not a problem with the arguments: "
+            "`formamech doctor` (or Preflight in the Workbench) lists what is missing.",
+            ("discover.backends",),
         )
     if isinstance(exc, EpistemicElevationError):
         return (

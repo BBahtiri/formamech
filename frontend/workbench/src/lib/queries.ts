@@ -27,6 +27,12 @@ const TERMINAL = ["SUCCEEDED", "REFUSED", "FAILED", "CANCELLED"];
 
 export const isTerminal = (state: string) => TERMINAL.includes(state);
 
+/** Whether a real (not dry-run) job of any of these capabilities is still pending or running. */
+export function useActiveJob(capabilities: readonly string[]): boolean {
+  const jobs = useJobs().data ?? [];
+  return jobs.some((j) => capabilities.includes(j.capability) && !j.dry_run && !isTerminal(j.state));
+}
+
 export const useJob = (id: string | null) =>
   useQuery({
     queryKey: ["job", id],

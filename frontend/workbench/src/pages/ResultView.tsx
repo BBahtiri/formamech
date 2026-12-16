@@ -1,32 +1,72 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import type { Envelope } from "../api/types";
 import { Button, Card, ReceiptChip, StatusBadge } from "../kit";
+import { capabilityHref, capabilityLabel } from "../lib/labels";
 
-/** Renders a harness envelope: outcome, recovery hint, next steps, artifacts. */
-export function ResultView({ env }: { env: Envelope }) {
+/** The one status word of a run: a converged solve says so, everything else completes or is refused. */
+export function outcomeLabel(env: Envelope): string {
+  if (!env.ok) return "refused";
+  if (env.dry_run) return "dry run passed";
+  const r = env.result as { converged?: unknown } | null;
+  if (r?.converged === false) return "did not converge";
+  return r?.converged === true ? "converged" : "completed";
+}
+
+/** A run that ended without a solution: it is not refused, but nothing downstream should build on it. */
+export function noSolution(env: Envelope): boolean {
+  return env.ok && (env.result as { converged?: unknown } | null)?.converged === false;
+}
+
+/**
+ * Renders a harness envelope: one status line, the refusal and how to recover, the headline numbers a
+ * page passes as children, artifacts, and the next steps as plain-language links.
+ */
+export function ResultView({
+  env,
+  logHref,
+  children,
+}: {
+  env: Envelope;
+  /** The job log, when the run was a background job. */
+  logHref?: string;
+  children?: ReactNode;
+}) {
   return (
     <Card featured>
       <div className="stack">
         <div className="row spread">
           <div className="row">
-            <StatusBadge tone={env.ok ? "ok" : "refused"}>
-              {env.ok ? (env.dry_run ? "dry run passed" : "completed") : "refused"}
-            </StatusBadge>
-            <span className="mono">{env.capability}</span>
+            <StatusBadge tone={!env.ok ? "refused" : noSolution(env) ? "fallback" : "ok"}>{outcomeLabel(env)}</StatusBadge>
+            <span>{capabilityLabel(env.capability)}</span>
+            <span className="muted mono">{env.capability}</span>
             <ReceiptChip sha={env.receipt_sha256} />
           </div>
-          <span className="muted mono">{env.wall_time_s.toFixed(2)} s</span>
+          <div className="row">
+            <span className="muted mono">{env.wall_time_s.toFixed(2)} s</span>
+            {logHref ? (
+              <Link to={logHref} className="muted">
+                Open log
+              </Link>
+            ) : null}
+          </div>
         </div>
 
         {!env.ok ? (
           <div className="stack">
             <p>
-              <span className="mono">{env.error_code}</span>: {env.error_message}
+              {env.error_message} <span className="muted mono">({env.error_code})</span>
             </p>
-            {env.recovery_hint ? <p className="muted">{env.recovery_hint}</p> : null}
+            {env.recovery_hint ? (
+              <p>
+                <span className="eyebrow">How to fix it</span> {env.recovery_hint}
+              </p>
+            ) : null}
           </div>
         ) : null}
+
+        {children}
 
         {env.artifact_paths.length > 0 ? (
           <div className="stack">
@@ -42,15 +82,17 @@ export function ResultView({ env }: { env: Envelope }) {
           </div>
         ) : null}
 
-        {env.allowed_next_actions.length > 0 ? (
-          <div className="row">
-            <span className="eyebrow">Next</span>
-            {env.allowed_next_actions.map((n) => (
-              <Link key={n} to={`/c/${encodeURIComponent(n)}`} className="chip">
-                {n}
-              </Link>
-            ))}
-          </div>
+        {env.ok && !noSolution(env) && env.allowed_next_actions.length > 0 ? (
+          <nav className="stack" aria-label="Next steps">
+            <span className="eyebrow">Next steps</span>
+            <div className="row">
+              {env.allowed_next_actions.map((n) => (
+                <Link key={n} to={capabilityHref(n)} className="btn btn-secondary" title={n}>
+                  {capabilityLabel(n)}
+                </Link>
+              ))}
+            </div>
+          </nav>
         ) : null}
 
         {env.result ? (
