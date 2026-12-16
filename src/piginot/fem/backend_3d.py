@@ -19,6 +19,7 @@ neural predictions, and return results indexed identically in
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import math
 import time
@@ -863,13 +864,20 @@ class TorchFemBackend3D:
                     run_snap_solver,
                 )
 
+                # The request's tolerance is the convergence criterion of this solve
+                # (it is part of the request hash), so a SNAP config built without
+                # knowledge of it, such as the default from resolve_snap_config, must
+                # not swap in its own. Otherwise a stiff part whose classical solve
+                # meets its scaled tolerance fails the SNAP solve at round-off level.
                 snap_cfg = (
                     SnapSolverConfig(
                         max_cycles=request.max_newton_iterations,
                         solver_tolerance=request.solver_tolerance,
                     )
                     if snap_config is None
-                    else snap_config
+                    else dataclasses.replace(
+                        snap_config, solver_tolerance=request.solver_tolerance
+                    )
                 )
                 step_dofs = tuple(step_target.keys())
                 step_vals = np.array(
