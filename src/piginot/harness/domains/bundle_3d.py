@@ -266,5 +266,202 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
         _check_discretization_p3d,
     )
 
+    def _red_team_p3d(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.training.parametric_3d_bundle_info import (
+            read_qualification,
+            read_red_team,
+            red_team_summary,
+            verified_claim_level,
+            write_red_team,
+        )
+        from piginot.training.parametric_3d_engine import load_parametric_3d_bundle
+        from piginot.training.parametric_3d_red_team import (
+            RED_TEAM_CLAIM_EFFECT,
+            RED_TEAM_SCOPE,
+            RedTeamConfig,
+            red_team_parametric_3d,
+        )
+
+        raw_bdir = args.get(
+            "bundle_dir", ctx.state_kv.get("active_parametric_bundle_3d")
+        )
+        if not isinstance(raw_bdir, str) or not raw_bdir.strip():
+            raise FileNotFoundError(
+                "no bundle_dir provided and no active_parametric_bundle_3d in session"
+            )
+        bdir = ctx.resolve_path(raw_bdir)
+        defaults = RedTeamConfig()
+        config = RedTeamConfig(
+            fem_budget=int(args.get("fem_budget", defaults.fem_budget)),
+            screen_count=int(args.get("screen_count", defaults.screen_count)),
+            seed=int(args.get("seed", defaults.seed)),
+            max_field_error=float(
+                args.get("max_field_error", defaults.max_field_error)
+            ),
+            max_peak_stress_error=float(
+                args.get("max_peak_stress_error", defaults.max_peak_stress_error)
+            ),
+            max_displacement_error=float(
+                args.get("max_displacement_error", defaults.max_displacement_error)
+            ),
+            fence_half_width=float(
+                args.get("fence_half_width", defaults.fence_half_width)
+            ),
+            proposed_designs=tuple(
+                dict(d) for d in args.get("proposed_designs", ()) or ()
+            ),
+        )
+        # Resolve the reference solver first (as qualification does): one that is
+        # missing or can not express this bundle's material is refused before any
+        # solve is spent.
+        reference = resolve_for_call(ctx, args)
+        bundle = load_parametric_3d_bundle(bdir)
+        reference.require_material_model(bundle.physics.material_model)
+        qualification, _ = read_qualification(bdir, bundle_hash=bundle.bundle_hash)
+        # An earlier report for this bundle is carried forward, so searching again
+        # never lifts a fence; one that fails its checks refuses the search.
+        previous, _ = read_red_team(bdir, bundle_hash=bundle.bundle_hash)
+        report = red_team_parametric_3d(
+            bundle,
+            config=config,
+            backend=reference.backend,
+            qualification=qualification,
+            dof_guard=ctx.check_dofs,
+            # Reserves the whole budget before the first exact solve.
+            solve_guard=ctx.consume_fem_solves,
+            previous=previous,
+        )
+        doc = report.document()
+        sidecar = write_red_team(bdir, doc)
+        ctx.record_artifact(sidecar)
+        ctx.set_receipt(report.report_hash)
+        return {
+            **doc,
+            "report_hash": report.report_hash,
+            "bundle_dir": ctx.relative_path(bdir),
+            "red_team_path": ctx.relative_path(sidecar),
+            "red_team_summary": red_team_summary(doc),
+            # The bundle-wide claim from qualification; fenced designs are lower.
+            "claim_level": verified_claim_level(qualification),
+            "claim_effect": RED_TEAM_CLAIM_EFFECT,
+            "retrain_designs": [dict(c["parameters"]) for c in doc["counterexamples"]],
+            "scope": RED_TEAM_SCOPE,
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="surrogate.red_team_3d",
+            domain=CapabilityDomain.SURROGATE,
+            summary=(
+                "Try to break a parametric 3D surrogate: search its envelope for "
+                "designs where it disagrees with exact FEM."
+            ),
+            description=(
+                "Screens many designs inside the envelope with the surrogate alone "
+                "(no FEM), then spends a fixed budget of exact FEM solves where the "
+                "surrogate is most likely wrong: farthest from its training data "
+                "first, then by a Gaussian-process bound on the measured error. "
+                "Designs in proposed_designs (for example ones an agent suspects) are "
+                "checked first. Every disagreement beyond the declared tolerance is a "
+                "counterexample with its own hashed receipt and a fence around it; "
+                "predictions inside a fence are NOT_VERIFIED whatever qualification "
+                "granted. Writes red_team.json beside the bundle; counterexamples of "
+                "an earlier search of the same bundle are kept, so only retraining "
+                "lifts a fence. Finding nothing raises no claim. Numerical agreement with the discrete FEM model, "
+                "not experimental validation."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "bundle_dir": {"type": "string"},
+                    "fem_budget": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 64,
+                        "default": 12,
+                        "description": (
+                            "Most exact FEM solves the search may spend. The whole "
+                            "budget is reserved before the first solve."
+                        ),
+                    },
+                    "screen_count": {
+                        "type": "integer",
+                        "minimum": 8,
+                        "maximum": 1024,
+                        "default": 64,
+                        "description": "Designs screened with the surrogate alone.",
+                    },
+                    "seed": {"type": "integer", "minimum": 0, "default": 0},
+                    "max_field_error": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 10,
+                        "default": 0.25,
+                        "description": "Tolerance on the displacement field (relative L2).",
+                    },
+                    "max_peak_stress_error": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 10,
+                        "default": 0.25,
+                        "description": "Tolerance on the peak von Mises stress (relative).",
+                    },
+                    "max_displacement_error": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 10,
+                        "default": 0.25,
+                        "description": "Tolerance on the largest displacement (relative).",
+                    },
+                    "fence_half_width": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "maximum": 0.5,
+                        "default": 0.1,
+                        "description": (
+                            "Half-width of the fence around a counterexample, as a "
+                            "fraction of each parameter's range."
+                        ),
+                    },
+                    "proposed_designs": {
+                        "type": "array",
+                        "maxItems": 16,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": {"type": "number"},
+                        },
+                        "description": (
+                            "Designs to check first, in parameter units, naming every "
+                            "parameter of the envelope. They count against fem_budget."
+                        ),
+                    },
+                    "reference_solver": {
+                        "type": "string",
+                        "enum": list(REFERENCE_SOLVER_IDS),
+                        "description": (
+                            "Solver the surrogate is compared with. Defaults to the "
+                            "project's choice (validate.select_reference_solver), "
+                            "then to the built-in FEM."
+                        ),
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            tags=(
+                "surrogate",
+                "3d",
+                "parametric",
+                "red-team",
+                "falsification",
+                "counterexample",
+                "bundle",
+            ),
+        ),
+        _red_team_p3d,
+    )
+
 
 __all__ = ("register_bundle_3d_capabilities",)

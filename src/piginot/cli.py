@@ -2456,6 +2456,53 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     p3d_disc.add_argument("--output", type=Path, default=None)
     p3d_disc.set_defaults(handler=_cad)
 
+    p3d_red = p3d_cmds.add_parser(
+        "red-team",
+        help=(
+            "try to break a 3D parametric bundle: search its envelope for designs where "
+            "it disagrees with exact FEM, fence each counterexample (finding none raises "
+            "no claim)"
+        ),
+    )
+    p3d_red.add_argument("bundle", type=Path)
+    p3d_red.add_argument(
+        "--fem-budget",
+        type=int,
+        default=12,
+        help="most exact FEM solves to spend (1-64)",
+    )
+    p3d_red.add_argument(
+        "--screen-count",
+        type=int,
+        default=64,
+        help="designs screened with the surrogate alone, no FEM (8-1024)",
+    )
+    p3d_red.add_argument("--seed", type=int, default=0)
+    p3d_red.add_argument("--max-field-error", type=float, default=0.25)
+    p3d_red.add_argument("--max-peak-stress-error", type=float, default=0.25)
+    p3d_red.add_argument("--max-displacement-error", type=float, default=0.25)
+    p3d_red.add_argument(
+        "--fence-half-width",
+        type=float,
+        default=0.1,
+        help="half-width of the fence around a counterexample, as a fraction of each range",
+    )
+    p3d_red.add_argument(
+        "--propose",
+        type=Path,
+        default=None,
+        help="JSON file with a list of designs (parameter name to value) to check first",
+    )
+    p3d_red.add_argument(
+        "--reference-solver",
+        choices=_reference_solver_choices(),
+        default=None,
+        help="solver the surrogate is compared with; default: the built-in FEM. "
+        "`formamech doctor` shows which are installed",
+    )
+    p3d_red.add_argument("--output", type=Path, default=None)
+    p3d_red.set_defaults(handler=_cad)
+
     active = subparsers.add_parser(
         "active", help="certificate-driven TRAIN-only active FEM acquisition (P3)"
     )

@@ -1793,6 +1793,15 @@ class FormaMechMcpServer:
                     {"name": "text", "required": False},
                 ],
             },
+            {
+                "name": "red-team-surrogate",
+                "description": "Try to break a trained 3D parametric surrogate: propose suspect designs, run the red-team search against exact FEM, retrain on the counterexamples and search again.",
+                "arguments": [
+                    {"name": "workspace_dir", "required": False},
+                    {"name": "bundle_dir", "required": False},
+                    {"name": "fem_budget", "required": False},
+                ],
+            },
         ]
 
     def get_prompt(
@@ -1866,6 +1875,24 @@ class FormaMechMcpServer:
                 + "; 2) show every finding with the words it came from, the assumptions and the questions; "
                 "3) if the status is INSUFFICIENT, ask the questions and read again; never invent a support, load or material; "
                 "4) once the person confirms, pass proposed_brief to cad.set_design_brief_3d; 5) run certify.check_part_3d.",
+            ),
+            "red-team-surrogate": (
+                "Red-team a 3D parametric surrogate against exact FEM and close the loop.",
+                f"In workspace '{ws}', bundle '{args.get('bundle_dir', 'parametric_3d_bundle')}': "
+                "1) surrogate.inspect_bundle to read the envelope (parameter names and ranges), the earned "
+                "claim and any earlier red-team result; "
+                "2) reason about where this surrogate is most likely wrong (thin walls, large holes, the corners "
+                "and edges of the envelope, combinations far from typical designs) and write up to 4 such "
+                "designs, in parameter units and inside the envelope, with one sentence each on why; "
+                f"3) surrogate.red_team_3d with proposed_designs set to them and fem_budget={args.get('fem_budget', 12)} "
+                "(use dry_run first to see the cost); the search checks your designs first, then its own; "
+                "4) report the verdict, each counterexample (id, design, field and peak-stress error, receipt sha256) "
+                "and whether your designs or the automatic search found them; "
+                "5) if counterexamples were found and the person agrees, surrogate.train_parametric_3d with "
+                "extra_designs set to retrain_designs, then surrogate.qualify_parametric_3d and surrogate.red_team_3d "
+                "again on the new bundle, and compare the worst errors before and after. "
+                "Never call a search that found nothing a proof of correctness, never loosen a tolerance to make "
+                "a counterexample go away, and never describe any of this as experimental validation.",
             ),
         }
         if name not in templates:

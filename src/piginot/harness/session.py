@@ -248,6 +248,18 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "Reduce mesh DOF count, lower solve/epoch budget, or inspect session status.",
             ("discover.capabilities", "governance.verify_session_ledger"),
         )
+    red_team_info = sys.modules.get("piginot.training.parametric_3d_bundle_info")
+    if red_team_info is not None and isinstance(
+        exc, red_team_info.RedTeamReportInvalid
+    ):
+        return (
+            "RED_TEAM_REPORT_INVALID",
+            "red_team.json beside the bundle failed its checks, so its fences are "
+            "unknown and every prediction of this bundle reads NOT_VERIFIED. Restore "
+            "the file, or move it out of the bundle folder on purpose, before "
+            "searching or exporting again.",
+            ("surrogate.inspect_bundle", "discover.workspace_tree"),
+        )
     if isinstance(exc, InvalidTransitionError):
         return (
             "INVALID_STATE_TRANSITION",
@@ -1023,8 +1035,21 @@ class FormaMechAgentHarness:
             "cad.parametric_3d_sample": ("surrogate.train_parametric_3d",),
             "surrogate.train_parametric_3d": (
                 "surrogate.predict_parametric_3d",
+                "surrogate.qualify_parametric_3d",
+                "surrogate.red_team_3d",
                 "optimize.topology_simp_3d",
                 "optimize.ffd_shape_3d",
+            ),
+            "surrogate.qualify_parametric_3d": (
+                "surrogate.red_team_3d",
+                "surrogate.check_discretization_3d",
+                "export.fmu",
+            ),
+            "surrogate.red_team_3d": (
+                "surrogate.train_parametric_3d",
+                "surrogate.predict_parametric_3d",
+                "surrogate.inspect_bundle",
+                "export.fmu",
             ),
             "surrogate.predict_parametric_3d": (
                 "validate.experimental_vv10",

@@ -145,6 +145,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         import torch
 
         from piginot.cad.parametric_3d import (
+            TopologyStabilityGuard3D,
             default_holed_block_3d_spec,
             sample_parametric_cad_3d_doe,
         )
@@ -161,12 +162,36 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         epochs = int(args.get("epochs", 10))
         count = int(args.get("train_count", 3))
         use_fem = bool(args.get("use_fem_supervision", False))
-        ctx.consume_training_epochs(epochs)
-        if use_fem:
-            ctx.consume_fem_solves(count)
         spec = default_holed_block_3d_spec(
             mesh_size_mm=float(args.get("mesh_size_mm", 8.5))
         )
+        # Designs added on purpose (for example the counterexamples of a red-team
+        # search), built and topology-checked before any budget is spent so a bad
+        # design is refused without cost.
+        extra_instances = []
+        extra_params: list[dict[str, float]] = []
+        guard = TopologyStabilityGuard3D(spec)
+        for i, design in enumerate(args.get("extra_designs", ()) or ()):
+            params = {str(k): float(v) for k, v in dict(design).items()}
+            names = {p.name for p in spec.parameters}
+            if set(params) != names:
+                raise ValueError(
+                    f"extra design {i} must name exactly the parameters "
+                    f"{sorted(names)}; got {sorted(params)}"
+                )
+            for p in spec.parameters:
+                if not p.lower <= params[p.name] <= p.upper:
+                    raise ValueError(
+                        f"extra design {i}: {p.name}={params[p.name]:g} is outside "
+                        f"the envelope [{p.lower:g}, {p.upper:g}]"
+                    )
+            extra_instances.append(
+                guard.build_and_verify(params, instance_id=f"{spec.name}-x{i:03d}")
+            )
+            extra_params.append(params)
+        ctx.consume_training_epochs(epochs)
+        if use_fem:
+            ctx.consume_fem_solves(count + len(extra_instances))
         doe = sample_parametric_cad_3d_doe(spec, count=count, seed_offset=1)
 
         traction_vec = (float(args.get("traction_x_mpa", 0.35)), 0.0, 0.0)
@@ -197,7 +222,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         bundle = train_parametric_3d_operator(
             spec,
             physics,
-            doe.instances,
+            [*doe.instances, *extra_instances],
             operator_config=Surface3DConfig(
                 parameter_dim=len(spec.parameters),
                 surface_feature_dim=SURFACE_3D_GALE_FEATURE_DIM,
@@ -215,7 +240,9 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             dtype=torch.float32,
         )
         out_dir = ctx.resolve_path(str(args.get("output_dir", "parametric_3d_bundle")))
-        manifest = save_parametric_3d_bundle(bundle, out_dir)
+        manifest = save_parametric_3d_bundle(
+            bundle, out_dir, extra_designs=extra_params
+        )
         ctx.record_artifact(out_dir / "bundle.json")
         ctx.record_artifact(out_dir / "weights.safetensors")
         if (out_dir / "neural_material.safetensors").is_file():
@@ -229,6 +256,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             "material_model": bundle.physics.material_model,
             "embedded_neural_material": "neural_material_file" in manifest,
             "train_count": bundle.train_count,
+            "extra_designs": len(extra_instances),
             "final_loss": bundle.loss_history[-1] if bundle.loss_history else None,
             "claim_level": bundle.claim_level,
         }
@@ -240,7 +268,9 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             summary="Train and persist a geometry-generalizing 3D parametric Surface3DEnergyOperator.",
             description=(
                 "Trains a 16-channel GALE 3D operator + GeometryOODDetector3D across a 3D DOE, "
-                "automatically inheriting and embedding any active admitted PANN material."
+                "automatically inheriting and embedding any active admitted PANN material. "
+                "extra_designs adds chosen designs to the sampled ones, for example the "
+                "counterexamples a red-team search found."
             ),
             input_schema={
                 "type": "object",
@@ -264,6 +294,19 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                     },
                     "traction_x_mpa": {"type": "number"},
                     "seed": {"type": "integer", "minimum": 0},
+                    "extra_designs": {
+                        "type": "array",
+                        "maxItems": 16,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": {"type": "number"},
+                        },
+                        "description": (
+                            "Designs to train on in addition to the sampled ones, in "
+                            "parameter units, for example the retrain_designs of "
+                            "surrogate.red_team_3d."
+                        ),
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -274,6 +317,13 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
     )
 
     def _predict_p3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.training.parametric_3d_bundle_info import (
+            NOT_VERIFIED,
+            RedTeamReportInvalid,
+            claim_at_design,
+            read_qualification,
+            read_red_team,
+        )
         from piginot.training.parametric_3d_engine import (
             load_parametric_3d_bundle,
             predict_parametric_3d,
@@ -311,12 +361,26 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             if rep.fem_result is None or rep.fem_result.snap_stats is None
             else dict(rep.fem_result.snap_stats)
         )
+        # The claim this design may carry: what qualification earned for the bundle,
+        # lowered to NOT_VERIFIED inside a red-team fence. Never raised.
+        qualification, _ = read_qualification(bdir, bundle_hash=bundle.bundle_hash)
+        red_team_note: str | None = None
+        try:
+            red_team, _ = read_red_team(bdir, bundle_hash=bundle.bundle_hash)
+            earned, fence = claim_at_design(qualification, red_team, params)
+        except RedTeamReportInvalid as exc:
+            # The fences are unknown, so no design of this bundle may carry a claim.
+            earned, fence = NOT_VERIFIED, None
+            red_team_note = f"{exc}; every prediction of this bundle is NOT_VERIFIED"
         return {
             **rep.document(),
             "material_model": bundle.physics.material_model,
             "snap_mode": snap_mode,
             "snap_stats": snap_stats,
             "report_hash": rep.report_hash,
+            "earned_claim_level": earned,
+            "red_team_fence": fence,
+            "red_team_note": red_team_note,
         }
 
     reg.register(

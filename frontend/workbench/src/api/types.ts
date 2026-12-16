@@ -418,8 +418,10 @@ export interface ParametricBundle {
     parameters: { name: string; lower: number; upper: number; initial: number; unit: string }[];
     fixed_constants: Record<string, number>;
   };
-  physics: { youngs_modulus_mpa: number; poisson_ratio: number };
+  physics: { youngs_modulus_mpa: number; poisson_ratio: number; material_model?: string };
   ood_detector: { threshold: number };
+  /** Designs added on purpose when it was trained (for example red-team counterexamples); absent when none. */
+  extra_designs?: Record<string, number>[];
 }
 
 /** qualification.json: what a parametric 3D bundle earned against held-out FEM solves. */
@@ -475,6 +477,94 @@ export interface ParametricDiscretization {
   /** The solver that produced the reference solutions. Absent only in reports written before it was recorded. */
   reference_solver?: ReferenceSolverRecord;
   scope: string;
+}
+
+/** red_team.json: a budgeted search for designs where a 3D surrogate disagrees with exact FEM. */
+export type RedTeamVerdict = "COUNTEREXAMPLES_FOUND" | "NONE_FOUND" | "INCOMPLETE";
+
+export interface RedTeamErrors {
+  displacement_field_rel_l2: number | null;
+  peak_von_mises_rel: number | null;
+  max_displacement_rel: number | null;
+}
+
+export interface RedTeamProbe {
+  index: number;
+  origin: "corner" | "screen" | "local" | "proposed";
+  why: string;
+  parameters: Record<string, number>;
+  normalized: number[];
+  surrogate: {
+    max_displacement_mm: number | null;
+    peak_von_mises_mpa: number | null;
+    ood_distance: number;
+    ood_threshold: number;
+  };
+  fem: { solved: boolean; max_displacement_mm?: number | null; peak_von_mises_mpa?: number | null; reason: string | null };
+  errors: RedTeamErrors | null;
+  score: number | null;
+  worst_quantity?: keyof RedTeamErrors | null;
+  status: "COUNTEREXAMPLE" | "WITHIN_TOLERANCE" | "REFERENCE_FAILED" | "NOT_COMPARED";
+  counterexample_id?: string;
+}
+
+export interface RedTeamCounterexample {
+  id: string;
+  sha256: string;
+  parameters: Record<string, number>;
+  errors: RedTeamErrors;
+  score: number;
+  worst_quantity: keyof RedTeamErrors | null;
+}
+
+export interface RedTeamFence {
+  counterexample_id: string;
+  counterexample_sha256: string;
+  lower: Record<string, number>;
+  upper: Record<string, number>;
+  score: number;
+  claim_level: "NOT_VERIFIED";
+}
+
+export interface ParametricRedTeam {
+  schema: string;
+  bundle_hash: string;
+  verdict: RedTeamVerdict;
+  config: {
+    fem_budget: number;
+    screen_count: number;
+    seed: number;
+    tolerances: Record<keyof RedTeamErrors, number>;
+    fence_half_width: number;
+    proposed_designs: Record<string, number>[];
+  };
+  envelope: { name: string; lower: number; upper: number; unit: string }[];
+  screen: { screened: number; accepted: number; refused: number; unbuildable: number };
+  probes: RedTeamProbe[];
+  counterexamples: RedTeamCounterexample[];
+  fences: RedTeamFence[];
+  summary: {
+    probes: number;
+    probes_solved: number;
+    reference_failures?: number;
+    not_compared?: number;
+    fem_budget?: number;
+    counterexamples: number;
+    new_counterexamples?: number;
+    /** Counterexamples kept from an earlier search of the same bundle. */
+    carried_counterexamples?: number;
+    worst_field_error: number | null;
+    worst_peak_stress_error: number | null;
+    worst_displacement_error: number | null;
+    qualification_mean_field_error?: number;
+    qualification_holdout_count?: number;
+  };
+  findings: string[];
+  claim_effect: string;
+  reference_solver?: ReferenceSolverRecord;
+  scope: string;
+  /** SHA-256 of the report without this field; the server refuses a file that does not match. */
+  report_sha256?: string;
 }
 
 /** Which solver produced the reference solutions behind a claim, as the qualification report records it. */
@@ -539,6 +629,10 @@ export interface ParametricPrediction {
   trust_receipt?: Record<string, unknown> | null;
   /** Present when an external program ran the FEM solve (the built-in solver leaves it out). */
   reference_solver?: ReferenceSolverRecord;
+  /** The claim this design may carry: the qualification claim, lowered inside a red-team fence. */
+  earned_claim_level?: string;
+  /** The red-team fence that holds this design, when one does. */
+  red_team_fence?: RedTeamFence | null;
 }
 
 export interface MaterialIdentification {
