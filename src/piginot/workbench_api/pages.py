@@ -26,6 +26,8 @@ _EXACT: Final[dict[str, str]] = {
     "cad.synthesize_brep_3d": "design",
     "materials.admit_neural_pann": "material",
     "identify.amortized_material": "material",
+    "identify.reconstruct_from_sensors_3d": "validate",
+    "identify.simulate_sensor_readings_3d": "validate",
     "validate.discover_neural_femu": "material",
     "validate.identify_constitutive_pano": "material",
     "surrogate.estimate_archive_breakeven": "surrogate",

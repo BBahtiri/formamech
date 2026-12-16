@@ -1772,6 +1772,22 @@ class FormaMechMcpServer:
                 "description": "Audit a failed envelope, OOD refusal, or invalid FSM transition and propose safe recovery steps.",
                 "arguments": [{"name": "error_code", "required": False}],
             },
+            {
+                "name": "sensors-to-certified-field",
+                "description": "Turn strain gauge, DIC or fibre readings of an instrumented 3D part into identified loads, the full stress field with its spread, and a certified part check.",
+                "arguments": [
+                    {"name": "workspace_dir", "required": False},
+                    {"name": "readings_path", "required": False},
+                ],
+            },
+            {
+                "name": "statement-to-brief",
+                "description": "Read a load case written in words into a design brief for the 3D part, confirm it with the person, and check the part.",
+                "arguments": [
+                    {"name": "workspace_dir", "required": False},
+                    {"name": "text", "required": False},
+                ],
+            },
         ]
 
     def get_prompt(
@@ -1822,6 +1838,25 @@ class FormaMechMcpServer:
                 "Diagnose fail-closed refusal or OOD event.",
                 f"Inspect error_code={args.get('error_code', 'UNKNOWN')}, read formamech://session/status "
                 "and formamech://state-machines, then follow allowed_next_actions.",
+            ),
+            "sensors-to-certified-field": (
+                "Reconstruct the loads and field of an instrumented part from its sensor readings.",
+                f"In workspace '{ws}': 1) cad.list_faces_3d to see the faces and the current brief; "
+                "2) if there are no readings yet, identify.simulate_sensor_readings_3d to try a sensor layout; "
+                f"3) identify.reconstruct_from_sensors_3d with readings_path='{args.get('readings_path', 'readings.csv')}' "
+                "(clamped faces and candidate load faces default to the brief); "
+                "4) report the verdict, the identified loads with their 90% bands and the peak stress band. "
+                "If REFUSED or AMBIGUOUS, relay the reasons and the sensor that would help; do not retry with looser settings. "
+                "5) Only if IDENTIFIED and the person agrees, pass proposed_brief to cad.set_design_brief_3d and run "
+                "certify.check_part_3d. The result is an inference under a linear-elastic model, not an experimental validation.",
+            ),
+            "statement-to-brief": (
+                "Turn a load case written in words into a checked design brief.",
+                f"In workspace '{ws}': 1) cad.propose_brief_from_text with the person's words"
+                + (f" ('{args['text']}')" if args.get("text") else "")
+                + "; 2) show every finding with the words it came from, the assumptions and the questions; "
+                "3) if the status is INSUFFICIENT, ask the questions and read again; never invent a support, load or material; "
+                "4) once the person confirms, pass proposed_brief to cad.set_design_brief_3d; 5) run certify.check_part_3d.",
             ),
         }
         if name not in templates:

@@ -22,6 +22,7 @@ import {
   type Role,
 } from "../lib/faceRoles";
 import { refreshProjectViews, useCapability } from "../lib/queries";
+import { StatementProposal } from "./StatementProposal";
 
 const FacePicker = lazy(() => import("./FacePicker"));
 
@@ -216,6 +217,7 @@ export function BriefEditor({ project }: { project: Project }) {
         Click a face of the part, or use the table, to say which faces are held fixed and which carry a load. The
         same brief drives the stress analysis and the certified check, so you describe the problem once.
       </p>
+      {workspace ? <StatementProposal key={workspace} workspace={workspace} /> : null}
       {preview.isLoading || saved.isLoading ? <Spinner /> : null}
       {preview.data ? (
         <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1.2fr) minmax(0, 1fr)", alignItems: "start" }}>
