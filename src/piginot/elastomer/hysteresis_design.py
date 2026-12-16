@@ -69,6 +69,7 @@ CANNOT_TEST: Final = (
     "The designed part has not been built or tested: every number about it is FEM with an inferred compound.",
     "The Paderborn data give no bushing dimensions, so the bundled compounds are inferred on an assumed geometry.",
     "Scaling a compound's modulus keeps its loss factor and amplitude dependence; real stiffer grades usually damp more.",
+    "The rubber's bulk modulus is assumed (Poisson ratio 0.495 unless set): it shifts the designed part's loss factor by a few percent, more for thin walls.",
     "Mullins softening (first-cycle targets), housing friction and temperature are not part of the search.",
 )
 _VERDICT_ORDER: Final = {"PASS": 0, "NEAR_MISS": 1, "FAIL": 2}

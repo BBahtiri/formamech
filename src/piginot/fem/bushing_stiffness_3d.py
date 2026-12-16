@@ -34,7 +34,11 @@ from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import coo_matrix, csc_matrix, csr_matrix  # type: ignore[import-untyped]
+from scipy.sparse import (  # type: ignore[import-untyped]
+    coo_matrix,
+    csc_matrix,
+    csr_matrix,
+)
 from scipy.sparse.linalg import (  # type: ignore[import-untyped]
     LinearOperator,
     gmres,

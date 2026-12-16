@@ -18,7 +18,9 @@ solver can use, calibrated on component tests and checked on tests it did not se
    with FormaMech, and the twin itself as a force-element card.
 
 In the Workbench all three are on the **Elastomer bushing** page (rail group *Workflows*); the
-Geometry, Validate and Deliver pages link to it. The temperature field appears in the 3D viewer on
+Geometry, Validate and Deliver pages link to it. The same page also goes the other way: from a target
+dynamic stiffness and loss factor to a part that has them, see
+[Bushing for a target hysteresis](bushing-design-for-hysteresis.md). The temperature field appears in the 3D viewer on
 the Analysis page as `nodal_temperature_rise_k`.
 
 > **What this is and is not.** This is a *calibrated-and-held-out* check: the twin is fitted to part
