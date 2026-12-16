@@ -280,7 +280,9 @@ def _register(reg: CapabilityRegistry) -> None:
             ctx.record_artifact(passport_path)
             doc["passport_path"] = ctx.relative_path(passport_path)
         nominal = report.nominal_result
-        if nominal is not None:
+        # A nominal solve that did not converge has zero placeholder fields: the check
+        # refuses, and nothing is written that later reads as a result of the part.
+        if nominal is not None and nominal.converged:
             ws.results_dir.mkdir(parents=True, exist_ok=True)
             # The check's own copy stays put for the Certify page; "latest" is what
             # export.vtu_or_glb_3d and the surrogate capabilities read, so a certified
