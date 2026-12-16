@@ -49,7 +49,12 @@ export interface SensorTwinResultDoc {
   reasons: string[];
   warnings: string[];
   workspace_dir?: string;
-  observation: { count: number; kinds: Record<string, number>; noise: Record<string, { source: string; median_sigma: number }> };
+  observation: {
+    count: number;
+    kinds: Record<string, number>;
+    noise: Record<string, { source: string; median_sigma: number }>;
+    readings_on_learned_response?: number;
+  };
   candidates: TwinCandidate[];
   selected: string;
   estimate: {
@@ -58,6 +63,7 @@ export interface SensorTwinResultDoc {
     max_displacement_mm: number;
     safety: { allowable_von_mises_mpa: number; safety_factor: number; safety_factor_90: number[] } | null;
     informed_fraction_of_nodes: number;
+    unloaded_candidate_faces?: UnloadedFace[];
   };
   sensors: TwinSensor[];
   heldout: { misfit_ratio: number; calibrated_misfit: number };
@@ -67,8 +73,27 @@ export interface SensorTwinResultDoc {
   latest_fields_npz?: string | null;
   proposed_brief?: Record<string, unknown> | null;
   note?: string;
-  settings?: { model_error_fraction: number; response_scale?: number };
-  calibration?: { response_scale: number; model_error_fraction: number; cases: number; receipt_sha256: string } | null;
+  settings?: { model_error_fraction: number; response_scale?: number; between_test_scale?: number };
+  calibration?: TwinCalibration | null;
+}
+
+/** A candidate face the answer leaves unloaded, with the most load the readings allow on it. */
+export interface UnloadedFace {
+  face_tag: string;
+  upper_90_n: number | null;
+  tested: boolean;
+}
+
+export interface TwinCalibration {
+  response_scale: number;
+  model_error_fraction: number;
+  cases: number;
+  receipt_sha256: string;
+  tests?: number;
+  learned_influences?: number;
+  between_test_scale?: number;
+  between_test_scale_source?: string | null;
+  used_as_measured?: boolean;
 }
 
 export interface CalibrationDoc {
@@ -78,6 +103,11 @@ export interface CalibrationDoc {
   cases: number;
   readings: number;
   per_sensor: { sensor_id: string; readings: number; rms_relative_residual: number }[];
+  influence?: { supports: string[]; column: string; factors: Record<string, number> }[];
+  influence_error_fraction?: number;
+  between_test_scale?: number;
+  between_test_scale_source?: string;
+  tests?: number;
   calibration_path: string;
   receipt_sha256: string;
   note: string;
@@ -90,8 +120,23 @@ export function isCalibration(r: unknown): r is CalibrationDoc {
 /** One line on how far the model is trusted: measured on a known-load test, or assumed. */
 export function modelErrorLine(doc: SensorTwinResultDoc): string {
   const mef = doc.settings?.model_error_fraction;
-  if (doc.calibration) {
-    return `Calibrated on ${doc.calibration.cases} known-load reading set(s): the part reads ${fmt(doc.calibration.response_scale, 3)} times the model, and the bands allow a model error of ${fmt(100 * (mef ?? doc.calibration.model_error_fraction), 2)}% of each reading.`;
+  const cal = doc.calibration;
+  if (cal) {
+    const head = `Calibrated on ${cal.cases} known-load reading set(s): the part reads ${fmt(cal.response_scale, 3)} times the model`;
+    if (cal.used_as_measured === false) {
+      return `${head}; the bands use the stated model error of ${fmt(100 * (mef ?? 0.02), 2)}% of each reading.`;
+    }
+    const learned = doc.observation.readings_on_learned_response ?? 0;
+    const how =
+      learned > 0
+        ? `${learned} of ${doc.observation.count} readings follow how the test showed these loads reach the sensors`
+        : `the bands allow a model error of ${fmt(100 * (mef ?? cal.model_error_fraction), 2)}% of each reading`;
+    const between = cal.between_test_scale ?? 0;
+    const spread =
+      between > 0
+        ? ` The bands also allow ${fmt(100 * between, 2)}% for the part responding differently from one test to the next (${(cal.between_test_scale_source ?? "").startsWith("measured") ? "measured" : "assumed until a second known-load test measures it"}).`
+        : "";
+    return `${head}; ${how}.${spread}`;
   }
   return `Not calibrated: the bands assume the model is within ${fmt(100 * (mef ?? 0.02), 2)}% of each reading. A test under known loads measures this instead.`;
 }
@@ -115,6 +160,11 @@ function loadText(l: TwinLoad): string {
   }
   const f = l.force_n ?? [];
   return `force (${f.map((v) => fmt(v)).join(", ")}) N, ${fmt(l.magnitude_n)} N in total`;
+}
+
+function unloadedText(u: UnloadedFace): string {
+  if (u.upper_90_n === null) return "no load needed (a load here was not tested)";
+  return `no load needed; up to ${fmt(u.upper_90_n, 3)} N still fits the readings (90%)`;
 }
 
 function TwinFields({ doc }: { doc: SensorTwinResultDoc }) {
@@ -243,6 +293,12 @@ export function SensorTwinResult({ doc }: { doc: SensorTwinResultDoc }) {
               <tr key={l.face_tag}>
                 <td className="mono">{l.face_tag}</td>
                 <td>{loadText(l)}</td>
+              </tr>
+            ))}
+            {(doc.estimate.unloaded_candidate_faces ?? []).map((u) => (
+              <tr key={u.face_tag}>
+                <td className="mono">{u.face_tag}</td>
+                <td className="muted">{unloadedText(u)}</td>
               </tr>
             ))}
           </tbody>
@@ -390,9 +446,10 @@ function CalibrateTwin({ workspace }: { workspace: string }) {
       </summary>
       <div className="stack" style={{ gap: 8 }}>
         <p className="muted" style={{ margin: 0 }}>
-          A proof-load or lab test with load cells tells how far the part's model is from the part. The twin then uses the
-          measured model error for its bands instead of assuming 2%. Several tests, or one test with other loads, go in
-          through the agent or the command line.
+          A proof-load or lab test with load cells tells how far the part's model is from the part, and, when the loads
+          went on one after another, how each of them reaches each sensor. The twin then uses what was measured for its
+          loads and bands instead of assuming 2%. Several tests, or one test with other loads, go in through the agent
+          or the command line.
         </p>
         <div className="row">
           <ReadingsUpload onDone={setPath} />
@@ -426,7 +483,19 @@ function CalibrateTwin({ workspace }: { workspace: string }) {
                       value={`${fmt(100 * r.model_error_fraction, 2)}%`}
                       hint={`${fmt(100 * r.model_error_fraction_without_scale, 2)}% without the scale`}
                     />
-                    <Stat label="Readings used" value={String(r.readings)} hint={`${r.cases} test(s)`} />
+                    <Stat label="Readings used" value={String(r.readings)} hint={`${r.cases} reading set(s)`} />
+                    <Stat
+                      label="Learned load-sensor pairs"
+                      value={String((r.influence ?? []).reduce((n, i) => n + Object.keys(i.factors).length, 0))}
+                      hint={r.influence_error_fraction === undefined ? undefined : `${fmt(100 * r.influence_error_fraction, 2)}% left after them`}
+                    />
+                    {r.between_test_scale === undefined ? null : (
+                      <Stat
+                        label="Test-to-test spread"
+                        value={`${fmt(100 * r.between_test_scale, 2)}%`}
+                        hint={(r.between_test_scale_source ?? "").startsWith("measured") ? "measured" : "assumed: add a second test"}
+                      />
+                    )}
                   </div>
                   <span className="muted">{r.note}</span>
                 </div>

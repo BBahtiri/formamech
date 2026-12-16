@@ -171,6 +171,7 @@ const TWIN: SensorTwinResultDoc = {
     max_displacement_mm: 0.01,
     safety: { allowable_von_mises_mpa: 355, safety_factor: 3.69, safety_factor_90: [3.66, 3.7] },
     informed_fraction_of_nodes: 1,
+    unloaded_candidate_faces: [{ face_tag: "face-0003", upper_90_n: 41.5, tested: true }],
   },
   sensors: [{ sensor_id: "SG01", kind: "strain", measured: 3.86e-4, predicted: 3.85e-4, sigma: 2e-6, z: -0.5, heldout_z: 0.4 }],
   heldout: { misfit_ratio: 0.98, calibrated_misfit: 0.75 },
@@ -195,6 +196,7 @@ describe("SensorTwinResult", () => {
     expect(screen.getByText("loads identified")).toBeInTheDocument();
     const loads = screen.getByRole("table", { name: "Identified loads" });
     expect(within(loads).getByText(/498.5 N in total/)).toBeInTheDocument();
+    expect(within(loads).getByText("no load needed; up to 41.5 N still fits the readings (90%)")).toBeInTheDocument();
     expect(screen.getByText("90%: 3.66 to 3.7")).toBeInTheDocument();
     expect(screen.getByText(/Not an experimental validation/)).toBeInTheDocument();
 
@@ -233,6 +235,13 @@ describe("model error", () => {
     };
     expect(modelErrorLine(calibrated)).toMatch(/Calibrated on 120 known-load reading set\(s\): the part reads 0.964 times the model/);
     expect(modelErrorLine(calibrated)).toMatch(/6.9% of each reading/);
+    const learned = {
+      ...calibrated,
+      observation: { ...TWIN.observation, count: 4, readings_on_learned_response: 4 },
+      calibration: { ...calibrated.calibration, between_test_scale: 0.069, between_test_scale_source: "assumed, not measured" },
+    };
+    expect(modelErrorLine(learned)).toMatch(/4 of 4 readings follow how the test showed these loads reach the sensors/);
+    expect(modelErrorLine(learned)).toMatch(/6.9% for the part responding differently from one test to the next \(assumed until a second known-load test measures it\)/);
     expect(isCalibration({ response_scale: 1, per_sensor: [] })).toBe(true);
     expect(isCalibration(TWIN)).toBe(false);
   });

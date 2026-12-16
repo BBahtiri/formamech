@@ -31,6 +31,7 @@ from piginot.identify.sensor_twin import (
     KnownLoadCase,
     TwinSettings,
     calibrate,
+    calibrated_settings,
     enumerate_hypotheses,
     place_sensors,
     reconstruct,
@@ -454,3 +455,106 @@ def test_a_sensor_the_model_gets_worse_counts_less(beams) -> None:  # type: igno
     sigma0 = {s["sensor_id"]: s["sigma"] for s in base.report["sensors"]}
     assert sigma[worst] > 2.5 * sigma0[worst]
     assert all(sigma[k] == pytest.approx(sigma0[k]) for k in sigma if k != worst)
+
+
+def test_a_test_that_loads_faces_one_by_one_teaches_the_twin_each_load(beams) -> None:  # type: ignore[no-untyped-def]
+    fine, coarse = beams
+    top, side = LoadColumn("z_max", "pressure"), LoadColumn("y_max", "pressure")
+    layout = place_sensors(
+        coarse,
+        (top, side),
+        (0.2, 0.2),
+        count=10,
+        exclude_faces=("x_min", "z_max", "y_max"),
+        seed=6,
+    )
+    op_fine = build_sensor_operator(fine.mesh, layout)
+    # The real part passes each load to each gage differently from the model (how
+    # the clamp really holds, say): a factor per gage and load the model lacks.
+    rng = np.random.default_rng(1)
+    distortion = rng.uniform(0.8, 1.2, size=(len(layout), 2))
+
+    def observe(
+        p_top: float, p_side: float, seed: int, gain: float = 1.0
+    ) -> SensorObservation:
+        parts = [
+            simulate_readings(fine, op_fine, (c,), (a,))
+            for c, a in ((top, p_top), (side, p_side))
+        ]
+        clean = gain * (parts[0] * distortion[:, 0] + parts[1] * distortion[:, 1])
+        noisy = clean + np.random.default_rng(seed).normal(
+            scale=1.0e-6, size=clean.size
+        )
+        return SensorObservation(
+            readings=tuple(
+                dataclasses.replace(r, value=float(v), sigma=1.0e-6)
+                for r, v in zip(layout, noisy, strict=True)
+            )
+        )
+
+    # The top load goes on first, then the side load on top of it, as with jacks.
+    steps = [(p, 0.0) for p in (0.05, 0.1, 0.15, 0.2)] + [
+        (0.2, q) for q in (0.05, 0.1, 0.15, 0.2)
+    ]
+    cases = [
+        KnownLoadCase(observe(a, b, 20 + i), coarse, (top, side), (a, b), test="t1")
+        for i, (a, b) in enumerate(steps)
+    ]
+    cal = calibrate(cases)
+    learned = {item["column"]: item["factors"] for item in cal["influence"]}
+    assert set(learned) == {"z_max:pressure", "y_max:pressure"}
+    assert cal["influence_error_fraction"] < cal["model_error_fraction"]
+    # One test cannot say how much the part changes between tests: it is assumed.
+    assert cal["between_test_scale_source"].startswith("assumed")
+    assert cal["between_test_scale"] == cal["model_error_fraction"]
+
+    # Blind: the side load alone, a pattern the test never applied by itself.
+    obs = observe(0.0, 0.15, 99)
+    # Pressures only: a force on the top face with a sideways part fits just as well.
+    hyps = tuple(
+        h
+        for h in enumerate_hypotheses([("x_min",)], ("z_max", "y_max"), max_faces=2)
+        if h.parametrization == "pressure"
+    )
+    op = build_sensor_operator(coarse.mesh, obs.readings)
+
+    def side_load(settings: TwinSettings) -> tuple[float, float, dict]:  # type: ignore[type-arg]
+        report = reconstruct([coarse], op, obs, hyps, settings=settings).report
+        (load,) = [x for x in report["estimate"]["loads"] if x["face_tag"] == "y_max"]
+        return float(load["pressure_mpa"]), float(load["pressure_std_mpa"]), report
+
+    p_l, sd_l, report = side_load(calibrated_settings(cal, draws=40))
+    p_m, _, _ = side_load(
+        calibrated_settings(
+            cal,
+            draws=40,
+            influence={},
+            influence_error_by_sensor={},
+            between_test_scale=0.0,
+        )
+    )
+    assert report["verdict"] == "IDENTIFIED"
+    assert report["observation"]["readings_on_learned_response"] >= len(layout) // 2
+    assert abs(p_l - 0.15) <= 1.645 * sd_l
+    assert abs(p_l - 0.15) < abs(p_m - 0.15)
+    (left_out,) = report["estimate"]["unloaded_candidate_faces"]
+    assert left_out["face_tag"] == "z_max" and left_out["tested"]
+    assert left_out["upper_90_n"] is not None and left_out["upper_90_n"] >= 0.0
+
+    # A second test on the same supports, 6% stiffer, measures the change instead.
+    again = [
+        dataclasses.replace(
+            c, observation=observe(*c.amplitudes, 50 + i, gain=1 / 1.06), test="t2"
+        )
+        for i, c in enumerate(cases)
+    ]
+    third = [
+        dataclasses.replace(
+            c, observation=observe(*c.amplitudes, 80 + i, gain=1.03), test="t3"
+        )
+        for i, c in enumerate(cases)
+    ]
+    cal3 = calibrate(cases + again + third)
+    assert cal3["tests"] == 3
+    assert cal3["between_test_scale_source"].startswith("measured from 3 tests")
+    assert 0.02 < cal3["between_test_scale"] < 0.08

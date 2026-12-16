@@ -239,6 +239,10 @@ def test_a_known_load_test_calibrates_the_twin_of_the_part(tmp_path: Path) -> No
     assert cal.result["experimental_validation"] is False
     assert (h.workspace_root / cal.result["calibration_path"]).is_file()
     assert len(cal.result["known_load_cases"]) == 2
+    # The brief's load at two levels teaches how it reaches each gage; one test
+    # cannot say how much the part changes between tests, so that is assumed.
+    assert cal.result["influence"] and "load-sensor pairs" in cal.result["note"]
+    assert cal.result["between_test_scale_source"].startswith("assumed")
 
     env = h.invoke(
         "identify.reconstruct_from_sensors_3d",
@@ -250,6 +254,11 @@ def test_a_known_load_test_calibrates_the_twin_of_the_part(tmp_path: Path) -> No
     assert env.result["settings"]["response_scale"] == pytest.approx(
         cal.result["response_scale"]
     )
+    assert used["between_test_scale"] == pytest.approx(cal.result["between_test_scale"])
+    assert used["learned_influences"] > 0 and used["used_as_measured"] is True
+    # The brief's load is a downward force, so only its vertical part was learned; an
+    # explanation with a free force direction stays on the model.
+    assert env.result["observation"]["readings_on_learned_response"] >= 0
     off = h.invoke(
         "identify.reconstruct_from_sensors_3d",
         {"workspace_dir": "box", "readings_path": paths[1], "use_calibration": False},

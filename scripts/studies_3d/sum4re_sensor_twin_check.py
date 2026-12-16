@@ -6,7 +6,8 @@ Runs the product path, the same capabilities the Workbench, the CLI and MCP use:
    three jack pads, prop footplates), ``cad.set_design_brief_3d`` with the left
    column foot clamped and the right one a pin (y and z held).
 2. ``identify.calibrate_sensor_twin_3d`` on test 1, with and without the prop, the
-   jack load cells as the known loads.
+   jack load cells as the known loads. Test 1 puts the jacks on one after another,
+   so the twin learns how each jack reaches each fibre channel.
 3. ``identify.reconstruct_from_sensors_3d`` on tests 2 and 3, which the calibration
    never saw, twice per moment:
 
@@ -197,6 +198,7 @@ def main() -> None:
                         for p, f in zip(pads, jacks, strict=True)
                     ],
                     **(with_prop if prop else without_prop),
+                    "test": "TEST1",
                 }
             )
     cal = _ok(
@@ -253,6 +255,10 @@ def main() -> None:
                     )
                 )
                 chosen = next(c for c in r["candidates"] if c["selected"])
+                upper = {
+                    u["face_tag"]: u["upper_90_n"]
+                    for u in r["estimate"]["unloaded_candidate_faces"]
+                }
                 est = {
                     ld["face_tag"]: (
                         ld["pressure_mpa"] * PAD_AREA_MM2 / 1000.0,
@@ -272,6 +278,13 @@ def main() -> None:
                         "held_faces": chosen["clamped_faces"],
                         "true_held": held["clamped_faces"] + held["supported_faces"],
                         "estimate_kn": est,
+                        "unloaded_upper_kn": {
+                            k: (None if v is None else v / 1000.0)
+                            for k, v in upper.items()
+                        },
+                        "support_warning": any(
+                            "supports apart" in w for w in r["warnings"]
+                        ),
                         "reason": (r["reasons"] or [""])[0],
                     }
                 )
@@ -289,34 +302,44 @@ def main() -> None:
                 "model_error_fraction",
                 "model_error_fraction_without_scale",
                 "readings",
+                "influence_error_fraction",
+                "influence_error_by_sensor",
+                "between_test_scale",
+                "between_test_scale_source",
             )
         }
         | {
             "per_sensor": {
                 p["sensor_id"]: p["model_error_fraction"] for p in cal["per_sensor"]
-            }
+            },
+            "learned_load_sensor_pairs": sum(
+                len(item["factors"]) for item in cal["influence"]
+            ),
         },
         "blind": {},
     }
     for scenario in ("open", "known setup"):
         group = [x for x in rows if x["scenario"] == scenario]
         ident = [x for x in group if x["verdict"] == "IDENTIFIED"]
-        wrong, errs, inside, total = 0, [], [], []
+        wrong, wrong_support, errs, inside, total = 0, 0, [], [], []
         for x in ident:
             truth = {p: max(f, 0.0) for p, f in zip(pads, x["jacks_kn"], strict=True)}
             pushing = sorted(p for p, f in truth.items() if f > 0.5)
-            if sorted(x["loaded_faces"]) != pushing or sorted(
-                x["held_faces"]
-            ) != sorted(x["true_held"]):
+            if sorted(x["loaded_faces"]) != pushing:
                 wrong += 1
+            if sorted(x["held_faces"]) != sorted(x["true_held"]):
+                wrong_support += 1
             for p, f in truth.items():
                 if p in x["estimate_kn"]:
                     m, s = x["estimate_kn"][p]
                     errs.append(m - f)
                     inside.append(abs(m - f) <= 1.645 * s)
                 elif f > 0.5:
+                    # A jack the answer leaves out: inside if the "up to" load the
+                    # readings still allow on that pad covers it.
+                    up = x["unloaded_upper_kn"].get(p)
                     errs.append(-f)
-                    inside.append(False)
+                    inside.append(up is not None and f <= up)
             total.append(
                 abs(sum(m for m, _ in x["estimate_kn"].values()) - sum(truth.values()))
                 / sum(truth.values())
@@ -324,7 +347,8 @@ def main() -> None:
         summary["blind"][scenario] = {
             "moments": len(group),
             "verdicts": dict(collections.Counter(x["verdict"] for x in group)),
-            "identified_but_wrong": wrong,
+            "identified_with_wrong_jacks": wrong,
+            "identified_with_wrong_prop_state": wrong_support,
             "jack_load_rms_error_kn": float(np.sqrt(np.mean(np.square(errs))))
             if errs
             else None,

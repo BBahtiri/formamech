@@ -65,7 +65,9 @@ Simplicity is a preference, not evidence. So the winner is only `IDENTIFIED` whe
 the readings, and is not rejected by the held-out check or cannot be checked with this few readings, moves a load or
 the peak stress by more than the winner's own 90% band (plus the model error). Otherwise the verdict is `AMBIGUOUS`
 and names that explanation, its peak stress and the loads that differ. On the SUM4Re beam this rule turned 13
-confident wrong answers (a third jack missed, the prop state mixed up) into ambiguous ones.
+confident wrong answers (a third jack missed, the prop state mixed up) into ambiguous ones. When another support set
+fits as well and changes neither the loads nor the peak stress, the answer stays `IDENTIFIED` with a warning that
+where the part is held is not established.
 
 ### What comes out
 
@@ -77,7 +79,9 @@ confident wrong answers (a third jack missed, the prop state mixed up) into ambi
 
 Every result carries the loads with 90% bands, the peak von Mises stress and the safety factor with 90% bands (from
 200 posterior draws), each sensor's measured and predicted value, the ranked explanations, the noise used and a
-receipt. The fields file `results_3d/sensor_twin_fields.npz` holds the mean displacement and von Mises stress, their
+receipt. A candidate face the answer leaves unloaded is listed too, with the most load the readings still allow on it
+(`unloaded_candidate_faces`: the same explanation plus that face, 90% upper bound), so a small load next to a large
+one shows up as "no load needed; up to 2.4 kN still fits" rather than as a hard zero. The fields file `results_3d/sensor_twin_fields.npz` holds the mean displacement and von Mises stress, their
 spread, and `nodal_data_informed`: how much the readings fix the stress at each node (1 fixed by the data, 0 only the
 prior). The viewer draws all of them.
 
@@ -93,12 +97,26 @@ those loads and returns:
 - `response_scale`: how many times the model's reading the part reads, one factor for all sensors (a modulus or a gage
   factor the model does not have);
 - `model_error_fraction`: what is left after that factor, less the sensor noise, as a share of each reading, found by
-  maximum likelihood so readings the noise swamps count little;
-- the same share per sensor, for sensors with ten or more readings.
+  maximum likelihood so readings the noise swamps count little; the same share per sensor, for sensors with ten or
+  more readings;
+- `influence`: how each load of the test reaches each sensor, one factor per load and sensor on the model's reading,
+  learned by a Bayesian fit where the test varied that load enough to tell (a factor whose spread stays above 25% is
+  left out and that sensor keeps the model). Load the faces one after another in the test, as jacks usually are, so
+  each one can be learned. `influence_error_by_sensor` is the error left after these factors;
+- `between_test_scale`: how much the whole response may change from one test to the next, as a share of every load
+  together. Two or more tests on the same supports (cases carry a `test` name) measure it from one factor per test.
+  With one test it is assumed as large as `model_error_fraction`, and the calibration says so.
 
-It writes `identification/sensor_twin_calibration.json`. From then on `identify.reconstruct_from_sensors_3d` uses the
-scale and the per-sensor model error for this part (same geometry, same modulus); `use_calibration: false` turns it
-off, and an explicit `model_error_fraction` overrides it. The report says which calibration it used, and the Workbench
+It writes `identification/sensor_twin_calibration.json`. From then on `identify.reconstruct_from_sensors_3d` uses all
+of it for this part (same geometry, same modulus):
+
+- a reading follows the learned influence when every load of the explanation has a factor for its sensor, and its
+  error is the error left after the factors plus what the test left open about them, at the loads this explanation
+  needs; otherwise it follows the model with the model error;
+- the load bands, the peak stress and the safety factor also carry `between_test_scale`. A change of the whole
+  response moves every load together, so the fit cannot see it and the held-out checks do not use it.
+
+`use_calibration: false` turns it off, and an explicit `model_error_fraction` keeps only the scale. The report says which calibration it used, and the Workbench
 says whether the bands rest on a measured or an assumed model error. Loads default to the brief's, times
 `load_scale`; each test can name its own loads and supports, so tests with and without a prop go into one
 calibration. On Validate → **Sensor readings of a part**, *Have readings under known loads?* calibrates from one
@@ -166,25 +184,31 @@ person its findings and questions, and pass the confirmed brief on; nothing in F
   and without a removable prop (J. C. Jiménez Fernández and M. Ezquerro, [doi:10.5281/zenodo.22686007](https://doi.org/10.5281/zenodo.22686007),
   CC-BY-4.0). Same geometry as [Study 3](open-source-3d-studies.md), TET10 mesh at 64 mm, E = 210 GPa; the left column
   foot clamped, the right one a pin (y, z held), the prop feet held in z. Test 1 (120 moments, 480 readings) calibrates;
-  tests 2 and 3 (40 moments) are blind. The jack load cells are the truth and the twin never sees them.
+  it puts the jacks on one after another. Tests 2 and 3 (60 moments) are blind. The jack load cells are the truth and
+  the twin never sees them.
     - Calibration: the beam reads 0.96 times the model, and the model error left is 6.9% of a reading (3 to 10% by
-      channel). The clamped-only model of the first release was 30 to 70% off and refused every moment.
-    - Open question (which of the three jacks push, and is the prop in?): four channels cannot tell three jacks and
-      two support states apart within a 7% model error, and the twin says so. No moment is identified, so none is
-      wrong; the twin names the explanations it cannot separate.
-    - Known setup (the supports and the jacks in use are stated, the twin finds how much each pushes): about half the
-      moments are identified, and their jack loads are within 0.8 kN RMS of jacks pushing up to about 10 kN.
-    - The 90% bands are still too narrow on this beam: they held the true jack load about 6 times in 10, not 9. The
-      model error depends on where the load sits, and one calibration test averages over that. Calibrating with each
-      jack alone, or adding a channel, is the way to tighter honest bands.
+      channel). The model has some jack-to-channel paths badly wrong: the channel nearest the left column reads 0.25
+      times what the model says for the far jack with the prop in. The test learns all 24 jack-channel paths (three
+      jacks, four channels, prop in and out), leaving 2.6 to 5.8% of a reading. With one test, the change from test to
+      test is assumed at 6.9%; the blind tests do read mostly 5 to 13% less than test 1 for the same jack loads.
+    - Open question (which of the three jacks push, and is the prop in?): four channels mostly cannot tell three jacks
+      and two prop states apart, and the twin says so. The 9 identified moments have the right jacks and loads within
+      their bands; one of them names the wrong prop state (with the right load, 8.1 kN against 8.3 kN).
+    - Known setup (the supports and the jacks in use are stated, the twin finds how much each pushes): three moments
+      in four are identified, and the 90% bands hold the true jack load 64 times in 72 (89%), counting the "up to"
+      load for a jack the answer leaves out. Ten of the 13 refusals are on test 3 without the prop, which departs from
+      test 1's response more than the others; the twin says no explanation predicts the held-out readings.
+    - Before the learned influence and the test-to-test spread, the same 60 moments gave 30 identified, a jack error
+      of 0.93 kN RMS and bands that held the truth 26 times in 44 (59%).
 
-  | Blind, tests 2 and 3, 40 moments | Open question | Known setup |
+  | Blind, tests 2 and 3, 60 moments | Open question | Known setup |
   |---|---|---|
-  | Identified / ambiguous / refused | 0 / 20 / 20 | 21 / 0 / 19 |
-  | Identified with the wrong jacks or supports | 0 | 1 of 21 |
-  | Jack load error, RMS | | 0.82 kN |
-  | Total load error, median | | 6.7% |
-  | True jack load inside the 90% band | | 18 of 31 |
+  | Identified / ambiguous / refused | 9 / 44 / 7 | 45 / 2 / 13 |
+  | Identified with the wrong jacks | 0 | 1 of 45 |
+  | Identified with the wrong prop state | 1 of 9 (load right) | stated |
+  | Jack load error, RMS | 0.26 kN | 0.78 kN |
+  | Total load error, median | 2.7% | 3.9% |
+  | True jack load inside the 90% band | 14 of 14 | 64 of 72 |
 
   The run is in `scripts/studies_3d/sum4re_sensor_twin_check.py`; its output is
   [`sum4re_sensor_twin_summary.json`](assets/studies_3d/sum4re_sensor_twin_summary.json).
@@ -197,9 +221,11 @@ person its findings and questions, and pass the confirmed brief on; nothing in F
   explained by a wrong one; the held-out check catches many such cases, not all.
 - Stress near a clamp or a sharp corner depends on the mesh. Keep gauges away from both, or expect a refusal that
   names them.
-- Without a calibration the bands assume a 2% model error, which a real structure can exceed several times. With a
-  calibration the model error is measured, but as independent noise per reading; an error that depends on the load
-  pattern makes the bands narrower than they should be (6 in 10 instead of 9 in 10 on the SUM4Re beam).
+- Without a calibration the bands assume a 2% model error, which a real structure can exceed several times.
+- The learned influence holds for the loads, supports and sensors of the known-load test. A load on another face, in
+  another direction, or a moved sensor falls back to the model and its error.
+- With one known-load test, the change from test to test is assumed, not measured. If the part changes more between
+  tests than the model was off, the bands are too narrow; a second test on the same supports measures it.
 - Candidate ranking (`design.rank_candidates_3d`) does not carry pins and rollers over to other parts yet; it refuses
   a brief with a supported face rather than clamp it.
 - A result is a numerical inference from the readings under the model, not a measurement of the field and not an

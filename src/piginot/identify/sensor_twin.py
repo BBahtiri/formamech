@@ -87,6 +87,30 @@ class TwinSettings:
     # Model error per sensor id, measured by :func:`calibrate`; a sensor not listed
     # gets ``model_error_fraction``. A gage where the model is worse counts less.
     model_error_by_sensor: Mapping[str, float] = field(default_factory=dict)
+    # How each calibrated load reaches each sensor, learned from a known-load test:
+    # ``influence_key(supports, column)`` -> {sensor id: (factor on the model's
+    # reading, its standard deviation)}. A reading uses it only when every load of
+    # the explanation has a factor for its sensor; it then gets
+    # ``influence_error_by_sensor`` instead of the model error, plus what the test
+    # left open about the factors.
+    influence: Mapping[str, Mapping[str, tuple[float, float]]] = field(
+        default_factory=dict
+    )
+    influence_error_by_sensor: Mapping[str, float] = field(default_factory=dict)
+    # How much the part's response may change from one test to the next, as a share
+    # of every load together. It is invisible in the residuals of one moment (all
+    # loads absorb it), so it widens the bands, not the checks.
+    between_test_scale: float = 0.0
+
+
+def support_key(supports: Sequence[str]) -> str:
+    """One string for a set of held faces, in any order."""
+    return ",".join(sorted(supports))
+
+
+def influence_key(supports: Sequence[str], column: LoadColumn) -> str:
+    """The key of a learned influence in :attr:`TwinSettings.influence`."""
+    return f"{support_key(supports)}#{column.key}"
 
 
 @dataclass(frozen=True)
@@ -312,11 +336,48 @@ def reconstruct(
     scale = float(cfg.response_scale)
     if not (math.isfinite(scale) and scale > 0.0):
         raise ObservationError("response_scale must be a positive number")
+    tau = float(cfg.between_test_scale)
+    if not (math.isfinite(tau) and tau >= 0.0):
+        raise ObservationError("between_test_scale must be zero or a positive number")
+
+    ids = [r.sensor_id for r in obs.readings]
+
+    def learned_rows(h: Hypothesis) -> NDArray[np.bool_]:
+        # A reading follows the learned influence only if every load of ``h`` has a
+        # factor for its sensor; otherwise it follows the model, with its error.
+        maps = [
+            cfg.influence.get(influence_key(models[h.support_index].clamped_faces, c))
+            for c in h.columns
+        ]
+        if not maps or any(mp is None for mp in maps):
+            return np.zeros(m, dtype=bool)
+        return np.array(
+            [
+                all(sid in mp for mp in maps if mp is not None)
+                and sid in cfg.influence_error_by_sensor
+                for sid in ids
+            ]
+        )
+
+    learned = {h.hypothesis_id: learned_rows(h) for h in hypotheses}
+
+    coef_sd: dict[str, FloatArray] = {}
 
     def design(h: Hypothesis) -> FloatArray:
         model = models[h.support_index]
         u_cols = np.stack([model.response(c)[0] for c in h.columns], axis=1)
-        return np.asarray(scale * (h_mat @ u_cols), dtype=np.float64)
+        g = np.asarray(scale * (h_mat @ u_cols), dtype=np.float64)
+        rows_l = learned[h.hypothesis_id]
+        open_part = np.zeros_like(g)
+        if np.any(rows_l):
+            for j, c in enumerate(h.columns):
+                mp = cfg.influence[influence_key(model.clamped_faces, c)]
+                for i in np.nonzero(rows_l)[0]:
+                    factor, factor_sd = mp[ids[i]]
+                    open_part[i, j] = g[i, j] * float(factor_sd)
+                    g[i, j] *= float(factor)
+        coef_sd[h.hypothesis_id] = open_part
+        return g
 
     designs = {h.hypothesis_id: design(h) for h in hypotheses}
 
@@ -342,22 +403,29 @@ def reconstruct(
             )
 
     noise_sigma = sigma.copy()
-    fractions = np.array(
+    scale_w = np.zeros(m)
+    for kind in ("strain", "displacement"):
+        sel = kinds == kind
+        if np.any(sel):
+            floor = 0.1 * float(np.sqrt(np.mean(values[sel] ** 2)))
+            scale_w[sel] = np.maximum(np.abs(values[sel]), floor)
+    model_fraction = np.array(
         [
-            float(cfg.model_error_by_sensor.get(r.sensor_id, cfg.model_error_fraction))
-            for r in obs.readings
+            float(cfg.model_error_by_sensor.get(sid, cfg.model_error_fraction))
+            for sid in ids
         ]
     )
-    if np.any(fractions > 0.0):
-        for kind in ("strain", "displacement"):
-            sel = kinds == kind
-            if not np.any(sel):
-                continue
-            rms = float(np.sqrt(np.mean(values[sel] ** 2)))
-            floor = 0.1 * rms
-            model_sd = fractions[sel] * np.maximum(np.abs(values[sel]), floor)
-            sigma[sel] = np.sqrt(sigma[sel] ** 2 + model_sd**2)
-    b = values / sigma
+    learned_fraction = np.array(
+        [float(cfg.influence_error_by_sensor.get(sid, 0.0)) for sid in ids]
+    )
+
+    def sigma_of(h: Hypothesis) -> FloatArray:
+        frac = np.where(learned[h.hypothesis_id], learned_fraction, model_fraction)
+        return np.asarray(
+            np.sqrt(noise_sigma**2 + (frac * scale_w) ** 2), dtype=np.float64
+        )
+
+    sigmas = {h.hypothesis_id: sigma_of(h) for h in hypotheses}
     folds = _folds(groups, max(2, min(cfg.folds, len(set(groups)))), cfg.seed)
 
     def prior_for(h: Hypothesis) -> FloatArray:
@@ -374,8 +442,19 @@ def reconstruct(
     fits: dict[str, _Fit] = {}
     heldout_z: dict[str, FloatArray] = {}
     for h in hypotheses:
-        a = designs[h.hypothesis_id] / sigma[:, None]
+        sigma_h = sigmas[h.hypothesis_id]
         prior = prior_for(h)
+        open_part = coef_sd[h.hypothesis_id]
+        if np.any(open_part):
+            # What the test left open about the learned factors, at the loads this
+            # explanation needs.
+            first = _fit(
+                designs[h.hypothesis_id] / sigma_h[:, None], values / sigma_h, prior
+            )
+            sigma_h = np.sqrt(sigma_h**2 + (open_part**2) @ (first.mean**2))
+            sigmas[h.hypothesis_id] = sigma_h
+        a = designs[h.hypothesis_id] / sigma_h[:, None]
+        b = values / sigma_h
         full = _fit(a, b, prior)
         fits[h.hypothesis_id] = full
         z = np.full(m, np.nan)
@@ -468,7 +547,16 @@ def reconstruct(
     )
 
     fit = fits[chosen.hypothesis_id]
+    sigma = sigmas[chosen.hypothesis_id]
     model = models[chosen.support_index]
+
+    def band_cov(f: _Fit) -> FloatArray:
+        # A change of the whole response from one test to the next moves every load
+        # together; the fit cannot see it, so it is added to the bands only.
+        if tau <= 0.0:
+            return f.cov
+        return np.asarray(f.cov + tau**2 * np.outer(f.mean, f.mean), dtype=np.float64)
+
     reasons: list[str] = []
     warnings: list[str] = []
     verdict = IdentificationVerdict.IDENTIFIED
@@ -536,7 +624,7 @@ def reconstruct(
     vm_mean = von_mises_from_voigt(s_mean)
     rng = np.random.default_rng(cfg.seed)
     draws = rng.multivariate_normal(
-        fit.mean, fit.cov, size=cfg.draws, method="cholesky"
+        fit.mean, band_cov(fit), size=cfg.draws, method="cholesky"
     )
     vm_draws = von_mises_from_voigt(np.einsum("dp,pnk->dnk", draws, s_basis))
     u_draws = (u_basis @ draws.T).T.reshape(cfg.draws, -1, 3)
@@ -598,8 +686,8 @@ def reconstruct(
         )
     most = max(h.n_params for h in hypotheses)
     if reasons and m < most + 2 and not any("too few" in r for r in reasons):
-        reasons.insert(
-            0,
+        # Advice on the sensors, after what actually went wrong.
+        reasons.append(
             f"{m} readings are too few to test explanations with up to {most} unknown "
             f"loads; at least {most + 2} are needed, and more spread over the part help",
         )
@@ -610,9 +698,10 @@ def reconstruct(
     # load or the peak stress by more than the selected answer's own band makes the
     # answer depend on an assumption the readings do not test.
     alternatives: list[dict[str, Any]] = []
+    same_answer_supports: list[str] = []
     if not reasons and len(tied) == 1:
         peak_lo, peak_hi = np.percentile(peak_draws, [5.0, 95.0])
-        chosen_forces = _face_forces(chosen, model, fit.mean, fit.cov)
+        chosen_forces = _face_forces(chosen, model, fit.mean, band_cov(fit))
         total = sum(float(np.linalg.norm(v)) for v, _ in chosen_forces.values())
         slack = cfg.model_error_fraction
         for r in rows:
@@ -632,7 +721,7 @@ def reconstruct(
             alt_model = models[h.support_index]
             _, s_alt = combined_response(alt_model, h.columns, alt_fit.mean)
             alt_peak = float(von_mises_from_voigt(s_alt).max())
-            alt_forces = _face_forces(h, alt_model, alt_fit.mean, alt_fit.cov)
+            alt_forces = _face_forces(h, alt_model, alt_fit.mean, band_cov(alt_fit))
             moved: list[str] = []
             for face in sorted(set(chosen_forces) | set(alt_forces)):
                 v_c, sd_c = chosen_forces.get(face, (np.zeros(3), 0.0))
@@ -648,6 +737,8 @@ def reconstruct(
                 peak_lo * (1.0 - slack) <= alt_peak <= peak_hi * (1.0 + slack)
             )
             if not moved and not peak_out:
+                if h.support_index != chosen.support_index:
+                    same_answer_supports.append(r["label"])
                 continue
             alternatives.append(
                 {
@@ -663,6 +754,52 @@ def reconstruct(
                 }
             )
         alternatives.sort(key=lambda x: -abs(x["peak_von_mises_mpa"] - peak_mean))
+        if same_answer_supports and not alternatives:
+            warnings.append(
+                "the readings do not tell the supports apart: "
+                + "; ".join(same_answer_supports[:2])
+                + " fits as well and gives the same loads and peak stress within the "
+                "bands, so where the part is held is not established"
+            )
+
+    # A candidate face the answer leaves unloaded may still carry a load the readings
+    # cannot see: the same explanation plus that face says how much at most.
+    left_out: list[dict[str, Any]] = []
+    candidates_here = dict.fromkeys(
+        f
+        for h in hypotheses
+        if h.support_index == chosen.support_index
+        for f in h.load_faces
+    )
+    for face in candidates_here:
+        if face in chosen.load_faces:
+            continue
+        wider = next(
+            (
+                h
+                for h in hypotheses
+                if h.support_index == chosen.support_index
+                and h.parametrization == chosen.parametrization
+                and set(h.load_faces) == set(chosen.load_faces) | {face}
+            ),
+            None,
+        )
+        if wider is None:
+            left_out.append({"face_tag": face, "upper_90_n": None, "tested": False})
+            continue
+        w_fit = fits[wider.hypothesis_id]
+        w_forces = _face_forces(
+            wider, models[wider.support_index], w_fit.mean, band_cov(w_fit)
+        )
+        v_w, sd_w = w_forces[face]
+        left_out.append(
+            {
+                "face_tag": face,
+                "upper_90_n": float(np.linalg.norm(v_w) + 1.645 * sd_w),
+                "tested": True,
+                "with": wider.hypothesis_id,
+            }
+        )
 
     if reasons:
         verdict = IdentificationVerdict.REFUSED
@@ -688,7 +825,7 @@ def reconstruct(
             tied_peaks[alt["hypothesis_id"]] = alt["peak_von_mises_mpa"]
 
     loads: list[dict[str, Any]] = []
-    sd = np.sqrt(np.diag(fit.cov))
+    sd = np.sqrt(np.diag(band_cov(fit)))
     k = 0
     for face in chosen.load_faces:
         area = model.face_area_mm2(face)
@@ -728,7 +865,7 @@ def reconstruct(
             )
             k += 1
 
-    predicted = operator.apply(u_mean)
+    predicted = designs[chosen.hypothesis_id] @ fit.mean
     z_ho = heldout_z[chosen.hypothesis_id]
     sensors = [
         {
@@ -780,6 +917,9 @@ def reconstruct(
                 for kind, src in sorted(sources.items())
             },
             "model_error_fraction": cfg.model_error_fraction,
+            # Readings of the selected explanation that follow the response learned
+            # from a known-load test rather than the model.
+            "readings_on_learned_response": int(learned[chosen.hypothesis_id].sum()),
         },
         "settings": {
             "folds": len(folds),
@@ -791,6 +931,8 @@ def reconstruct(
             "prior_force_n": cfg.prior_force_n,
             "model_error_fraction": cfg.model_error_fraction,
             "response_scale": scale,
+            "between_test_scale": tau,
+            "learned_influences": sum(len(v) for v in cfg.influence.values()),
             "draws": cfg.draws,
             "seed": cfg.seed,
         },
@@ -808,6 +950,9 @@ def reconstruct(
             "safety": safety,
             "informed_fraction_of_nodes": float(np.mean(informed > 0.5)),
             "peak_von_mises_of_equal_explanations_mpa": tied_peaks,
+            # Candidate faces the answer leaves unloaded, with the most load (90%)
+            # the readings allow on each.
+            "unloaded_candidate_faces": left_out,
         },
         "plausible_alternatives": alternatives,
         "sensors": sensors,
@@ -863,39 +1008,65 @@ def reconstruct(
     return TwinOutcome(report=report, fields=fields, proposed_brief=proposed)
 
 
-CALIBRATION_SCHEMA: Final = "formamech.sensor-twin-calibration-v1"
+CALIBRATION_SCHEMA: Final = "formamech.sensor-twin-calibration-v2"
+# Prior spread of the correction a known-load test may make to how one load reaches
+# one sensor, and the largest spread left after the test for the correction to be
+# used. A load the test never varied keeps the model.
+INFLUENCE_PRIOR_SD: Final = 0.5
+INFLUENCE_MAX_SD: Final = 0.25
 
 
 @dataclass(frozen=True)
 class KnownLoadCase:
-    """Readings taken while known loads act on the part: a proof-load or a lab test."""
+    """Readings taken while known loads act on the part: a proof-load or a lab test.
+
+    Cases of one test share ``test``. Two or more tests on the same supports measure
+    how much the part changes from one test to the next.
+    """
 
     observation: SensorObservation
     model: LinearPartModel
     columns: tuple[LoadColumn, ...]
     amplitudes: tuple[float, ...]
+    test: str = ""
 
 
 def calibrate(cases: Sequence[KnownLoadCase]) -> dict[str, Any]:
     """How far the model is from the part, measured on readings under known loads.
 
-    One factor maps the model's readings onto the measured ones (a stiffness or a
-    gage factor the model does not have). What remains after that factor, less the
-    sensor noise, is the model error, as a share of each reading in the same form
-    the twin adds it: ``f * max(|y|, 0.1 * rms)``. Both go into :class:`TwinSettings`
-    as ``response_scale`` and ``model_error_fraction``.
+    Three things are measured, from the coarsest to the finest:
+
+    * one factor that maps the model's readings onto the measured ones (a stiffness
+      or a gage factor the model does not have), with the model error left after it
+      as a share of each reading, ``f * max(|y|, 0.1 * rms)``;
+    * how each load of the test reaches each sensor: a factor per load and sensor on
+      the model's reading, where the test varied that load enough to tell, with the
+      error left after it;
+    * how much the whole response changes from one test to the next. Two or more
+      tests on the same supports measure it; with one, it is taken as large as the
+      model error before these corrections, and the calibration says so.
     """
     if not cases:
         raise ObservationError("calibration needs at least one test with known loads")
-    measured: list[FloatArray] = []
-    predicted: list[FloatArray] = []
-    sigmas: list[FloatArray] = []
-    floors: list[FloatArray] = []
+    contrib: list[dict[str, float]] = []
+    measured: list[float] = []
+    predicted: list[float] = []
+    sigmas: list[float] = []
+    floors: list[float] = []
     ids: list[str] = []
+    groups: list[str] = []
+    tests: list[str] = []
+    specs: dict[str, tuple[str, ...]] = {}
+    columns_of: dict[str, list[str]] = {}
     for case in cases:
         obs = case.observation
+        if len(case.columns) != len(case.amplitudes):
+            raise ObservationError("give one known amplitude for every known load")
         operator = build_sensor_operator(case.model.mesh, obs.readings)
-        u, _ = combined_response(case.model, case.columns, case.amplitudes)
+        parts = [
+            float(a) * operator.apply(case.model.response(c)[0])
+            for c, a in zip(case.columns, case.amplitudes, strict=True)
+        ]
         y = np.array([r.value for r in obs.readings], dtype=np.float64)
         kinds = np.array([r.kind for r in obs.readings])
         floor = np.zeros_like(y)
@@ -903,17 +1074,28 @@ def calibrate(cases: Sequence[KnownLoadCase]) -> dict[str, Any]:
             sel = kinds == kind
             if np.any(sel):
                 floor[sel] = 0.1 * float(np.sqrt(np.mean(y[sel] ** 2)))
-        measured.append(y)
-        predicted.append(operator.apply(u))
-        sigmas.append(
-            np.array([r.sigma or 0.0 for r in obs.readings], dtype=np.float64)
-        )
-        floors.append(np.maximum(np.abs(y), floor))
-        ids.extend(r.sensor_id for r in obs.readings)
-    y_all = np.concatenate(measured)
-    p_all = np.concatenate(predicted)
-    s_all = np.concatenate(sigmas)
-    w_all = np.concatenate(floors)
+        key = support_key(case.model.clamped_faces)
+        specs.setdefault(key, tuple(case.model.clamped_faces))
+        cols = columns_of.setdefault(key, [])
+        for c in case.columns:
+            if c.key not in cols:
+                cols.append(c.key)
+        for i, r in enumerate(obs.readings):
+            row: dict[str, float] = {}
+            for c, part in zip(case.columns, parts, strict=True):
+                row[c.key] = row.get(c.key, 0.0) + float(part[i])
+            contrib.append(row)
+            measured.append(float(y[i]))
+            predicted.append(float(sum(row.values())))
+            sigmas.append(float(r.sigma or 0.0))
+            floors.append(float(max(abs(y[i]), floor[i])))
+            ids.append(r.sensor_id)
+            groups.append(key)
+            tests.append(case.test)
+    y_all = np.array(measured)
+    p_all = np.array(predicted)
+    s_all = np.array(sigmas)
+    w_all = np.array(floors)
     if y_all.size < 3:
         raise ObservationError("calibration needs at least three readings")
     denom = float(p_all @ p_all)
@@ -939,43 +1121,175 @@ def calibrate(cases: Sequence[KnownLoadCase]) -> dict[str, Any]:
         loglik = -0.5 * np.sum(np.log(var) + resid[None, mask] ** 2 / var, axis=1)
         return float(grid[int(np.argmax(loglik))])
 
+    sensor_ids = list(dict.fromkeys(ids))
+    of_sensor = {sid: np.array([i == sid for i in ids]) for sid in sensor_ids}
+
+    def by_sensor(resid: FloatArray) -> tuple[float, dict[str, float | None]]:
+        # With a handful of readings a sensor's own share is noise; it then takes
+        # the shared one.
+        pooled = max(share(resid), 0.005)
+        own = {
+            sid: (max(share(resid, sel), 0.005) if sel.sum() >= 10 else None)
+            for sid, sel in of_sensor.items()
+        }
+        return pooled, own
+
     resid = y_all - scale * p_all
-    per_sensor = []
-    for sid in dict.fromkeys(ids):
-        sel = np.array([i == sid for i in ids])
-        per_sensor.append(
-            {
-                "sensor_id": sid,
-                "readings": int(sel.sum()),
-                # With a handful of readings a sensor's own share is noise; it then
-                # takes the shared one.
-                "model_error_fraction": max(share(resid, sel), 0.005)
-                if sel.sum() >= 10
-                else None,
-                "rms_relative_residual": float(
-                    np.sqrt(
-                        np.mean((resid[sel] / np.maximum(w_all[sel], 1.0e-300)) ** 2)
-                    )
-                ),
-            }
+    fraction, own_fraction = by_sensor(resid)
+    per_sensor = [
+        {
+            "sensor_id": sid,
+            "readings": int(sel.sum()),
+            "model_error_fraction": own_fraction[sid],
+            "rms_relative_residual": float(
+                np.sqrt(np.mean((resid[sel] / np.maximum(w_all[sel], 1.0e-300)) ** 2))
+            ),
+        }
+        for sid, sel in of_sensor.items()
+    ]
+
+    # How each load reaches each sensor: y = sum_j scale * x_j * (1 + d_j) + e per
+    # sensor and support set, with a broad prior on d and the error left after it
+    # re-estimated a few times.
+    rho = {sid: (own_fraction[sid] or fraction) for sid in sensor_ids}
+    cells = [
+        (key, sid, np.array([g == key for g in groups]) & of_sensor[sid])
+        for key in columns_of
+        for sid in sensor_ids
+    ]
+    learned: dict[tuple[str, str], tuple[FloatArray, FloatArray]] = {}
+    fitted = scale * p_all
+    left = resid.copy()
+    rho_pooled = fraction
+    for _ in range(3):
+        for key, sid, sel in cells:
+            if not np.any(sel):
+                continue
+            cols = columns_of[key]
+            x = scale * np.array(
+                [[contrib[i].get(c, 0.0) for c in cols] for i in np.nonzero(sel)[0]]
+            )
+            sd = np.sqrt(s_all[sel] ** 2 + (rho[sid] * w_all[sel]) ** 2)
+            sd = np.maximum(sd, 1.0e-300)
+            a = x / sd[:, None]
+            prec = a.T @ a + np.eye(len(cols)) / INFLUENCE_PRIOR_SD**2
+            cov = np.linalg.inv(prec)
+            d = cov @ a.T @ ((y_all[sel] - x.sum(axis=1)) / sd)
+            learned[(key, sid)] = (d, cov)
+            fitted[sel] = x @ (1.0 + d)
+            left[sel] = y_all[sel] - fitted[sel]
+        rho_pooled, own_rho = by_sensor(left)
+        rho = {sid: (own_rho[sid] or rho_pooled) for sid in sensor_ids}
+
+    influence = []
+    for key, cols in columns_of.items():
+        for j, col in enumerate(cols):
+            factors: dict[str, float] = {}
+            spread: dict[str, float] = {}
+            for sid in sensor_ids:
+                if (key, sid) not in learned:
+                    continue
+                d, cov = learned[(key, sid)]
+                sd_j = float(math.sqrt(max(cov[j, j], 0.0)))
+                if sd_j < INFLUENCE_MAX_SD:
+                    factors[sid] = float(1.0 + d[j])
+                    spread[sid] = sd_j
+            if factors:
+                influence.append(
+                    {
+                        "supports": list(specs[key]),
+                        "column": col,
+                        "factors": factors,
+                        "factor_sd": spread,
+                    }
+                )
+
+    # From one test to the next: one factor per test on the learned response, and
+    # their spread on each set of supports.
+    logs: list[float] = []
+    dof = 0
+    test_count = len(set(tests))
+    for key in columns_of:
+        in_group = np.array([g == key for g in groups])
+        labels = sorted({t for t, g in zip(tests, groups, strict=True) if g == key})
+        if len(labels) < 2:
+            continue
+        lam = []
+        for t in labels:
+            sel = in_group & np.array([x == t for x in tests])
+            den = float(fitted[sel] @ fitted[sel])
+            if den > 0.0:
+                lam.append(math.log(max(float(fitted[sel] @ y_all[sel]) / den, 1.0e-6)))
+        if len(lam) >= 2:
+            logs.extend(np.array(lam) - float(np.mean(lam)))
+            dof += len(lam) - 1
+    if dof >= 2:
+        between = max(float(math.sqrt(sum(v * v for v in logs) / dof)), 0.005)
+        between_source = (
+            f"measured from {test_count} tests: the spread of one factor per test on "
+            "the learned response"
         )
-    fraction = max(share(resid), 0.005)
+    else:
+        between = fraction
+        between_source = (
+            "assumed, not measured: taken as large as the model error before the "
+            "learned response; a second known-load test on the same supports measures it"
+        )
+
     doc: dict[str, Any] = {
         "schema": CALIBRATION_SCHEMA,
         "response_scale": scale,
         "model_error_fraction": fraction,
         "model_error_fraction_without_scale": share(y_all - p_all),
         "cases": len(cases),
+        "tests": test_count,
         "readings": int(y_all.size),
         "per_sensor": per_sensor,
+        "influence": influence,
+        "influence_error_fraction": rho_pooled,
+        "influence_error_by_sensor": rho,
+        "between_test_scale": between,
+        "between_test_scale_source": between_source,
         "note": (
             "The scale maps the model's readings onto the part's; the model error is "
             "what remains of each reading after it, less the stated sensor noise. The "
+            "learned influence corrects how each tested load reaches each sensor, and "
+            "its error is what remains after that. The between-test scale widens the "
+            "load bands for a change of the whole response from test to test. The "
             "per-sensor residuals include the noise."
         ),
     }
     doc["receipt_sha256"] = identification_receipt(doc)
     return doc
+
+
+def calibrated_settings(doc: Mapping[str, Any], **overrides: Any) -> TwinSettings:
+    """Twin settings that use a calibration made by :func:`calibrate`."""
+    influence: dict[str, dict[str, tuple[float, float]]] = {}
+    for item in doc.get("influence", []):
+        key = f"{support_key(item['supports'])}#{item['column']}"
+        spread = item.get("factor_sd", {})
+        influence[key] = {
+            str(k): (float(v), float(spread.get(k, 0.0)))
+            for k, v in item["factors"].items()
+        }
+    values: dict[str, Any] = {
+        "response_scale": float(doc["response_scale"]),
+        "model_error_fraction": float(doc["model_error_fraction"]),
+        "model_error_by_sensor": {
+            str(p["sensor_id"]): float(p["model_error_fraction"])
+            for p in doc.get("per_sensor", [])
+            if p.get("model_error_fraction") is not None
+        },
+        "influence": influence,
+        "influence_error_by_sensor": {
+            str(k): float(v)
+            for k, v in doc.get("influence_error_by_sensor", {}).items()
+        },
+        "between_test_scale": float(doc.get("between_test_scale", 0.0)),
+    }
+    values.update(overrides)
+    return TwinSettings(**values)
 
 
 def combined_response(

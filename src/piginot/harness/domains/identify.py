@@ -214,6 +214,7 @@ def _register(reg: CapabilityRegistry) -> None:
         )
         from piginot.identify.sensor_twin import (
             TwinSettings,
+            calibrated_settings,
             enumerate_hypotheses,
             reconstruct,
         )
@@ -297,24 +298,21 @@ def _register(reg: CapabilityRegistry) -> None:
         calibration = None
         if bool(args.get("use_calibration", True)):
             calibration = _load_calibration(ws, material)
-        if calibration is not None:
+        if calibration is not None and "model_error_fraction" in args:
+            # A stated model error replaces the measured ones; only the scale stays.
+            settings = dataclasses.replace(
+                settings, response_scale=float(calibration["response_scale"])
+            )
+        elif calibration is not None:
+            learned = calibrated_settings(calibration)
             settings = dataclasses.replace(
                 settings,
-                response_scale=float(calibration["response_scale"]),
-                model_error_fraction=(
-                    float(args["model_error_fraction"])
-                    if "model_error_fraction" in args
-                    else float(calibration["model_error_fraction"])
-                ),
-                model_error_by_sensor=(
-                    {}
-                    if "model_error_fraction" in args
-                    else {
-                        str(p["sensor_id"]): float(p["model_error_fraction"])
-                        for p in calibration.get("per_sensor", [])
-                        if p.get("model_error_fraction") is not None
-                    }
-                ),
+                response_scale=learned.response_scale,
+                model_error_fraction=learned.model_error_fraction,
+                model_error_by_sensor=learned.model_error_by_sensor,
+                influence=learned.influence,
+                influence_error_by_sensor=learned.influence_error_by_sensor,
+                between_test_scale=learned.between_test_scale,
             )
             ctx.record_resolved_argument(
                 "model_error_fraction", settings.model_error_fraction
@@ -361,6 +359,16 @@ def _register(reg: CapabilityRegistry) -> None:
                 "response_scale": calibration["response_scale"],
                 "model_error_fraction": calibration["model_error_fraction"],
                 "cases": calibration["cases"],
+                "tests": calibration.get("tests", 1),
+                "learned_influences": sum(
+                    len(item.get("factors", {}))
+                    for item in calibration.get("influence", [])
+                ),
+                "between_test_scale": settings.between_test_scale,
+                "between_test_scale_source": calibration.get(
+                    "between_test_scale_source"
+                ),
+                "used_as_measured": "model_error_fraction" not in args,
             }
         )
 
@@ -548,7 +556,7 @@ def _register(reg: CapabilityRegistry) -> None:
         default_support = _brief_supports(brief)
         raw_cases = args["cases"]
         models: dict[tuple[str, ...], Any] = {}
-        specs: list[tuple[Any, tuple[str, ...], list[Any], str]] = []
+        specs: list[tuple[Any, tuple[str, ...], list[Any], str, str]] = []
         for i, case in enumerate(raw_cases):
             if "clamped_faces" in case or "supported_faces" in case:
                 support = _supports(
@@ -567,7 +575,15 @@ def _register(reg: CapabilityRegistry) -> None:
             loads = _known_loads(
                 case.get("loads"), brief, float(case.get("load_scale", 1.0)), mesh
             )
-            specs.append((obs, support, loads, ctx.relative_path(path)))
+            specs.append(
+                (
+                    obs,
+                    support,
+                    loads,
+                    ctx.relative_path(path),
+                    str(case.get("test", "")),
+                )
+            )
             models.setdefault(support, None)
         ctx.check_dofs(len(mesh.nodes) * 3)
         ctx.check_mesh_3d(mesh)
@@ -578,7 +594,7 @@ def _register(reg: CapabilityRegistry) -> None:
             )
         cases: list[KnownLoadCase] = []
         provenance: list[dict[str, Any]] = []
-        for obs, support, loads, rel in specs:
+        for obs, support, loads, rel, test in specs:
             model = models[support]
             cols: list[LoadColumn] = []
             amps: list[float] = []
@@ -590,10 +606,11 @@ def _register(reg: CapabilityRegistry) -> None:
                 else:
                     cols.append(LoadColumn(f.face_tag, "pressure"))
                     amps.append(float(f.pressure_mpa or 0.0))
-            cases.append(KnownLoadCase(obs, model, tuple(cols), tuple(amps)))
+            cases.append(KnownLoadCase(obs, model, tuple(cols), tuple(amps), test))
             provenance.append(
                 {
                     "readings_path": rel,
+                    "test": test,
                     "observation_sha256": obs.observation_sha256,
                     "held_faces": list(support),
                     "loads": [
@@ -628,6 +645,13 @@ def _register(reg: CapabilityRegistry) -> None:
         ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
         ctx.set_receipt(str(doc["receipt_sha256"]))
         scale = float(doc["response_scale"])
+        pairs = sum(len(item["factors"]) for item in doc["influence"])
+        between = 100.0 * float(doc["between_test_scale"])
+        between_how = (
+            "measured"
+            if str(doc["between_test_scale_source"]).startswith("measured")
+            else "assumed until a second test on the same supports measures it"
+        )
         return {
             **doc,
             "workspace_dir": ctx.relative_path(ws.root),
@@ -635,8 +659,12 @@ def _register(reg: CapabilityRegistry) -> None:
             "note": (
                 f"The part reads {scale:.3f} times what the model predicts, and the model "
                 f"is off by about {100 * float(doc['model_error_fraction']):.1f}% of a "
-                "reading after that. identify.reconstruct_from_sensors_3d now uses both "
-                "for this part."
+                f"reading after that. The test also showed how its loads reach the "
+                f"sensors ({pairs} load-sensor pairs), leaving "
+                f"{100 * float(doc['influence_error_fraction']):.1f}% of a reading. The "
+                f"bands allow {between:.1f}% for a change of the whole response from one "
+                f"test to the next ({between_how}). identify.reconstruct_from_sensors_3d "
+                "now uses all of this for this part."
             ),
         }
 
@@ -650,9 +678,14 @@ def _register(reg: CapabilityRegistry) -> None:
                 "part (a proof-load or lab test with load cells) and compares them with "
                 "the model's prediction for those loads. Returns one response scale (the "
                 "part reads this many times what the model predicts) and the model error "
-                "left after it, as a share of each reading. The sensor twin of this part "
-                "then uses both, so its bands carry the real model error instead of an "
-                "assumed 2%. Loads default to the design brief's, times load_scale."
+                "left after it, as a share of each reading; where the test varied a load "
+                "enough, how that load reaches each sensor; and how much the whole "
+                "response may change from one test to the next (measured when two or "
+                "more tests share the supports, assumed otherwise). The sensor twin of "
+                "this part then uses all of it, so its bands carry the real model error "
+                "instead of an assumed 2%. Loads default to the design brief's, times "
+                "load_scale. Load the faces one after another in the test (as with "
+                "jacks), so the twin can learn each one."
             ),
             input_schema={
                 "type": "object",
@@ -693,6 +726,14 @@ def _register(reg: CapabilityRegistry) -> None:
                                 },
                                 "clamped_faces": _FACE_LIST,
                                 "supported_faces": _SUPPORT_LIST,
+                                "test": {
+                                    "type": "string",
+                                    "description": (
+                                        "Name of the test this case was read in. Two or "
+                                        "more tests on the same supports measure how much "
+                                        "the part changes from one test to the next."
+                                    ),
+                                },
                             },
                             "additionalProperties": False,
                         },
