@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed (wording of claims)
+
+- **No result is reported as passing a draft standard.** SAE ARP6983 / EUROCAE ED-324 is unpublished (EUROCAE WG-114 lists ED-324 as "Draft", target 31 Dec 2026). The README, docs, `CITATION.cff` and the Workbench showcase panel now report the coverage number of the conservative one-sided conformal bound instead of "draft ARP6983/ED-324 PASS / aligned". Stored schema keys (`as6983_*`, `arp6983_ed324_*`) and study summaries are unchanged, so existing receipts and hashes still verify.
+- **The EU AI Act Annex IV export is called a documentation template.** The exported `eu_ai_act_annex_iv.md` gains a status line saying it is not a conformity assessment, certification or authority sign-off. Function and file names are unchanged.
+- **Track IDs replace future version numbers.** Tables and headings that said `v0.5`, `v0.6` and `v0.7` (inside a 0.4.0 release) now say `V5`, `V6` and `V7`, matching the module IDs (`V5-1`, `V6-R1`, `V7-R6`). The README explains that track IDs are not package versions.
+- **Algorithm provenance.** `THIRD_PARTY_LICENSES.md` states which published ideas `Surface3DEnergyOperator` adopts (Transolver, Transolver++, LinearNO, AB-UPT anchor tokens, LRQ-Solver) and records a code-similarity check against six public reference repositories and their licences: no shared code lines or comments, at most 1.4 % generic token overlap.
+- `tests/security/test_standards_terminology.py` fails when a draft standard appears next to "PASS", "aligned", "compliant" or "certified", when the Annex IV export is called a compliance export or certification, or when the README labels a track with a future version.
+
 ### Added (cyclic self-heating and energy audit)
 
 - **Cyclic self-heating of a viscoelastic part.** New capability `multiphysics.solve_cyclic_self_heating_3d` (module `piginot.fem.self_heating_3d`) drives a finite-strain generalized-Maxwell part through a cyclic displacement, releases each step's dissipation as heat at the Gauss points, solves transient conduction with convection, and hands the temperature back to the law. It reports the hysteresis loop, dissipation per cycle and per relaxation level, the temperature field, the adiabatic rise per cycle and the entropy production. The budget is charged one solve per load cycle. The Analysis page shows it as **Cyclic self-heating**, with the loop, the temperature history, the energy per cycle and both energy verdicts, and the temperature rise as a field on the part.

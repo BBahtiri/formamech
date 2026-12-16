@@ -1,7 +1,7 @@
-# FormaMech v0.7 — Adaptive Hysteresis, Online Tissue ID, Operator CLIK, Two-Way Coupling & 1M-Node Scaling
+# FormaMech track V7 — Adaptive Hysteresis, Online Tissue ID, Operator CLIK, Two-Way Coupling & 1M-Node Scaling
 
-FormaMech v0.7 closes the exact physical, statistical, and systems gaps surfaced by the
-v0.6 real-data validation studies (`R1`–`R5`) — rate-dependent viscoelastic hysteresis,
+FormaMech track V7 closes the exact physical, statistical, and systems gaps surfaced by the
+V6 real-data validation studies (`R1`–`R5`) — rate-dependent viscoelastic hysteresis,
 static split-conformal conservatism under payload shift, unlabeled anatomical tissue
 heterogeneity, open-loop continuum actuation, weak jamming recall, one-way simulator
 exports, and unprofiled industrial mesh scaling — while preserving **zero edits to the
@@ -23,7 +23,7 @@ byte-frozen S4/S5 core** (`src/piginot/physics/`, `verification/status.py`,
 
 ---
 
-## Agent Harness Capabilities Added in v0.7
+## Agent Harness Capabilities Added in V7
 
 Three new capabilities are registered in `piginot.harness.catalog` (discoverable via
 `formamech agent capabilities` and MCP `discover_capabilities`):
@@ -139,7 +139,7 @@ c_callback = coupler.make_c_abi_callback((geom,), stop_grad_residual=True)
 
 ## Validation Evidence
 
-All six v0.7 modules are validated end-to-end across **7 real-data & stress-test studies
+All six V7 modules are validated end-to-end across **7 real-data & stress-test studies
 (`R3-v2`, `R5-v2`, and `R6`–`R10`)** passing **26 / 26** target gates — documented with
 D3.js + custom SVG figures and live animations in
 [Real-Data Robotics Validation Studies (R1–R10)](robotics-studies.md).

@@ -1,4 +1,4 @@
-"""Population-Centric PLM, EU AI Act Annex IV & AS9100 Compliance Exporters (V5-4).
+"""Population-Centric PLM and EU AI Act Annex IV / AS9100-style documentation exporters (V5-4).
 
 Replaces single-file CAD/CAE point exports with auditable **population-centric**
 release packages indexing every evaluated variant, Pareto frontier, pruned OOD
@@ -248,6 +248,8 @@ def _build_annex_iv_markdown(
         "",
         f"- **Package SHA-256:** `{package.package_sha256}`",
         f"- **Standards:** {', '.join(package.compliance_standards)}",
+        "- **Status:** Documentation template laid out after these standards. "
+        "Not a conformity assessment, certification or authority sign-off.",
         f"- **Intended Purpose:** {package.intended_purpose}",
         f"- **Operational Design Domain (ODD):** {package.operational_design_domain}",
         "",

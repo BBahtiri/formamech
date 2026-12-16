@@ -42,7 +42,7 @@ deployment:
 
 The detailed scope notes below document the **byte-frozen 0.1.0 baseline and
 S4–S23 2D plane-stress reference verification lineage** (`DogBone` and
-`centre-notched plate` bundles). Capabilities added in the v0.3–v0.7 3D,
+`centre-notched plate` bundles). Capabilities added in the v0.3–v0.4 (tracks V5–V7) 3D,
 multiphysics, robotics, SNAP, and PANN releases carry their own dedicated
 gate suites and limitations above and in their respective guides.
 

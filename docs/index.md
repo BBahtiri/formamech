@@ -8,7 +8,7 @@
 
 FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-strain hyperelasticity, viscoelasticity, elastoplasticity, fracture, contact, coupled electro-thermal-mechanical multiphysics, and soft/continuum robotics:
 
-- **Fail-closed 4-tier verification & exact FEM fallback:** Tier 0 zero-FEM admissibility (`det F > 0`, exact Dirichlet compliance, `TET4` incompressibility locking guard), Tier 1 draft ARP6983/ED-324 conservative split-conformal bounds & live P4 DWR adjoint QoI attribution, Tier 1.5 label-free Test-Time Physics LoRA, and Tier 2 Spectral Warm-Start Repair, [SNAP nonlinear preconditioning](snap_preconditioning.md), and exact dual-backend FEM fallback, backed by RFC 8785 SHA-256 Trust Receipts and `HITL_SIGNOFF_MACHINE` / EU AI Act Annex IV governance.
+- **Fail-closed 4-tier verification & exact FEM fallback:** Tier 0 zero-FEM admissibility (`det F > 0`, exact Dirichlet compliance, `TET4` incompressibility locking guard), Tier 1 conservative split-conformal bounds & live P4 DWR adjoint QoI attribution, Tier 1.5 label-free Test-Time Physics LoRA, and Tier 2 Spectral Warm-Start Repair, [SNAP nonlinear preconditioning](snap_preconditioning.md), and exact dual-backend FEM fallback, backed by RFC 8785 SHA-256 Trust Receipts and `HITL_SIGNOFF_MACHINE` and an EU AI Act Annex IV-style documentation template (not a conformity assessment).
 - **ASME V&V 10 epistemic discipline & physical grounding:** Numerical verification (`ClaimLevel`, capped at `HOLDOUT_VERIFIED`) is tracked strictly orthogonally to physical experimental validation (`ExperimentalValidationTier`), paired with Kennedy–O'Hagan discrepancy grounding, active physical test-plan optimization, and explicit amortized break-even query counts (`N*`).
 - **Physics-first variational operators & neural materials:** Label-free and multi-fidelity energy operators (`Surface3DEnergyOperator`, `MultiTopologyOperator3D`, `Multiphysics3DOperator`), exact ADF Dirichlet lifting, budgeted `<= 10%` 3D LoRA adaptation, and finite-strain [Polyconvex Augmented Neural Networks (PANN) with POD+ESCW hyperreduced FEMU](neural_femu.md).
 - **End-to-end 2D/3D CAD, multiphysics, SimOps & watertight STEP:** OpenCASCADE 2D/3D STEP/DXF import, solver-agnostic `.inp`/`.cdb`/`.bdf`/`.k`/VTU archive ingestion, NAFEMS-verified 3D structural & ETM/CHT solvers, and FEM-certified 3D SIMP + DfM synthesis outputting watertight ISO-10303-21 B-Rep STEP solids.
@@ -39,7 +39,7 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 | End-to-end 3D STEP import, `TET10` dual FEM & 3D PI-GINOT | [3D CAD & Nonlinear FEM](workflow_3d.md) |
 | Iterative 3D solvers, neural deflation, 3D assemblies/contact, modal, thermo-mechanics & 3D WebGL viewer | [Industrial 3D Scaling & Copilot (v0.3)](v3-capabilities.md) |
 | 18-tool MCP server, `formamech agent`, solver oracles, shells/beams, buckling, dynamics, fracture, 3D SIMP/FFD & continual qualification | [AI-Ready Agent Harness & 3D Production Suite (v0.4)](v4-agent-harness.md) |
-| 3D draft ARP6983/ED-324 UQ, element hotspots, hybrid V&V 10 grounding, SimOps fabric, DfM watertight STEP, EU AI Act Annex IV & 3D ETM multiphysics | [Production Trust, Hybrid Grounding & ETM Multiphysics (v0.5)](v5-production-gap.md) |
+| 3D conservative conformal UQ, element hotspots, hybrid V&V 10 grounding, SimOps fabric, DfM watertight STEP, Annex IV-style documentation template & 3D ETM multiphysics | [Production Trust, Hybrid Grounding & ETM Multiphysics (V5)](v5-production-gap.md) |
 | Safeguarded Neurally-Accelerated Preconditioning (`SNAP`) for 2D/3D nonlinear FEM | [SNAP Preconditioning](snap_preconditioning.md) |
 | Finite-strain Polyconvex Augmented Neural Networks (`PANN`) & adaptive POD+ESCW hyperreduced FEMU | [Neural Materials & Hyperreduced FEMU](neural_femu.md) |
 
@@ -49,9 +49,9 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 | :--- | :--- |
 | ASME V&V 10 experimental grounding & active lab-test reduction (Attia 2020 batteries & NIST AM-Bench 2022 IN718 bridge) | [Real-World Experimental Validation](real-world-validation.md) |
 | Open-source 3D PI-GINOT studies: 55k-node CHT cold plate, 3-family cross-topology CAD, 694 Hz `SUM4Re` crane twin & `CARPIUC` fracture warm-start | [Open-Source 3D PI-GINOT Studies (Studies 1–4)](open-source-3d-studies.md) |
-| 3D SDF contact, Cosserat tendons, follower pressure, passive PHNN QP-MPC + Conformal CBF, MuJoCo/ROS 2 bridges | [Robotics Physics AI (v0.6)](v6-robotics.md) |
-| 3D Prony+Mullins hysteresis, online `ACP-CQR` CBF, operator CLIK, 2-probe `PANO` tissue ID, C-ABI live coupling & 1M-node scaling | [Adaptive Hysteresis, CLIK, Coupling & 1M Scaling (v0.7)](v7-robotics.md) |
-| Twelve real-data robotics & stress-test validation studies (`R1`–`R10`, `26/26` v0.7 gates) | [Real-Data Robotics Validation Studies (R1–R10)](robotics-studies.md) |
+| 3D SDF contact, Cosserat tendons, follower pressure, passive PHNN QP-MPC + Conformal CBF, MuJoCo/ROS 2 bridges | [Robotics Physics AI (V6)](v6-robotics.md) |
+| 3D Prony+Mullins hysteresis, online `ACP-CQR` CBF, operator CLIK, 2-probe `PANO` tissue ID, C-ABI live coupling & 1M-node scaling | [Adaptive Hysteresis, CLIK, Coupling & 1M Scaling (V7)](v7-robotics.md) |
+| Twelve real-data robotics & stress-test validation studies (`R1`–`R10`, `26/26` V7 gates) | [Real-Data Robotics Validation Studies (R1–R10)](robotics-studies.md) |
 | Architecture, frozen S4/S5 core, benchmarks, limitations & third-party licence hygiene | [Architecture](architecture.md) · [Benchmarks](benchmarks.md) · [Limitations](limitations.md) · [Upstream Sources](adr/upstream-sources.md) |
 
 ---

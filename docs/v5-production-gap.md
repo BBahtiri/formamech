@@ -1,6 +1,6 @@
-# FormaMech v0.5 — Closing the Physics AI Production Gap
+# FormaMech track V5 — Closing the Physics AI Production Gap
 
-FormaMech v0.5 adds five pure-MIT production engineering capabilities verified against
+FormaMech track V5 adds five pure-MIT production engineering capabilities verified against
 published NAFEMS standards (`LE10`, `LE11`, `T1`, `T3`, `T4`) and structured real-world
 open-source V&V dataset protocols.
 
@@ -63,7 +63,7 @@ open-source V&V dataset protocols.
   Synthesizes editable ISO-10303-21 STEP solids preserving exact cylindrical bolt bores,
   runs automatic OpenCASCADE round-trip watertightness & re-meshed 3D FEM checks, and
   certifies `+/- tol` worst-case GD&T tolerance-band corners.
-- **Population-Centric PLM / EU AI Act Annex IV & Veteran-Engineer HITL Signoff**
+- **Population-Centric PLM, EU AI Act Annex IV-Style Documentation Template & Veteran-Engineer HITL Sign-Off**
   (`piginot.governance`):
   Exports JSON-LD, ReqIF 1.2 XML, EU AI Act Annex IV Markdown, and SHA-256 manifests
   gated by the cryptographic `HITL_SIGNOFF_MACHINE` (`DRAFT -> PENDING_HUMAN_REVIEW ->
