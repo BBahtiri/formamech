@@ -46,8 +46,8 @@ npm --prefix frontend/workbench run build
 ### A material in your own solver
 
 The Deliver page's **Hand a material to your solver** card turns a material from the Material page into a Fortran
-UMAT for Abaqus or CalculiX, compiles it when gfortran is installed and shows whether it matches FormaMech at random
-finite deformations. See [Neural materials in Abaqus and CalculiX](umat-export.md) for what that check does and does
+UMAT for Abaqus or CalculiX (you choose the target, they expect the stress in different frames), compiles it when gfortran is installed and shows whether it matches FormaMech at random
+finite deformations. See [Neural materials as a user material](umat-export.md) for what that check does and does
 not establish.
 
 ### The reference solver

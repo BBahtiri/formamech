@@ -577,6 +577,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             out_dir,
             name=str(args.get("name", "pann")),
             verify=bool(args.get("verify", True)),
+            target=str(args.get("target", "abaqus")),
         )
         files = [
             out_dir / str(report["source_file"]),
@@ -596,7 +597,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         CapabilitySpec(
             name="export.umat",
             domain=CapabilityDomain.EXPORT,
-            summary="Export a neural hyperelastic material as an Abaqus/CalculiX UMAT (Fortran 90) and check it against FormaMech.",
+            summary="Export a neural hyperelastic material as an Abaqus or CalculiX UMAT (Fortran 90) and check it against FormaMech.",
             description=(
                 "Writes the identified polyconvex neural material as a self-contained free-form Fortran "
                 "user material for 3D solid elements, plus an input-deck snippet and a report. The weights "
@@ -604,7 +605,10 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 "no finite difference in the solver. When a Fortran compiler is installed it compiles the "
                 "file and compares stress and Jacobian with the PyTorch material at random finite "
                 "deformations; a failed check raises an error. It is a material-point check of the "
-                "generated code, not a run inside Abaqus or CalculiX and not an experimental validation."
+                "generated code, not a run inside Abaqus or CalculiX and not an experimental validation. The target "
+                "decides the stress frame: Abaqus keeps the Cauchy stress in the global basis, CalculiX's "
+                "ABAQUSNL adapter expects it in the corotational frame, so a CalculiX run needs the calculix "
+                "target."
             ),
             input_schema={
                 "type": "object",
@@ -625,6 +629,15 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                         "type": "boolean",
                         "default": True,
                         "description": "Compile the file and check it against FormaMech when a Fortran compiler is available.",
+                    },
+                    "target": {
+                        "type": "string",
+                        "enum": ["abaqus", "calculix"],
+                        "default": "abaqus",
+                        "description": (
+                            "abaqus: spatial Cauchy stress (Abaqus convention). calculix: the corotational stress "
+                            "that CalculiX's ABAQUSNL adapter expects; use it for any CalculiX run."
+                        ),
                     },
                 },
                 "additionalProperties": False,

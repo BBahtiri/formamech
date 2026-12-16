@@ -1,5 +1,5 @@
 import type { Tone } from "../kit";
-import type { UmatExportResult, UmatParity } from "../api/types";
+import type { UmatExportResult, UmatParity, UmatTarget } from "../api/types";
 import { Card, EpistemicBanner, Stat, StatusBadge } from "../kit";
 import { formatNumber } from "../lib/run";
 import { CapabilityTool } from "./CapabilityTool";
@@ -17,6 +17,28 @@ const PARITY_LABEL: Record<UmatParity["status"], string> = {
   not_run: "not checked",
 };
 
+const TARGET_LABEL: Record<UmatTarget, string> = {
+  abaqus: "Abaqus",
+  calculix: "CalculiX",
+};
+
+/** What the stress and the tangent in the file mean, which differs between the two solvers. */
+export function umatConventionText(target: UmatTarget | undefined): string {
+  if (target === "calculix") {
+    return (
+      "For CalculiX the stress is the Cauchy stress in the corotational frame (RᵀσR, with F = R·U) and the tangent is " +
+      "rotated the same way, because CalculiX's ABAQUSNL adapter rotates it back itself. Name the material " +
+      "ABAQUSNL_<name> in the deck, do not combine it with *ORIENTATION, and link the file into a CalculiX you build. " +
+      "For 3D solid elements only, in the units of the identified material (N, mm, MPa)."
+    );
+  }
+  return (
+    "Stress is the Cauchy stress and the tangent is the Jaumann rate of the Kirchhoff stress divided by J, the Abaqus " +
+    "finite-strain convention. CalculiX needs the CalculiX target: its adapter would rotate this file's stress twice. " +
+    "For 3D solid elements only, in the units of the identified material (N, mm, MPa)."
+  );
+}
+
 /** The exported UMAT: where the files are, and whether the compiled file agrees with FormaMech. */
 export function UmatResultView({ result }: { result: unknown }) {
   const r = result as UmatExportResult;
@@ -27,7 +49,10 @@ export function UmatResultView({ result }: { result: unknown }) {
       <div className="stack">
         <div className="row spread">
           <div className="row">
-            <h3 style={{ margin: 0 }}>UMAT for {r.name}</h3>
+            <h3 style={{ margin: 0 }}>
+              UMAT for {r.name}
+              {r.target ? ` (${TARGET_LABEL[r.target]})` : ""}
+            </h3>
             <StatusBadge tone={umatParityTone(p.status)}>{PARITY_LABEL[p.status]}</StatusBadge>
           </div>
           <span className="muted mono">{r.model_name}</span>
@@ -39,7 +64,7 @@ export function UmatResultView({ result }: { result: unknown }) {
           </p>
         ) : null}
         {p.status !== "not_run" && p.max_relative_stress_error !== undefined ? (
-          <div className="grid grid-3">
+          <div className={p.max_relative_objectivity_error !== undefined ? "grid grid-4" : "grid grid-3"}>
             <Card>
               <Stat
                 label="Stress agreement"
@@ -54,6 +79,15 @@ export function UmatResultView({ result }: { result: unknown }) {
                 hint="against a central difference of the Kirchhoff stress"
               />
             </Card>
+            {p.max_relative_objectivity_error !== undefined ? (
+              <Card>
+                <Stat
+                  label="Rotation invariance"
+                  value={formatNumber(p.max_relative_objectivity_error)}
+                  hint="the same stress after a rigid rotation of the body"
+                />
+              </Card>
+            ) : null}
             <Card>
               <Stat
                 label="Cutback at J ≤ 0"
@@ -75,11 +109,7 @@ export function UmatResultView({ result }: { result: unknown }) {
             </li>
           ))}
         </ul>
-        <p className="muted">
-          Stress is the Cauchy stress and the tangent is the Jaumann rate of the Kirchhoff stress divided by J, the
-          Abaqus finite-strain convention. For 3D solid elements only, in the units of the identified material (N, mm,
-          MPa).
-        </p>
+        <p className="muted">{umatConventionText(r.target)}</p>
         <EpistemicBanner>{r.scope}</EpistemicBanner>
       </div>
     </Card>
@@ -97,10 +127,17 @@ export function UmatExport() {
           Writes a material you identified on the Material page as a Fortran user material for 3D solid elements, with
           an input-deck snippet. The weights are inside the file and stress and tangent are analytic. When gfortran is
           installed the file is compiled and compared with FormaMech at random finite deformations, and a failed
-          comparison is reported as an error.
+          comparison is reported as an error. Pick the target of your solver: CalculiX expects the stress in a rotated
+          frame, so a file made for Abaqus gives wrong stresses there as soon as the part rotates.
         </>
       }
-      initial={{ material_path: "materials/identified.safetensors", output_dir: "exports/umat", name: "identified", verify: true }}
+      initial={{
+        material_path: "materials/identified.safetensors",
+        output_dir: "exports/umat",
+        name: "identified",
+        verify: true,
+        target: "abaqus",
+      }}
       runLabel="Export the UMAT"
       view={(result) => <UmatResultView result={result} />}
     />

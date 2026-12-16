@@ -88,5 +88,5 @@ Discovered PANNs are exported as tamper-checked `MaterialArtifact` packages (`pi
 
 ## Using the identified material in another solver
 
-A `PolyconvexNeuralMaterial` can be exported as an Abaqus/CalculiX user material with `export.umat`; see
-[Neural materials in Abaqus and CalculiX](umat-export.md).
+A `PolyconvexNeuralMaterial` can be exported as an Abaqus or CalculiX user material with `export.umat`; see
+[Neural materials as a user material](umat-export.md).
