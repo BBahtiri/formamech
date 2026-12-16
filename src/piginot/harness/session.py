@@ -890,6 +890,17 @@ class FormaMechAgentHarness:
                 "validate.experimental_vv10",
                 "governance.verify_session_ledger",
             ),
+            "cad.generate_bushing_3d": (
+                "validate.calibrate_bushing_twin",
+                "fem.solve_3d_solid",
+                "multiphysics.solve_modal_3d",
+            ),
+            "validate.calibrate_bushing_twin": (
+                "export.bushing_material",
+                "export.vtu_or_glb_3d",
+                "governance.verify_session_ledger",
+            ),
+            "export.bushing_material": ("governance.verify_session_ledger",),
         }
         return suggestions.get(spec.name, ("discover.capabilities",))
 

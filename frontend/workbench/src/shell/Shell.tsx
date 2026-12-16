@@ -19,7 +19,7 @@ export function routeTitle(pathname: string, pages: { id: string; title: string 
   return `${part} · FormaMech`;
 }
 
-const GROUP_ORDER = ["Build", "Learn", "Design", "Trust", "Robotics", "Deliver", "Help"];
+const GROUP_ORDER = ["Build", "Learn", "Design", "Trust", "Robotics", "Workflows", "Deliver", "Help"];
 
 export function Shell() {
   const [mode, toggleMode] = useMode();

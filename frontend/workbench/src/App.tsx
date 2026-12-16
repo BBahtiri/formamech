@@ -20,6 +20,7 @@ const CertifyPage = lazy(() => import("./pages/CertifyPage").then((m) => ({ defa
 const DeliverPage = lazy(() => import("./pages/DeliverPage").then((m) => ({ default: m.DeliverPage })));
 const RoboticsPage = lazy(() => import("./pages/RoboticsPage").then((m) => ({ default: m.RoboticsPage })));
 const ValidatePage = lazy(() => import("./pages/ValidatePage").then((m) => ({ default: m.ValidatePage })));
+const BushingPage = lazy(() => import("./pages/BushingPage").then((m) => ({ default: m.BushingPage })));
 const AnalysisPage = lazy(() => import("./pages/AnalysisPage").then((m) => ({ default: m.AnalysisPage })));
 
 export function App() {
@@ -37,6 +38,7 @@ export function App() {
           <Route path="p/robotics" element={<RoboticsPage />} />
           <Route path="p/material" element={<MaterialPage />} />
           <Route path="p/surrogate" element={<SurrogatePage />} />
+          <Route path="p/bushing" element={<BushingPage />} />
           <Route path="p/:pageId" element={<PageView />} />
           <Route path="c/:name" element={<CapabilityView />} />
           <Route path="all" element={<AllCapabilities />} />

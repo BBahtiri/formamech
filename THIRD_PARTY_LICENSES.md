@@ -98,3 +98,11 @@ architecture (`formamech-surface-3d-slice-energy-v1`) and label-free energy trai
 its manifest, so it is not a third-party checkpoint. A model from another framework
 enters FormaMech only through `piginot.qualify.external` (predictions in, dossier out)
 and keeps its own licence.
+
+---
+
+## 5. Bundled Third-Party Data
+
+| Data | Licence (SPDX) | Where | Notes |
+| :--- | :--- | :--- | :--- |
+| Paderborn rubber-metal bushing tests (Schütte and Wohlleben, 2025, [doi:10.5281/zenodo.14851317](https://doi.org/10.5281/zenodo.14851317)) | `CC-BY-4.0` | `src/piginot/datasets/data/paderborn_bushings_characteristics.json` | Derived first-harmonic table and phase-averaged loops, not the raw signals. Attribution and the list of changes in `PADERBORN_BUSHINGS_NOTICE.md` next to it; shown again in every bushing result and in the Workbench. |
