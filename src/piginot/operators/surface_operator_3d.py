@@ -218,10 +218,10 @@ class _DecoderCrossBlock(nn.Module):
         self.norm2 = nn.LayerNorm(hidden_dim)
 
     def forward(self, q_tok: torch.Tensor, slice_tokens: torch.Tensor) -> torch.Tensor:
-        out: torch.Tensor = self.norm1(
+        mixed: torch.Tensor = self.norm1(
             q_tok + self.cross(q_tok, slice_tokens, slice_tokens)
         )
-        out = self.norm2(out + self.ffn(out))
+        out: torch.Tensor = self.norm2(mixed + self.ffn(mixed))
         return out
 
 
