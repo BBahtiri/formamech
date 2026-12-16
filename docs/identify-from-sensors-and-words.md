@@ -200,6 +200,14 @@ person its findings and questions, and pass the confirmed brief on; nothing in F
       test 1's response more than the others; the twin says no explanation predicts the held-out readings.
     - Before the learned influence and the test-to-test spread, the same 60 moments gave 30 identified, a jack error
       of 0.93 kN RMS and bands that held the truth 26 times in 44 (59%).
+    - How blind this is: every number the twin uses comes from test 1 alone, including the 6.9% test-to-test
+      allowance (test 1's model error). But the method was designed while looking at tests 2 and 3: the rule that sets
+      the allowance equal to the model error, the 25% limit on a learned factor's spread and the spread of the
+      learned factors in the reading errors were each chosen after comparing options on them. So 64 of 72 is not a
+      clean blind result. With the method frozen, two splits not looked at during the design give: calibrated on
+      test 2, blind on tests 1 and 3, 18 of 60 identified and the bands hold the truth 31 times in 35; calibrated on
+      test 3, blind on tests 1 and 2, 37 of 60 identified and 57 of 57, but with wide bands (test 3's model error,
+      and so the assumed allowance, is 35%) and a jack error of 2.0 kN RMS.
 
   | Blind, tests 2 and 3, 60 moments | Open question | Known setup |
   |---|---|---|
