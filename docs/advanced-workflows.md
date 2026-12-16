@@ -147,7 +147,10 @@ formamech ui --legacy --bundle bundles/notched-v1-cp-freeze --port 8501
 
 - **MCP Server (`formamech mcp`)**: run the workspace-sandboxed JSON-RPC 2.0
   Model Context Protocol server exposing `inspect_bundle`, `inspect_cad_project`,
-  `predict_verified`, `run_design_optimization`, and `verify_receipt`:
+  `predict_verified`, `run_design_optimization`, and `verify_receipt`.
+  `predict_verified` returns the verdict with its `reason_codes`, the claim level of this
+  answer (`NOT_VERIFIED` on any refusal), the limitation text and `out_of_envelope` (each
+  input outside the bundle's range, with the range), so an agent can say why it got no number:
 
 ```text
 formamech mcp list-tools --workspace .

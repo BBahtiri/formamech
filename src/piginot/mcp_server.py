@@ -1027,7 +1027,7 @@ class FormaMechMcpServer:
 
     def _tool_predict_verified(self, args: Mapping[str, Any]) -> dict[str, Any]:
         from piginot.bounds import CadCalibrationRecord
-        from piginot.bundle import load_bundle
+        from piginot.bundle import inputs_outside_envelope, load_bundle
         from piginot.bundle.problem import PortableProblem
         from piginot.cli import parse_request
         from piginot.serving import ServingMode, load_recipe, serve
@@ -1114,6 +1114,10 @@ class FormaMechMcpServer:
             "mode": doc["mode"],
             "serving_path": doc["path"],
             "verdict": doc["prediction"]["verdict"],
+            "reason_codes": list(doc["prediction"].get("reason_codes", [])),
+            "claim_level": doc["prediction"].get("claim_level"),
+            "limitations": doc["prediction"].get("limitations"),
+            "out_of_envelope": inputs_outside_envelope(bundle, raw_inputs),
             "qois": doc["prediction"].get("qois", []),
             "tier0_admissibility": doc.get("tier0_admissibility"),
             "certificate": doc.get("certificate"),

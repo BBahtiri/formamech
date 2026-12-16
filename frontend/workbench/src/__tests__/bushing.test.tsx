@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { BushingResult } from "../components/BushingResult";
-import { parseBushing, plottedAmplitudes, seriesAt } from "../lib/bushing";
+import { parseBushing, plottedAmplitudes, seriesAt, sharedAmplitude } from "../lib/bushing";
 
 const metrics = (k: number, l: number, meets = true) => ({
   n: 4,
@@ -16,8 +16,8 @@ const metrics = (k: number, l: number, meets = true) => ({
   meets_loss_factor_target_everywhere: meets,
 });
 
-const point = (set: string, a: number, f: number) => ({
-  specimen: "DYN1",
+const point = (set: string, a: number, f: number, specimen = "DYN1") => ({
+  specimen,
   set,
   amplitude_nominal_mm: a,
   frequency_nominal_hz: f,
@@ -131,4 +131,33 @@ describe("bushing result", () => {
     expect(screen.getByText(/Outside the calibrated range/)).toBeInTheDocument();
     expect(screen.getByText("12.2 %")).toBeInTheDocument();
   });
+
+  it("keeps the specimens of a specimen split apart", () => {
+    const doc = result({
+      split: { name: "specimen", calibration_specimen: "DYN2", held_out_specimens: ["DYN1"] },
+      conformal: { available: false, reason: "one specimen cannot bound the spread between specimens" },
+      points: [
+        point("calibration", 0.1, 2, "DYN2"),
+        point("calibration", 0.1, 50, "DYN2"),
+        point("calibration", 0.3, 2, "DYN2"),
+        point("held-out", 0.1, 2, "DYN1"),
+        point("held-out", 0.1, 50, "DYN1"),
+      ],
+    });
+    const r = parseBushing(doc);
+    expect(r?.split.calibrationSpecimen).toBe("DYN2");
+    expect(r?.split.heldOutSpecimens).toEqual(["DYN1"]);
+    expect(sharedAmplitude(r?.points ?? [])).toBe(0.1);
+    expect(seriesAt(r?.points ?? [], 0.1, "DYN1").frequency).toEqual([2, 50]);
+    expect(seriesAt(r?.points ?? [], 0.1).frequency).toEqual([2, 2, 50, 50]);
+    render(
+      <MemoryRouter>
+        <BushingResult result={doc} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/calibrated on DYN2, checked on DYN1/)).toBeInTheDocument();
+    expect(screen.queryByText(/split conformal/)).not.toBeInTheDocument();
+    expect(screen.getByText(/No error bound: one specimen/)).toBeInTheDocument();
+  });
 });
+

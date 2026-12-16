@@ -105,3 +105,67 @@ def test_calibration_from_your_own_csv(tmp_path: Path) -> None:
     assert env.ok, env.error_message
     assert env.result["data"]["source"] == "your tests"
     assert env.result["held_out"]["hybrid"]["stiffness_error_max_rel"] < 0.05
+
+
+def test_specimen_split_holds_out_the_rest_of_the_batch(tmp_path: Path) -> None:
+    h = FormaMechAgentHarness(tmp_path)
+    env = h.invoke(
+        "validate.calibrate_bushing_twin",
+        {
+            "bushing": "bush1",
+            "specimen": "DYN2",
+            "split": "specimen",
+            "with_geometry": False,
+        },
+    )
+    assert env.ok, env.error_message
+    split = env.result["split"]
+    assert split["calibration_specimen"] == "DYN2"
+    assert split["held_out_specimens"] == ["DYN1", "DYN3"]
+    assert env.result["data"]["n_calibration"] == 168
+    assert env.result["data"]["n_held_out"] == 336
+    # Two nominally identical bushings differ by more than the 5 % target.
+    assert env.result["held_out"]["hybrid"]["stiffness_error_max_rel"] > 0.05
+    # One specimen cannot bound the spread between specimens: no conformal bound.
+    assert env.result["conformal"]["available"] is False
+    assert "more than one calibration specimen" in env.result["conformal"]["reason"]
+
+
+def test_specimen_split_from_your_own_csv(tmp_path: Path) -> None:
+    from piginot.datasets import paderborn_bushings as pb
+
+    doc = pb.load_bundled_characteristics()
+    rows = [
+        "amplitude_mm,frequency_hz,dynamic_stiffness_n_per_mm,loss_angle_deg,specimen"
+    ]
+    rows += [
+        f"{p.amplitude_nominal_mm},{p.frequency_hz},{p.dynamic_stiffness_n_per_mm},"
+        f"{p.loss_angle_deg},{p.specimen}"
+        for p in pb.characteristic_points(doc, "bush1", ["DYN1", "DYN3"])
+    ]
+    (tmp_path / "batch.csv").write_text("\n".join(rows), encoding="utf-8")
+    h = FormaMechAgentHarness(tmp_path)
+    env = h.invoke(
+        "validate.calibrate_bushing_twin",
+        {
+            "csv_path": "batch.csv",
+            "specimen": "DYN3",
+            "split": "specimen",
+            "with_geometry": False,
+        },
+    )
+    assert env.ok, env.error_message
+    assert env.result["split"]["calibration_specimen"] == "DYN3"
+    assert env.result["split"]["held_out_specimens"] == ["DYN1"]
+    missing = h.invoke(
+        "validate.calibrate_bushing_twin",
+        {
+            "csv_path": "batch.csv",
+            "specimen": "DYN2",
+            "split": "specimen",
+            "with_geometry": False,
+        },
+    )
+    assert not missing.ok
+    assert missing.error_code == "INVALID_ARGUMENTS"
+    assert "not 'DYN2'" in (missing.error_message or "")
