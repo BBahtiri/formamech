@@ -50,6 +50,9 @@ const PROJECT_VIEWS = [
   "session",
   "ledger",
   "qualification",
+  "discretization",
+  "red-team",
+  "bundle-manifest",
   "reference-solvers",
 ];
 

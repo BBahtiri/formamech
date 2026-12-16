@@ -6,6 +6,8 @@ import { Button, Card, EmptyState, Spinner } from "../kit";
 import { useParametricBundles } from "../lib/bundles";
 import { BundleDiscretization } from "./BundleDiscretization";
 import { BundleQualification, claimOf, useQualification } from "./BundleQualification";
+import { BundleRedTeam, useRedTeam } from "./BundleRedTeam";
+import { fenceContaining } from "../lib/redTeam";
 import { JobCard } from "./JobCard";
 import { PredictionResult } from "./PredictionResult";
 
@@ -30,7 +32,11 @@ export function ParametricExplorer() {
   const current = parametric.find((b) => b.dir === dir);
   // A prediction's receipt carries the claim the bundle was saved with (always
   // not verified); the claim it has since earned lives in its qualification report.
-  const earned = claimOf(useQualification(dir, current?.manifest.bundle_hash ?? "").data);
+  const qualified = claimOf(useQualification(dir, current?.manifest.bundle_hash ?? "").data);
+  const redTeamQuery = useRedTeam(dir, current?.manifest.bundle_hash ?? "");
+  const redTeam = redTeamQuery.data;
+  // An unreadable red team leaves its fences unknown: nothing is verified then.
+  const earned = redTeamQuery.isError ? "NOT_VERIFIED" : qualified;
 
   const [values, setValues] = useState<Record<string, number>>({});
   useEffect(() => {
@@ -136,6 +142,15 @@ export function ParametricExplorer() {
           <span className="muted">{MODES.find((m) => m[0] === mode)?.[2]}</span>
         </div>
 
+        {(() => {
+          const fence = fenceContaining(redTeam, values);
+          return fence ? (
+            <p className="muted" data-testid="explorer-fence">
+              These values are inside the red-team fence of <span className="mono">{fence.counterexample_id}</span>: a fast
+              prediction here is not verified. Use Exact.
+            </p>
+          ) : null;
+        })()}
         <div className="row">
           <Button variant="primary" disabled={busy} onClick={() => void predict()}>
             Predict
@@ -152,6 +167,15 @@ export function ParametricExplorer() {
         {jobId ? <JobCard jobId={jobId} renderResult={(e) => <PredictionResult env={e} claim={earned} />} /> : null}
         <BundleQualification dir={dir} bundleHash={current.manifest.bundle_hash} />
         <BundleDiscretization dir={dir} bundleHash={current.manifest.bundle_hash} />
+        <BundleRedTeam
+          dir={dir}
+          bundleHash={current.manifest.bundle_hash}
+          manifest={current.manifest}
+          onInspect={(parameters) => {
+            setValues((v) => ({ ...v, ...parameters }));
+            setMode("exact");
+          }}
+        />
       </div>
     </Card>
   );
