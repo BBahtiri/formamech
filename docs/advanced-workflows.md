@@ -213,6 +213,41 @@ formamech cad parametric-3d discretization runs/p3d --count 2 --mesh-scales 0.7 
   validation. FormaBench reports the same evidence as an optional, informational
   axis (`DiscretizationEvidence`).
 
+- **Where is the 3D surrogate wrong?** Qualification checks a few random held-out
+  designs. The red team looks for the worst ones instead: it screens the whole
+  envelope with the surrogate alone (no FEM), then spends a fixed budget of exact FEM
+  solves where the surrogate is most likely wrong (the design farthest from the
+  training set first, then a spread over the envelope, then a small Gaussian-process
+  search on the error), and refines around near misses.
+
+```text
+formamech cad parametric-3d red-team runs/p3d --fem-budget 12 --max-field-error 0.25
+formamech cad parametric-3d red-team runs/p3d --propose '[{"lx": 16, "ly": 10, "hole_radius": 3.4}]'
+```
+
+  A design where the surrogate misses exact FEM beyond tolerance (displacement field,
+  peak von Mises stress or maximum displacement) is a counterexample, with a SHA-256
+  receipt. Each one fences a box around itself (±10% of each range by default); later
+  probes go elsewhere, and a prediction inside a fence reads `NOT_VERIFIED` whatever
+  the qualification earned: in `surrogate.predict_parametric_3d`
+  (`earned_claim_level`, `red_team_fence`), in an exported FMU (which embeds the
+  report and checks its hash) and in the Workbench. Designs you suspect, or that an
+  agent proposes, are checked first against the same budget. The report is written as
+  `red_team.json` beside the bundle, bound to it by hash, and the capability is
+  `surrogate.red_team_3d`. To close the loop, retrain with the counterexamples added
+  (`surrogate.train_parametric_3d` with `extra_designs`, or **Retrain with the
+  counterexamples** on the Surrogate page), qualify, and search the new bundle. The
+  verdict is `COUNTEREXAMPLES_FOUND`, `NONE_FOUND` (only when every budgeted solve
+  was compared) or `INCOMPLETE`; the command exits with 0 only for `NONE_FOUND`.
+  Searching the same bundle again keeps the earlier counterexamples and fences: only
+  retraining lifts a fence. The file is read fail closed: one that fails its hash
+  checks makes every prediction of the bundle `NOT_VERIFIED` and refuses a new search
+  and the FMU export until it is restored or removed on purpose. A search that finds nothing raises no claim: it is
+  evidence about the designs it tried, not a proof, and none of this is experimental
+  validation. The MCP prompt `red-team-surrogate` walks an agent through the same
+  loop, and [`examples/claude_red_team`](https://github.com/BBahtiri/formamech/tree/main/examples/claude_red_team)
+  runs it with Claude through the MCP server.
+
 ## VVUQ Nonlinear Benchmark Suite (Levels 1–4)
 
 Run the backend-agnostic ASME V&V 10 / NAFEMS nonlinear benchmark suite

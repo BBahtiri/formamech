@@ -402,6 +402,61 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
             Path(args.output).write_bytes(canonical_json_bytes(doc) + b"\n")
         return doc, (0 if d_rep.passed else 2)
 
+    if action == "red-team":
+        import json as _json
+
+        from piginot.reference_solvers import resolve_reference_solver
+        from piginot.training.parametric_3d_bundle_info import (
+            read_qualification,
+            read_red_team,
+            write_red_team,
+        )
+        from piginot.training.parametric_3d_red_team import (
+            RedTeamConfig,
+            RedTeamVerdict,
+            red_team_parametric_3d,
+        )
+
+        proposed: list[dict[str, float]] = []
+        if args.propose is not None:
+            raw = _json.loads(Path(args.propose).read_text(encoding="utf-8"))
+            if not isinstance(raw, list):
+                raise ValueError("--propose must hold a JSON list of designs")
+            proposed = [{str(k): float(v) for k, v in dict(d).items()} for d in raw]
+        bundle = load_parametric_3d_bundle(Path(args.bundle))
+        reference = resolve_reference_solver(getattr(args, "reference_solver", None))
+        reference.require_material_model(bundle.physics.material_model)
+        qualification, _ = read_qualification(
+            Path(args.bundle), bundle_hash=bundle.bundle_hash
+        )
+        # Counterexamples of an earlier search of this bundle are kept; a report
+        # that fails its checks refuses the search.
+        previous, _ = read_red_team(Path(args.bundle), bundle_hash=bundle.bundle_hash)
+        r_rep = red_team_parametric_3d(
+            bundle,
+            backend=reference.backend,
+            qualification=qualification,
+            previous=previous,
+            config=RedTeamConfig(
+                fem_budget=int(args.fem_budget),
+                screen_count=int(args.screen_count),
+                seed=int(args.seed),
+                max_field_error=float(args.max_field_error),
+                max_peak_stress_error=float(args.max_peak_stress_error),
+                max_displacement_error=float(args.max_displacement_error),
+                fence_half_width=float(args.fence_half_width),
+                proposed_designs=tuple(proposed),
+            ),
+        )
+        doc = {**r_rep.document(), "report_hash": r_rep.report_hash}
+        # Beside the bundle, like qualification.json: predictions, the FMU export and
+        # the Workbench read the fences from there.
+        write_red_team(Path(args.bundle), r_rep.document())
+        if args.output is not None:
+            Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.output).write_bytes(canonical_json_bytes(doc) + b"\n")
+        return doc, (0 if r_rep.verdict is RedTeamVerdict.NONE_FOUND else 2)
+
     raise ValueError(f"unknown parametric-3d command: {action}")
 
 

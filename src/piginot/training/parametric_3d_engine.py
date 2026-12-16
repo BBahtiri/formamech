@@ -722,9 +722,17 @@ def train_parametric_3d_operator(
 
 
 def save_parametric_3d_bundle(
-    bundle: Parametric3DBundle, output_dir: Path | str
+    bundle: Parametric3DBundle,
+    output_dir: Path | str,
+    *,
+    extra_designs: Sequence[Mapping[str, float]] = (),
 ) -> dict[str, Any]:
-    """Persist a tamper-checked ``formamech.parametric-3d-bundle-v1`` directory."""
+    """Persist a tamper-checked ``formamech.parametric-3d-bundle-v1`` directory.
+
+    ``extra_designs`` are the designs added to the sampled ones on purpose (for
+    example red-team counterexamples). They are recorded in the manifest, only when
+    there are any, so a retrain can keep them and sample the same number of designs.
+    """
     out = Path(output_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     state = {
@@ -768,6 +776,10 @@ def save_parametric_3d_bundle(
         manifest["neural_material_file"] = "neural_material.safetensors"
         manifest["neural_material_sha256"] = hashlib.sha256(nm_bytes).hexdigest()
 
+    if extra_designs:
+        manifest["extra_designs"] = [
+            {str(k): float(v) for k, v in sorted(d.items())} for d in extra_designs
+        ]
     manifest["manifest_sha256"] = _sha256_doc(manifest)
     (out / "bundle.json").write_bytes(canonical_json_bytes(manifest) + b"\n")
     return manifest

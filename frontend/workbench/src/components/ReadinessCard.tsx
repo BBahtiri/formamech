@@ -2,6 +2,8 @@ import { Link } from "react-router-dom";
 import { Card, StatusBadge } from "../kit";
 import { readiness, type ReadinessState } from "../lib/readiness";
 import { useLedger, usePages, useProject } from "../lib/queries";
+import { useParametricBundles } from "../lib/bundles";
+import { useRedTeam } from "./BundleRedTeam";
 import { useLedgerVerification } from "./LedgerPanel";
 
 const WORD: Record<ReadinessState, string> = { done: "done", warn: "check", todo: "to do" };
@@ -14,10 +16,24 @@ export function ReadinessCard({ heading = "Release readiness", here }: { heading
   const titleOf = (id: string) => pages.find((p) => p.id === id)?.title ?? id;
   const ledger = useLedger().data;
   const verify = useLedgerVerification();
+  // The red team of the surrogate the session uses (or the first one).
+  const { bundles, preferred } = useParametricBundles();
+  const surrogate = bundles.find((b) => b.dir === preferred);
+  const rtQuery = useRedTeam(preferred, surrogate?.manifest.bundle_hash ?? "");
+  const rt = rtQuery.data;
   if (!project || !ledger) return null;
   // An empty ledger has nothing to verify, so it counts as not yet checked.
   const verified = ledger.total === 0 ? null : (verify.data?.ok ?? null);
-  const { items, ready } = readiness(project, ledger.entries, verified);
+  const { items, ready } = readiness(
+    project,
+    ledger.entries,
+    verified,
+    rtQuery.isError
+      ? { verdict: null, counterexamples: 0, probes: 0 }
+      : rt
+        ? { verdict: rt.verdict, counterexamples: rt.counterexamples.length, probes: rt.summary.probes_solved }
+        : null,
+  );
   return (
     <Card featured>
       <div className="stack">
