@@ -72,8 +72,8 @@ Workbench says so.
 
 The split is decided by position before any fit: the *amplitude-interleaved* split holds out the
 interior amplitudes 0.08, 0.12 and 0.20 mm (63 of 168 runs); the *frequency-interleaved* split holds
-out every third frequency (56 runs); the *specimen* split calibrates on the first specimen and checks
-the others. Split-conformal bounds come from refits that leave one interior amplitude (or frequency)
+out every third frequency (56 runs); the *specimen* split calibrates on the named specimen (`specimen`, the first by default) and
+checks its siblings in the same direction. Split-conformal bounds come from refits that leave one interior amplitude (or frequency)
 of the calibration runs out; the held-out coverage is reported next to them, because runs of one
 specimen are not exchangeable in the strict sense.
 

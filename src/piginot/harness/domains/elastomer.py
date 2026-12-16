@@ -193,12 +193,19 @@ def _load_points(
 ) -> tuple[list[Any], list[Any], list[Any], dict[str, Any]]:
     from piginot.datasets import paderborn_bushings as pb
 
+    split = str(args.get("split", "amplitude-interleaved"))
     csv_raw = args.get("csv_path")
     if isinstance(csv_raw, str) and csv_raw.strip():
         path = ctx.resolve_path(csv_raw)
         points = pb.points_from_csv(path.read_text(encoding="utf-8"))
         specimen = args.get("specimen")
-        if specimen:
+        if specimen and not any(p.specimen == str(specimen) for p in points):
+            found = sorted({p.specimen for p in points})
+            raise ValueError(f"{path.name} has specimens {found}, not {specimen!r}")
+        if specimen and split == "specimen":
+            # Calibrate on the named specimen, hold out every other one.
+            points = sorted(points, key=lambda p: p.specimen != str(specimen))
+        elif specimen:
             points = [p for p in points if p.specimen == str(specimen)]
         direction = args.get("direction")
         if direction:
@@ -217,6 +224,11 @@ def _load_points(
     points = pb.characteristic_points(doc, bushing, [specimen])
     directions = sorted({p.direction for p in points})
     direction = str(args.get("direction", directions[0]))
+    if split == "specimen":
+        # Calibrate on the named specimen and hold out its siblings in the same
+        # direction: does one specimen's twin carry over to the rest of the batch?
+        others = [s for s in specs if s != specimen]
+        points += pb.characteristic_points(doc, bushing, others)
     points = [p for p in points if p.direction == direction]
     if not points:
         raise ValueError(
@@ -379,7 +391,10 @@ def _register(reg: CapabilityRegistry) -> None:
                         "default": "bush1",
                     },
                     "specimen": {
-                        "title": "Specimen (empty: the first, e.g. DYN1 or DYN1_X)",
+                        "title": (
+                            "Specimen (empty: the first, e.g. DYN1 or DYN1_X); with the "
+                            "specimen split, the one calibrated on, the others held out"
+                        ),
                         "type": "string",
                     },
                     "direction": {

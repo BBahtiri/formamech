@@ -61,7 +61,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
     def _predict_verified(
         ctx: HarnessContext, args: Mapping[str, Any]
     ) -> Mapping[str, Any]:
-        from piginot.bundle import load_bundle
+        from piginot.bundle import inputs_outside_envelope, load_bundle
         from piginot.bundle.problem import PortableProblem
         from piginot.cli import parse_request
         from piginot.serving import ServingMode, load_recipe, serve
@@ -72,7 +72,8 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         mode = ServingMode(str(args.get("mode", "certified")))
         if mode is ServingMode.EXACT:
             ctx.consume_fem_solves(1)
-        parsed_inputs, parsed_queries = parse_request({"inputs": dict(args["inputs"])})
+        raw_inputs = dict(args["inputs"])
+        parsed_inputs, parsed_queries = parse_request({"inputs": raw_inputs})
         is_portable = isinstance(
             getattr(bundle.model, "problem", None), PortableProblem
         )
@@ -100,6 +101,10 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             "serving_path": doc["path"],
             "snap_mode": snap_mode,
             "verdict": doc["prediction"]["verdict"],
+            "reason_codes": list(doc["prediction"].get("reason_codes", [])),
+            "claim_level": doc["prediction"].get("claim_level"),
+            "limitations": doc["prediction"].get("limitations"),
+            "out_of_envelope": inputs_outside_envelope(bundle, raw_inputs),
             "qois": doc["prediction"].get("qois", []),
             "trust_receipt": doc.get("trust_receipt"),
             "trust_receipt_sha256": doc.get("trust_receipt_sha256"),

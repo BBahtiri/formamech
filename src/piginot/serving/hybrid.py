@@ -530,6 +530,9 @@ def _build_trust_receipt(
 
     claim_raw = getattr(bundle, "claim_level", "NOT_VERIFIED")
     claim_str = claim_raw.value if isinstance(claim_raw, enum.Enum) else str(claim_raw)
+    if path is ServingPath.REFUSED:
+        # A refused request carries no accuracy claim, whatever the bundle's level.
+        claim_str = "NOT_VERIFIED"
 
     dwr_evidence: dict[str, Any] | None = None
     if certificate_doc is not None:

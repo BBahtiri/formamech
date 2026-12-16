@@ -17,6 +17,7 @@ export interface ErrorMetrics {
 }
 
 export interface BushingPoint {
+  specimen: string;
   set: "calibration" | "held-out";
   amplitudeNominal: number;
   frequencyNominal: number;
@@ -84,7 +85,13 @@ export interface BushingResult {
     attribution: string | null;
     doi: string | null;
   };
-  split: { name: string; heldOutAmplitudes: number[]; heldOutFrequencies: number[] };
+  split: {
+    name: string;
+    heldOutAmplitudes: number[];
+    heldOutFrequencies: number[];
+    calibrationSpecimen: string | null;
+    heldOutSpecimens: string[];
+  };
   targets: { stiffness: number; loss: number };
   hybrid: ErrorMetrics;
   physicsOnly: ErrorMetrics;
@@ -98,6 +105,8 @@ export interface BushingResult {
     coverageLoss: number;
     caveat: string;
   } | null;
+  /** Why there is no error bound, when the result says so. */
+  conformalUnavailable: string | null;
   points: BushingPoint[];
   loops: BushingLoop[];
   operating: {
@@ -208,6 +217,7 @@ export function parseBushing(result: unknown): BushingResult | null {
     if (!o) return [];
     return [
       {
+        specimen: str(o.specimen),
         set: o.set === "held-out" ? "held-out" : "calibration",
         amplitudeNominal: n0(o.amplitude_nominal_mm),
         frequencyNominal: n0(o.frequency_nominal_hz),
@@ -263,6 +273,8 @@ export function parseBushing(result: unknown): BushingResult | null {
       name: str(split.name),
       heldOutAmplitudes: nums(split.held_out_amplitudes_mm),
       heldOutFrequencies: nums(split.held_out_frequencies_hz),
+      calibrationSpecimen: typeof split.calibration_specimen === "string" ? split.calibration_specimen : null,
+      heldOutSpecimens: strs(split.held_out_specimens),
     },
     targets: { stiffness: n0(targets.stiffness_rel), loss: n0(targets.loss_factor_rel) },
     hybrid,
@@ -280,6 +292,7 @@ export function parseBushing(result: unknown): BushingResult | null {
             caveat: str(conf.caveat),
           }
         : null,
+    conformalUnavailable: conf && conf.available === false && typeof conf.reason === "string" ? conf.reason : null,
     points,
     loops,
     operating: op
@@ -314,9 +327,14 @@ export function plottedAmplitudes(points: BushingPoint[]): { amplitude: number; 
   return [...picked].sort((a, b) => a - b).map((a) => ({ amplitude: a, set: byAmp.get(a) ?? "calibration" }));
 }
 
-/** Measured and predicted values along frequency for one amplitude, sorted by frequency. */
-export function seriesAt(points: BushingPoint[], amplitude: number) {
-  const pts = points.filter((p) => Math.abs(p.amplitudeNominal - amplitude) < 1e-9).sort((a, b) => a.frequencyNominal - b.frequencyNominal);
+/**
+ * Measured and predicted values along frequency for one amplitude (and one specimen, when given), sorted by
+ * frequency. Runs of different specimens at the same amplitude are separate curves, never one line.
+ */
+export function seriesAt(points: BushingPoint[], amplitude: number, specimen?: string) {
+  const pts = points
+    .filter((p) => Math.abs(p.amplitudeNominal - amplitude) < 1e-9 && (specimen === undefined || p.specimen === specimen))
+    .sort((a, b) => a.frequencyNominal - b.frequencyNominal);
   return {
     frequency: pts.map((p) => p.frequencyNominal),
     measuredK: pts.map((p) => p.measuredK),
@@ -325,6 +343,16 @@ export function seriesAt(points: BushingPoint[], amplitude: number) {
     predictedEta: pts.map((p) => p.predictedEta),
     set: pts.some((p) => p.set === "held-out") ? ("held-out" as const) : ("calibration" as const),
   };
+}
+
+/** The amplitude closest to ``target`` that every specimen was run at, for the specimen-split chart. */
+export function sharedAmplitude(points: BushingPoint[], target = 0.1): number | null {
+  const specimens = [...new Set(points.map((p) => p.specimen))];
+  const amps = [...new Set(points.map((p) => p.amplitudeNominal))].filter((a) =>
+    specimens.every((s) => points.some((p) => p.specimen === s && p.amplitudeNominal === a)),
+  );
+  if (amps.length === 0) return null;
+  return amps.reduce((best, a) => (Math.abs(a - target) < Math.abs(best - target) ? a : best));
 }
 
 export const pct = (v: number, digits = 1): string => `${(100 * v).toFixed(digits)} %`;

@@ -179,6 +179,16 @@ def _conformal(
     opts: FlagshipOptions,
     tol: FitTolerances,
 ) -> dict[str, Any]:
+    if opts.split == "specimen":
+        # Refits inside one specimen say nothing about the spread between specimens, and
+        # leaving out the first or last amplitude would score an extrapolation.
+        return {
+            "available": False,
+            "reason": (
+                "a bound on the error from one specimen to another needs more than one "
+                "calibration specimen; the errors on the held-out specimens are the evidence"
+            ),
+        }
     group_by_freq = opts.split == "frequency-interleaved"
 
     def key(p: CharacteristicPoint) -> float:
@@ -189,7 +199,7 @@ def _conformal(
     # Only interior groups: the held-out runs of an interleaved split are interpolations, and a
     # fold that drops the first or last group would score an extrapolation instead.
     all_groups = sorted({key(p) for p in train})
-    groups = all_groups[1:-1] if opts.split != "specimen" else all_groups
+    groups = all_groups[1:-1]
     sk: list[float] = []
     sl: list[float] = []
     for g in groups:

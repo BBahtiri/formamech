@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Card, EpistemicBanner, Stat, StatusBadge, Tabs } from "../kit";
-import { type BushingResult as Bushing, parseBushing, pct, plottedAmplitudes, seriesAt } from "../lib/bushing";
+import { type BushingResult as Bushing, parseBushing, pct, plottedAmplitudes, seriesAt, sharedAmplitude } from "../lib/bushing";
 import { formatNumber } from "../lib/run";
 import { XYChart, type XYSeries } from "./XYChart";
 
@@ -22,14 +22,29 @@ function TargetRow({ label, value, target, share }: { label: string; value: numb
   );
 }
 
+/**
+ * The curves to draw: with the specimen split, every specimen at one shared amplitude (the calibrated one solid, the
+ * held-out ones dashed); otherwise the held-out amplitudes and the calibration extremes of the one specimen.
+ */
+function curves(r: Bushing): { amplitude: number; specimen?: string; set: "calibration" | "held-out"; tag: string }[] {
+  const amplitudeTag = (a: number, set: string) => `${formatNumber(a)} mm${set === "held-out" ? " (held out)" : ""}`;
+  if (r.split.calibrationSpecimen !== null) {
+    const a = sharedAmplitude(r.points);
+    if (a === null) return [];
+    return [r.split.calibrationSpecimen, ...r.split.heldOutSpecimens].map((specimen) => {
+      const set = specimen === r.split.calibrationSpecimen ? ("calibration" as const) : ("held-out" as const);
+      return { amplitude: a, specimen, set, tag: `${specimen} ${amplitudeTag(a, set)}` };
+    });
+  }
+  return plottedAmplitudes(r.points).map(({ amplitude, set }) => ({ amplitude, set, tag: amplitudeTag(amplitude, set) }));
+}
+
 function CharacteristicCharts({ r }: { r: Bushing }) {
-  const amps = plottedAmplitudes(r.points);
   const kSeries: XYSeries[] = [];
   const eSeries: XYSeries[] = [];
-  amps.forEach(({ amplitude, set }, i) => {
-    const s = seriesAt(r.points, amplitude);
+  curves(r).forEach(({ amplitude, specimen, set, tag }, i) => {
+    const s = seriesAt(r.points, amplitude, specimen);
     const color = COLORS[i % COLORS.length] as string;
-    const tag = `${formatNumber(amplitude)} mm${set === "held-out" ? " (held out)" : ""}`;
     kSeries.push({ label: `measured ${tag}`, x: s.frequency, y: s.measuredK, color, markers: true });
     // Held-out amplitudes get dashed model lines, so the split reads without relying on hue.
     kSeries.push({ label: `twin ${tag}`, x: s.frequency, y: s.predictedK, color, dashed: set === "held-out" });
@@ -134,7 +149,11 @@ export function BushingResult({ result }: { result: unknown }) {
         <p className="muted" style={{ margin: 0 }}>
           Physics part alone (spring, Maxwell arms and friction sliders, no data correction): stiffness within{" "}
           {pct(r.physicsOnly.stiffnessMax)}, loss factor within {pct(r.physicsOnly.lossMax)}. Split: {r.split.name.replace(/-/g, " ")}
-          {r.split.heldOutAmplitudes.length > 0 ? `, held-out amplitudes ${r.split.heldOutAmplitudes.map((a) => formatNumber(a)).join(", ")} mm` : ""}.
+          {r.split.heldOutAmplitudes.length > 0 ? `, held-out amplitudes ${r.split.heldOutAmplitudes.map((a) => formatNumber(a)).join(", ")} mm` : ""}
+          {r.split.calibrationSpecimen !== null
+            ? `, calibrated on ${r.split.calibrationSpecimen}, checked on ${r.split.heldOutSpecimens.join(", ")}`
+            : ""}
+          .
           Data: {r.data.source}
           {r.data.bushing ? `, ${r.data.bushing} ${r.data.specimens.join(", ")} (${r.data.direction})` : ""}, {r.data.nCalibration} runs to
           calibrate and {r.data.nHeldOut} to check.
@@ -219,6 +238,10 @@ export function BushingResult({ result }: { result: unknown }) {
               {r.conformal.caveat}
             </p>
           </div>
+        ) : r.conformalUnavailable ? (
+          <p className="muted" style={{ margin: 0 }}>
+            No error bound: {r.conformalUnavailable}.
+          </p>
         ) : null}
 
         <EpistemicBanner>
