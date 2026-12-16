@@ -51,3 +51,19 @@ or PSF-compatible licenses. Zero GPL or AGPL packages are permitted in these ext
 | `formamech[cad-gpl]` | `gmsh` (`GPL-2.0-or-later`) | Explicit opt-in legacy fallback for in-process `gmsh.model.occ` workflows (`GmshOccOptInKernel`). Never installed by default or by `[all-mit]` / `[cad-occ]`. |
 | `plugins/formamech-dolfinx` | `dolfinx` (`LGPL-3.0-or-later`) | Strictly isolated out-of-core optional reference oracle plugin; never imported by core `formamech` or `piginot`. |
 | User-installed NVIDIA `cuDSS` (optional) | Proprietary NVIDIA EULA | Never declared, vendored, or bundled in FormaMech wheels; dynamically detected at runtime only if explicitly installed by the end user. |
+
+---
+
+## 4. Algorithm Provenance (Ideas From Papers, No Third-Party Code or Weights)
+
+Some FormaMech operators adopt published architectural ideas. They are implemented in
+FormaMech from the papers, import only `torch`, and ship no code, configuration or
+weights from the original authors' repositories.
+
+| FormaMech module | Ideas adopted (paper) | Not used |
+| :--- | :--- | :--- |
+| `piginot.operators.surface_operator_3d` (`Surface3DEnergyOperator`) | Physics-slice attention and locally adaptive slice temperature (Transolver / Transolver++), linear-attention neural operators (LinearNO), anchor-token subsampling (AB-UPT, arXiv:2502.09692), low-rank query compression (LRQ-Solver) | Emmi AI's `noether` framework (non-production licence) and its Hugging Face weights (CC-BY-NC-4.0 by default); NVIDIA PhysicsNeMo code; the Transolver reference repository |
+
+Weights in `bundles/` are trained by FormaMech on the data named in each bundle
+manifest. A model imported from another framework enters FormaMech only through
+`piginot.qualify.external` (predictions in, dossier out) and keeps its own licence.

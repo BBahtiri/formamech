@@ -20,7 +20,7 @@ Every external and internal qualification dossier explicitly separates:
    $u_{\mathrm{val}} = \sqrt{u_{\mathrm{num}}^2 + u_{\mathrm{input}}^2 + u_{\mathrm{exp}}^2}$
    per ASME V&V 10 (`validate.experimental_vv10`). Numerical verification alone
    always remains `ExperimentalValidationTier.UNVALIDATED`.
-3. **Statistical Coverage (PI-CP & draft ARP6983/ED-324):** Finite-sample marginal coverage
+3. **Statistical Coverage (PI-CP & conservative one-sided bounds):** Finite-sample marginal coverage
    $\mathbb{P}(y_{\mathrm{new}} \in C(x_{\mathrm{new}})) \ge 1 - \alpha$
    under **exchangeability** of calibration and test inputs, audited with exact
    beta-binomial acceptance tests. This is a statistical marginal guarantee,
@@ -33,10 +33,14 @@ Every external and internal qualification dossier explicitly separates:
    certified coercive DWR upper bounds or formal forward-invariance proofs).
    Statistical conformal intervals never assert formal worst-case proofs.
 6. **Regulatory Certification (Explicit Non-Claim):** FormaMech generates
-   hash-pinned evidence aligned with **ASME V&V 10**, **ASME V&V 40**,
-   **draft SAE ARP6983 / EUROCAE ED-324**, **EU AI Act Annex IV**, and emerging **ASME VVUQ 70**
-   practices, but **never claims regulatory certification or authority
-   sign-off** (FDA, EASA, FAA, ISO 26262).
+   hash-pinned evidence structured after **ASME V&V 10**, **ASME V&V 40**,
+   the unpublished **draft SAE ARP6983 / EUROCAE ED-324**, the **EU AI Act Annex IV**
+   documentation list, and emerging **ASME VVUQ 70** practices, but **never claims
+   regulatory certification, compliance or authority sign-off** (FDA, EASA, FAA,
+   ISO 26262). ARP6983 / ED-324 is still a draft (EUROCAE WG-114 lists ED-324 as
+   "Draft", target publication 31 Dec 2026), so FormaMech's one-sided bounds are
+   *informed by* it and no result is reported as passing it. The Annex IV export is
+   a documentation template, not a conformity assessment.
 
 ---
 
