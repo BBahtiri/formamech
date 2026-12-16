@@ -381,6 +381,88 @@ class Workbench3DWorkspace:
         )
         return preview
 
+    def import_canonical_mesh(
+        self,
+        mesh: CanonicalMesh3D,
+        *,
+        source: str,
+        fixed_tags: tuple[str, ...] = (),
+        driven: Mapping[str, tuple[str, float]] | None = None,
+        kinds: Mapping[str, str] | None = None,
+        extra_preview: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Persist a mesh built in FormaMech (not read from STEP) like an imported one.
+
+        ``fixed_tags`` are clamped and ``driven`` maps a face tag to (component, displacement in
+        mm); every other tagged face starts free. The 3D analyses then run on it unchanged.
+        """
+        self._ensure_dirs()
+        face_groups = _surface_face_groups_from_mesh(mesh, kinds)
+        mesh_doc = {
+            "nodes": [[float(x), float(y), float(z)] for x, y, z in mesh.nodes],
+            "cells": [[int(i) for i in c] for c in mesh.cells],
+            "cell_type": mesh.cell_type.value,
+            "surface_triangles": [
+                [int(a), int(b), int(c)] for a, b, c in mesh.surface_triangles
+            ],
+            "semantic_face_tags": {
+                k: [int(i) for i in v] for k, v in mesh.semantic_face_tags.items()
+            },
+            "unit": mesh.unit.value,
+        }
+        self.mesh_path.write_bytes(canonical_json_bytes(mesh_doc))
+        preview: dict[str, Any] = {
+            "schema": VIEWER_3D_PREVIEW_SCHEMA,
+            "geometry_id": mesh.mesh_id,
+            "step_file": source,
+            "cell_type": mesh.cell_type.value,
+            "node_count": len(mesh.nodes),
+            "cell_count": len(mesh.cells),
+            "nodes_mm": [[float(x), float(y), float(z)] for x, y, z in mesh.nodes],
+            "triangles": [
+                [int(a), int(b), int(c)] for a, b, c in mesh.surface_triangles
+            ],
+            "face_groups": face_groups,
+            "bbox_classification": {},
+        }
+        if extra_preview:
+            preview.update(dict(extra_preview))
+        self.preview_path.write_bytes(canonical_json_bytes(preview))
+        driven = dict(driven or {})
+        assignments: list[FaceAssignment3D] = []
+        for fg in face_groups:
+            tag = str(fg["face_tag"])
+            if tag in fixed_tags:
+                assignments.append(
+                    FaceAssignment3D(
+                        face_tag=tag,
+                        name=f"fix_{tag}",
+                        kind="fixed",
+                        components=("x", "y", "z"),
+                        values_mm=(0.0, 0.0, 0.0),
+                    )
+                )
+            elif tag in driven:
+                comp, value = driven[tag]
+                assignments.append(
+                    FaceAssignment3D(
+                        face_tag=tag,
+                        name=f"drive_{tag}",
+                        kind="dirichlet",
+                        components=(comp,),
+                        values_mm=(float(value),),
+                    )
+                )
+            else:
+                assignments.append(FaceAssignment3D(face_tag=tag, name=f"free_{tag}"))
+        self._save_state(
+            geometry_id=mesh.mesh_id,
+            assignments=assignments,
+            last_event_id=None,
+            last_result=None,
+        )
+        return preview
+
     def import_sample_box(
         self,
         *,

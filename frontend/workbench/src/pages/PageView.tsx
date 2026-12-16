@@ -13,6 +13,8 @@ const SUBTITLES: Record<string, string> = {
   validate: "Compare the model with test data and choose the reference solver your accuracy claims are made against.",
   certify: "Check the part against its brief, keep an intact audit trail, and record the engineer's sign-off.",
   robotics: "Use the part's physics in control: soft-robot analyses, safety filters and co-simulation.",
+  bushing:
+    "Rubber-metal bushings end to end: build one, calibrate its twin on component tests, check it on runs it did not see, and export the material.",
   deliver: "Hand the results over: fields for ParaView, surrogates as FMU, materials as UMAT, links for robot simulators.",
   discover: "What this installation can do, for people and for agents.",
 };

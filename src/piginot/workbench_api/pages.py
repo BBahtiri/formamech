@@ -18,6 +18,7 @@ PAGES: Final[tuple[tuple[str, str, str], ...]] = (
     ("validate", "Validate", "Trust"),
     ("certify", "Certify", "Trust"),
     ("robotics", "Robotics", "Robotics"),
+    ("bushing", "Elastomer bushing", "Workflows"),
     ("deliver", "Deliver", "Deliver"),
     ("discover", "Discover", "Help"),
 )
@@ -36,6 +37,9 @@ _EXACT: Final[dict[str, str]] = {
     "governance.run_industry_benchmarks": "deliver",
     "ingest.screen_cae_archive": "validate",
     "active.recommend_physical_test": "validate",
+    "cad.generate_bushing_3d": "bushing",
+    "validate.calibrate_bushing_twin": "bushing",
+    "export.bushing_material": "bushing",
 }
 
 _PREFIX: Final[tuple[tuple[str, str], ...]] = (

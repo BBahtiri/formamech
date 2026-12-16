@@ -51,3 +51,11 @@ or PSF-compatible licenses. Zero GPL or AGPL packages are permitted in these ext
 | `formamech[cad-gpl]` | `gmsh` (`GPL-2.0-or-later`) | Explicit opt-in legacy fallback for in-process `gmsh.model.occ` workflows (`GmshOccOptInKernel`). Never installed by default or by `[all-mit]` / `[cad-occ]`. |
 | `plugins/formamech-dolfinx` | `dolfinx` (`LGPL-3.0-or-later`) | Strictly isolated out-of-core optional reference oracle plugin; never imported by core `formamech` or `piginot`. |
 | User-installed NVIDIA `cuDSS` (optional) | Proprietary NVIDIA EULA | Never declared, vendored, or bundled in FormaMech wheels; dynamically detected at runtime only if explicitly installed by the end user. |
+
+---
+
+## 4. Bundled Third-Party Data
+
+| Data | Licence (SPDX) | Where | Notes |
+| :--- | :--- | :--- | :--- |
+| Paderborn rubber-metal bushing tests (Schütte and Wohlleben, 2025, [doi:10.5281/zenodo.14851317](https://doi.org/10.5281/zenodo.14851317)) | `CC-BY-4.0` | `src/piginot/datasets/data/paderborn_bushings_characteristics.json` | Derived first-harmonic table and phase-averaged loops, not the raw signals. Attribution and the list of changes in `PADERBORN_BUSHINGS_NOTICE.md` next to it; shown again in every bushing result and in the Workbench. |

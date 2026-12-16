@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ApiError, api } from "../api/client";
 import type { Job } from "../api/types";
+import { BushingLink } from "../components/BushingLink";
 import { BriefEditor } from "../components/BriefEditor";
 import { JobCard } from "../components/JobCard";
 import { MeshPanel } from "../components/MeshPanel";
@@ -75,6 +76,7 @@ export function GeometryPage() {
 
       <section className="stack">
         <h2>Add a part</h2>
+        <BushingLink detail="Building a rubber-metal bushing? The parametric bushing family meshes the rubber between its sleeves, with the sleeves tagged." />
         <label className="row muted" style={{ gap: 8 }}>
           Mesh size (mm)
           <input
