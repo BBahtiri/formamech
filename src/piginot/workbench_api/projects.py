@@ -305,7 +305,10 @@ class ProjectStore:
             "legacy": {"two_d": legacy_2d, "three_d": legacy_3d},
             "job_count": job_count,
             "next_action": _next_action(
-                has_geometry=bool(geometry) or bool(previews) or legacy_2d or legacy_3d,
+                # A part is ready once it is meshed (it has a preview). A STEP file on its own,
+                # for example after a meshing run failed, is not a part an analysis can use.
+                has_geometry=bool(previews) or legacy_2d or legacy_3d,
+                has_unmeshed_geometry=bool(geometry),
                 has_results=bool(results),
                 stale=bool(stale_results),
                 has_bundle=bool(bundles),
@@ -327,8 +330,15 @@ def _next_action(
     has_bundle: bool,
     has_receipt: bool,
     has_open_brief: bool = False,
+    has_unmeshed_geometry: bool = False,
 ) -> dict[str, str]:
     """One recommended next step, shown on the Home page."""
+    if not has_geometry and has_unmeshed_geometry:
+        return {
+            "page": "geometry",
+            "title": "Mesh your part",
+            "detail": "A CAD file is in the project but it has not been meshed, so it cannot be analysed yet.",
+        }
     if not has_geometry:
         return {
             "page": "geometry",

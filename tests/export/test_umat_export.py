@@ -12,6 +12,13 @@ import torch
 
 from piginot.export.umat_export import (
     UMAT_EXPORT_SCHEMA,
+    UMAT_TARGETS,
+    _abaqus_tangent_reference,
+    _kirchhoff,
+    _polar_rotation,
+    _random_deformations,
+    _random_rotation,
+    _to_corotational,
     export_pann_umat,
     render_umat_source,
     verify_umat_parity,
@@ -225,3 +232,151 @@ def test_the_capability_refuses_a_path_outside_the_workspace(tmp_path: Path) -> 
     harness = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=1))
     env = harness.invoke("export.umat", {"material_path": "../elsewhere.safetensors"})
     assert env.ok is False
+
+
+# --- the calculix target -------------------------------------------------------------------------
+# CalculiX's ABAQUSNL adapter hands a user routine the corotational Cauchy stress R^T sigma R and rotates
+# what comes back itself, so a routine that returns the spatial stress is rotated twice (wrong as soon as
+# the deformation contains a rotation). The calculix target returns the corotational stress and tangent.
+
+
+def test_the_targets_are_abaqus_and_calculix_and_abaqus_is_the_default() -> None:
+    assert UMAT_TARGETS == ("abaqus", "calculix")
+    mat = _material()
+    assert render_umat_source(mat) == render_umat_source(mat, target="abaqus")
+    assert "fm_pann_polar" not in render_umat_source(mat)
+
+
+def test_an_unknown_target_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="target must be one of"):
+        render_umat_source(_material(), target="ansys")
+    with pytest.raises(ValueError, match="target must be one of"):
+        export_pann_umat(_material(), tmp_path, verify=False, target="ansys")
+
+
+@pytest.mark.parametrize("basis", BASES)
+def test_the_calculix_source_adds_only_the_rotation_to_the_corotational_frame(
+    basis: str,
+) -> None:
+    mat = _material(basis, dims=(16, 16))
+    abaqus = render_umat_source(mat)
+    calculix = render_umat_source(mat, target="calculix")
+    assert calculix != abaqus
+    assert "! target        : calculix" in calculix
+    assert "R^T sigma R" in calculix
+    assert "subroutine fm_pann_polar(f, rr, ok)" in calculix
+    assert "call fm_pann_polar(f, rr, polar_ok)" in calculix
+    assert max(len(line) for line in calculix.splitlines()) <= 132
+    # The weights and the energy are the same; only the frame differs.
+    assert mat.content_hash in calculix
+    assert calculix.count("data ") == abaqus.count("data ")
+
+
+def test_the_reference_transform_is_invariant_under_a_rotation_of_the_body() -> None:
+    """R^T sigma R and the rotated Jacobian do not change when F becomes Q F (no solver needed)."""
+    mat = _material()
+    rng = np.random.default_rng(5)
+    for f in _random_deformations(6, seed=11):
+        q = _random_rotation(rng)
+        results = []
+        for deformation in (f, q @ f):
+            sigma = _kirchhoff(mat, deformation) / float(np.linalg.det(deformation))
+            jac = _abaqus_tangent_reference(mat, deformation)
+            results.append(_to_corotational(sigma, jac, _polar_rotation(deformation)))
+        (s0, c0), (s1, c1) = results
+        assert np.abs(s0 - s1).max() < 1.0e-9 * max(1.0, np.abs(s0).max())
+        assert np.abs(c0 - c1).max() < 1.0e-5 * max(1.0, np.abs(c0).max())
+
+
+def test_a_pure_stretch_gives_the_same_stress_in_both_frames() -> None:
+    mat = _material()
+    f = np.diag([1.3, 0.9, 1.05])
+    sigma = _kirchhoff(mat, f) / float(np.linalg.det(f))
+    sigma_c, _ = _to_corotational(
+        sigma, _abaqus_tangent_reference(mat, f), _polar_rotation(f)
+    )
+    assert np.allclose(sigma_c, sigma, atol=1.0e-12)
+
+
+@needs_fortran
+@pytest.mark.parametrize("basis", BASES)
+def test_the_compiled_calculix_umat_matches_the_rotated_references(basis: str) -> None:
+    mat = _material(basis)
+    source = render_umat_source(mat, target="calculix")
+    report = verify_umat_parity(mat, source, n_points=12, target="calculix")
+    assert report["status"] == "verified", report
+    assert report["target"] == "calculix"
+    assert report["max_relative_stress_error"] < 1.0e-12
+    assert report["max_relative_tangent_error"] < 1.0e-8
+    assert report["max_relative_objectivity_error"] < 1.0e-12
+    assert report["cutback_at_inadmissible_deformation"] is True
+
+
+@needs_fortran
+def test_the_abaqus_file_fails_the_calculix_check() -> None:
+    """The file CalculiX rotated twice is exactly the one the calculix check refuses."""
+    mat = _material()
+    report = verify_umat_parity(
+        mat, render_umat_source(mat, target="abaqus"), n_points=12, target="calculix"
+    )
+    assert report["status"] == "failed"
+    assert report["max_relative_stress_error"] > 1.0e-3
+    assert report["max_relative_objectivity_error"] > 1.0e-3
+
+
+@needs_fortran
+def test_the_calculix_file_fails_the_abaqus_check() -> None:
+    mat = _material()
+    report = verify_umat_parity(
+        mat, render_umat_source(mat, target="calculix"), n_points=12, target="abaqus"
+    )
+    assert report["status"] == "failed"
+
+
+def test_a_calculix_export_has_its_own_file_names_deck_and_report(
+    tmp_path: Path,
+) -> None:
+    mat = _material()
+    export_pann_umat(mat, tmp_path, name="rubber", verify=False)
+    report = export_pann_umat(
+        mat, tmp_path, name="rubber", verify=False, target="calculix"
+    )
+    assert report["target"] == "calculix"
+    assert report["source_file"] == "umat_rubber_calculix.f90"
+    assert report["inp_file"] == "rubber_calculix_material.inp"
+    deck = (tmp_path / "rubber_calculix_material.inp").read_text()
+    assert "*MATERIAL, NAME=ABAQUSNL_RUBBER" in deck
+    assert "*ORIENTATION" in deck  # the warning names it
+    on_disk = json.loads((tmp_path / "rubber_calculix_umat_report.json").read_text())
+    assert on_disk["conventions"]["stress"].startswith("corotational Cauchy stress")
+    assert "ABAQUSNL" in on_disk["conventions"]["deck"]
+    # The Abaqus export next to it is untouched.
+    assert (tmp_path / "umat_rubber.f90").is_file()
+    assert (
+        json.loads((tmp_path / "rubber_umat_report.json").read_text())["target"]
+        == "abaqus"
+    )
+    assert "*MATERIAL, NAME=RUBBER" in (tmp_path / "rubber_material.inp").read_text()
+
+
+def test_the_capability_takes_a_target_and_refuses_an_unknown_one(
+    tmp_path: Path,
+) -> None:
+    from piginot.harness import FormaMechAgentHarness, HarnessBudget
+
+    ws = tmp_path / "ws"
+    (ws / "materials").mkdir(parents=True)
+    save_neural_material(_material(), ws / "materials" / "identified.safetensors")
+    harness = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=1))
+    args = {
+        "material_path": "materials/identified.safetensors",
+        "name": "identified",
+        "verify": False,
+    }
+    env = harness.invoke("export.umat", {**args, "target": "calculix"})
+    assert env.ok is True, (env.error_code, env.error_message)
+    assert env.result is not None
+    assert env.result["target"] == "calculix"
+    assert env.result["files"][0] == "exports/umat/umat_identified_calculix.f90"
+    bad = harness.invoke("export.umat", {**args, "target": "ansys"})
+    assert bad.ok is False

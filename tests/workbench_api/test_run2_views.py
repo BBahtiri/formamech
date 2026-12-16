@@ -131,3 +131,15 @@ def test_next_action_walks_the_workflow(tmp_path: Path) -> None:
 def test_root_level_npz_is_ignored_without_error(tmp_path: Path) -> None:
     (tmp_path / "loose.npz").write_text("x")
     assert ProjectStore(tmp_path).describe()["results"] == []
+
+
+def test_next_action_waits_for_a_meshed_part(tmp_path: Path) -> None:
+    # A STEP file whose meshing failed is not yet a part: the top bar must not send the
+    # user to Analysis while the Geometry page says there is no geometry.
+    _touch(tmp_path / "study_3d/geometry_3d/l-bracket.step", time.time())
+    doc = ProjectStore(tmp_path).describe()
+    assert doc["next_action"] == {
+        "page": "geometry",
+        "title": "Mesh your part",
+        "detail": "A CAD file is in the project but it has not been meshed, so it cannot be analysed yet.",
+    }

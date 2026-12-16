@@ -13,8 +13,9 @@ abstract: >-
   nonlinear mechanics platform combining variational neural operators,
   deterministic Prager-Synge ball-arithmetic error certification, dual 2D/3D
   nonlinear finite element solvers, live DWR adjoint error attribution,
-  Physics-Informed Conformal Prediction (PI-CP) aligned with draft SAE ARP6983
-  / EUROCAE ED-324 (non-certified alignment), ASME V&V 10 experimental
+  Physics-Informed Conformal Prediction (PI-CP) with conservative one-sided
+  bounds informed by the unpublished draft SAE ARP6983 / EUROCAE ED-324 (not a
+  compliance claim), ASME V&V 10 experimental
   grounding, watertight B-Rep STEP synthesis, real-time robotics control, and a
   sandboxed Model Context Protocol (MCP) agent harness. Numerical verification
   claim levels and physical experimental validation tiers remain strictly

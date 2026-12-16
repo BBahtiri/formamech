@@ -201,7 +201,7 @@ describe("SolveSummary", () => {
         })}
       />,
     );
-    expect(screen.getByText("converged")).toBeInTheDocument();
+    // The result card states the outcome once; the summary only carries the numbers.
     expect(screen.getByText("1.5, 0, 42.25")).toBeInTheDocument();
     expect(screen.getByText("Peak fibre strain (µε)")).toBeInTheDocument();
     expect(screen.getByText("Iterations")).toBeInTheDocument();

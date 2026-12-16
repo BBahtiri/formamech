@@ -88,6 +88,12 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                     "poisson_ratio", brief.material.poisson_ratio
                 )
                 ctx.record_resolved_argument("brief_sha256", brief_sha)
+        if tolerance is None and "youngs_modulus_mpa" in args:
+            # The same modulus scaling for a modulus stated in the call: the residual
+            # floor of a stiff part grows with its modulus.
+            tolerance = max(
+                1.0e-9, 1.0e-12 * max(float(args["youngs_modulus_mpa"]), 1.0)
+            )
         resolved_mat, _ = ws.resolve_material(
             material=brief_material,
             material_artifact=mat_art_path,
@@ -104,22 +110,28 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
             snap_mode=snap_mode,
             solver_tolerance=tolerance,
         )
-        # Save nodal fields for downstream export capabilities
-        res_dir = ws.results_dir
-        res_dir.mkdir(parents=True, exist_ok=True)
-        npz_path = res_dir / "latest_fem_3d.npz"
-        np.savez(
-            npz_path,
-            nodal_displacement=res.nodal_displacement,
-            nodal_von_mises_mpa=res.nodal_von_mises_mpa,
-        )
-        ctx.record_artifact(npz_path)
+        # Save nodal fields for downstream export capabilities. A solve that did not
+        # converge has no fields (its arrays are zero placeholders), so it writes
+        # none: the last converged result stays in place with its own timestamp, and
+        # the next solve is not warm-started from zeros.
+        fields_npz: str | None = None
+        if res.converged:
+            res_dir = ws.results_dir
+            res_dir.mkdir(parents=True, exist_ok=True)
+            npz_path = res_dir / "latest_fem_3d.npz"
+            np.savez(
+                npz_path,
+                nodal_displacement=res.nodal_displacement,
+                nodal_von_mises_mpa=res.nodal_von_mises_mpa,
+            )
+            ctx.record_artifact(npz_path)
+            fields_npz = ctx.relative_path(npz_path)
         ctx.set_receipt(res.result_hash)
         return {
             **res.summary_document(),
             "material_model": resolved_mat.model,
             "snap_mode": snap_mode,
-            "fields_npz": ctx.relative_path(npz_path),
+            "fields_npz": fields_npz,
             "design_brief_sha256": brief_sha,
         }
 

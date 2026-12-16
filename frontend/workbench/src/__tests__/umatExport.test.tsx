@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import type { UmatExportResult, UmatParity } from "../api/types";
-import { UmatResultView, umatParityTone } from "../components/UmatExport";
+import { UmatResultView, umatConventionText, umatParityTone } from "../components/UmatExport";
 
 const SCOPE =
   "Material-point agreement between the generated Fortran and the PyTorch material. Not a run inside Abaqus or CalculiX and not an experimental validation.";
@@ -51,6 +51,35 @@ describe("UMAT export result", () => {
     expect(screen.getByText("GNU Fortran 13.3.0")).toBeInTheDocument();
     expect(screen.getByText("exports/umat/umat_rubber.f90")).toBeInTheDocument();
     expect(screen.getByText(/Not a run inside Abaqus or CalculiX/)).toBeInTheDocument();
+  });
+
+  it("shows the rotation invariance and the CalculiX convention for the calculix target", () => {
+    render(
+      <MemoryRouter>
+        <UmatResultView
+          result={{
+            ...result({ ...verified, target: "calculix", max_relative_objectivity_error: 4.4e-16 }),
+            target: "calculix",
+          }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("UMAT for rubber (CalculiX)")).toBeInTheDocument();
+    expect(screen.getByText("Rotation invariance")).toBeInTheDocument();
+    expect(screen.getByText("4.40e-16")).toBeInTheDocument();
+    expect(screen.getByText(/corotational frame/)).toBeInTheDocument();
+    expect(screen.getByText(/ABAQUSNL_<name>/)).toBeInTheDocument();
+  });
+
+  it("does not show the rotation invariance for the Abaqus target and warns about CalculiX", () => {
+    render(
+      <MemoryRouter>
+        <UmatResultView result={{ ...result(verified), target: "abaqus" }} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText("Rotation invariance")).not.toBeInTheDocument();
+    expect(screen.getByText(/CalculiX needs the CalculiX target/)).toBeInTheDocument();
+    expect(umatConventionText(undefined)).toBe(umatConventionText("abaqus"));
   });
 
   it("says plainly that an unchecked file was not compiled", () => {

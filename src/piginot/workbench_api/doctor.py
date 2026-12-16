@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 from typing import Any, Final
 
@@ -28,6 +29,13 @@ _CHECKS: Final[tuple[dict[str, str], ...]] = (
         "license": "BSD-3-Clause",
     },
     {
+        "id": "safetensors",
+        "module": "safetensors",
+        "label": "safetensors (sample parts, surrogates and learned materials)",
+        "fix": "pip install 'formamech[ml]'",
+        "license": "Apache-2.0",
+    },
+    {
         "id": "skfem",
         "module": "skfem",
         "label": "scikit-fem (reference FEM)",
@@ -51,20 +59,37 @@ _CHECKS: Final[tuple[dict[str, str], ...]] = (
 )
 
 
+def _probe(module: str) -> tuple[bool, str | None]:
+    """Whether a module really loads, and why not.
+
+    Finding the package is not enough: Gmsh, for one, is installed as a wheel but fails
+    to load when a system library such as libGLU is missing, and the page would then say
+    "installed" while every meshing run fails.
+    """
+    try:
+        if importlib.util.find_spec(module) is None:
+            return False, None
+    except (ImportError, ValueError):
+        return False, None
+    try:
+        importlib.import_module(module)
+    except Exception as exc:  # report, never crash the page
+        return False, f"installed but cannot load: {type(exc).__name__}: {exc}"
+    return True, None
+
+
 def run_checks() -> dict[str, Any]:
     """Return one entry per optional dependency plus GPU and mesher posture."""
     results: list[dict[str, Any]] = []
     for spec in _CHECKS:
-        try:
-            present = importlib.util.find_spec(spec["module"]) is not None
-        except (ImportError, ValueError):
-            present = False
+        present, detail = _probe(spec["module"])
         results.append(
             {
                 "id": spec["id"],
                 "label": spec["label"],
                 "ok": present,
                 "fix": None if present else spec["fix"],
+                "detail": detail,
                 "license": spec["license"],
             }
         )

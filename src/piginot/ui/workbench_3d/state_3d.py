@@ -721,8 +721,13 @@ class Workbench3DWorkspace:
                     prev_u = np.asarray(
                         prev_data["nodal_displacement"], dtype=np.float64
                     )
-                    if prev_u.shape == (len(mesh.nodes), 3) and np.all(
-                        np.isfinite(prev_u)
+                    # An all-zero field is the placeholder of a solve that did not
+                    # converge (written before such solves stopped saving fields);
+                    # it carries no information to warm-start from.
+                    if (
+                        prev_u.shape == (len(mesh.nodes), 3)
+                        and np.all(np.isfinite(prev_u))
+                        and bool(np.any(prev_u != 0.0))
                     ):
                         from piginot.serving.snap import OperatorTargetProposer
 
@@ -746,11 +751,19 @@ class Workbench3DWorkspace:
                 snap_mode,
                 has_proposer=proposer is not None,
             )
-        return TorchFemBackend3D().solve(
+        backend = TorchFemBackend3D()
+        res = backend.solve(
             req,
             snap_proposer=proposer,
             snap_config=snap_cfg,
         )
+        if not res.converged and snap_cfg is not None and snap_proposer is None:
+            # The warm cache is whatever the previous solve left behind, possibly for
+            # other loads or another material. It may only make a solve faster, never
+            # decide whether the same inputs converge, so a failed warm-started solve
+            # is repeated cold with plain Newton before it is reported.
+            return backend.solve(req)
+        return res
 
 
 __all__ = (
