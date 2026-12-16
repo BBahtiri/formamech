@@ -35,7 +35,8 @@ from piginot.ui.workbench_3d.state_3d import (
 
 BRIEF_3D_SCHEMA: Final = "formamech.design-brief-3d-v1"
 BRIEF_FILENAME: Final = "design_brief_3d.json"
-ROLES: Final = ("clamped", "loaded")
+ROLES: Final = ("clamped", "supported", "loaded")
+DIRECTIONS: Final = ("x", "y", "z")
 
 
 class BriefError(ValueError):
@@ -114,20 +115,47 @@ class MaterialBrief:
 
 @dataclass(frozen=True, slots=True)
 class FaceRole:
-    """One face that is clamped or loaded. Faces not listed are free."""
+    """One face that is clamped, supported or loaded. Faces not listed are free.
+
+    A supported face holds only the directions in ``fixed``: a pin or a roller.
+    Holding ``("y", "z")`` lets the face slide along x.
+    """
 
     face_tag: str
     role: str
     force_n: tuple[float, float, float] | None = None
     pressure_mpa: float | None = None
+    fixed: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         if self.role not in ROLES:
             raise BriefError(f"role must be one of {list(ROLES)}, got {self.role!r}")
-        if self.role == "clamped" and (
+        if self.role in ("clamped", "supported") and (
             self.force_n is not None or self.pressure_mpa is not None
         ):
-            raise BriefError(f"clamped face {self.face_tag!r} cannot also carry a load")
+            raise BriefError(
+                f"{self.role} face {self.face_tag!r} cannot also carry a load"
+            )
+        if self.role == "supported":
+            held = self.fixed or ()
+            if (
+                not held
+                or not set(held) <= set(DIRECTIONS)
+                or len(set(held)) != len(held)
+            ):
+                raise BriefError(
+                    f"supported face {self.face_tag!r} needs the directions it holds, "
+                    "one or two of x, y and z (all three is a clamp)"
+                )
+            if len(held) == 3:
+                raise BriefError(
+                    f"supported face {self.face_tag!r} holds x, y and z; mark it clamped"
+                )
+            object.__setattr__(self, "fixed", tuple(c for c in DIRECTIONS if c in held))
+        elif self.fixed is not None:
+            raise BriefError(
+                f"only a supported face lists held directions, not {self.face_tag!r}"
+            )
         if self.role == "loaded":
             if (self.force_n is None) == (self.pressure_mpa is None):
                 raise BriefError(
@@ -143,7 +171,7 @@ class FaceRole:
                 raise BriefError(f"pressure on {self.face_tag!r} must be finite")
 
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "face_tag": self.face_tag,
             "role": self.role,
             "force_n": None
@@ -153,6 +181,10 @@ class FaceRole:
             if self.pressure_mpa is None
             else float(self.pressure_mpa),
         }
+        # Only supported faces carry the key, so briefs without them keep their hash.
+        if self.role == "supported":
+            doc["fixed"] = [c for c in DIRECTIONS if c in (self.fixed or ())]
+        return doc
 
     @classmethod
     def from_document(cls, doc: Mapping[str, Any]) -> FaceRole:
@@ -181,7 +213,29 @@ class FaceRole:
             pressure = None if raw_p is None else float(raw_p)
         except (TypeError, ValueError) as exc:
             raise BriefError(f"pressure_mpa on {tag!r} must be numeric") from exc
-        return cls(face_tag=tag, role=role, force_n=force, pressure_mpa=pressure)
+        raw_fixed = doc.get("fixed")
+        fixed: tuple[str, ...] | None = None
+        if raw_fixed is not None:
+            items = (
+                list(raw_fixed)
+                if isinstance(raw_fixed, str)
+                else list(raw_fixed)
+                if isinstance(raw_fixed, Sequence)
+                else None
+            )
+            if items is None:
+                raise BriefError(
+                    f"fixed on {tag!r} must list directions such as ['y', 'z']"
+                )
+            names = [str(c).strip().lower() for c in items if str(c).strip()]
+            fixed = tuple(c for c in DIRECTIONS if c in names)
+            if len(fixed) != len(names):
+                raise BriefError(
+                    f"fixed on {tag!r} may only name x, y and z, once each"
+                )
+        return cls(
+            face_tag=tag, role=role, force_n=force, pressure_mpa=pressure, fixed=fixed
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,8 +256,8 @@ class DesignBrief3D:
         dupes = sorted({t for t in tags if tags.count(t) > 1})
         if dupes:
             raise BriefError(f"face listed twice: {', '.join(dupes)}")
-        if not any(f.role == "clamped" for f in self.faces):
-            raise BriefError("mark at least one face as clamped")
+        if not any(f.role in ("clamped", "supported") for f in self.faces):
+            raise BriefError("mark at least one face as clamped or supported")
         if not any(f.role == "loaded" for f in self.faces):
             raise BriefError("mark at least one face as loaded")
 
@@ -336,6 +390,17 @@ def apply_design_brief(
                     kind="fixed",
                     components=("x", "y", "z"),
                     values_mm=(0.0, 0.0, 0.0),
+                )
+            )
+        elif role.role == "supported":
+            held = tuple(c for c in DIRECTIONS if c in (role.fixed or ()))
+            assignments.append(
+                FaceAssignment3D(
+                    face_tag=tag,
+                    name=_bc_name("support", tag),
+                    kind="dirichlet",
+                    components=held,
+                    values_mm=tuple(0.0 for _ in held),
                 )
             )
         else:

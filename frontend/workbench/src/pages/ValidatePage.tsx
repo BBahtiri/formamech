@@ -17,10 +17,16 @@ import {
 } from "../components/ValidateResults";
 import { CapabilityTool } from "../components/CapabilityTool";
 import { ReferenceSolverCard } from "../components/ReferenceSolverCard";
+import { SensorTwinTool } from "../components/SensorTwin";
 import { PageView } from "./PageView";
 
 const TOOLS = [
   { id: "tests", label: "Physical tests of a part", detail: "Check a simulation against measurements and plan the next test." },
+  {
+    id: "sensors",
+    label: "Sensor readings of a part",
+    detail: "Find the loads an instrumented part really carries, and the stress everywhere, from a few gauges, DIC points or a fibre.",
+  },
   { id: "material", label: "Material coupon tests", detail: "Calibrate a hyperelastic material and validate it on a held-back coupon." },
   { id: "external", label: "A surrogate from elsewhere", detail: "Qualify predictions made outside FormaMech with conformal intervals." },
   { id: "archive", label: "An archive of CAE results", detail: "Screen VTU, XDMF, CalculiX or Abaqus results before training on them." },
@@ -201,6 +207,8 @@ export function ValidatePage() {
                 />
               </>
             ) : null}
+
+            {tool === "sensors" ? <SensorTwinTool /> : null}
 
             {tool === "material" ? (
               <CapabilityTool

@@ -147,6 +147,11 @@ def _register(reg: CapabilityRegistry) -> None:
             "workspace_dir": ctx.relative_path(ws.root),
             "brief": doc,
             "clamped_faces": [f.face_tag for f in brief.faces if f.role == "clamped"],
+            "supported_faces": [
+                {"face_tag": f.face_tag, "fixed": list(f.fixed or ())}
+                for f in brief.faces
+                if f.role == "supported"
+            ],
             "loaded_faces": [f.face_tag for f in brief.faces if f.role == "loaded"],
             "note": (
                 "The face assignments of the workspace now follow this brief, so "

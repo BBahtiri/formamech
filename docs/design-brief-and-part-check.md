@@ -46,8 +46,11 @@ brief.
 
 ### In the Workbench
 
-On the **Geometry** page the part is shown with every face coloured by its role (blue clamped, orange loaded, grey
-free). Click a face, or use the table, and choose *Clamp it* or *Load it*. Yellow arrows show the direction of each
+On the **Geometry** page the part is shown with every face coloured by its role (blue clamped, teal supported,
+orange loaded, grey free). Click a face, or use the table, and choose *Clamp it*, *Support it* or *Load it*. A
+supported face is a pin or a roller: it holds only the directions you tick (it starts with the direction the face
+looks along) and lets the part slide along the others. A beam on a pin and a roller is a clamp at one end and a
+support at the other, not two clamps; two clamps make it far stiffer than it is. Yellow arrows show the direction of each
 load, so a wrong sign shows up in the picture before it shows up in a result. **Save brief** writes it. The
 **Analysis** page says which supports and loads the next solve uses.
 
@@ -65,6 +68,7 @@ formamech agent invoke cad.set_design_brief_3d --workspace ./study --args-json '
   "material": {"preset": "steel-s355"},
   "safety_factor_target": 1.5
 }'
+# a pin or roller: {"face_tag": "face-0003", "role": "supported", "fixed": ["y", "z"]}
 formamech agent invoke certify.check_part_3d   --workspace ./study --args-json '{"workspace_dir":"box"}'
 ```
 

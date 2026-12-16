@@ -237,3 +237,43 @@ def test_describe_faces_names_what_a_person_can_recognise(box: Path) -> None:
     assert end["normal_mm"] == pytest.approx([1.0, 0.0, 0.0])
     assert "x_max" in end["bbox_sides"]
     assert all(r["role"] == "free" for r in rows)
+
+
+def test_a_pin_or_roller_holds_only_its_directions(tmp_path: Path) -> None:
+    ws = Workbench3DWorkspace(tmp_path / "w")
+    ws.import_sample_box(lx=20.0, ly=8.0, lz=8.0, mesh_size_mm=8.0)
+    brief = _brief(
+        ws,
+        FaceRole("face-0001", "clamped"),
+        FaceRole("face-0002", "supported", fixed=("z", "y")),
+        FaceRole("face-0003", "loaded", force_n=(0.0, 0.0, -100.0)),
+    )
+    faces = brief.document()["faces"]
+    assert faces[1]["fixed"] == ["y", "z"]
+    # Clamped and loaded faces carry no "fixed" key, so earlier briefs keep their hash.
+    assert "fixed" not in faces[0] and "fixed" not in faces[2]
+    assert DesignBrief3D.from_document(brief.document()) == brief
+
+    apply_design_brief(ws, brief)
+    dirichlet, _ = ws.boundary_conditions()
+    held = {bc.face_tags[0]: bc.components for bc in dirichlet}
+    assert held == {"face-0001": ("x", "y", "z"), "face-0002": ("y", "z")}
+
+    with pytest.raises(BriefError, match="directions it holds"):
+        FaceRole("f", "supported")
+    with pytest.raises(BriefError, match="mark it clamped"):
+        FaceRole("f", "supported", fixed=("x", "y", "z"))
+    with pytest.raises(BriefError, match="only a supported face"):
+        FaceRole("f", "clamped", fixed=("z",))
+    with pytest.raises(BriefError, match="cannot also carry a load"):
+        FaceRole("f", "supported", fixed=("z",), pressure_mpa=1.0)
+    with pytest.raises(BriefError, match="only name x, y and z"):
+        FaceRole.from_document(
+            {"face_tag": "f", "role": "supported", "fixed": ["z", "w"]}
+        )
+    # A roller alone is enough to state the brief; whether it holds the part is the solver's call.
+    assert _brief(
+        ws,
+        FaceRole("face-0002", "supported", fixed=("z",)),
+        FaceRole("face-0003", "loaded", pressure_mpa=1.0),
+    )
