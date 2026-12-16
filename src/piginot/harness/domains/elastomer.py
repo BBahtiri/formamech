@@ -1212,24 +1212,28 @@ def _register_design(reg: CapabilityRegistry) -> None:
                         "default": "lowest_strain",
                     },
                     "n_screen": {
+                        "title": "Geometries to screen (coarse mesh)",
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 24,
                         "default": 10,
                     },
                     "n_refine": {
+                        "title": "Geometries to refine around the best",
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 12,
                         "default": 5,
                     },
                     "n_verify": {
+                        "title": "Parts to verify on the design mesh",
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 5,
                         "default": 3,
                     },
                     "poisson_ratio": {
+                        "title": "Rubber Poisson ratio (sets the assumed bulk modulus)",
                         "type": "number",
                         "minimum": 0.3,
                         "maximum": 0.4999,
