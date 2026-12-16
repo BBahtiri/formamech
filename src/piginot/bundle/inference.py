@@ -10,6 +10,7 @@ result, accepted or refused, carries the bundle's limitation paragraph.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -764,6 +765,31 @@ def _bound(bound: Any) -> dict[str, Any]:
     }
 
 
+def inputs_outside_envelope(
+    bundle: Bundle, raw_inputs: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """The request inputs that lie outside the bundle's declared range, with that range.
+
+    ``raw_inputs`` maps an input name to ``{"value": ..., "unit": ...}`` as in a
+    prediction request. Only inputs given in the bound's own unit are compared; a
+    unit mismatch or a missing input is reported by the refusal's reason codes.
+    """
+
+    out: list[dict[str, Any]] = []
+    for bound in bundle.envelope.primitive_bounds:
+        raw = raw_inputs.get(bound.name)
+        if not isinstance(raw, Mapping):
+            continue
+        value, unit = raw.get("value"), raw.get("unit")
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            continue
+        if unit != bound.lower_bound.unit.value or not math.isfinite(float(value)):
+            continue
+        if not bound.lower_bound.value <= float(value) <= bound.upper_bound.value:
+            out.append({**_bound(bound), "value": float(value)})
+    return out
+
+
 def inspect(bundle: Bundle) -> dict[str, Any]:
     """What the bundle serves, what it was verified for, and what is left."""
 
@@ -830,6 +856,7 @@ __all__ = (
     "QoiValue",
     "Verdict",
     "containing_cells",
+    "inputs_outside_envelope",
     "inspect",
     "load_bundle",
     "predict",

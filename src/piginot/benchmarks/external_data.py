@@ -98,6 +98,21 @@ DATASET_REGISTRY: Final[Mapping[str, ExternalDatasetSpec]] = {
         milestones=("V5-2",),
         description="224 six-step fast-charging experimental protocols for benchmarking retrospective physical test reduction.",
     ),
+    "paderborn-rubber-metal-bushings": ExternalDatasetSpec(
+        name="paderborn-rubber-metal-bushings",
+        title="Paderborn rubber-metal bushings: force and displacement under harmonic excitation (Schütte and Wohlleben, 2025)",
+        domain="elastomer-component-dynamics",
+        url="https://doi.org/10.5281/zenodo.14851317",
+        license_name="CC-BY-4.0",
+        license_tier=LicenseTier.TIER_A_COMMERCIAL_CLEAN,
+        milestones=("bushing-flagship",),
+        description=(
+            "Four passenger-car suspension bushings, 2 to 4 specimens each, 8 amplitudes (0.04 to "
+            "0.30 mm) x 21 frequencies (2 to 100 Hz) plus quasi-static loops. FormaMech bundles a "
+            "derived first-harmonic table (attribution in piginot/datasets/data) and re-creates it "
+            "from the MD5-checked archives with scripts/fetch_paderborn_bushings.py."
+        ),
+    ),
     "doe-msu-fatigue": ExternalDatasetSpec(
         name="doe-msu-fatigue",
         title="DOE/MSU Composite Fatigue & Sandia Fracture Challenge 3",

@@ -1,3 +1,4 @@
+import { BushingLink } from "../components/BushingLink";
 import { CapabilityTool } from "../components/CapabilityTool";
 import { ExportCard } from "../components/ExportCard";
 import { FmuExport } from "../components/FmuExport";
@@ -39,6 +40,7 @@ export function DeliverPage() {
           <section className="stack">
             <h2>Hand a material to your solver</h2>
             <UmatExport />
+            <BushingLink detail="A calibrated bushing goes out as an Abaqus Prony card, a checked small-strain UMAT and a force-element card." />
           </section>
           <section className="stack">
             <h2>Hand a compliant link to a robot simulator</h2>

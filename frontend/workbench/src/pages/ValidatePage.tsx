@@ -15,6 +15,7 @@ import {
   isTestPlan,
   isVv10Dossier,
 } from "../components/ValidateResults";
+import { BushingLink } from "../components/BushingLink";
 import { CapabilityTool } from "../components/CapabilityTool";
 import { ReferenceSolverCard } from "../components/ReferenceSolverCard";
 import { SensorTwinTool } from "../components/SensorTwin";
@@ -156,6 +157,7 @@ export function ValidatePage() {
         <>
           <HowClaimsAreEarned />
           <ReferenceSolverCard />
+          <BushingLink detail="Dynamic stiffness and loss factor of a bushing over amplitude and frequency? Calibrate a twin on part of the matrix and check it on the rest." />
           <section className="stack">
             <h2>What do you have?</h2>
             <Tabs
