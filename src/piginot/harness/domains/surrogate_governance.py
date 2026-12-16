@@ -756,6 +756,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             "verified": ok,
             "entry_count": len(ctx.harness.read_ledger()),
             "errors": list(errs),
+            "chain_restarts": list(ctx.harness.ledger_restarts()),
         }
 
     reg.register(

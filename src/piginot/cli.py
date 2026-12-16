@@ -1883,6 +1883,7 @@ def _agent(args: argparse.Namespace) -> int:
                     "budget": harness.budget_status(),
                     "ledger_verified": ok,
                     "ledger_errors": list(errs),
+                    "ledger_chain_restarts": list(harness.ledger_restarts()),
                 },
                 args.output,
             )
@@ -1904,6 +1905,7 @@ def _agent(args: argparse.Namespace) -> int:
                     "verified": ok,
                     "entry_count": len(probe.read_ledger()),
                     "errors": list(errs),
+                    "chain_restarts": list(probe.ledger_restarts()),
                 },
                 args.output,
             )

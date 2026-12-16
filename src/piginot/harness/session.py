@@ -8,7 +8,8 @@ import re
 import sys
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,87 @@ from piginot.harness.contracts import (
 from piginot.harness.registry import CapabilityRegistry, validate_json_schema_args
 from piginot.mcp_server import ResourceLimitError, SandboxViolationError
 from piginot.reference_solvers import ReferenceSolverUnavailableError
+
+_GENESIS_SHA = "0" * 64
+_LEDGER_LOCK_TIMEOUT_S = 30.0
+
+
+@contextmanager
+def _exclusive_lock(
+    path: Path, *, timeout_s: float = _LEDGER_LOCK_TIMEOUT_S
+) -> Iterator[None]:
+    """Hold an exclusive lock on the sidecar file ``path``, across processes.
+
+    The Workbench, its job processes, the MCP server and the CLI can all write to one
+    project's ledger. The lock makes reading the chain's tail and appending one step.
+    """
+    if path.is_symlink():
+        raise ValueError(f"ledger lock cannot be a symlink: {path}")
+    with path.open("a+b") as handle:
+        if handle.tell() == 0:
+            handle.write(b"\0")
+            handle.flush()
+        handle.seek(0)
+        deadline = time.monotonic() + timeout_s
+        while True:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"another process has held the ledger lock {path} for {timeout_s:g} s"
+                    ) from exc
+                time.sleep(0.02)
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _last_entry_sha(ledger: Path) -> str | None:
+    """``entry_sha256`` of the ledger's last entry, the genesis hash if it is empty.
+
+    Returns ``None`` when the last line cannot be read as an entry, so the caller can
+    keep its own chain position and let verification report the damage.
+    """
+    if not ledger.is_file():
+        return _GENESIS_SHA
+    with ledger.open("rb") as handle:
+        handle.seek(0, 2)
+        end = handle.tell()
+        block, data = 1 << 16, b""
+        pos = end
+        while pos > 0:
+            step = min(block, pos)
+            pos -= step
+            handle.seek(pos)
+            data = handle.read(step) + data
+            if data.strip().count(b"\n") >= 1:
+                break
+    lines = [ln for ln in data.splitlines() if ln.strip()]
+    if not lines:
+        return _GENESIS_SHA
+    try:
+        sha = json.loads(lines[-1]).get("entry_sha256")
+    except (json.JSONDecodeError, AttributeError):
+        return None
+    return sha if isinstance(sha, str) and len(sha) == 64 else None
 
 
 def _utc_now() -> str:
@@ -355,7 +437,8 @@ class FormaMechAgentHarness:
         self.fem_solves_used: int = 0
         self.training_epochs_used: int = 0
         self.total_wall_time_s: float = 0.0
-        self._prev_ledger_sha: str = "0" * 64
+        self.ledger_lock_file = sdir / "ledger.lock"
+        self._prev_ledger_sha: str = _GENESIS_SHA
         self._artifacts: list[str] = []
         self._state_kv: dict[str, Any] = {}
         self._last_receipt_sha256: str | None = None
@@ -547,6 +630,37 @@ class FormaMechAgentHarness:
         wall_time_s: float,
         resolved_arguments: Mapping[str, Any] | None = None,
     ) -> str:
+        with _exclusive_lock(self.ledger_lock_file):
+            # Continue the project's one chain, whoever wrote its last entry: another
+            # session, a Workbench job or an MCP server running at the same time.
+            tail = _last_entry_sha(self.ledger_file)
+            if tail is not None:
+                self._prev_ledger_sha = tail
+            return self._write_ledger_entry(
+                capability=capability,
+                arguments=arguments,
+                dry_run=dry_run,
+                ok=ok,
+                error_code=error_code,
+                receipt_sha256=receipt_sha256,
+                artifact_paths=artifact_paths,
+                wall_time_s=wall_time_s,
+                resolved_arguments=resolved_arguments,
+            )
+
+    def _write_ledger_entry(
+        self,
+        *,
+        capability: str,
+        arguments: Mapping[str, Any],
+        dry_run: bool,
+        ok: bool,
+        error_code: str | None,
+        receipt_sha256: str | None,
+        artifact_paths: tuple[str, ...],
+        wall_time_s: float,
+        resolved_arguments: Mapping[str, Any] | None,
+    ) -> str:
         body = {
             "schema": HARNESS_LEDGER_ENTRY_SCHEMA,
             "session_id": self.session_id,
@@ -572,11 +686,28 @@ class FormaMechAgentHarness:
         return entry_sha
 
     def verify_ledger(self) -> tuple[bool, tuple[str, ...]]:
-        """Independently verify the SHA-256 hash chain of ``ledger.jsonl``."""
+        """Independently verify the SHA-256 hash chain of ``ledger.jsonl``.
+
+        Every entry must name the hash of the entry before it. One exception keeps old
+        projects readable: before entries were linked across sessions, a new session
+        started its own chain in the same file. Such a restart (the genesis hash, at a
+        change of ``session_id``) is accepted and listed by :meth:`ledger_restarts`.
+        """
+        errors, _restarts = self._check_ledger()
+        return len(errors) == 0, errors
+
+    def ledger_restarts(self) -> tuple[int, ...]:
+        """Ledger lines where an older FormaMech started a new chain for a new session."""
+        _errors, restarts = self._check_ledger()
+        return restarts
+
+    def _check_ledger(self) -> tuple[tuple[str, ...], tuple[int, ...]]:
         if not self.ledger_file.is_file():
-            return True, ()
+            return (), ()
         errors: list[str] = []
-        prev = "0" * 64
+        restarts: list[int] = []
+        prev = _GENESIS_SHA
+        prev_session: object = None
         lines = [
             ln
             for ln in self.ledger_file.read_text(encoding="utf-8").splitlines()
@@ -589,10 +720,18 @@ class FormaMechAgentHarness:
                 errors.append(f"line {idx}: invalid JSON ({exc})")
                 continue
             recorded_sha = rec.get("entry_sha256")
-            if rec.get("prev_sha256") != prev:
-                errors.append(
-                    f"line {idx}: prev_sha256 mismatch (expected {prev[:12]}...)"
-                )
+            linked = rec.get("prev_sha256") == prev
+            if not linked:
+                if (
+                    idx > 1
+                    and rec.get("prev_sha256") == _GENESIS_SHA
+                    and rec.get("session_id") != prev_session
+                ):
+                    restarts.append(idx)
+                else:
+                    errors.append(
+                        f"line {idx}: prev_sha256 mismatch (expected {prev[:12]}...)"
+                    )
             body = {k: v for k, v in rec.items() if k != "entry_sha256"}
             expected = _sha256_doc(body)
             if recorded_sha != expected:
@@ -600,7 +739,8 @@ class FormaMechAgentHarness:
                     f"line {idx}: entry_sha256 tampered (expected {expected[:12]}...)"
                 )
             prev = str(recorded_sha or "")
-        return len(errors) == 0, tuple(errors)
+            prev_session = rec.get("session_id")
+        return tuple(errors), tuple(restarts)
 
     def read_ledger(self) -> list[dict[str, Any]]:
         if not self.ledger_file.is_file():

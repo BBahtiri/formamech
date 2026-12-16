@@ -21,7 +21,7 @@ export function LedgerPanel() {
   const verify = useLedgerVerification();
   const [filter, setFilter] = useState("");
   const [onlyProblems, setOnlyProblems] = useState(false);
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const entries = [...(data?.entries ?? [])].reverse();
@@ -71,6 +71,13 @@ export function LedgerPanel() {
             {v.errors.join("; ")}
           </div>
         ) : null}
+        {v?.ok && v.restarts && v.restarts.length > 0 ? (
+          <p className="muted">
+            An older FormaMech started a new chain when another session opened this project (at{" "}
+            {v.restarts.length === 1 ? "entry" : "entries"} {v.restarts.join(", ")}). Each part checks out, and new
+            entries link into one chain.
+          </p>
+        ) : null}
         {error ? (
           <div className="banner" role="alert">
             {error}
@@ -105,8 +112,8 @@ export function LedgerPanel() {
           </thead>
           <tbody>
             {shown.map((e) => (
-              <Fragment key={e.index}>
-                <tr onClick={() => setOpen(open === e.index ? null : e.index)} style={{ cursor: "pointer" }}>
+              <Fragment key={e.entry_sha256}>
+                <tr onClick={() => setOpen(open === e.entry_sha256 ? null : e.entry_sha256)} style={{ cursor: "pointer" }}>
                   <td className="muted mono">{e.index}</td>
                   <td className="mono">
                     {e.capability}
@@ -129,7 +136,7 @@ export function LedgerPanel() {
                     <ReceiptChip sha={e.receipt_sha256} />
                   </td>
                 </tr>
-                {open === e.index ? (
+                {open === e.entry_sha256 ? (
                   <tr>
                     <td colSpan={5}>
                       <pre className="json">{JSON.stringify({ arguments: e.arguments, resolved_arguments: e.resolved_arguments, artifacts: e.artifact_paths, entry_sha256: e.entry_sha256 }, null, 2)}</pre>

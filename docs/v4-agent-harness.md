@@ -33,7 +33,11 @@ every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
 * **Self-Healing Fail-Closed Envelopes & Persistent Sessions:** Every invocation
   returns `HarnessEnvelope` with `ok`, `error_code`, `recovery_hint`,
   `allowed_next_actions`, `receipt_sha256`, and a tamper-evident SHA-256
-  hash-chained session ledger (`ledger.jsonl`).
+  hash-chained session ledger (`ledger.jsonl`). A project has one chain: a new
+  session, the MCP server and the Workbench all append under a file lock and link
+  to the last entry, whoever wrote it. `verify-ledger`, `session_status` and
+  `governance.verify_session_ledger` list the lines where an older FormaMech
+  started a new chain for a new session (`chain_restarts`).
 
 ## 2. Live Solver Oracles, CAD Connectors & Production Serving API (`V4-1`)
 
