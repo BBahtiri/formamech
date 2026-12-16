@@ -32,8 +32,41 @@ _MAX_SCAN_FILES: Final = 5000
 _CANDIDATE_STEP_DIR: Final = "candidates_3d/steps/"
 
 
-def _is_candidate_step(rel: str) -> bool:
-    return rel.startswith(_CANDIDATE_STEP_DIR) or f"/{_CANDIDATE_STEP_DIR}" in rel
+def _is_candidate_step(rel: str, root: Path) -> bool:
+    """True for a variant STEP written by ``design.rank_candidates_3d``.
+
+    The default output folder is matched by name. A ranking run with its own
+    ``output_dir`` is recognised by the ``ranking.json`` next to its ``steps/``
+    folder, so a second ranking round does not turn its variants into part files.
+    """
+    if rel.startswith(_CANDIDATE_STEP_DIR) or f"/{_CANDIDATE_STEP_DIR}" in rel:
+        return True
+    parts = Path(rel).parts
+    return any(
+        part == "steps" and (root.joinpath(*parts[:i]) / "ranking.json").is_file()
+        for i, part in enumerate(parts[:-1])
+        if i > 0
+    )
+
+
+def _newest_geometry_for(
+    result_rel: str, geometry_times: Sequence[tuple[float, str]]
+) -> float:
+    """Newest geometry time that a result at ``result_rel`` can be stale against.
+
+    A result in ``<part>/results*/`` belongs to the part workspace ``<part>``, so
+    only geometry inside that workspace counts: regenerating or importing another
+    part (an adopted candidate, a finer mesh in its own folder) does not make it
+    stale. A result at the project root, or in a workspace with no geometry of its
+    own, is compared against the newest geometry in the whole project.
+    """
+    newest_anywhere = max((t for t, _ in geometry_times), default=0.0)
+    owner = Path(result_rel).parts[:-2]
+    if not owner:
+        return newest_anywhere
+    prefix = "/".join(owner) + "/"
+    own = [t for t, r in geometry_times if r.startswith(prefix)]
+    return max(own) if own else newest_anywhere
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -235,7 +268,8 @@ class ProjectStore:
         geometry = [
             {"path": r, "kind": p.suffix.lower().lstrip("."), "bytes": p.stat().st_size}
             for p, r in rel
-            if p.suffix.lower() in _GEOMETRY_SUFFIXES and not _is_candidate_step(r)
+            if p.suffix.lower() in _GEOMETRY_SUFFIXES
+            and not _is_candidate_step(r, self.root)
         ]
         bundles = sorted(
             {
@@ -256,17 +290,16 @@ class ProjectStore:
         ]
         previews = [{"path": r, "mtime": p.stat().st_mtime} for p, r in preview_files]
         results = [{"path": r, "mtime": p.stat().st_mtime} for p, r in result_files]
-        newest_geometry = max(
-            [p.stat().st_mtime for p, _ in preview_files]
-            + [
-                p.stat().st_mtime
-                for p, r in rel
-                if p.suffix.lower() in _GEOMETRY_SUFFIXES and not _is_candidate_step(r)
-            ],
-            default=0.0,
-        )
+        geometry_times = [(p.stat().st_mtime, r) for p, r in preview_files] + [
+            (p.stat().st_mtime, r)
+            for p, r in rel
+            if p.suffix.lower() in _GEOMETRY_SUFFIXES
+            and not _is_candidate_step(r, self.root)
+        ]
         stale_results = [
-            r for p, r in result_files if p.stat().st_mtime < newest_geometry
+            r
+            for p, r in result_files
+            if p.stat().st_mtime < _newest_geometry_for(r, geometry_times)
         ]
 
         briefs = _scan_briefs(self.root, [p for p, _ in rel])

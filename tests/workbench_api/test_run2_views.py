@@ -128,6 +128,53 @@ def test_next_action_walks_the_workflow(tmp_path: Path) -> None:
     assert "stale" in doc["next_action"]["detail"]
 
 
+def test_stale_results_are_judged_per_part_workspace(tmp_path: Path) -> None:
+    # An agent or the Design page adopts a candidate into its own workspace after
+    # the first part was solved: the first part's results stay current.
+    now = time.time()
+    _touch(tmp_path / "study_3d/geometry_3d/preview_3d.json", now - 300)
+    _touch(tmp_path / "study_3d/results_3d/latest.npz", now - 200)
+    _touch(tmp_path / "cand_v007/geometry_3d/preview_3d.json", now - 100)
+    _touch(tmp_path / "cand_v007/geometry_3d/part.step", now - 100)
+    _touch(tmp_path / "cand_v007/results_3d/latest.npz", now - 50)
+    assert ProjectStore(tmp_path).describe()["stale_results"] == []
+
+    # A sibling folder whose name starts with the same text is another part.
+    _touch(tmp_path / "study_3d_mesh3/geometry_3d/preview_3d.json", now - 10)
+    assert ProjectStore(tmp_path).describe()["stale_results"] == []
+
+    # Re-meshing the candidate itself still makes its own result stale, and only it.
+    _touch(tmp_path / "cand_v007/geometry_3d/preview_3d.json", now)
+    assert ProjectStore(tmp_path).describe()["stale_results"] == [
+        "cand_v007/results_3d/latest.npz"
+    ]
+
+
+def test_second_ranking_round_variants_are_not_part_geometry(tmp_path: Path) -> None:
+    now = time.time()
+    _touch(tmp_path / "study_3d/geometry_3d/preview_3d.json", now - 300)
+    _touch(tmp_path / "study_3d/results_3d/latest.npz", now - 200)
+    round2 = tmp_path / "study_3d/candidates_3d_round2"
+    _touch(round2 / "steps/l-bracket-3d-s1/l-bracket-3d-v007.step", now - 100)
+    _touch(round2 / "ranking.json", now - 90)
+    # a STEP in a folder named steps without a ranking next to it is still geometry
+    _touch(tmp_path / "study_3d/imports/steps/vendor.step", now - 300)
+    doc = ProjectStore(tmp_path).describe()
+    assert [g["path"] for g in doc["geometry"]] == [
+        "study_3d/imports/steps/vendor.step"
+    ]
+    assert doc["stale_results"] == []
+
+
+def test_stale_result_without_own_geometry_uses_the_project(tmp_path: Path) -> None:
+    now = time.time()
+    _touch(tmp_path / "solo/results/latest.npz", now - 50)
+    _touch(tmp_path / "study_3d/geometry_3d/preview_3d.json", now)
+    assert ProjectStore(tmp_path).describe()["stale_results"] == [
+        "solo/results/latest.npz"
+    ]
+
+
 def test_root_level_npz_is_ignored_without_error(tmp_path: Path) -> None:
     (tmp_path / "loose.npz").write_text("x")
     assert ProjectStore(tmp_path).describe()["results"] == []
