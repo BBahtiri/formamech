@@ -115,18 +115,21 @@ formamech agent invoke certify.check_part_3d --workspace ./study --args-json '{"
 formamech agent invoke certify.close_contract_3d --workspace ./study --args-json '{"workspace_dir":"box"}'
 ```
 
-On this 7 mm TET4 box the displacement window is met in all three scenarios, but the certified stiffness interval,
-about 23,400 to 30,300 N/mm, straddles 25,000 N/mm, so the close is refused with `CONTRACT_NOT_SATISFIED` and the
-hint to remesh finer.
+On this 7 mm TET4 box the displacement window is met in all three scenarios, but the certified stiffness window is
+not proven, so the close is refused with `CONTRACT_NOT_SATISFIED`. The reason says why: either the certified interval
+straddles 25,000 N/mm (the hint is then to remesh finer) or the certificate is an estimate rather than a bound (the
+hint is then to ask for FEM evidence on that window).
 
 ## 6. Limits
 
 - **Numerical evidence only.** A closed contract says that the discrete FEM model of the part, under the stated brief,
   meets the windows. It is not an experimental validation, not a regulatory certificate and not a fatigue or
   buckling assessment.
-- **Certified stiffness needs a TET4 mesh.** On quadratic TET10 meshes the Tier 1.25 certificate reads the corner
-  nodes only, so its energy interval need not contain the solve's own strain energy. The contract checks for that and
-  reports the window unproven, with the reason, rather than using an interval that does not bound the solve.
+- **A certified window needs a certificate that is a bound.** The contract uses the Tier 1.25 energy interval only
+  when the certificate's admissibility audit passed and the interval contains the solve's own strain energy. When the
+  recovered stress is not in equilibrium with the loads, the interval is an estimate, not a bound, and a finer mesh
+  does not change that; the window is then reported unproven, with the measured traction mismatch, and the next step
+  is to ask for FEM evidence on that window instead.
 - **Peak stress depends on the mesh** where it sits on a clamp or loaded-face edge. A window on it is judged on the
   value of this mesh.
 - **Stiffness is a linear-elastic secant value** for a large-deformation solve, and undefined when the loads cancel

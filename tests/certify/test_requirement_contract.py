@@ -67,6 +67,8 @@ def _report(
     energy: float = 5.0,
     regime: str = "EXACT_LINEAR_ELLIPTIC",
     cell_type: str = "tet4",
+    admissible: bool = True,
+    static: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     scen = [_scenario("nominal", 3.0, 0.02, energy)]
     if held_out:
@@ -89,9 +91,10 @@ def _report(
         if bound is None
         else {
             "passed_tolerance": True,
+            **({} if static is None else {"static_admissibility": static}),
             "bound": {
                 "bound_regime": regime,
-                "admissibility_passed": True,
+                "admissibility_passed": admissible,
                 "qoi_lower_ball": bound[0],
                 "qoi_upper_ball": bound[1],
             },
@@ -278,8 +281,40 @@ def test_certified_interval_that_does_not_contain_the_solve_is_not_evidence() ->
     rep = _report(bound=(6.5, 9.0), energy=5.0, cell_type="tet10")
     row = _row(evaluate_contract(c, brief_doc=BRIEF, report=rep), "k")
     assert row["status"] == "UNPROVEN"
-    assert "corner nodes" in row["reason"]
-    assert "tet4" in row["next_step"]
+    assert "does not contain the solve's own strain energy 5 mJ" in row["reason"]
+    assert "FEM evidence" in row["next_step"]
+    assert row["next_capabilities"] == ["cad.set_requirement_contract_3d"]
+
+
+def test_unbalanced_recovered_stress_is_an_estimate_not_a_bound() -> None:
+    c = _contract(
+        Requirement(
+            "k", "stiffness_n_per_mm", min=1.0, evidence=Evidence.CERTIFIED_BOUND
+        )
+    )
+    rep = _report(
+        admissible=False,
+        static={
+            "admissible": False,
+            "relative_neumann_violation": 0.412,
+            "relative_equilibrium_violation": 0.0031,
+        },
+    )
+    row = _row(evaluate_contract(c, brief_doc=BRIEF, report=rep), "k")
+    assert row["status"] == "UNPROVEN"
+    assert row["interval"] is None
+    assert "not in equilibrium with the loads" in row["reason"]
+    assert "traction mismatch on free and loaded faces 41.2%" in row["reason"]
+    assert "interior equilibrium residual 0.31%" in row["reason"]
+    assert "a finer mesh does not change this" in row["reason"]
+    assert row["next_capabilities"] == ["cad.set_requirement_contract_3d"]
+
+    # Reports without the static audit still refuse on the audit flag alone.
+    old = _report(admissible=False)
+    row = _row(evaluate_contract(c, brief_doc=BRIEF, report=old), "k")
+    assert row["status"] == "UNPROVEN"
+    assert "estimate, not a bound" in row["reason"]
+    assert "FEM evidence" in row["next_step"]
 
 
 def test_an_estimate_is_not_a_certified_bound() -> None:
@@ -380,7 +415,7 @@ def test_closure_refuses_with_the_missing_evidence_and_signs_when_satisfied() ->
     with pytest.raises(ContractNotSatisfiedError) as info:
         closure_document(c, ev)
     assert "k UNPROVEN" in str(info.value)
-    assert "finer TET4 mesh" in info.value.recovery_hint
+    assert "A finer mesh narrows the interval" in info.value.recovery_hint
 
     c2 = _contract(
         Requirement(

@@ -53,7 +53,7 @@ def _contract(*reqs: dict[str, Any], **extra: Any) -> dict[str, Any]:
 
 @pytest.fixture(scope="module")
 def flow(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    """Contract set, close refused, part checked, close refused again (interval straddles), then closed."""
+    """Contract set, close refused, part checked, close refused again (certified stiffness unproven), then closed."""
     h = _harness(tmp_path_factory.mktemp("contract"))
     out: dict[str, Any] = {"h": h}
     strict = _contract(
@@ -84,10 +84,10 @@ def flow(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         "cad.set_requirement_contract_3d",
         _contract(
             {"qoi": "max_displacement_mm", "max": 0.05, "evidence": "FEM_HELD_OUT"},
-            {"qoi": "stiffness_n_per_mm", "min": 10000, "evidence": "CERTIFIED_BOUND"},
+            {"qoi": "stiffness_n_per_mm", "min": 10000, "evidence": "FEM_HELD_OUT"},
             {"qoi": "mass_g", "max": 200},
             replace=True,
-            change_reason="the person accepted 10 kN/mm",
+            change_reason="the person accepted 10 kN/mm proven by FEM",
         ),
     )
     out["close"] = h.invoke("certify.close_contract_3d", {"workspace_dir": "box"})
@@ -149,12 +149,18 @@ def test_a_check_reports_the_contract_and_a_straddling_interval_blocks_closure(
     assert rows["mass"]["status"] == "MET"
     k = rows["stiffness"]
     assert k["status"] == "UNPROVEN"
-    lo, hi = k["interval"]
-    assert lo < 25000 < hi
     refused = flow["close_straddling"]
     assert refused.error_code == "CONTRACT_NOT_SATISFIED"
-    assert "straddles" in refused.error_message
-    assert "cad.import_3d" in refused.allowed_next_actions
+    if k["interval"] is not None:
+        # The certificate is a bound here, and its interval straddles the limit.
+        lo, hi = k["interval"]
+        assert lo < 25000 < hi
+        assert "straddles" in refused.error_message
+        assert "cad.import_3d" in refused.allowed_next_actions
+    else:
+        # The certificate is an estimate on this mesh: FEM evidence is the way on.
+        assert "estimate, not a bound" in k["reason"]
+        assert "cad.set_requirement_contract_3d" in refused.allowed_next_actions
 
 
 def test_a_contract_is_not_loosened_silently(flow: dict[str, Any]) -> None:
@@ -164,7 +170,7 @@ def test_a_contract_is_not_loosened_silently(flow: dict[str, Any]) -> None:
     rep = flow["replace"].result["contract"]
     assert rep["revision"] == 2
     assert rep["supersedes"] == flow["set"].result["contract"]["contract_sha256"]
-    assert rep["change_reason"] == "the person accepted 10 kN/mm"
+    assert rep["change_reason"] == "the person accepted 10 kN/mm proven by FEM"
 
 
 def test_a_satisfied_contract_closes_with_a_verifiable_record(

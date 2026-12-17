@@ -245,7 +245,7 @@ describe("ContractSection", () => {
           scenarios: [],
           status: status === "SATISFIED" ? "MET" : "UNPROVEN",
           reason: status === "SATISFIED" ? "inside" : "the certified interval [171, 196] N/mm straddles the limit 180 N/mm",
-          next_step: status === "SATISFIED" ? "" : "A finer TET4 mesh narrows the interval.",
+          next_step: status === "SATISFIED" ? "" : "A finer mesh narrows the interval.",
           next_capabilities: [],
         },
       ],
@@ -271,7 +271,7 @@ describe("ContractSection", () => {
     const list = await screen.findByRole("list", { name: "Requirements and their evidence" });
     expect(within(list).getByText("unproven")).toBeInTheDocument();
     expect(within(list).getByText(/straddles the limit/)).toBeInTheDocument();
-    expect(within(list).getByText(/finer TET4 mesh/)).toBeInTheDocument();
+    expect(within(list).getByText(/finer mesh narrows/)).toBeInTheDocument();
     expect(within(list).getByRole("img", { name: /Stiffness along the load: 171 to 196 N\/mm/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close the task" })).toBeDisabled();
     expect(screen.getByText(/0 of 1 now/)).toBeInTheDocument();

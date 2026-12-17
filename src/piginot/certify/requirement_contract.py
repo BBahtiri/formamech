@@ -578,6 +578,18 @@ def _values(req: Requirement, report: Mapping[str, Any]) -> _Values:
     return _Values(points=tuple(points))
 
 
+def _violation_text(static: Mapping[str, Any]) -> str:
+    parts = []
+    for key, label in (
+        ("relative_neumann_violation", "traction mismatch on free and loaded faces"),
+        ("relative_equilibrium_violation", "interior equilibrium residual"),
+    ):
+        v = static.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            parts.append(f"{label} {_fmt(100.0 * float(v))}%")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 def _certified_stiffness(report: Mapping[str, Any], f_net: float) -> _Values:
     tier = report.get("tier1_25")
     bound = tier.get("bound") if isinstance(tier, Mapping) else None
@@ -595,12 +607,28 @@ def _certified_stiffness(report: Mapping[str, Any], f_net: float) -> _Values:
             next_step="Ask for FEM evidence instead, or reduce the load into the linear range.",
             next_capabilities=("cad.set_requirement_contract_3d",),
         )
+    static = tier.get("static_admissibility") if isinstance(tier, Mapping) else None
+    if isinstance(static, Mapping) and static.get("admissible") is False:
+        return _Values(
+            problem=(
+                "the energy interval is an estimate, not a bound: the recovered stress "
+                "is not in equilibrium with the loads"
+                + _violation_text(static)
+                + "; a finer mesh does not change this"
+            ),
+            problem_status="UNPROVEN",
+            next_step="Ask for FEM evidence on this window instead.",
+            next_capabilities=("cad.set_requirement_contract_3d",),
+        )
     if not bound.get("admissibility_passed", False):
         return _Values(
-            problem="the certificate's admissibility audit failed on this mesh",
+            problem=(
+                "the certificate's admissibility audit failed, so its energy interval "
+                "is an estimate, not a bound"
+            ),
             problem_status="UNPROVEN",
-            next_step="Remesh the part (cad.import_3d) and check it again.",
-            next_capabilities=_REMESH,
+            next_step="Ask for FEM evidence on this window instead.",
+            next_capabilities=("cad.set_requirement_contract_3d",),
         )
     lo = bound.get("qoi_lower_ball")
     hi = bound.get("qoi_upper_ball")
@@ -622,27 +650,15 @@ def _certified_stiffness(report: Mapping[str, Any], f_net: float) -> _Values:
         <= u_f
         <= hi_f * (1.0 + _ENERGY_CONSISTENCY_RTOL)
     ):
-        quadratic = (
-            str((report.get("part") or {}).get("cell_type", "")).lower() == "tet10"
-        )
         return _Values(
             problem=(
                 f"the certified energy interval [{_fmt(lo_f)}, {_fmt(hi_f)}] mJ does not "
                 f"contain the solve's own strain energy {_fmt(u_f)} mJ, so it does not "
                 "bound this solve"
-                + (
-                    " (on quadratic TET10 meshes the Tier 1.25 certificate reads the "
-                    "corner nodes only)"
-                    if quadratic
-                    else ""
-                )
             ),
             problem_status="UNPROVEN",
-            next_step=(
-                "Mesh the part with element_type tet4 for a certified stiffness bound, "
-                "or ask for FEM evidence."
-            ),
-            next_capabilities=_REMESH,
+            next_step="Ask for FEM evidence on this window instead.",
+            next_capabilities=("cad.set_requirement_contract_3d",),
         )
     k_lo = f_net * f_net / (2.0 * hi_f)
     k_hi = f_net * f_net / (2.0 * lo_f)
@@ -707,7 +723,7 @@ def _judge(req: Requirement, vals: _Values) -> dict[str, Any]:
                 f"limit {_fmt(limits[0]) if limits else ''}{unit}"
             )
             row["next_step"] = (
-                "A finer TET4 mesh narrows the interval: remesh with a smaller "
+                "A finer mesh narrows the interval: remesh with a smaller "
                 "mesh_size_mm and run certify.check_part_3d again. Do not loosen the window."
             )
             row["next_capabilities"] = list(_REMESH)
