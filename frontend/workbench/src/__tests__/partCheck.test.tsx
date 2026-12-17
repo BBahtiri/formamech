@@ -340,6 +340,43 @@ describe("PartCheckResult", () => {
     expect(screen.queryByText("not reached")).toBeNull();
   });
 
+  it("says a passed energy bound rests on a balanced stress", () => {
+    wrap(
+      <PartCheckResult
+        doc={DOC({
+          tier1_25: {
+            passed_tolerance: true,
+            bound: { relative_half_width: 0.004, reason: "CERTIFIED" },
+            static_admissibility: { admissible: true, relative_neumann_violation: 1e-14, relative_equilibrium_violation: 1e-14 },
+            dual_stress: { method: "equilibrated", note: null },
+          },
+        })}
+      />,
+    );
+    const row = screen.getByText("Prager–Synge bound on the energy").closest("li");
+    expect(row).toHaveTextContent("certified");
+    expect(row).toHaveTextContent("exact balance with the loads");
+  });
+
+  it("gives the reason when no balanced stress could be built", () => {
+    wrap(
+      <PartCheckResult
+        doc={DOC({
+          tier1_25: {
+            passed_tolerance: false,
+            bound: { relative_half_width: 0.02, reason: "SPECIFICATION_CHECK_FAILED: neumann_violation=3e-01 > tol=1e-06" },
+            static_admissibility: { admissible: false, relative_neumann_violation: 0.3, relative_equilibrium_violation: 0.9 },
+            dual_stress: { method: "recovered", note: "the TET10 mesh has curved cells" },
+          },
+          claim: { verification_tier: "DISCRETE_FEM_VERIFIED", experimental_validation_tier: "UNVALIDATED", scope: "Not an experimental validation." },
+        })}
+      />,
+    );
+    const row = screen.getByText("Energy interval, not a bound").closest("li");
+    expect(row).toHaveTextContent("could not be built: the TET10 mesh has curved cells.");
+    expect(row).not.toHaveTextContent("certified");
+  });
+
   it("verifies the passport through the existing capability", async () => {
     const fetchMock = vi.fn(async () => json(envelope({ verified: true, errors: [] })));
     vi.stubGlobal("fetch", fetchMock);

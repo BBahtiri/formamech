@@ -58,6 +58,10 @@ class PrecisionDialConfig:
     max_nfcp_half_width_mpa: float | None = None
     fem_solver_tolerance: float = 1.0e-10
     parent_manifest_sha256: str = "0" * 64
+    # Build a stress in exact balance with the loads for the L0 energy interval, so
+    # it is a bound. It costs one linear FEM solve; without it the L0 interval is an
+    # estimate and its certificate does not pass.
+    l0_balanced_stress: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +109,9 @@ class PrecisionDialResult:
             "cre": None
             if self.cre_result is None
             else self.cre_result.bound.document(),
+            "cre_dual_stress": None
+            if self.cre_result is None
+            else self.cre_result.dual_stress_document(),
             "fem_converged": None
             if self.fem_result is None
             else self.fem_result.converged,
@@ -188,6 +195,7 @@ class PrecisionDialEngine:
                 poisson_ratio=poisson_ratio,
                 traction_bcs=request.traction_bcs,
                 dirichlet_bcs=request.dirichlet_bcs,
+                equilibrate=self.config.l0_balanced_stress,
             )
             return PrecisionDialResult(
                 dial_requested=dial,

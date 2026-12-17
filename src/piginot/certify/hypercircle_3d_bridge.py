@@ -35,6 +35,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from piginot.certify.ball_quadrature import BallArray, BallScalar
+from piginot.certify.equilibrated_stress_3d import (
+    PiecewiseStress3D,
+    equilibrate_stress_3d,
+    equilibration_ineligibility,
+    measure_piecewise_residuals,
+    simplex_quadrature,
+)
 from piginot.certify.hypercircle import (
     BoundRegime,
     DeterministicPdeBound,
@@ -61,7 +68,6 @@ _CORNER_XI: Final = np.array(
     [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
     dtype=np.float64,
 )
-_LOCAL_FACES: Final = ((1, 2, 3), (0, 2, 3), (0, 1, 3), (0, 1, 2))
 _COMPONENT_INDEX: Final = {"x": 0, "y": 1, "z": 2}
 
 
@@ -103,18 +109,6 @@ def _voigt_strain(grad_n: FloatArray, u_elem: FloatArray) -> FloatArray:
         ),
         axis=-1,
     )
-
-
-def _voigt_to_tensor(s: FloatArray) -> FloatArray:
-    """Voigt stress ``(..., 6)`` to symmetric tensor ``(..., 3, 3)``."""
-    out = np.empty((*s.shape[:-1], 3, 3), dtype=np.float64)
-    out[..., 0, 0] = s[..., 0]
-    out[..., 1, 1] = s[..., 1]
-    out[..., 2, 2] = s[..., 2]
-    out[..., 1, 2] = out[..., 2, 1] = s[..., 3]
-    out[..., 0, 2] = out[..., 2, 0] = s[..., 4]
-    out[..., 0, 1] = out[..., 1, 0] = s[..., 5]
-    return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,167 +255,55 @@ class StaticAdmissibility3D:
         }
 
 
-def _face_table(
-    corners: IntArray,
-) -> tuple[IntArray, IntArray, IntArray, IntArray]:
-    """Unique corner faces of the mesh.
-
-    Returns ``(owner_cell (F, 2), owner_local_face (F, 2), face_nodes (F, 3),
-    n_owners (F,))``; the second owner is ``-1`` on boundary faces.
-    """
-    n_cells = corners.shape[0]
-    local = np.asarray(_LOCAL_FACES, dtype=np.int64)  # (4, 3)
-    all_faces = corners[:, local].reshape(-1, 3)  # (4E, 3)
-    keys = np.sort(all_faces, axis=1)
-    uniq, inverse, counts = np.unique(
-        keys, axis=0, return_inverse=True, return_counts=True
-    )
-    if bool(np.any(counts > 2)):
-        raise ValueError("3D CRE bridge found a face shared by more than two cells")
-    inverse = inverse.reshape(-1)
-    owner = np.full((uniq.shape[0], 2), -1, dtype=np.int64)
-    owner_face = np.full((uniq.shape[0], 2), -1, dtype=np.int64)
-    cell_ids = np.repeat(np.arange(n_cells, dtype=np.int64), 4)
-    face_ids = np.tile(np.arange(4, dtype=np.int64), n_cells)
-    order = np.argsort(inverse, kind="stable")
-    sorted_inv = inverse[order]
-    first = np.ones(sorted_inv.shape[0], dtype=bool)
-    first[1:] = sorted_inv[1:] != sorted_inv[:-1]
-    slot = np.where(first, 0, 1)
-    owner[sorted_inv, slot] = cell_ids[order]
-    owner_face[sorted_inv, slot] = face_ids[order]
-    return owner, owner_face, uniq, counts.astype(np.int64)
-
-
-def _corner_slot(corners: IntArray, cell: IntArray, node: IntArray) -> IntArray:
-    """Local corner index (0..3) of global ``node`` in ``cell`` (vectorized)."""
-    match = corners[cell] == node[:, None]
-    return np.asarray(np.argmax(match, axis=1), dtype=np.int64)
-
-
 def measure_static_admissibility_3d(
     mesh: CanonicalMesh3D,
-    corner_stress_voigt: FloatArray,
+    stress: FloatArray | PiecewiseStress3D,
     *,
     traction_bcs: Sequence[TractionBC3D],
     dirichlet_bcs: Sequence[DirichletBC3D] = (),
     stress_scale_mpa: float,
 ) -> StaticAdmissibility3D:
-    """Measure how far a cell-wise linear stress is from static admissibility.
+    """Measure how far a stress is from static admissibility.
 
-    ``corner_stress_voigt (E, 4, 6)`` gives the stress at each cell's corners; it is
-    linear in between (on the straight corner simplex). Three residuals are exact for
-    such a field, because each is linear on a face or constant in a cell:
+    ``stress`` is either a cell-wise linear stress given at each cell's corners
+    ``(E, 4, 6)`` (linear on the straight corner simplex) or a
+    :class:`~piginot.certify.equilibrated_stress_3d.PiecewiseStress3D`. Three
+    residuals are bounded over every cell and face, not sampled:
 
     * ``div sigma`` in every cell (no body force is assumed),
-    * the traction jump ``[sigma n]`` across every interior face, at its corners,
+    * the traction jump ``[sigma n]`` across every interior face,
     * ``sigma n - t`` on every boundary face, where ``t`` is the applied traction on
       loaded faces and zero on free faces; components held by a support are skipped.
 
     Relative values divide by ``stress_scale_mpa``; the divergence is first
     multiplied by the longest edge of its cell.
     """
-    nodes = np.asarray(mesh.nodes, dtype=np.float64)
-    corners = np.asarray(mesh.cells, dtype=np.int64)[:, :4]
-    sig = np.asarray(corner_stress_voigt, dtype=np.float64)
-    if sig.shape != (corners.shape[0], 4, 6) or not bool(np.all(np.isfinite(sig))):
-        raise ValueError(
-            f"corner_stress_voigt must have finite shape ({corners.shape[0]}, 4, 6)"
-        )
+    if isinstance(stress, PiecewiseStress3D):
+        field = stress
+    else:
+        corners = np.asarray(mesh.cells, dtype=np.int64)[:, :4]
+        sig = np.asarray(stress, dtype=np.float64)
+        if sig.shape != (corners.shape[0], 4, 6) or not bool(np.all(np.isfinite(sig))):
+            raise ValueError(
+                f"corner_stress_voigt must have finite shape ({corners.shape[0]}, 4, 6)"
+            )
+        field = PiecewiseStress3D.from_corner_values(mesh, sig)
     scale = float(stress_scale_mpa)
     if not math.isfinite(scale) or scale <= 0.0:
         raise ValueError("stress_scale_mpa must be finite and > 0")
-    tensors = _voigt_to_tensor(sig)  # (E, 4, 3, 3)
-
-    # ---- divergence in each cell (affine corner simplex) -------------------------
-    _, grad_lin = _physical_shape_gradients(
-        nodes, corners, CellType3D.TET4, _CORNER_XI[:1]
+    res = measure_piecewise_residuals(
+        mesh, field, traction_bcs=traction_bcs, dirichlet_bcs=dirichlet_bcs
     )
-    grad_lin = grad_lin[:, 0]  # (E, 4, 3)
-    div = np.einsum("eaij,eaj->ei", tensors, grad_lin)
-    p = nodes[corners]
-    edges = np.stack(
-        [p[:, b] - p[:, a] for a in range(4) for b in range(a + 1, 4)], axis=1
-    )
-    h_cell = np.max(np.linalg.norm(edges, axis=-1), axis=1)
-    div_norm = np.linalg.norm(div, axis=-1)
-    max_div = float(np.max(div_norm)) if div_norm.size else 0.0
-    rel_div = float(np.max(div_norm * h_cell)) / scale if div_norm.size else 0.0
-
-    owner, owner_face, face_nodes, n_owners = _face_table(corners)
-    p0 = nodes[face_nodes[:, 0]]
-    normal = np.cross(nodes[face_nodes[:, 1]] - p0, nodes[face_nodes[:, 2]] - p0)
-    normal /= np.linalg.norm(normal, axis=1, keepdims=True)
-
-    # ---- traction jumps across interior faces --------------------------------------
-    interior = np.flatnonzero(n_owners == 2)
-    max_jump = 0.0
-    if interior.size:
-        c_a, c_b = owner[interior, 0], owner[interior, 1]
-        n_i = normal[interior]
-        for k in range(3):
-            node = face_nodes[interior, k]
-            t_a = np.einsum(
-                "fij,fj->fi", tensors[c_a, _corner_slot(corners, c_a, node)], n_i
-            )
-            t_b = np.einsum(
-                "fij,fj->fi", tensors[c_b, _corner_slot(corners, c_b, node)], n_i
-            )
-            max_jump = max(max_jump, float(np.max(np.linalg.norm(t_a - t_b, axis=1))))
-
-    # ---- traction mismatch on the boundary ----------------------------------------
-    boundary = np.flatnonzero(n_owners == 1)
-    tri_index = {
-        tuple(sorted(int(i) for i in tri)): k
-        for k, tri in enumerate(mesh.surface_triangles)
-    }
-    tags_of_tri: dict[int, list[str]] = {}
-    for tag, tris in mesh.semantic_face_tags.items():
-        for k in tris:
-            tags_of_tri.setdefault(int(k), []).append(tag)
-    known_tags = set(mesh.semantic_face_tags)
-    named: list[tuple[str, tuple[str, ...]]] = [
-        (bc.name, bc.face_tags) for bc in traction_bcs
-    ] + [(bc.name, bc.face_tags) for bc in dirichlet_bcs]
-    for name, face_tags in named:
-        missing = set(face_tags) - known_tags
-        if missing:
-            raise ValueError(f"unknown face tag(s) {sorted(missing)} in {name!r}")
-    applied = np.zeros((boundary.size, 3), dtype=np.float64)
-    free = np.ones((boundary.size, 3), dtype=bool)
-    for row, f in enumerate(boundary):
-        tags = set(tags_of_tri.get(tri_index.get(tuple(face_nodes[f]), -1), ()))
-        if not tags:
-            continue
-        for tbc in traction_bcs:
-            if tags.intersection(tbc.face_tags):
-                applied[row] += np.asarray(tbc.traction_mpa, dtype=np.float64)
-        for dbc in dirichlet_bcs:
-            if tags.intersection(dbc.face_tags):
-                for comp in dbc.components:
-                    free[row, _COMPONENT_INDEX[comp]] = False
-    max_trac = 0.0
-    if boundary.size:
-        cell = owner[boundary, 0]
-        opposite = corners[cell, owner_face[boundary, 0]]
-        n_b = normal[boundary]
-        outward = np.einsum("fi,fi->f", nodes[opposite] - p0[boundary], n_b) < 0.0
-        n_b = np.where(outward[:, None], n_b, -n_b)
-        for k in range(3):
-            node = face_nodes[boundary, k]
-            t_h = np.einsum(
-                "fij,fj->fi", tensors[cell, _corner_slot(corners, cell, node)], n_b
-            )
-            miss = np.where(free, t_h - applied, 0.0)
-            max_trac = max(max_trac, float(np.max(np.linalg.norm(miss, axis=1))))
-
     return StaticAdmissibility3D(
         stress_scale_mpa=scale,
-        max_divergence_mpa_per_mm=max_div,
-        max_interelement_jump_mpa=max_jump,
-        max_traction_mismatch_mpa=max_trac,
-        relative_equilibrium_violation=max(rel_div, max_jump / scale),
-        relative_neumann_violation=max_trac / scale,
+        max_divergence_mpa_per_mm=res.max_divergence_mpa_per_mm,
+        max_interelement_jump_mpa=res.max_interelement_jump_mpa,
+        max_traction_mismatch_mpa=res.max_traction_mismatch_mpa,
+        relative_equilibrium_violation=max(
+            res.max_divergence_times_h_mpa / scale,
+            res.max_interelement_jump_mpa / scale,
+        ),
+        relative_neumann_violation=res.max_traction_mismatch_mpa / scale,
     )
 
 
@@ -454,6 +336,13 @@ class Cre3DCertificationResult:
     strain_energy_mj: float
     used_external_dual_stress: bool
     static_admissibility: StaticAdmissibility3D
+    # "equilibrated" (built here, exactly balanced), "recovered" (a nodal average,
+    # not balanced) or "external" (supplied by the caller).
+    dual_stress_method: str = "recovered"
+    # Why a balanced stress was not built, when it was not.
+    dual_stress_note: str | None = None
+    equilibration: dict[str, Any] | None = None
+    held_components_shift_mm: float = 0.0
 
     def to_cre_evidence(self) -> DeterministicCreEvidence:
         """Convert into a :class:`DeterministicCreEvidence` block for Credibility Passports."""
@@ -473,6 +362,94 @@ class Cre3DCertificationResult:
             ),
         )
 
+    def dual_stress_document(self) -> dict[str, Any]:
+        """How the stress behind the upper side was obtained (for reports)."""
+        return {
+            "method": self.dual_stress_method,
+            "note": self.dual_stress_note,
+            "equilibration": self.equilibration,
+            "held_components_shift_mm": float(self.held_components_shift_mm),
+        }
+
+
+def _admissible_primal(
+    mesh: CanonicalMesh3D,
+    displacements_mm: FloatArray,
+    dirichlet_bcs: Sequence[DirichletBC3D],
+) -> tuple[FloatArray, float]:
+    """The field with every held component set to its prescribed value.
+
+    The lower side of the interval needs a kinematically admissible field. Setting the
+    held components exactly makes it one, and the largest change is reported.
+    """
+    from piginot.fem.backend_3d import face_node_indices_3d
+
+    u = np.array(displacements_mm, dtype=np.float64, copy=True)
+    moved = 0.0
+    for bc in dirichlet_bcs:
+        nids = np.asarray(face_node_indices_3d(mesh, bc.face_tags), dtype=np.int64)
+        for comp, value in zip(bc.components, bc.values_mm, strict=True):
+            c = _COMPONENT_INDEX[comp]
+            if nids.size:
+                moved = max(moved, float(np.max(np.abs(u[nids, c] - float(value)))))
+            u[nids, c] = float(value)
+    return u, moved
+
+
+def _external_work_ball(
+    mesh: CanonicalMesh3D,
+    displacements_mm: FloatArray,
+    traction_bcs: Sequence[TractionBC3D],
+) -> BallScalar:
+    """Outward-rounded ``l(u) = f_ext . u`` with the consistent load vector."""
+    from piginot.fem.backend_3d import assemble_surface_tractions_3d
+
+    f_ext = assemble_surface_tractions_3d(mesh, traction_bcs).reshape(-1)
+    u = np.asarray(displacements_mm, dtype=np.float64).reshape(-1)
+    return (BallArray.exact(f_ext) * BallArray.exact(u)).sum_scalar()
+
+
+def _dual_quadrature(
+    mesh: CanonicalMesh3D,
+    field_stress: PiecewiseStress3D,
+    displacements_mm: FloatArray,
+    *,
+    youngs_modulus_mpa: float,
+    poisson_ratio: float,
+) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Weights, primal and dual stress on a rule exact for their energy distance.
+
+    The rule sits on the dual stress's sub-cells (positive weights). It integrates
+    ``|sigma_h - sigma*|^2`` exactly on straight cells, because both are polynomials
+    there.
+    """
+    n_cells = len(mesh.cells)
+    sub_xi = np.asarray(field_stress.reference_sub_xi, dtype=np.float64)  # (m, 4, 3)
+    n_sub = sub_xi.shape[0]
+    p_primal = 1 if mesh.cell_type is CellType3D.TET10 else 0
+    degree = 2 * max(int(field_stress.degree), p_primal)
+    bary, w_frac = simplex_quadrature(degree, 3)
+    xi = np.einsum("qj,mjk->mqk", bary, sub_xi).reshape(-1, 3)  # (m Q, 3)
+    ref_vol = (
+        np.abs(
+            np.linalg.det(
+                np.stack([sub_xi[:, j] - sub_xi[:, 0] for j in (1, 2, 3)], -1)
+            )
+        )
+        / 6.0
+    )  # (m,)
+    w_ref = (ref_vol[:, None] * w_frac[None, :]).reshape(-1)
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    cells = np.asarray(mesh.cells, dtype=np.int64)
+    det_j, grad = _physical_shape_gradients(nodes, cells, mesh.cell_type, xi)
+    c_mat = np.linalg.inv(
+        isotropic_compliance_voigt(youngs_modulus_mpa, poisson_ratio, mode="3d")
+    )
+    primal = _voigt_strain(grad, np.asarray(displacements_mm)[cells]) @ c_mat.T
+    dual = field_stress.values_at(bary).reshape(n_cells, n_sub * bary.shape[0], 6)
+    weights = det_j * w_ref[None, :]
+    return weights, primal, dual
+
 
 def certify_3d_elasticity_cre(
     mesh: CanonicalMesh3D,
@@ -489,57 +466,131 @@ def certify_3d_elasticity_cre(
     max_dirichlet_violation: float = 0.0,
     use_flint: bool = False,
     finite_strain_kantorovich: tuple[float, float, float, float] | None = None,
+    equilibrate: bool = True,
 ) -> Cre3DCertificationResult:
-    """Certify a 3D tetrahedral displacement field via Tier 1.25 Prager-Synge CRE.
+    """Certify the linear-elastic strain energy of a 3D tetrahedral part (Tier 1.25).
+
+    The interval is ``[l(v) - a(v, v)/2, 1/2 |sigma*|^2]``: the potential-energy bound
+    of the given field ``v`` (with its held components set exactly) and the
+    complementary-energy bound of a statically admissible stress ``sigma*``. Both hold
+    for any such pair, Galerkin solution or not; the certifier receives them as the
+    Prager-Synge enclosure with the dual weight 1/2 of the strain energy.
 
     Parameters
     ----------
     traction_bcs, dirichlet_bcs:
         The loads and supports the field was solved for. Faces without a load are
-        free (zero traction). They are needed to check that the stress used for the
-        upper side of the interval is statically admissible; pass ``()`` for a field
-        with no applied load.
+        free (zero traction). They are needed to build and to check the stress used
+        for the upper side of the interval; pass ``()`` for a field with no applied
+        load.
     equilibrated_stress_voigt:
         Optional caller- or dual-head-supplied equilibrated stress, constant per cell
-        ``(E, 6)`` or linear per cell given at its corners ``(E, 4, 6)``. When
-        omitted, a volume-weighted nodal recovery is used. Either way its equilibrium
-        is measured, and the certificate passes only if it is admissible.
+        ``(E, 6)`` or linear per cell given at its corners ``(E, 4, 6)``. Its
+        equilibrium is measured, and the certificate passes only if it is admissible.
+    equilibrate:
+        Build an exactly balanced stress
+        (:func:`~piginot.certify.equilibrated_stress_3d.equilibrate_stress_3d`) when
+        no stress is supplied. When the mesh or supports are outside its scope, or
+        when ``False``, a volume-weighted nodal recovery is used and the interval is
+        reported as an estimate, with the reason.
+    max_dirichlet_violation:
+        Passed to the admissibility audit. The held components of the field are set
+        to their prescribed values before anything is computed, so the lower side
+        uses an admissible field; the largest change is reported as
+        ``held_components_shift_mm``.
     finite_strain_kantorovich:
         Optional ``(newton_step_norm, inv_tangent_norm_bound, tangent_lipschitz_bound,
         trust_ball_radius)`` tuple activating honest finite-strain Newton-Kantorovich
         contraction checking (tagging ``NONLINEAR_KANTOROVICH_CERTIFIED`` vs.
         ``TANGENT_LINEARIZED_ESTIMATE``).
     """
+    known_tags = set(mesh.semantic_face_tags)
+    named: list[tuple[str, tuple[str, ...]]] = [
+        (bc.name, tuple(bc.face_tags)) for bc in traction_bcs
+    ] + [(bc.name, tuple(bc.face_tags)) for bc in dirichlet_bcs]
+    for bc_name, tags in named:
+        missing = set(tags) - known_tags
+        if missing:
+            raise ValueError(f"unknown face tag(s) {sorted(missing)} in {bc_name!r}")
+    raw = np.asarray(displacements_mm, dtype=np.float64)
+    if raw.shape != np.asarray(mesh.nodes).shape or not np.all(np.isfinite(raw)):
+        raise ValueError(
+            f"displacements_mm must have finite shape {np.shape(mesh.nodes)}"
+        )
+    primal_u, moved = _admissible_primal(mesh, raw, dirichlet_bcs)
     field = compute_3d_linear_stress_field(
         mesh,
-        displacements_mm,
+        primal_u,
         youngs_modulus_mpa=youngs_modulus_mpa,
         poisson_ratio=poisson_ratio,
     )
     n_cells = field.stress_voigt.shape[0]
     used_ext = equilibrated_stress_voigt is not None
-    if equilibrated_stress_voigt is None:
-        sigma_corner = recover_corner_stress_3d(mesh, field)
-    else:
+    note: str | None = None
+    eq_doc: dict[str, Any] | None = None
+    dual: PiecewiseStress3D
+    if equilibrated_stress_voigt is not None:
+        method = "external"
         given = np.asarray(equilibrated_stress_voigt, dtype=np.float64)
         if given.shape == (n_cells, 6):
-            sigma_corner = np.repeat(given[:, None, :], 4, axis=1)
+            corner = np.repeat(given[:, None, :], 4, axis=1)
         elif given.shape == (n_cells, 4, 6):
-            sigma_corner = given
+            corner = given
         else:
             raise ValueError(
                 f"equilibrated_stress_voigt shape {given.shape} must be "
                 f"({n_cells}, 6) or ({n_cells}, 4, 6)"
             )
-    # The equilibrated stress at the quadrature points, linear in each cell.
-    sigma_q = np.einsum("qa,eak->eqk", field.quad_barycentric, sigma_corner)
+        dual = PiecewiseStress3D.from_corner_values(mesh, corner)
+    else:
+        method = "recovered"
+        note = (
+            None
+            if equilibrate
+            else "a balanced stress was not requested (equilibrate=False)"
+        )
+        if equilibrate:
+            note = equilibration_ineligibility(mesh, dirichlet_bcs)
+        if equilibrate and note is None:
+            try:
+                eq = equilibrate_stress_3d(
+                    mesh,
+                    youngs_modulus_mpa=youngs_modulus_mpa,
+                    poisson_ratio=poisson_ratio,
+                    traction_bcs=traction_bcs,
+                    dirichlet_bcs=dirichlet_bcs,
+                )
+            except ValueError as exc:
+                note = str(exc)
+            else:
+                method = "equilibrated"
+                dual = eq.stress
+                eq_doc = {
+                    "construction": "element-equilibrated tractions, then the "
+                    "complementary energy lowered over balanced traction patterns; "
+                    "composite (Alfeld-split) equilibrium tetrahedra",
+                    "stress_degree": int(eq.stress.degree),
+                    "complementary_energy_mj": float(eq.complementary_energy_mj),
+                    "linear_galerkin_energy_mj": float(eq.galerkin_energy_mj),
+                    "linear_galerkin_relative_residual": float(
+                        eq.galerkin_relative_residual
+                    ),
+                    "start_energy_mj": float(eq.descent.start_energy_mj),
+                    "iterations": int(eq.descent.iterations),
+                    "patterns": int(eq.descent.patterns),
+                    "converged": bool(eq.descent.converged),
+                }
+        if method == "recovered":
+            dual = PiecewiseStress3D.from_corner_values(
+                mesh, recover_corner_stress_3d(mesh, field)
+            )
 
     primal_scale = float(np.max(np.linalg.norm(field.stress_voigt, axis=-1)))
-    dual_scale = float(np.max(np.linalg.norm(sigma_corner, axis=-1)))
+    dual_scale = float(np.max(np.linalg.norm(dual.coefficients, axis=-1)))
     scale = max(primal_scale, dual_scale, float(np.finfo(np.float64).tiny))
     admissibility = measure_static_admissibility_3d(
         mesh,
-        sigma_corner,
+        dual,
         traction_bcs=traction_bcs,
         dirichlet_bcs=dirichlet_bcs,
         stress_scale_mpa=scale,
@@ -558,14 +609,31 @@ def certify_3d_elasticity_cre(
             trust_ball_radius=radius,
         )
 
+    # Lower side: l(v) - a(v, v)/2 for the admissible field v, enclosed.
     energy_ball = _ball_strain_energy(field.quad_weights, field.stress_voigt, s_mat)
+    work_ball = _external_work_ball(mesh, primal_u, traction_bcs)
+    lower_ball = (
+        BallArray.from_bounds(work_ball.lower, work_ball.upper)
+        - BallArray.from_bounds(energy_ball.lower, energy_ball.upper)
+    ).sum_scalar(use_flint=use_flint)
+    weights, sig_h, sig_star = _dual_quadrature(
+        mesh,
+        dual,
+        primal_u,
+        youngs_modulus_mpa=youngs_modulus_mpa,
+        poisson_ratio=poisson_ratio,
+    )
+    # With the dual weight 1/2 (the strain energy is half the compliance), the
+    # enclosure is [J, J + eta^2 / 2] around J = l(v) - a(v, v)/2.
     bound = PragerSyngeCertifier.certify_elasticity(
-        quad_weights=field.quad_weights.reshape(-1),
-        primal_stress_voigt=field.stress_voigt.reshape(-1, 6),
-        equilibrated_stress_voigt=sigma_q.reshape(-1, 6),
+        quad_weights=weights.reshape(-1),
+        primal_stress_voigt=sig_h.reshape(-1, 6),
+        equilibrated_stress_voigt=sig_star.reshape(-1, 6),
         compliance_matrix_voigt=s_mat,
-        qoi_primal_value=field.strain_energy_mj,
-        qoi_primal_bounds=(energy_ball.lower, energy_ball.upper),
+        qoi_primal_value=0.5 * (lower_ball.lower + lower_ball.upper),
+        qoi_primal_bounds=(lower_ball.lower, lower_ball.upper),
+        dual_primal_stress_voigt=0.5 * sig_h.reshape(-1, 6),
+        dual_equilibrated_stress_voigt=0.5 * sig_star.reshape(-1, 6),
         qoi_name=qoi_name,
         qoi_unit=qoi_unit,
         dirichlet_violation=max_dirichlet_violation,
@@ -584,6 +652,10 @@ def certify_3d_elasticity_cre(
         strain_energy_mj=field.strain_energy_mj,
         used_external_dual_stress=used_ext,
         static_admissibility=admissibility,
+        dual_stress_method=method,
+        dual_stress_note=note,
+        equilibration=eq_doc,
+        held_components_shift_mm=moved,
     )
 
 
