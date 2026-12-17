@@ -948,15 +948,26 @@ class FormaMechAgentHarness:
             ),
             "cad.generate_bushing_3d": (
                 "validate.calibrate_bushing_twin",
+                "design.bushing_for_hysteresis",
                 "fem.solve_3d_solid",
                 "multiphysics.solve_modal_3d",
             ),
             "validate.calibrate_bushing_twin": (
                 "export.bushing_material",
+                "design.bushing_for_hysteresis",
                 "export.vtu_or_glb_3d",
                 "governance.verify_session_ledger",
             ),
             "export.bushing_material": ("governance.verify_session_ledger",),
+            "design.bushing_for_hysteresis": (
+                "design.adopt_bushing_design",
+                "governance.verify_session_ledger",
+            ),
+            "design.adopt_bushing_design": (
+                "export.bushing_material",
+                "fem.solve_3d_solid",
+                "export.vtu_or_glb_3d",
+            ),
         }
         return suggestions.get(spec.name, ("discover.capabilities",))
 

@@ -37,6 +37,7 @@ nav:
       - J2 elastoplasticity: plasticity.md
       - Cyclic self-heating and energy audit: self-heating.md
       - Elastomer bushing (calibrate, hold out, export): elastomer-bushing.md
+      - Bushing for a target hysteresis (behaviour to part): bushing-design-for-hysteresis.md
       - Parametric CAD exploration: parametric_cad.md
       - 3D CAD and nonlinear FEM: workflow_3d.md
       - Design brief and certified part check: design-brief-and-part-check.md
