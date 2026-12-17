@@ -976,6 +976,7 @@ def _register(reg: CapabilityRegistry) -> None:
 
 def _register_statement(reg: CapabilityRegistry) -> None:
     def _propose(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.identify.requirement_text import blank, read_requirements
         from piginot.identify.statement import read_statement
         from piginot.ui.workbench_3d.brief_3d import describe_faces, load_design_brief
 
@@ -986,7 +987,11 @@ def _register_statement(reg: CapabilityRegistry) -> None:
                 "cad.generate_sample_3d first"
             )
         faces = describe_faces(ws)
-        doc = read_statement(str(args["text"]), faces)
+        text = str(args["text"])
+        # Requirements first: "stiffness 180-220 N/mm" is a window, not a line load,
+        # so its words are blanked (offsets kept) before the load case is read.
+        wanted = read_requirements(text)
+        doc = read_statement(blank(text, wanted["blank_spans"]), faces)
         proposed = dict(doc["proposed_brief"])
         current = load_design_brief(ws)
         kept: list[str] = []
@@ -1042,8 +1047,40 @@ def _register_statement(reg: CapabilityRegistry) -> None:
                 doc["status"] = "NEEDS_CONFIRMATION"
         ready = doc["status"] != "INSUFFICIENT"
         ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
+        contract_reqs = list(wanted["requirements"])
+        sf = proposed.get("safety_factor_target")
+        if (
+            contract_reqs
+            and isinstance(sf, (int, float))
+            and not any(r["qoi"] == "safety_factor" for r in contract_reqs)
+        ):
+            # A stated safety factor is part of what the part must achieve, so the
+            # contract holds it too (the brief's verdict uses the same number).
+            contract_reqs.append(
+                {
+                    "id": "safety-factor",
+                    "qoi": "safety_factor",
+                    "min": float(sf),
+                    "max": None,
+                    "evidence": "FEM_HELD_OUT",
+                }
+            )
+        proposed_contract = (
+            {
+                "workspace_dir": ctx.relative_path(ws.root),
+                "statement": text[:4000],
+                "requirements": [
+                    {k: v for k, v in r.items() if v is not None} for r in contract_reqs
+                ],
+            }
+            if contract_reqs
+            else None
+        )
         return {
             **doc,
+            "proposed_contract": proposed_contract,
+            "contract_findings": wanted["findings"],
+            "contract_assumptions": wanted["assumptions"],
             "workspace_dir": ctx.relative_path(ws.root),
             "proposed_brief": {"workspace_dir": ctx.relative_path(ws.root), **proposed}
             if ready
@@ -1052,7 +1089,12 @@ def _register_statement(reg: CapabilityRegistry) -> None:
             "applied": False,
             "note": (
                 "Nothing was changed. Check the findings, then pass proposed_brief to "
-                "cad.set_design_brief_3d."
+                "cad.set_design_brief_3d"
+                + (
+                    " and proposed_contract to cad.set_requirement_contract_3d."
+                    if proposed_contract
+                    else "."
+                )
                 if ready
                 else "Nothing was changed. Answer the questions and read the statement again."
             ),
@@ -1069,7 +1111,10 @@ def _register_statement(reg: CapabilityRegistry) -> None:
                 "returns the arguments for cad.set_design_brief_3d, the words each value came "
                 "from, the assumptions it made and the questions it could not answer. Status "
                 "COMPLETE, NEEDS_CONFIRMATION or INSUFFICIENT. Every number with a unit is "
-                "either used or listed as unused. Nothing is applied. Supports, loads and "
+                "either used or listed as unused. Windows the part must meet ('stiffness "
+                "180-220 N/mm', 'deflect at most 0.5 mm', 'under 150 g') come back as "
+                "proposed_contract for cad.set_requirement_contract_3d. Nothing is "
+                "applied. Supports, loads and "
                 "material missing from the text are kept from the current brief, so a short "
                 "edit such as 'now 3 kN down at the right end' works."
             ),
