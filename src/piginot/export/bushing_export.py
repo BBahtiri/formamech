@@ -423,9 +423,15 @@ def export_bushing(
         render_calculix_snippet(card, name=stem, source_name=files["umat"].name),
         encoding="utf-8",
     )
+    designed = bool(geometry.get("designed"))
     twin_card = {
         "schema": BUSHING_EXPORT_SCHEMA,
-        "kind": "component twin (force element)",
+        "kind": (
+            "designed bushing: material card only, no component twin (the part has not been "
+            "tested, so there is no force-element model calibrated on it)"
+            if designed
+            else "component twin (force element)"
+        ),
         "twin": flagship.get("twin"),
         "claim": flagship.get("claim"),
         "data": flagship.get("data"),

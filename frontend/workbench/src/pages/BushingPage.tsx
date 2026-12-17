@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { BushingDesignResult } from "../components/BushingDesignResult";
 import { BushingResult } from "../components/BushingResult";
 import { CapabilityTool } from "../components/CapabilityTool";
 import { Card, CostChip, EpistemicBanner, Stat, StatusBadge } from "../kit";
@@ -7,6 +8,7 @@ import {
   BUSHING_EXPORT_CAPABILITY,
   BUSHING_GEOMETRY_CAPABILITY,
 } from "../lib/bushing";
+import { BUSHING_ADOPT_CAPABILITY, BUSHING_DESIGN_CAPABILITY } from "../lib/bushingDesign";
 import { formatNumber } from "../lib/run";
 import { useLatestResult } from "../lib/stiffness";
 import { PageView } from "./PageView";
@@ -104,6 +106,8 @@ function ExportSummary({ result }: { result: unknown }) {
 export function BushingPage() {
   const geometry = useLatestResult(BUSHING_GEOMETRY_CAPABILITY);
   const twin = useLatestResult(BUSHING_CALIBRATE_CAPABILITY);
+  const design = useLatestResult(BUSHING_DESIGN_CAPABILITY);
+  const adopted = useLatestResult(BUSHING_ADOPT_CAPABILITY);
   return (
     <PageView
       pageId="bushing"
@@ -113,7 +117,8 @@ export function BushingPage() {
             This flow calibrates a bushing twin on part of a test matrix and checks it on the rest. It does not predict a
             bushing from its drawing and coupon tests. The bundled data are the Paderborn rubber-metal bushing tests
             (Schütte and Wohlleben, CC BY 4.0), used as published: they show amplitude and frequency dependence, not
-            Mullins softening, housing friction or the temperature rise.
+            Mullins softening, housing friction or the temperature rise. A designed bushing (step 3) is 3D FEM of a part that
+            has not been built, with rubber inferred from those tests on an assumed geometry.
           </EpistemicBanner>
 
           <section className="stack">
@@ -166,7 +171,43 @@ export function BushingPage() {
           </section>
 
           <section className="stack">
-            <h2>3. Hand the material to your solver</h2>
+            <h2>3. Or the other way round: design a bushing for a target behaviour</h2>
+            <CapabilityTool
+              capability={BUSHING_DESIGN_CAPABILITY}
+              title="Find bushings with a target stiffness and loss factor"
+              intro={
+                <>
+                  Say what the bushing must do: dynamic stiffness and loss factor at an amplitude and some frequencies, typed
+                  in or read off a measured bushing (the bundled Paderborn ones, or your calibration from step 2). Say what
+                  space it must fit in. The search tries radii, lengths and kidney voids with the rubber of the calibrated
+                  bushings (each may be made harder or softer within the scale range), solves every part with 3D FEM and
+                  verifies the best on a finer mesh. The example asks for a part that behaves like bush1 in a smaller
+                  package (outer radius at most 21 mm instead of the assumed 23).{" "}
+                  <CostChip cost="SOLVER_ORACLE" /> About 6 FEM solve units and 30 to 60 s; the first run also infers the
+                  compounds (about 25 s, then kept in the project).
+                </>
+              }
+              initial={{
+                target_source: "bundled_twin",
+                target_bushing: "bush1",
+                target_frequencies_hz: [5, 20, 60],
+                amplitude_mm: 0.1,
+                outer_radius_range_mm: [18, 21],
+                length_range_mm: [30, 60],
+              }}
+              runLabel="Search"
+              view={(r) => <BushingDesignResult result={r} adoptedLatest={adopted?.result} />}
+            />
+            {design ? (
+              <details>
+                <summary className="muted">Latest design search in this project</summary>
+                <BushingDesignResult result={design.result} adoptedLatest={adopted?.result} />
+              </details>
+            ) : null}
+          </section>
+
+          <section className="stack">
+            <h2>4. Hand the material to your solver</h2>
             <CapabilityTool
               capability={BUSHING_EXPORT_CAPABILITY}
               title="Export"
@@ -181,11 +222,11 @@ export function BushingPage() {
               runLabel="Export"
               view={(r) => <ExportSummary result={r} />}
             />
-            {!twin ? (
-              <p className="muted" style={{ margin: 0 }}>
-                Run step 2 first: the export uses its material card.
-              </p>
-            ) : null}
+            <p className="muted" style={{ margin: 0 }}>
+              {twin || adopted
+                ? "The export takes the material card of whichever came last: the calibration of step 2, or the designed part you made the project's part in step 3."
+                : "Run step 2, or take a part from step 3, first: the export uses its material card."}
+            </p>
           </section>
         </>
       }
