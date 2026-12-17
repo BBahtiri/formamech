@@ -145,6 +145,48 @@ export function Bar({
 }
 
 /**
+ * A window on one quantity and where the evidence puts it: the window is the outlined band, each value a tick and an
+ * interval a filled span. Neutral on purpose; whether the window is met is said by the trust badge next to it.
+ */
+export function WindowBar({
+  label,
+  domain,
+  min,
+  max,
+  points = [],
+  interval,
+  display,
+}: {
+  label: string;
+  /** The axis, in the same unit as the window. */
+  domain: [number, number];
+  min: number | null;
+  max: number | null;
+  points?: number[];
+  interval?: [number, number] | null;
+  display: string;
+}) {
+  const [d0, d1] = domain;
+  const at = (v: number) => Math.max(0, Math.min(100, ((v - d0) / (d1 - d0 || 1)) * 100));
+  const w0 = min === null ? 0 : at(min);
+  const w1 = max === null ? 100 : at(max);
+  return (
+    <div className="window-bar">
+      <div className="window-track" role="img" aria-label={`${label}: ${display}`}>
+        <div className={`window-band ${min === null ? "open-left" : ""} ${max === null ? "open-right" : ""}`.trim()} style={{ left: `${w0}%`, width: `${Math.max(0, w1 - w0)}%` }} />
+        {interval ? (
+          <div className="window-interval" style={{ left: `${at(interval[0])}%`, width: `${Math.max(0.6, at(interval[1]) - at(interval[0]))}%` }} />
+        ) : null}
+        {points.map((p, i) => (
+          <div key={i} className="window-point" style={{ left: `${at(p)}%` }} />
+        ))}
+      </div>
+      <span className="window-value mono">{display}</span>
+    </div>
+  );
+}
+
+/**
  * Tabs with the keyboard behaviour people expect: one tab stop for the list, arrow keys and Home/End
  * move between tabs, and the panel is labelled by the selected tab.
  */

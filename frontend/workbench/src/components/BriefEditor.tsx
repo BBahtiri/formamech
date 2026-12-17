@@ -23,6 +23,7 @@ import {
   type Role,
 } from "../lib/faceRoles";
 import { refreshProjectViews, useCapability } from "../lib/queries";
+import { RequirementsEditor } from "./RequirementsEditor";
 import { StatementProposal } from "./StatementProposal";
 
 const FacePicker = lazy(() => import("./FacePicker"));
@@ -449,6 +450,14 @@ export function BriefEditor({ project }: { project: Project }) {
         </span>
         {busy ? <Spinner label="Saving" /> : null}
       </div>
+      {workspace ? (
+        <RequirementsEditor
+          key={workspace}
+          project={project}
+          workspace={workspace}
+          briefSaved={Boolean(savedUsable) && briefRow?.status === "present"}
+        />
+      ) : null}
     </section>
   );
 }

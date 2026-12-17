@@ -136,6 +136,36 @@ def _scan_part_checks(files: Sequence[Path], root: Path) -> list[dict[str, Any]]
     return rows
 
 
+def _scan_contracts(files: Sequence[Path], root: Path) -> list[dict[str, Any]]:
+    """Requirement contracts: where, how many windows, and whether the current one is closed."""
+    rows: list[dict[str, Any]] = []
+    for path in files:
+        if path.name != "requirement_contract_3d.json":
+            continue
+        doc = _read_json(path)
+        if doc is None or doc.get("schema") != "formamech.requirement-contract-v1":
+            continue
+        closure = _read_json(path.parent / "certification_3d" / "contract_closure.json")
+        sha = doc.get("contract_sha256")
+        closed_contract = (closure or {}).get("contract") or {}
+        reqs = doc.get("requirements")
+        rows.append(
+            {
+                "path": path.relative_to(root).as_posix(),
+                "workspace": path.parent.relative_to(root).as_posix() or ".",
+                "title": doc.get("title") or "",
+                "revision": doc.get("revision", 1),
+                "requirement_count": len(reqs) if isinstance(reqs, list) else 0,
+                "contract_sha256": sha,
+                "closed": isinstance(closed_contract, dict)
+                and closed_contract.get("contract_sha256") == sha,
+                "mtime": path.stat().st_mtime,
+            }
+        )
+    rows.sort(key=lambda r: float(r["mtime"]), reverse=True)
+    return rows
+
+
 def _scan_rankings(files: Sequence[Path], root: Path) -> list[dict[str, Any]]:
     """Saved candidate rankings: where, for which workspace, and what they found."""
     rows: list[dict[str, Any]] = []
@@ -305,6 +335,7 @@ class ProjectStore:
         briefs = _scan_briefs(self.root, [p for p, _ in rel])
         part_checks = _scan_part_checks([p for p, _ in rel], self.root)
         rankings = _scan_rankings([p for p, _ in rel], self.root)
+        contracts = _scan_contracts([p for p, _ in rel], self.root)
 
         ledger = self.root / "audit-ledger.jsonl"
         harness_ledger = self.root / ".formamech-agent" / "ledger.jsonl"
@@ -328,6 +359,7 @@ class ProjectStore:
             "briefs": briefs,
             "part_checks": part_checks,
             "rankings": rankings,
+            "contracts": contracts,
             "stale_results": stale_results,
             "bundles": bundles,
             "receipts": receipts[:200],
@@ -351,6 +383,11 @@ class ProjectStore:
                     and not any(c["workspace"] == b["workspace"] for c in part_checks)
                     for b in briefs
                 ),
+                has_open_contract=any(
+                    not c["closed"]
+                    and any(k["workspace"] == c["workspace"] for k in part_checks)
+                    for c in contracts
+                ),
             ),
         }
 
@@ -364,6 +401,7 @@ def _next_action(
     has_receipt: bool,
     has_open_brief: bool = False,
     has_unmeshed_geometry: bool = False,
+    has_open_contract: bool = False,
 ) -> dict[str, str]:
     """One recommended next step, shown on the Home page."""
     if not has_geometry and has_unmeshed_geometry:
@@ -383,6 +421,12 @@ def _next_action(
             "page": "certify",
             "title": "Check your part",
             "detail": "You stated the supports, loads and material. Check the part against them.",
+        }
+    if has_open_contract:
+        return {
+            "page": "certify",
+            "title": "Prove the requirements",
+            "detail": "The part was checked, but its requirement contract is not closed yet. See which windows still need evidence.",
         }
     if stale:
         return {
