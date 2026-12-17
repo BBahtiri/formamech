@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (3D runtime export on PyTorch 2.16)
+
+- **The 3D runtime export works again on PyTorch 2.16**, which removed `torch.jit.trace`. When ONNX is not requested or `onnx`/`onnxruntime` are not installed, `export_surface_3d_runtime` now writes a `torch.export` program (`.pt2`, `format_kind: "torch_export"`, load with `torch.export.load(path).module()`) instead of TorchScript. It keeps a dynamic batch dimension and the same parity check. The report and its document gain `fallback_reason`, which says why ONNX was not written (not requested, wrong suffix, or the missing module), so a missing ONNX runtime is no longer silent.
+
 ### Fixed (what the red-team showcase showed)
 
 - **Dry runs give the real FEM cost.** A dry run of `surrogate.red_team_3d` reported 0 FEM solves although the search reserves its whole `fem_budget`, and a FEM-supervised `surrogate.train_parametric_3d` reported 0 although it spent one solve per training design (24 in the showcase). Capabilities whose cost depends on their arguments now estimate it from them (`estimated_fem_solves`, with `estimate_basis: "arguments"`): the red team, qualification, the discretization check, training and certified or exact predictions. `discover.describe` says which ones do (`fem_solves_depend_on_arguments`).
