@@ -26,6 +26,7 @@ from piginot.bounds.nfcp import NormalizedFunctionalConformalCalibrator
 from piginot.certify.hypercircle import BoundRegime, verify_deterministic_bound_document
 from piginot.certify.hypercircle_3d_bridge import certify_3d_elasticity_cre
 from piginot.contracts.canonical import canonical_json_bytes
+from piginot.fem.backend_3d import TractionBC3D
 from piginot.geometry.mesh3d import make_brick_tet4_mesh
 from piginot.qualify.external import (
     ExternalSurrogateMetadata,
@@ -237,8 +238,22 @@ def run_nfcp_cre_benchmark(out_dir: Path) -> dict[str, Any]:
     u_patch = np.column_stack(
         (eps * nodes[:, 0], -nu * eps * nodes[:, 1], -nu * eps * nodes[:, 2])
     )
+    # The uniform field is the exact answer to a uniaxial pull of E*eps on the x faces.
+    pull = (
+        TractionBC3D(
+            name="pull+", face_tags=("x_max",), traction_mpa=(e_mpa * eps, 0, 0)
+        ),
+        TractionBC3D(
+            name="pull-", face_tags=("x_min",), traction_mpa=(-e_mpa * eps, 0, 0)
+        ),
+    )
     cre_patch = certify_3d_elasticity_cre(
-        mesh, u_patch, youngs_modulus_mpa=e_mpa, poisson_ratio=nu, tolerance=1.0e-5
+        mesh,
+        u_patch,
+        youngs_modulus_mpa=e_mpa,
+        poisson_ratio=nu,
+        traction_bcs=pull,
+        tolerance=1.0e-5,
     )
     ok_cre_patch, _ = verify_deterministic_bound_document(cre_patch.bound.document())
 
@@ -255,6 +270,7 @@ def run_nfcp_cre_benchmark(out_dir: Path) -> dict[str, Any]:
         u_bend,
         youngs_modulus_mpa=e_mpa,
         poisson_ratio=nu,
+        traction_bcs=(),
         finite_strain_kantorovich=(0.08, 0.25, 1.0, 4.0),
     )
     ok_cre_kant, _ = verify_deterministic_bound_document(

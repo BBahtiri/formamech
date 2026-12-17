@@ -81,7 +81,13 @@ formamech agent invoke certify.check_part_3d   --workspace ./study --args-json '
 2. **An exact nonlinear FEM solve** under the briefed loads. Tier 0 continues on the result: the solver converged,
    no element inverted, the clamped faces did not move.
 3. **Tier 1.25**: the Prager-Synge hypercircle certificate on the strain energy of that solution (see
-   [Deterministic certification](deterministic-certification.md)).
+   [Deterministic certification](deterministic-certification.md)). The interval starts at the energy of the field
+   the solver returned, read with the element's own shape functions (quadratic on TET10). Its upper side is a bound
+   only if the stress behind it is in equilibrium with the loads, and the check measures that
+   (`tier1_25.static_admissibility`). The averaged stress the check recovers from the solution is not in
+   equilibrium (its traction on free faces is typically off by tens of percent of the peak stress, on any mesh), so
+   today the interval is reported as an **estimate**, the certificate does not pass, and the claim is
+   `DISCRETE_FEM_VERIFIED`. A finer mesh narrows the estimate but does not make it a bound.
 4. **Two held-out solves**, warm-started from the first: the load scaled up (default +10%) and every load vector
    turned (default 10 degrees about one fixed axis). They test whether the answer survives a load that is a little
    off, which is the usual way a part that passes on paper fails in service.
@@ -217,8 +223,9 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
 ## 4. What the verdict does not say
 
 !!! warning "Numerical verification, not experimental validation"
-    A PASS means: *the discrete FEM model of this part, under this brief, meets the margin, and that model's strain
-    energy is enclosed by a deterministic bound.* The claim stays at `UNVALIDATED` on the experimental side (ASME
+    A PASS means: *the discrete FEM model of this part, under this brief, meets the margin.* The claim reads
+    `HYPERCIRCLE_CERTIFIED` only when the Tier 1.25 certificate passed, which needs a stress measured to be in
+    equilibrium with the loads; with the recovered stress it is an estimate and the claim is `DISCRETE_FEM_VERIFIED`. The claim stays at `UNVALIDATED` on the experimental side (ASME
     V&V 10). Specifically:
 
     - **The Tier 1.25 certificate bounds the strain energy, not the peak stress.** The safety factor rests on the

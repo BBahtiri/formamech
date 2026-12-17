@@ -348,7 +348,12 @@ export interface PartCheckDoc {
     loaded_faces: string[];
   };
   tier0: Record<string, { ok?: boolean; passed?: boolean; reason?: string }>;
-  tier1_25: { passed_tolerance: boolean; bound: { relative_half_width: number | null; reason: string } } | null;
+  tier1_25: {
+    passed_tolerance: boolean;
+    bound: { relative_half_width: number | null; reason: string };
+    /** Measured equilibrium of the stress behind the upper side; absent in reports made before it was measured. */
+    static_admissibility?: { admissible: boolean; relative_neumann_violation: number; relative_equilibrium_violation: number } | null;
+  } | null;
   scenarios: PartCheckScenario[];
   hotspot: { face_tag: string; on_clamped_face: boolean; on_loaded_face: boolean } | null;
   sensitivities:

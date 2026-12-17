@@ -35,6 +35,48 @@ export function scenarioLabel(s: PartCheckScenario): string {
   return SCENARIO_LABEL[s.name];
 }
 
+/**
+ * The Tier 1.25 row. The interval is a bound only when the stress behind its upper
+ * side was measured to be in equilibrium with the loads; otherwise it is an estimate,
+ * and the row says so instead of "not reached", which would suggest a finer mesh helps.
+ */
+function EnergyCertificateRow({ tier }: { tier: NonNullable<PartCheckDoc["tier1_25"]> }) {
+  const unbalanced = !tier.passed_tolerance && tier.static_admissibility?.admissible === false;
+  const width =
+    tier.bound.relative_half_width !== null ? (
+      <span className="muted mono">±{formatNumber(tier.bound.relative_half_width * 100)}%</span>
+    ) : null;
+  if (tier.passed_tolerance) {
+    return (
+      <li className="row" style={{ gap: 8 }}>
+        <StatusBadge tone="certified">certified</StatusBadge>
+        <span>Prager–Synge bound on the energy</span>
+        {width}
+      </li>
+    );
+  }
+  if (unbalanced) {
+    return (
+      <li className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <StatusBadge tone="unverified">estimate</StatusBadge>
+        <span>Energy interval, not a bound</span>
+        {width}
+        <span className="muted">
+          The recovered stress is not in equilibrium with the loads, so the interval is not proven. A finer mesh
+          does not change this.
+        </span>
+      </li>
+    );
+  }
+  return (
+    <li className="row" style={{ gap: 8 }}>
+      <StatusBadge tone="fallback">not reached</StatusBadge>
+      <span>Prager–Synge bound on the energy</span>
+      {width}
+    </li>
+  );
+}
+
 const TIER0_LABEL: Record<string, string> = {
   mesh_health: "Mesh is healthy",
   incompressibility_locking: "No locking risk",
@@ -231,17 +273,7 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
                 {c.reason && !tierOk(c) ? <span className="muted">{c.reason}</span> : null}
               </li>
             ))}
-            {doc.tier1_25 ? (
-              <li className="row" style={{ gap: 8 }}>
-                <StatusBadge tone={doc.tier1_25.passed_tolerance ? "certified" : "fallback"}>
-                  {doc.tier1_25.passed_tolerance ? "certified" : "not reached"}
-                </StatusBadge>
-                <span>Prager–Synge bound on the energy</span>
-                {doc.tier1_25.bound.relative_half_width !== null ? (
-                  <span className="muted">±{formatNumber(doc.tier1_25.bound.relative_half_width * 100)}%</span>
-                ) : null}
-              </li>
-            ) : null}
+            {doc.tier1_25 ? <EnergyCertificateRow tier={doc.tier1_25} /> : null}
           </ul>
         </div>
 
