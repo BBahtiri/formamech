@@ -14,7 +14,7 @@ Every surface goes through `FormaMechAgentHarness.invoke`
 machine, the FEM-solve, training-epoch and DOF budgets and the CloakFEM mesh
 circuit breaker, runs the capability in a workspace-sandboxed context and
 appends a SHA-256 receipt to `.formamech-agent/ledger.jsonl`. The capability
-registry (`src/piginot/harness/domains/__init__.py`) holds 84 capabilities and
+registry (`src/piginot/harness/domains/__init__.py`) holds 98 capabilities and
 imports each engine package only when one of its capabilities runs. Workbench
 background jobs run `formamech agent invoke` in a child process, one at a time
 per project, so the ledger's hash chain never forks.
