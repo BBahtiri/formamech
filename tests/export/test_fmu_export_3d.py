@@ -402,4 +402,6 @@ def test_cli_qualify_writes_the_sidecar_beside_the_bundle(bundle_dir: Path) -> N
         bundle_dir, bundle_hash=inspect_parametric_3d_bundle(bundle_dir)["bundle_hash"]
     )
     assert why is None and doc is not None
-    assert doc["mean_error_limit"] == pytest.approx(0.35)  # the CLI default
+    assert doc["mean_error_limit"] == pytest.approx(
+        0.25
+    )  # the CLI default, as in the harness

@@ -1859,6 +1859,17 @@ def _agent(args: argparse.Namespace) -> int:
             sfile = ws / ".formamech-agent" / "session.json"
             if sfile.is_file():
                 harness = FormaMechAgentHarness.resume(ws)
+                if getattr(args, "extend_budget", False):
+                    # Only on request: Workbench jobs pass --max-fem-solves on every
+                    # call, and each must not grant the session more.
+                    harness.grant_headroom(
+                        HarnessBudget(
+                            max_fem_solves=int(args.max_fem_solves),
+                            max_dofs=int(args.max_dofs),
+                        ),
+                        reason="agent invoke --extend-budget --max-fem-solves "
+                        f"{int(args.max_fem_solves)}",
+                    )
             else:
                 harness = FormaMechAgentHarness(
                     ws,
@@ -2412,7 +2423,20 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     )
     p3d_qual.add_argument("bundle", type=Path)
     p3d_qual.add_argument("--count", type=int, default=3)
-    p3d_qual.add_argument("--max-disp-error", type=float, default=0.35)
+    p3d_qual.add_argument(
+        "--max-disp-error",
+        type=float,
+        default=0.25,
+        help="limit on the mean relative L2 error of the displacement field "
+        "(default 0.25, the same as the harness and the Workbench)",
+    )
+    p3d_qual.add_argument(
+        "--max-peak-stress-error",
+        type=float,
+        default=None,
+        help="also gate the worst relative error of the Gauss-point peak von Mises "
+        "stress over the held-out designs; default: measured and reported, not gated",
+    )
     p3d_qual.add_argument(
         "--reference-solver",
         choices=_reference_solver_choices(),
@@ -2957,7 +2981,19 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
         help="optional path to a JSON file containing capability arguments",
     )
     ag_inv.add_argument("--dry-run", action="store_true")
-    ag_inv.add_argument("--max-fem-solves", type=int, default=32)
+    ag_inv.add_argument(
+        "--max-fem-solves",
+        type=int,
+        default=32,
+        help="FEM solve budget of a new session (a saved session keeps its own "
+        "unless --extend-budget is given)",
+    )
+    ag_inv.add_argument(
+        "--extend-budget",
+        action="store_true",
+        help="when resuming a saved session, grant --max-fem-solves more FEM solves "
+        "on top of what it spent (recorded in the ledger)",
+    )
     ag_inv.add_argument("--max-dofs", type=int, default=150_000)
     ag_inv.add_argument("--output", type=Path, default=None)
     ag_inv.set_defaults(handler=_agent)

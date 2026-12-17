@@ -279,8 +279,15 @@ def test_harness_writes_the_sidecar_and_fences_reach_predictions(
 ) -> None:
     ws = _workspace(trained, tmp_path)
     h = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=16))
-    assert h.invoke("surrogate.red_team_3d", {"bundle_dir": "bundle"}, dry_run=True).ok
-    assert h.fem_solves_used == 0
+    plan = h.invoke("surrogate.red_team_3d", {"bundle_dir": "bundle"}, dry_run=True)
+    assert plan.ok and h.fem_solves_used == 0
+    # The dry run reports the solves the search reserves, not the spec's default 0.
+    assert plan.result["estimated_fem_solves"] == RedTeamConfig().fem_budget
+    assert plan.result["estimate_basis"] == "arguments"
+    sized = h.invoke(
+        "surrogate.red_team_3d", {"bundle_dir": "bundle", **_SMALL}, dry_run=True
+    )
+    assert sized.result["estimated_fem_solves"] == _SMALL["fem_budget"]
 
     env = h.invoke("surrogate.red_team_3d", {"bundle_dir": "bundle", **_SMALL})
     assert env.ok, env.error_code
@@ -329,6 +336,212 @@ def test_harness_writes_the_sidecar_and_fences_reach_predictions(
     assert "extra_designs" not in json.loads(
         (ws / "bundle" / "bundle.json").read_text("utf-8")
     )
+
+    # Like for like: retrain_arguments names the base bundle, so the retrain repeats
+    # its sampled designs, network, precision and training settings.
+    assert result["retrain_arguments"] == {
+        "base_bundle_dir": "bundle",
+        "extra_designs": result["retrain_designs"],
+    }
+    base = json.loads((ws / "bundle" / "bundle.json").read_text("utf-8"))
+    like = h.invoke(
+        "surrogate.train_parametric_3d",
+        {"output_dir": "bundle_v3", **result["retrain_arguments"]},
+    )
+    assert like.ok, like.error_code
+    assert like.result["train_count"] == base["train_count"] + len(
+        result["retrain_designs"]
+    )
+    assert like.result["epochs"] == len(base["loss_history"])
+    assert like.result["training_mode"] == base["training_mode"]
+    assert like.result["dtype"] == base["dtype"]
+    assert like.result["fem_solves"] == 0
+    v3 = json.loads((ws / "bundle_v3" / "bundle.json").read_text("utf-8"))
+    assert v3["operator_config"] == base["operator_config"]
+    assert v3["retrained_from"] == {
+        "bundle_dir": "bundle",
+        "bundle_hash": base["bundle_hash"],
+    }
+    assert v3["training"]["epochs"] == like.result["epochs"]
+
+
+def test_a_refused_prediction_carries_no_claim_whatever_qualification_earned(
+    trained: tuple[Path, Parametric3DBundle], tmp_path: Path
+) -> None:
+    from piginot.training.parametric_3d_bundle_info import write_qualification
+    from piginot.training.parametric_3d_engine import (
+        PARAMETRIC_3D_QUALIFICATION_SCHEMA,
+    )
+
+    ws = _workspace(trained, tmp_path)
+    write_qualification(
+        ws / "bundle",
+        {
+            "schema": PARAMETRIC_3D_QUALIFICATION_SCHEMA,
+            "bundle_hash": trained[1].bundle_hash,
+            "passed": True,
+            "granted_claim_level": "HOLDOUT_VERIFIED",
+        },
+    )
+    h = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=0))
+    spec = trained[1].spec
+    inside = {p.name: p.initial for p in spec.parameters}
+    p0 = spec.parameters[0]
+    far = {**inside, p0.name: p0.upper + 2.0 * (p0.upper - p0.lower)}
+    ok = h.invoke(
+        "surrogate.predict_parametric_3d",
+        {"bundle_dir": "bundle", "parameters": inside},
+    )
+    assert ok.ok and ok.result["accepted"] is True
+    assert ok.result["earned_claim_level"] == "HOLDOUT_VERIFIED"
+    refused = h.invoke(
+        "surrogate.predict_parametric_3d", {"bundle_dir": "bundle", "parameters": far}
+    )
+    assert refused.ok and refused.result["accepted"] is False
+    assert refused.result["earned_claim_level"] == NOT_VERIFIED
+
+
+def test_a_retrained_bundle_rechecks_its_base_first(
+    trained: tuple[Path, Parametric3DBundle], tmp_path: Path
+) -> None:
+    from piginot.training.parametric_3d_bundle_info import read_lineage
+
+    ws = _workspace(trained, tmp_path)
+    assert read_lineage(ws / "bundle") is None  # a first training has no base
+    h = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=16))
+    first = h.invoke("surrogate.red_team_3d", {"bundle_dir": "bundle", **_SMALL})
+    assert first.ok, first.error_code
+    base_ids = [c["id"] for c in first.result["counterexamples"]]
+    assert base_ids
+    retrain = h.invoke(
+        "surrogate.train_parametric_3d",
+        {"output_dir": "bundle-r2", **first.result["retrain_arguments"]},
+    )
+    assert retrain.ok, retrain.error_code
+
+    budget = len(base_ids) + 1
+    again = h.invoke(
+        "surrogate.red_team_3d",
+        {"bundle_dir": "bundle-r2", "fem_budget": budget, "screen_count": 8},
+    )
+    assert again.ok, again.error_code
+    lineage = again.result["summary"]["lineage"]
+    assert lineage["base_bundle_hash"] == trained[1].bundle_hash
+    assert lineage["base_available"] and lineage["base_report_available"]
+    assert lineage["base_ood_threshold"] == pytest.approx(
+        trained[1].ood_detector.threshold
+    )
+    assert lineage["ood_threshold"] > 0.0
+    checked = lineage["base_counterexamples_rechecked"]
+    answered = len(base_ids) - len(lineage["base_counterexamples_not_answered"])
+    assert len(checked) == answered
+    # The base's counterexamples come first, before the search's own designs.
+    probes = again.result["probes"]
+    assert [p["origin"] for p in probes[:answered]] == ["lineage"] * answered
+    assert all("of the base bundle, re-checked" in p["why"] for p in probes[:answered])
+    assert all(c["status"] != "NOT_PROBED" for c in checked)
+    if answered:
+        assert any(
+            "counterexamples of the base bundle" in f for f in again.result["findings"]
+        )
+
+    # Without the base bundle the search still runs and says what it could not do.
+    shutil.rmtree(ws / "bundle")
+    gone = h.invoke(
+        "surrogate.red_team_3d",
+        {"bundle_dir": "bundle-r2", "fem_budget": 1, "screen_count": 8},
+    )
+    assert gone.ok, gone.error_code
+    note = gone.result["summary"]["lineage"]["note"]
+    assert "no longer there" in note
+    assert any("no longer there" in f for f in gone.result["findings"])
+
+
+def test_designs_the_base_refused_are_checked_when_retraining_widened_the_limit(
+    trained: tuple[Path, Parametric3DBundle],
+) -> None:
+    import dataclasses
+
+    from piginot.training.parametric_3d_red_team import RedTeamLineage
+
+    bundle = trained[1]
+    # A base whose out-of-distribution limit was far tighter: it refused every
+    # design that this bundle answers.
+    base = dataclasses.replace(
+        bundle, ood_detector=dataclasses.replace(bundle.ood_detector, threshold=1e-6)
+    )
+    rep = red_team_parametric_3d(
+        bundle,
+        config=RedTeamConfig(fem_budget=3, screen_count=8),
+        lineage=RedTeamLineage("b" * 64, base=base),
+    )
+    lineage = rep.document()["summary"]["lineage"]
+    assert lineage["base_ood_threshold"] == pytest.approx(1e-6)
+    assert lineage["newly_answered_screened"] > 0
+    # A third of the budget, at least one solve, goes to them first; the rest is
+    # chosen as usual (here every design is newly answered, so all count).
+    whys = [p["why"] for p in rep.probes]
+    newly_why = "refused by the base bundle, answered after retraining"
+    assert whys[0] == newly_why and newly_why not in whys[1:]
+    assert lineage["newly_answered_probed"] == len(rep.probes)
+    assert rep.probes[0]["base_refused"] is True
+    assert any("widened the out-of-distribution limit" in f for f in rep.findings)
+
+
+def test_dry_runs_count_the_solves_a_supervised_retrain_spends(
+    trained: tuple[Path, Parametric3DBundle], tmp_path: Path
+) -> None:
+    ws = _workspace(trained, tmp_path)
+    h = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=10))
+    extra = [{p.name: p.initial for p in trained[1].spec.parameters}]
+    args = {"output_dir": "v2", "train_count": 6, "use_fem_supervision": True}
+    plan = h.invoke(
+        "surrogate.train_parametric_3d", {**args, "extra_designs": extra}, dry_run=True
+    )
+    assert plan.ok
+    assert plan.result["estimated_fem_solves"] == 7  # 6 sampled + 1 added
+    assert plan.result["budget_ok"] is True
+    free = h.invoke("surrogate.train_parametric_3d", {"output_dir": "v2"}, dry_run=True)
+    assert free.result["estimated_fem_solves"] == 0
+    over = h.invoke(
+        "surrogate.train_parametric_3d",
+        {"base_bundle_dir": "bundle", "use_fem_supervision": True, "train_count": 12},
+        dry_run=True,
+    )
+    assert over.result["estimated_fem_solves"] == 12
+    assert over.result["budget_ok"] is False
+    exact = h.invoke(
+        "surrogate.predict_parametric_3d",
+        {"bundle_dir": "bundle", "parameters": extra[0], "mode": "exact"},
+        dry_run=True,
+    )
+    assert exact.result["estimated_fem_solves"] == 1
+    assert h.fem_solves_used == 0
+
+
+@pytest.mark.parametrize(
+    ("args", "needle"),
+    [
+        ({"mesh_size_mm": 9.0}, "mesh_size_mm"),
+        ({"youngs_modulus_mpa": 20.0}, "youngs_modulus_mpa"),
+        ({"output_dir": "bundle"}, "base bundle's folder"),
+    ],
+)
+def test_a_like_for_like_retrain_refuses_settings_that_would_differ(
+    trained: tuple[Path, Parametric3DBundle],
+    tmp_path: Path,
+    args: dict[str, Any],
+    needle: str,
+) -> None:
+    ws = _workspace(trained, tmp_path)
+    h = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=4))
+    env = h.invoke(
+        "surrogate.train_parametric_3d",
+        {"output_dir": "v2", "base_bundle_dir": "bundle", "epochs": 1, **args},
+    )
+    assert not env.ok
+    assert needle in (env.error_message or "")
+    assert h.fem_solves_used == 0
 
 
 def test_harness_refuses_a_search_beyond_the_solve_budget(
@@ -614,7 +827,8 @@ def test_mcp_offers_a_red_team_prompt_that_names_the_loop(tmp_path: Path) -> Non
         "surrogate.red_team_3d",
         "proposed_designs",
         "fem_budget=8",
-        "extra_designs",
+        "retrain_arguments",
+        "base_bundle_dir",
         "never loosen a tolerance",
     ):
         assert needle in text

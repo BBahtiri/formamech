@@ -38,11 +38,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from piginot.contracts import canonical_json_bytes
+
+if TYPE_CHECKING:
+    from piginot.training.parametric_3d_red_team import RedTeamLineage
 
 PARAMETRIC_3D_MANIFEST_NAME: Final = "bundle.json"
 QUALIFICATION_NAME: Final = "qualification.json"
@@ -363,6 +366,14 @@ def inspect_parametric_3d_bundle(bundle_dir: Path | str) -> dict[str, Any]:
             "mean_displacement_rel_l2": qualification.get("mean_displacement_rel_l2"),
             "max_displacement_rel_l2": qualification.get("max_displacement_rel_l2"),
             "mean_error_limit": qualification.get("mean_error_limit"),
+            # The peak stress is measured on the same held-out designs; it decides
+            # the pass only when a limit was set.
+            "peak_stress_error": (
+                (qualification.get("physical_unit_errors") or {}).get(
+                    "quadrature_peak_von_mises_mpa"
+                )
+            ),
+            "peak_stress_error_limit": qualification.get("peak_stress_error_limit"),
             "reason": qualification.get("reason"),
             "sha256": hashlib.sha256(canonical_json_bytes(qualification)).hexdigest(),
         },
@@ -408,6 +419,72 @@ def inspect_parametric_3d_bundle(bundle_dir: Path | str) -> dict[str, Any]:
     }
 
 
+def read_lineage(
+    bundle_dir: Path | str,
+    *,
+    resolve: Callable[[str], Path] | None = None,
+) -> RedTeamLineage | None:
+    """The bundle this one was retrained from, for the red team to re-check first.
+
+    ``None`` for a bundle that was not retrained from another (no ``retrained_from``
+    in its manifest). Otherwise the base bundle is loaded only if it is still there
+    and its hash is the one recorded; its red-team report is read under the usual
+    rules. What is missing is named in ``note``, never silently skipped.
+    ``resolve`` turns the recorded folder into a path (the harness keeps it inside
+    the workspace); by default it is taken relative to the current folder, then as a
+    sibling of ``bundle_dir``.
+    """
+    from piginot.training.parametric_3d_engine import load_parametric_3d_bundle
+    from piginot.training.parametric_3d_red_team import RedTeamLineage
+
+    manifest_path = Path(bundle_dir) / PARAMETRIC_3D_MANIFEST_NAME
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    origin = manifest.get("retrained_from") if isinstance(manifest, dict) else None
+    if not isinstance(origin, dict):
+        return None
+    base_hash = str(origin.get("bundle_hash", ""))
+    rel = str(origin.get("bundle_dir", ""))
+    if resolve is not None:
+        try:
+            candidates = [resolve(rel)]
+        except (ValueError, PermissionError) as exc:
+            return RedTeamLineage(base_hash, note=f"base bundle {rel!r}: {exc}")
+    else:
+        candidates = [Path(rel), Path(bundle_dir).parent / Path(rel).name]
+    base_dir = next(
+        (c for c in candidates if (c / PARAMETRIC_3D_MANIFEST_NAME).is_file()), None
+    )
+    if base_dir is None:
+        return RedTeamLineage(
+            base_hash,
+            note=f"the base bundle {rel!r} is no longer there, so its "
+            "counterexamples and refused designs were not re-checked",
+        )
+    try:
+        base = load_parametric_3d_bundle(base_dir)
+    except (OSError, ValueError, KeyError) as exc:
+        return RedTeamLineage(
+            base_hash,
+            note=f"the base bundle {rel!r} could not be loaded ({exc}), so it was "
+            "not re-checked",
+        )
+    if base.bundle_hash != base_hash:
+        return RedTeamLineage(
+            base_hash,
+            note=f"the bundle now at {rel!r} is not the one this was retrained from",
+        )
+    try:
+        report, _ = read_red_team(base_dir, bundle_hash=base_hash)
+    except RedTeamReportInvalid as exc:
+        return RedTeamLineage(
+            base_hash, base=base, note=f"the base bundle's {exc}; not re-checked"
+        )
+    return RedTeamLineage(base_hash, base=base, base_report=report)
+
+
 __all__ = (
     "DISCRETIZATION_NAME",
     "NOT_VERIFIED",
@@ -422,6 +499,7 @@ __all__ = (
     "inspect_parametric_3d_bundle",
     "is_parametric_3d_bundle",
     "read_discretization_check",
+    "read_lineage",
     "read_qualification",
     "read_red_team",
     "red_team_summary",

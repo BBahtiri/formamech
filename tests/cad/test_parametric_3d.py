@@ -126,6 +126,25 @@ def test_3d_parametric_surrogate_train_save_qualify_and_p5_optimize(
     assert q_rep.ood_refusal_rate == 1.0
     assert q_rep.passed is True
     assert q_rep.granted_claim_level == "HOLDOUT_VERIFIED"
+    # The peak stress is measured on the same designs but, ungated, decides nothing.
+    stress = q_rep.document()["physical_unit_errors"]["quadrature_peak_von_mises_mpa"]
+    assert stress["sample_count"] == 2 and stress["unit"] == "MPa"
+    assert "peak_stress_error_limit" not in q_rep.document()
+
+    # Gated, a stress error beyond the limit fails a bundle the displacement passes.
+    gated = qualify_parametric_3d_bundle(
+        reloaded,
+        holdout_count=2,
+        seed_offset=20,
+        max_mean_displacement_rel_l2=0.60,
+        max_peak_stress_rel_error=1e-9,
+    )
+    assert gated.passed is False
+    assert gated.granted_claim_level == "NOT_VERIFIED"
+    assert "worst_peak_stress_err" in gated.reason
+    assert gated.document()["peak_stress_error_limit"] == pytest.approx(1e-9)
+    with pytest.raises(ValueError, match="max_peak_stress_rel_error"):
+        qualify_parametric_3d_bundle(reloaded, max_peak_stress_rel_error=0.0)
 
     # 3D P5 FEM-guarded lightweighting (minimize volume_mm3 with FEM stress & det(F) guard)
     prob = DesignProblem(

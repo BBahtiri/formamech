@@ -296,16 +296,16 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
             physics_cfg = Parametric3DPhysicsConfig.from_material_spec(mat_spec)
         else:
             physics_cfg = Parametric3DPhysicsConfig()
-        bundle = train_parametric_3d_operator(
-            spec,
-            physics_cfg,
-            doe.instances,
-            training_config=Parametric3DTrainingConfig(
-                epochs=int(args.epochs),
-                use_fem_supervision=bool(args.supervise),
-            ),
+        training = Parametric3DTrainingConfig(
+            epochs=int(args.epochs),
+            use_fem_supervision=bool(args.supervise),
         )
-        manifest = save_parametric_3d_bundle(bundle, Path(args.output))
+        bundle = train_parametric_3d_operator(
+            spec, physics_cfg, doe.instances, training_config=training
+        )
+        manifest = save_parametric_3d_bundle(
+            bundle, Path(args.output), training=training
+        )
         return manifest, 0
 
     if action == "predict":
@@ -357,6 +357,7 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
             holdout_count=int(args.count),
             max_mean_displacement_rel_l2=float(args.max_disp_error),
             backend=reference.backend,
+            max_peak_stress_rel_error=getattr(args, "max_peak_stress_error", None),
         )
         doc = {**q_rep.document(), "manifest_hash": q_rep.manifest_hash}
         # Beside the bundle, so `export fmu`, the harness and the Workbench all see
@@ -407,6 +408,7 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
 
         from piginot.reference_solvers import resolve_reference_solver
         from piginot.training.parametric_3d_bundle_info import (
+            read_lineage,
             read_qualification,
             read_red_team,
             write_red_team,
@@ -437,6 +439,7 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
             backend=reference.backend,
             qualification=qualification,
             previous=previous,
+            lineage=read_lineage(Path(args.bundle)),
             config=RedTeamConfig(
                 fem_budget=int(args.fem_budget),
                 screen_count=int(args.screen_count),
