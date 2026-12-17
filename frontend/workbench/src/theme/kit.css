@@ -110,4 +110,12 @@ button.chip { cursor: pointer; background: transparent; font: inherit; }
 .bar-ok { background: var(--success); }
 .bar-warn { background: var(--warning); }
 .bar-bad { background: var(--danger); }
+.window-bar { display: grid; grid-template-columns: minmax(140px, 1fr) auto; gap: var(--space-3); align-items: center; }
+.window-track { position: relative; height: 14px; border-radius: var(--radius-xs); background: var(--surface-3); }
+.window-band { position: absolute; top: 0; bottom: 0; border: 1px solid var(--ink-subtle); border-radius: 3px; background: var(--surface-4); }
+.window-band.open-left { border-left-style: dashed; }
+.window-band.open-right { border-right-style: dashed; }
+.window-interval { position: absolute; top: 4px; bottom: 4px; border-radius: 2px; background: var(--ink-subtle); }
+.window-point { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); border-radius: 1px; }
+.window-value { font-size: 13px; text-align: right; }
 .bar-marker { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); border-radius: 1px; }

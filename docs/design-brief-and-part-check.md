@@ -8,6 +8,8 @@ The brief and the check are available everywhere the rest of FormaMech is: the W
 pages), the command line (`formamech agent invoke`), the Python harness and any MCP client (through
 `invoke_capability`). They are the same three capabilities underneath. A fourth and fifth, `design.rank_candidates_3d`
 and `design.adopt_candidate_3d`, check several candidate parts against the same brief and rank them (section 3).
+What the part must achieve (stiffness, displacement, stress, safety factor, mass windows) is stated in a
+[requirement contract](requirement-contracts.md), which closes only on the receipts of this check.
 
 ## 1. State the problem once: the design brief
 
