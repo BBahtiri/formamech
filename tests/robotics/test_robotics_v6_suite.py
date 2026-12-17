@@ -189,7 +189,7 @@ def test_conformal_cbf_safety_filter_modifies_and_holds_on_ood() -> None:
 
 
 def test_3d_runtime_export_bridges_and_harness(tmp_path: Path) -> None:
-    """Test 3D TorchScript/ONNX export, MuJoCo/ROS 2 bridges, and V6 harness tools."""
+    """Test 3D ONNX / torch.export runtime export, MuJoCo/ROS 2 bridges, and V6 harness tools."""
     torch.manual_seed(2)
     op = Surface3DEnergyOperator(
         Surface3DConfig(
