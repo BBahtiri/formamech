@@ -4,9 +4,10 @@ import type { CapabilitySummary } from "../api/types";
  * Long or unpredictable work runs as a background job so the page never hangs:
  * every FEM or training capability, and CAD generation (the first call loads
  * the OpenCASCADE kernel and can take a minute), and the Newton co-simulation, which
- * takes about a minute on a CPU although it solves no FEM system.
+ * takes about a minute on a CPU although it solves no FEM system, and the robot MPC, whose
+ * safety filter rolls the robot's dynamics forward for every candidate torque.
  */
-const SLOW_BUT_ZERO_SOLVE = new Set(["robotics.rollout_newton"]);
+const SLOW_BUT_ZERO_SOLVE = new Set(["robotics.rollout_newton", "control.robot_mpc_track"]);
 
 export function runsAsJob(cap: Pick<CapabilitySummary, "name" | "cost_class">): boolean {
   return (

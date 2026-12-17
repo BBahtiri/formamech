@@ -1,0 +1,142 @@
+"""Bring your own robot through the harness: import, pose, mount a part, reach, MPC."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from piginot.harness import FormaMechAgentHarness, HarnessBudget
+from piginot.workbench_api.pages import page_for
+from tests.part_mesh_helpers import box_part_mesh, write_part_study
+from tests.robotics.test_robot_import import ARM_MJCF, BRANCH_URDF
+
+CAPABILITIES = (
+    "robotics.import_robot",
+    "robotics.robot_pose",
+    "robotics.mount_part_on_robot",
+    "control.robot_reach_clik",
+    "control.robot_mpc_track",
+)
+
+
+def _harness(tmp_path: Path) -> FormaMechAgentHarness:
+    return FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=8))
+
+
+def _ok(env: Any) -> dict[str, Any]:
+    assert env.ok, env.document().get("error_message")
+    assert env.result is not None
+    return dict(env.result)
+
+
+@pytest.mark.parametrize("name", CAPABILITIES)
+def test_robot_capabilities_are_registered_and_belong_to_the_robotics_page(
+    tmp_path: Path, name: str
+) -> None:
+    assert _harness(tmp_path).invoke("discover.describe", {"name": name}).ok
+    assert page_for(name) == "robotics"
+
+
+def test_an_imported_robot_is_saved_once_and_every_later_step_uses_it(
+    tmp_path: Path,
+) -> None:
+    h = _harness(tmp_path)
+    imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    rel = imported["robot_file"]
+    assert rel == "robots/formamech_demo_arm.robot.json"
+    saved = json.loads((tmp_path / rel).read_text())
+    assert saved["model_sha256"] == imported["model_sha256"]
+    assert imported["summary"]["dof"] == 6
+    assert len(imported["home_drawing"]["segments"]) == 7
+
+    pose = _ok(h.invoke("robotics.robot_pose", {"payload_kg": 1.0}))
+    assert pose["model_sha256"] == imported["model_sha256"]
+    assert pose["robot_file"] == rel
+
+    reach = _ok(h.invoke("control.robot_reach_clik", {"target_mm": [400, 300, 300]}))
+    assert reach["reached"] and reach["model_sha256"] == imported["model_sha256"]
+
+
+def test_a_project_urdf_and_mjcf_file_are_imported_from_the_project(
+    tmp_path: Path,
+) -> None:
+    h = _harness(tmp_path)
+    (tmp_path / "uploads").mkdir()
+    (tmp_path / "uploads" / "branchy.urdf").write_bytes(BRANCH_URDF)
+    (tmp_path / "uploads" / "arm.xml").write_bytes(ARM_MJCF)
+    urdf = _ok(
+        h.invoke("robotics.import_robot", {"robot_path": "uploads/branchy.urdf"})
+    )
+    assert urdf["summary"]["format"] == "urdf"
+    assert any("mimic" in w for w in urdf["summary"]["warnings"])
+    mjcf = _ok(
+        h.invoke(
+            "robotics.import_robot",
+            {"robot_path": "uploads/arm.xml", "name": "my arm!"},
+        )
+    )
+    assert mjcf["robot_file"] == "robots/my_arm.robot.json"
+    assert mjcf["summary"]["format"] == "mjcf"
+
+
+def test_import_refusals_say_what_to_do(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+    env = h.invoke("robotics.import_robot", {})
+    assert not env.ok and "robot_path" in (env.error_message or "")
+    env = h.invoke("robotics.import_robot", {"robot_path": "nope.urdf"})
+    assert not env.ok and "upload it first" in (env.error_message or "")
+    env = h.invoke("robotics.import_robot", {"robot_path": "../outside.urdf"})
+    assert not env.ok
+    env = h.invoke("robotics.robot_pose", {})
+    assert not env.ok and "robotics.import_robot" in (env.error_message or "")
+
+
+def test_the_meshed_part_is_mounted_with_its_mass_and_kept_in_the_robot_file(
+    tmp_path: Path,
+) -> None:
+    h = _harness(tmp_path)
+    write_part_study(tmp_path, box_part_mesh(nx=11, ny=6, nz=5, spacing_mm=10.0))
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    env = h.invoke("robotics.mount_part_on_robot", {})
+    assert not env.ok  # density is required by the schema
+    mounted = _ok(h.invoke("robotics.mount_part_on_robot", {"density_kg_m3": 2700.0}))
+    assert mounted["mass_kg"] == pytest.approx(0.54)
+    assert mounted["mesh_sha256"]
+    pose = _ok(h.invoke("robotics.robot_pose", {}))
+    assert pose["drawing"]["mounted_parts"] == ["formamech_part"]
+    assert pose["model_sha256"] == mounted["model_sha256"]
+
+
+def test_mounting_without_a_meshed_part_points_to_the_geometry_page(
+    tmp_path: Path,
+) -> None:
+    h = _harness(tmp_path)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    env = h.invoke("robotics.mount_part_on_robot", {"density_kg_m3": 2700.0})
+    assert not env.ok
+    assert env.error_code == "RESOURCE_NOT_FOUND"
+    assert "Geometry page" in (env.error_message or "")
+
+
+def test_mpc_runs_through_the_harness_with_the_filter_and_the_comparison(
+    tmp_path: Path,
+) -> None:
+    h = _harness(tmp_path)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    run = _ok(
+        h.invoke(
+            "control.robot_mpc_track",
+            {
+                "target_joint_positions": [60, 45, -100, 0, -35, 0],
+                "start_joint_positions": [-60, 45, -100, 0, -35, 0],
+                "floor_z_mm": 150,
+                "steps": 10,
+            },
+        )
+    )
+    assert len(run["closed_loop"]["joint_positions"]) == 10
+    assert len(run["unfiltered"]["joint_positions"]) == 10
+    assert run["receipt_sha256"]
