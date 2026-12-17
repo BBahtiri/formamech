@@ -13,6 +13,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from piginot.certify.requirement_contract import (
+    ContractNotSatisfiedError,
+    OpenContractError,
+)
 from piginot.contracts.canonical import canonical_json_bytes
 from piginot.contracts.state_machine import (
     InvalidTransitionError,
@@ -136,6 +140,10 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "`formamech doctor` (or Preflight in the Workbench) lists what is missing.",
             ("discover.backends",),
         )
+    if isinstance(exc, ContractNotSatisfiedError):
+        # The refusal names what is missing, so the agent gathers that evidence
+        # instead of retrying the close or loosening the contract.
+        return ("CONTRACT_NOT_SATISFIED", exc.recovery_hint, exc.next_actions)
     if isinstance(exc, EpistemicElevationError):
         return (
             "EPISTEMIC_ELEVATION_FORBIDDEN",
@@ -494,6 +502,7 @@ class FormaMechAgentHarness:
                     "active_parametric_bundle_3d"
                 ),
                 "reference_solver": self._state_kv.get("reference_solver"),
+                "open_contract": self._state_kv.get("open_contract"),
                 **self.budget_status(),
             },
         )
@@ -515,6 +524,11 @@ class FormaMechAgentHarness:
         return self.snapshot()
 
     def complete(self) -> StateSnapshot[HarnessSessionState]:
+        open_contract = self._state_kv.get("open_contract")
+        if isinstance(open_contract, Mapping):
+            # A task that started with a requirement contract ends with its closure, or
+            # is aborted; it does not complete with the contract still open.
+            raise OpenContractError(str(open_contract.get("workspace", ".")))
         self.state = HARNESS_SESSION_MACHINE.require_transition(
             self.state, HarnessSessionState.COMPLETED, trigger="complete"
         ).to_state
@@ -838,12 +852,27 @@ class FormaMechAgentHarness:
             ),
             "cad.propose_brief_from_text": (
                 "cad.set_design_brief_3d",
+                "cad.set_requirement_contract_3d",
                 "cad.list_faces_3d",
             ),
             "cad.set_design_brief_3d": (
                 "certify.check_part_3d",
+                "cad.set_requirement_contract_3d",
                 "fem.solve_3d_solid",
                 "identify.simulate_sensor_readings_3d",
+            ),
+            "cad.set_requirement_contract_3d": (
+                "certify.check_part_3d",
+                "certify.evaluate_contract_3d",
+            ),
+            "certify.evaluate_contract_3d": (
+                "certify.close_contract_3d",
+                "certify.check_part_3d",
+                "optimize.ffd_shape_3d",
+            ),
+            "certify.close_contract_3d": (
+                "governance.verify_session_ledger",
+                "export.vtu_or_glb_3d",
             ),
             "identify.simulate_sensor_readings_3d": (
                 "identify.reconstruct_from_sensors_3d",
@@ -859,6 +888,8 @@ class FormaMechAgentHarness:
                 "governance.verify_session_ledger",
             ),
             "certify.check_part_3d": (
+                "certify.evaluate_contract_3d",
+                "certify.close_contract_3d",
                 "design.rank_candidates_3d",
                 "cad.set_design_brief_3d",
                 "export.vtu_or_glb_3d",

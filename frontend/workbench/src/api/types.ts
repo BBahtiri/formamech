@@ -77,6 +77,8 @@ export interface Project {
   briefs?: BriefRow[];
   part_checks?: PartCheckRow[];
   rankings?: RankingRow[];
+  /** Requirement contracts, one per workspace. Absent on servers that predate them. */
+  contracts?: ContractRow[];
   stale_results: string[];
   bundles: string[];
   receipts: string[];
@@ -189,6 +191,18 @@ export interface PartCheckRow {
   workspace: string;
   verdict: PartVerdict | null;
   receipt_sha256: string | null;
+  mtime: number;
+}
+
+export interface ContractRow {
+  path: string;
+  workspace: string;
+  title: string;
+  revision: number;
+  requirement_count: number;
+  contract_sha256: string | null;
+  /** The saved closure names this very contract. */
+  closed: boolean;
   mtime: number;
 }
 

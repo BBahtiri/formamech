@@ -25,6 +25,10 @@ export interface StatementResult {
   conventions: string;
   proposed_brief: Record<string, unknown> | null;
   draft_brief: Record<string, unknown>;
+  /** Windows the part must meet, read from the same words. Absent on servers that predate contracts. */
+  proposed_contract?: { requirements: Record<string, unknown>[] } & Record<string, unknown>;
+  contract_findings?: StatementFinding[];
+  contract_assumptions?: string[];
 }
 
 export function isStatementResult(r: unknown): r is StatementResult {
@@ -47,7 +51,30 @@ const FIELD_LABEL: Record<string, string> = {
   safety_factor_target: "Safety factor",
 };
 
+const QOI_LABEL: Record<string, [string, string]> = {
+  stiffness_n_per_mm: ["Stiffness", "N/mm"],
+  max_displacement_mm: ["Largest displacement", "mm"],
+  mass_g: ["Mass", "g"],
+  safety_factor: ["Safety factor", ""],
+  peak_von_mises_mpa: ["Peak von Mises stress", "MPa"],
+};
+
+const fieldLabel = (field: string): string =>
+  field.startsWith("requirement.") ? `Requirement: ${QOI_LABEL[field.slice(12)]?.[0] ?? field.slice(12)}` : (FIELD_LABEL[field] ?? field);
+
+function windowText(min: unknown, max: unknown, unit: string): string {
+  const u = unit ? ` ${unit}` : "";
+  const n = (v: unknown) => +Number(v).toPrecision(6);
+  if (typeof min === "number" && typeof max === "number") return `${n(min)} to ${n(max)}${u}`;
+  if (typeof min === "number") return `at least ${n(min)}${u}`;
+  return `at most ${n(max)}${u}`;
+}
+
 function describeValue(f: StatementFinding): string {
+  if (f.field.startsWith("requirement.")) {
+    const w = f.value as { min?: number | null; max?: number | null };
+    return windowText(w.min, w.max, QOI_LABEL[f.field.slice(12)]?.[1] ?? "");
+  }
   const v = f.value as Record<string, unknown> | string | number | string[];
   if (f.field === "clamped" && Array.isArray(v)) return v.join(", ");
   if (f.field === "load" && typeof v === "object" && v !== null && !Array.isArray(v)) {
@@ -71,7 +98,7 @@ function Highlighted({ text, findings }: { text: string; findings: StatementFind
     parts.push(
       <mark
         key={`m${i}`}
-        title={`${FIELD_LABEL[f.field] ?? f.field}: ${describeValue(f)}`}
+        title={`${fieldLabel(f.field)}: ${describeValue(f)}`}
         style={{
           background: f.how === "assumed" ? "var(--warning-tint)" : "var(--accent-tint)",
           color: "inherit",
@@ -100,17 +127,24 @@ export function StatementResultView({
   busy?: boolean;
 }) {
   const s = STATUS[result.status];
+  const contract = result.proposed_contract?.requirements ?? [];
+  const allFindings = [...result.findings, ...(result.contract_findings ?? [])].sort((a, b) => a.span[0] - b.span[0]);
+  const assumptions = [...result.assumptions, ...(result.contract_assumptions ?? [])];
   return (
     <div className="stack" style={{ gap: 8 }}>
       <div className="row">
         <StatusBadge tone={s.tone}>{s.label}</StatusBadge>
         {onUse && result.proposed_brief ? (
           <Button variant={result.status === "COMPLETE" ? "primary" : "secondary"} disabled={busy} onClick={onUse}>
-            {result.status === "COMPLETE" ? "Use this brief" : "Use it, assumptions checked"}
+            {result.status === "COMPLETE"
+              ? contract.length > 0
+                ? "Use this brief and requirements"
+                : "Use this brief"
+              : "Use it, assumptions checked"}
           </Button>
         ) : null}
       </div>
-      <Highlighted text={text} findings={result.findings} />
+      <Highlighted text={text} findings={allFindings} />
       <table className="table" aria-label="What was read">
         <thead>
           <tr>
@@ -120,9 +154,9 @@ export function StatementResultView({
           </tr>
         </thead>
         <tbody>
-          {result.findings.map((f, i) => (
+          {allFindings.map((f, i) => (
             <tr key={i}>
-              <td>{FIELD_LABEL[f.field] ?? f.field}</td>
+              <td>{fieldLabel(f.field)}</td>
               <td className="mono">{describeValue(f)}</td>
               <td>
                 “{f.text}”{f.how === "assumed" ? <span className="muted"> (assumed)</span> : null}
@@ -131,11 +165,20 @@ export function StatementResultView({
           ))}
         </tbody>
       </table>
-      {result.assumptions.length > 0 ? (
+      {contract.length > 0 ? (
+        <p className="muted" style={{ margin: 0 }}>
+          Requirements for the contract:{" "}
+          {contract
+            .map((r) => `${QOI_LABEL[String(r.qoi)]?.[0] ?? String(r.qoi)} ${windowText(r.min, r.max, QOI_LABEL[String(r.qoi)]?.[1] ?? "")}`)
+            .join("; ")}
+          . The task closes only when a check proves each one.
+        </p>
+      ) : null}
+      {assumptions.length > 0 ? (
         <div className="banner" role="note">
           <span className="eyebrow">Assumed</span>
           <ul style={{ margin: 0, paddingLeft: 18 }}>
-            {result.assumptions.map((a) => (
+            {assumptions.map((a) => (
               <li key={a}>{a}</li>
             ))}
           </ul>
@@ -198,7 +241,16 @@ export function StatementProposal({ workspace, onApplied }: { workspace: string;
         setError([env.error_message, env.recovery_hint].filter(Boolean).join(" "));
         return;
       }
-      setDone("Saved as the design brief. The faces below now show it.");
+      let note = "Saved as the design brief. The faces below now show it.";
+      const contract = read.result.proposed_contract;
+      if (contract && contract.requirements.length > 0) {
+        const c = await api.invoke("cad.set_requirement_contract_3d", contract, false);
+        note = c.ok
+          ? `${note} The ${contract.requirements.length} requirements are the contract now.`
+          : `${note} The requirements were not saved: ${[c.error_message, c.recovery_hint].filter(Boolean).join(" ")}`;
+        void qc.invalidateQueries({ queryKey: ["requirement-contract"] });
+      }
+      setDone(note);
       refreshProjectViews(qc);
       void qc.invalidateQueries({ queryKey: ["design-brief"] });
       onApplied?.();

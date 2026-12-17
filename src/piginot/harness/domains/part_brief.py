@@ -304,6 +304,22 @@ def _register(reg: CapabilityRegistry) -> None:
                 ws.results_dir / "part_check_fields.npz"
             )
         doc["workspace_dir"] = ctx.relative_path(ws.root)
+        from piginot.certify.requirement_contract import ContractError
+        from piginot.harness.domains.requirements import (
+            contract_summary,
+            evaluate_workspace,
+        )
+
+        # With a requirement contract in the workspace, the agent sees at once which
+        # windows this check proved and what is still missing. A broken contract file
+        # does not undo a valid check; it is reported beside it.
+        try:
+            found = evaluate_workspace(ctx, ws, ctx.relative_path(report_path))
+        except ContractError as exc:
+            doc["contract"] = {"status": "INVALID", "reason": str(exc)}
+        else:
+            if found is not None:
+                doc["contract"] = contract_summary(found[1])
         ctx.set_receipt(report.receipt_sha256)
         return doc
 
