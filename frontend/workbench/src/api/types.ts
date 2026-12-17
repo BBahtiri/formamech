@@ -713,6 +713,49 @@ export interface LedgerEntry {
   /** Arguments the capability filled in from project state, such as the reference solver. */
   resolved_arguments?: Record<string, unknown>;
   artifact_paths: string[];
+  /** Who made the call (the Workbench, an agent over MCP, the CLI). Absent on older entries. */
+  client?: RunClient;
+  /** SHA-256 of the result the harness kept for this call. Absent when none was kept. */
+  result_sha256?: string;
+}
+
+export interface RunClient {
+  /** "workbench", "mcp" or "cli". */
+  kind: string;
+  /** The MCP client's own name and version, from its initialize request. */
+  name?: string;
+  version?: string;
+}
+
+/** Who ran a call, as a person reads it. Entries from before clients were recorded are "unrecorded". */
+export type RunOrigin = "workbench" | "agent" | "cli" | "unrecorded";
+
+/** One successful run of the project, from any client. */
+export interface RunSummary {
+  entry_sha256: string;
+  index: number;
+  timestamp_utc: string;
+  capability: string;
+  session_id: string;
+  origin: RunOrigin;
+  client: RunClient | null;
+  arguments: Record<string, unknown>;
+  receipt_sha256: string | null;
+  artifact_paths: string[];
+  wall_time_s: number;
+  /** Whether the harness kept this run's result, so it can be shown. */
+  result_available: boolean;
+}
+
+export interface RunList {
+  schema: string;
+  runs: RunSummary[];
+}
+
+export interface RunDetail extends RunSummary {
+  /** verified: the stored result hashes to what the ledger recorded; changed: it does not and is withheld. */
+  result_status: "verified" | "changed" | "missing" | "not_kept";
+  result: Record<string, unknown> | null;
 }
 
 export interface LedgerPage {

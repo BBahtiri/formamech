@@ -306,6 +306,8 @@ class FormaMechMcpServer:
             )
         )
         self._harness: Any = None
+        # The MCP client's name and version from ``initialize``, for the ledger.
+        self._client_info: dict[str, str] = {}
         if profile == "oracle":
             from piginot.mcp.oracle_profile import build_oracle_tool_specs
 
@@ -324,12 +326,19 @@ class FormaMechMcpServer:
         if self._harness is None:
             from piginot.harness import FormaMechAgentHarness, HarnessBudget
 
-            self._harness = FormaMechAgentHarness(
+            # Join the project's session rather than starting a second one: a
+            # Workbench open on the same folder then shows what the agent ran, and
+            # both append to one hash chain.
+            client = {"kind": "mcp"}
+            if self._client_info:
+                client.update(self._client_info)
+            self._harness = FormaMechAgentHarness.open_project(
                 self.workspace_root,
                 budget=HarnessBudget(
                     max_fem_solves=self.max_fem_solves,
                     max_dofs=self.max_dof_limit,
                 ),
+                client=client,
             )
         return self._harness
 
@@ -459,6 +468,13 @@ class FormaMechMcpServer:
             return self._result(req_id, {})
 
         if method == "initialize":
+            info = params.get("clientInfo") if isinstance(params, Mapping) else None
+            if isinstance(info, Mapping):
+                self._client_info = {
+                    key: str(info[key])[:80]
+                    for key in ("name", "version")
+                    if isinstance(info.get(key), str) and info[key]
+                }
             if self._session_state in (
                 McpSessionState.UNINITIALIZED,
                 McpSessionState.INITIALIZING,

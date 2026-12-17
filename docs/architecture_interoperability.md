@@ -67,3 +67,27 @@ Run via `piginot.validation.evaluate_interoperability_gate()`:
 | **`G-INTEROP-3`** | Zero-glue Harness closed loop | Single session executes `CAD -> FEMU -> Admit -> 3D FEM -> 3D Surrogate -> SNAP Serve -> Ledger Verify` with automatic artifact inheritance |
 | **`G-INTEROP-4`** | CLI, MCP & 3D Workbench parity | `formamech materials admit`, `formamech predict --snap auto`, MCP `discover-material-to-verified-twin` prompt, and `Workbench3DWorkspace` active-material + SNAP warm cache |
 | **`G-INTEROP-5`** | Forward compatibility & epistemic caps | `STATEFUL_NEURAL` `MaterialArtifactRef` round-trip and SHA-256 tamper rejection, preserving orthogonal ASME V&V 10 epistemic boundaries |
+
+## 5. One project, many clients
+
+A project folder is one harness session, whichever client drives it: the Workbench (its page calls and
+its background jobs), an agent over MCP (`formamech mcp serve --workspace <project folder>`), the CLI
+(`formamech agent invoke --workspace <project folder>`) and the Python SDK
+(`FormaMechAgentHarness.open_project`). They share:
+
+- **One ledger.** Every call holds `.formamech-agent/session.lock` and first takes over what other
+  processes appended, so calls from several processes extend one SHA-256 chain instead of forking it.
+  A call that cannot get the lock in time is refused with `SESSION_BUSY` and nothing is recorded
+  (the Workbench's own page calls wait 5 s; jobs and agents wait up to one call's wall time).
+- **One state.** The last 3D workspace, the last design, the adopted material and the FEM solves
+  spent are the project's, not a client's. Each client keeps its own budget cap.
+- **Who ran what.** Each ledger entry records its client (`workbench`, `mcp` with the MCP client's
+  name and version, or `cli`). The Workbench ledger names calls that did not come from it.
+- **Every result.** The result of each successful call is kept in
+  `.formamech-agent/results/<sha256>.json`, and the ledger entry carries that hash. The Workbench API
+  lists them (`GET /api/v1/runs`, `GET /api/v1/runs/{entry_sha256}`) and serves a result only while
+  its bytes match the hash. Pages show the newest result of a capability from any client, and the
+  bushing page lists every design search with who ran it, so an agent's search is inspected and
+  adopted like one of your own. When another client finishes a call, the Workbench refreshes the
+  views derived from the project.
+

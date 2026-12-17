@@ -331,6 +331,8 @@ export interface AdoptedDesign {
   statement: string;
   meets: boolean;
   candidateId: string;
+  /** Receipt of the search the part was taken from, so the same candidate id of another search is not marked. */
+  designReceipt: string | null;
   compound: string;
   geometry: DesignGeometry | null;
   cardRows: CardRow[];
@@ -357,6 +359,7 @@ export function parseAdopted(result: unknown): AdoptedDesign | null {
     statement: str(claim["statement"]),
     meets: claim["meets_targets"] === true,
     candidateId: str(cand["candidate_id"], "?"),
+    designReceipt: typeof obj(r["data"])?.["design_receipt_sha256"] === "string" ? str(obj(r["data"])?.["design_receipt_sha256"]) : null,
     compound: str(cand["compound"], "?"),
     geometry: params
       ? {

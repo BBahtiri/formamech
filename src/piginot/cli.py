@@ -13,6 +13,7 @@ taking the remaining arguments and returning an exit code.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib
 import json
 import math
@@ -1799,7 +1800,6 @@ def _agent(args: argparse.Namespace) -> int:
     """AI-ready Universal Agent Harness CLI commands (V4-0)."""
     from piginot.harness import (
         FormaMechAgentHarness,
-        HarnessBudget,
         build_default_registry,
         export_tool_schemas,
     )
@@ -1856,16 +1856,23 @@ def _agent(args: argparse.Namespace) -> int:
                 raw_args = json.loads(args.args_json) if args.args_json else {}
             if not isinstance(raw_args, Mapping):
                 raise ValueError("capability arguments must be a JSON object")
-            sfile = ws / ".formamech-agent" / "session.json"
-            if sfile.is_file():
-                harness = FormaMechAgentHarness.resume(ws)
-            else:
-                harness = FormaMechAgentHarness(
-                    ws,
-                    budget=HarnessBudget(
-                        max_fem_solves=int(args.max_fem_solves),
-                        max_dofs=int(args.max_dofs),
-                    ),
+            # Join the project's session (or start it). A cap given on the command
+            # line applies to this call; otherwise the project's stored cap does.
+            harness = FormaMechAgentHarness.open_project(
+                ws, client={"kind": str(getattr(args, "client", "cli"))}
+            )
+            if args.max_fem_solves is not None or args.max_dofs is not None:
+                current = harness.budget
+                harness.set_budget(
+                    dataclasses.replace(
+                        current,
+                        max_fem_solves=current.max_fem_solves
+                        if args.max_fem_solves is None
+                        else int(args.max_fem_solves),
+                        max_dofs=current.max_dofs
+                        if args.max_dofs is None
+                        else int(args.max_dofs),
+                    )
                 )
             with redirect_native_stdout_to_stderr():
                 env = harness.invoke(
@@ -2957,9 +2964,25 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
         help="optional path to a JSON file containing capability arguments",
     )
     ag_inv.add_argument("--dry-run", action="store_true")
-    ag_inv.add_argument("--max-fem-solves", type=int, default=32)
-    ag_inv.add_argument("--max-dofs", type=int, default=150_000)
+    ag_inv.add_argument(
+        "--max-fem-solves",
+        type=int,
+        default=None,
+        help="FEM solve cap for this call (default: the project's, 32 for a new one)",
+    )
+    ag_inv.add_argument(
+        "--max-dofs",
+        type=int,
+        default=None,
+        help="DOF cap for this call (default: the project's, 150000 for a new one)",
+    )
     ag_inv.add_argument("--output", type=Path, default=None)
+    ag_inv.add_argument(
+        "--client",
+        choices=("cli", "workbench"),
+        default="cli",
+        help="who runs the call, recorded on its ledger entry (the Workbench's jobs pass workbench)",
+    )
     ag_inv.set_defaults(handler=_agent)
 
     ag_stat = agent_commands.add_parser(
