@@ -124,7 +124,8 @@ and the Precision Dial call.
   Times are one CPU core. A coarse `TET10` mesh gives a tighter interval for less work than a fine `TET4` mesh.
 - **Where no balanced stress is built, the interval is an estimate and the report says why.** The construction
   covers straight-sided `TET4` and `TET10` cells, supports that hold components at zero, and no body force.
-  A `TET10` mesh with curved cells (mid-edge nodes moved onto a curved CAD surface), a support that prescribes a
+  FormaMech's STEP import meshes `TET10` with straight edges, so parts with curved CAD faces are covered. A `TET10`
+  mesh with curved cells (mid-edge nodes moved onto a curved surface, as other meshers do), a support that prescribes a
   non-zero displacement, other cell types or a mesh over `MAX_EQUILIBRATION_CELLS` (60 000) cells fall back to a
   volume-weighted nodal average of the cells' stresses. That stress is not in equilibrium, so the audit fails
   (`SPECIFICATION_CHECK_FAILED`), `passed_tolerance` is false, and the reason is in `dual_stress_note`
