@@ -34,8 +34,16 @@ from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import coo_matrix, csc_matrix, csr_matrix  # type: ignore[import-untyped]
-from scipy.sparse.linalg import splu  # type: ignore[import-untyped]
+from scipy.sparse import (  # type: ignore[import-untyped]
+    coo_matrix,
+    csc_matrix,
+    csr_matrix,
+)
+from scipy.sparse.linalg import (  # type: ignore[import-untyped]
+    LinearOperator,
+    gmres,
+    splu,
+)
 
 from piginot.fem.backend_3d import (
     TorchFemBackend3D,
@@ -328,6 +336,152 @@ def complex_bushing_stiffness(
     )
 
 
+class ComplexRateSolver:
+    """Complex rates of one bushing for many shear moduli: one real factorisation, then GMRES.
+
+    A design search asks the same mesh for its rate at many complex shear moduli (several
+    compounds, frequencies and strain levels). A direct complex factorisation per modulus costs
+    about four times a real one. Here the real matrix ``g_p A_dev + A_vol`` (with ``g_p`` the
+    reference ratio ``G / K``) is factorised once and preconditions GMRES on
+    ``(G*/K) A_dev + A_vol``; rubber's loss factor and the spread of ``G*`` over a band keep the
+    preconditioned spectrum close to 1, so a solve takes about ten back-substitutions. The
+    tolerance is tight (``1e-10``) and a solve that does not converge falls back to the direct
+    complex factorisation, counted in :attr:`n_direct_fallbacks`. Rates agree with
+    :func:`complex_bushing_stiffness` to about ``1e-10``.
+    """
+
+    def __init__(
+        self,
+        operators: _Operators,
+        *,
+        poisson_ratio: float = 0.495,
+        rtol: float = 1.0e-10,
+    ) -> None:
+        self.ops = operators
+        self.rtol = float(rtol)
+        n_dofs = operators.a_dev.shape[0]
+        fixed = np.zeros(n_dofs, dtype=bool)
+        for c in range(3):
+            fixed[3 * operators.inner + c] = True
+            fixed[3 * operators.outer + c] = True
+        self._fixed = fixed
+        self._free = np.nonzero(~fixed)[0]
+        a_dev = operators.a_dev.tocsr()
+        a_vol = operators.a_vol.tocsr()
+        self._dev_ff = a_dev[self._free][:, self._free]
+        self._vol_ff = a_vol[self._free][:, self._free]
+        self._dev_fc = a_dev[self._free][:, fixed]
+        self._vol_fc = a_vol[self._free][:, fixed]
+        g_ratio = 1.0 / bulk_from_poisson(1.0, poisson_ratio)
+        self._lu = _factor((g_ratio * self._dev_ff + self._vol_ff).tocsc())
+        self.n_solves = 0
+        self.n_iterations = 0
+        self.n_direct_fallbacks = 0
+
+    def _precondition(self, x: ComplexArray) -> ComplexArray:
+        re = self._lu.solve(np.ascontiguousarray(x.real))
+        im = self._lu.solve(np.ascontiguousarray(x.imag))
+        return np.asarray(re + 1j * im, dtype=np.complex128)
+
+    def rate(
+        self,
+        shear_modulus_mpa: complex,
+        bulk_modulus_mpa: float,
+        case: str = "radial_x",
+        *,
+        rtol: float | None = None,
+    ) -> complex:
+        """Complex rate (N/mm, or N mm/rad) of ``case`` for ``G*`` and an elastic bulk modulus."""
+        return self.solve(shear_modulus_mpa, bulk_modulus_mpa, case, rtol=rtol)[0]
+
+    def solve(
+        self,
+        shear_modulus_mpa: complex,
+        bulk_modulus_mpa: float,
+        case: str = "radial_x",
+        *,
+        rtol: float | None = None,
+    ) -> tuple[complex, ComplexArray]:
+        """The complex rate and the full displacement phasor for a unit sleeve motion."""
+        if not (math.isfinite(bulk_modulus_mpa) and bulk_modulus_mpa > 0.0):
+            raise ValueError("bulk_modulus_mpa must be positive")
+        g = complex(shear_modulus_mpa) / float(bulk_modulus_mpa)
+        u_unit, weights = _rigid_motion(self.ops, case)
+        u_full = np.zeros(self._fixed.size, dtype=np.complex128)
+        for c in range(3):
+            u_full[3 * self.ops.inner + c] = u_unit[:, c]
+        u_c = u_full[self._fixed]
+        dev_ff, vol_ff = self._dev_ff, self._vol_ff
+
+        def _matvec(x: ComplexArray) -> ComplexArray:
+            return np.asarray(g * (dev_ff @ x) + vol_ff @ x, dtype=np.complex128)
+
+        a_ff = LinearOperator(dev_ff.shape, matvec=_matvec, dtype=np.complex128)
+        rhs = -(g * (self._dev_fc @ u_c) + self._vol_fc @ u_c)
+        count = [0]
+
+        def _cb(_r: Any) -> None:
+            count[0] += 1
+
+        prec = LinearOperator(
+            a_ff.shape, matvec=self._precondition, dtype=np.complex128
+        )
+        x, info = gmres(
+            a_ff,
+            rhs,
+            M=prec,
+            rtol=self.rtol if rtol is None else float(rtol),
+            atol=0.0,
+            restart=80,
+            maxiter=400,
+            callback=_cb,
+            callback_type="pr_norm",
+        )
+        self.n_solves += 1
+        self.n_iterations += count[0]
+        if info != 0:
+            self.n_direct_fallbacks += 1
+            x = _factor((g * dev_ff + vol_ff).tocsr()).solve(rhs)
+        u_full[self._free] = x
+        force = g * (self.ops.a_dev @ u_full) + self.ops.a_vol @ u_full
+        reaction = force.reshape(-1, 3)[self.ops.inner]
+        return complex(np.sum(reaction * weights)) * float(bulk_modulus_mpa), u_full
+
+
+def shear_strain_amplitude(
+    mesh: CanonicalMesh3D,
+    *,
+    shear_modulus_mpa: complex,
+    bulk_modulus_mpa: float,
+    amplitude: float,
+    case: str = "radial_x",
+    operators: _Operators | None = None,
+    displacement: ComplexArray | None = None,
+) -> tuple[float, float]:
+    """Peak and volume-RMS equivalent shear-strain amplitude ``sqrt(2 e_dev : conj(e_dev))``.
+
+    For a sleeve motion of ``amplitude`` (mm, or rad). In simple shear the measure equals the
+    engineering shear strain. The peak sits at a quadrature point, usually where a sleeve meets a
+    free rubber edge, and grows with mesh refinement there: compare peaks at one mesh only.
+    ``displacement`` is the unit-motion phasor if it is already solved (for example by
+    :meth:`ComplexRateSolver.solve`); otherwise it is solved here.
+    """
+    if displacement is None:
+        ops = operators or assemble_bushing_operators(mesh)
+        k_mat = (
+            complex(shear_modulus_mpa) * ops.a_dev.astype(np.complex128)
+            + bulk_modulus_mpa * ops.a_vol
+        ).tocsr()
+        _rate, u_full = _solve_case(ops, k_mat, case)
+    else:
+        u_full = np.asarray(displacement, dtype=np.complex128)
+    dev, w_vol, _ = _strain_phasors(mesh, u_full)
+    gamma = np.sqrt(2.0 * np.real(np.einsum("eqij,eqij->eq", dev, np.conj(dev))))
+    peak = float(gamma.max()) * abs(amplitude)
+    rms = float(np.sqrt(np.sum(gamma**2 * w_vol) / np.sum(w_vol))) * abs(amplitude)
+    return peak, rms
+
+
 @dataclass(frozen=True, slots=True)
 class SelfHeatingEstimate:
     heat_power_w: float
@@ -436,11 +590,13 @@ __all__ = (
     "LOAD_CASES",
     "BushingStiffness",
     "ComplexRadialResult",
+    "ComplexRateSolver",
     "SelfHeatingEstimate",
     "assemble_bushing_operators",
     "bulk_from_poisson",
     "bushing_stiffness_3d",
     "complex_bushing_stiffness",
     "dissipation_density",
+    "shear_strain_amplitude",
     "steady_self_heating",
 )
