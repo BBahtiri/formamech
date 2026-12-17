@@ -1794,6 +1794,14 @@ class FormaMechMcpServer:
                 ],
             },
             {
+                "name": "requirements-to-closed-task",
+                "description": "Turn what a 3D part must achieve into a requirement contract, gather the receipts that prove each window, and close the task only when they do.",
+                "arguments": [
+                    {"name": "workspace_dir", "required": False},
+                    {"name": "text", "required": False},
+                ],
+            },
+            {
                 "name": "red-team-surrogate",
                 "description": "Try to break a trained 3D parametric surrogate: propose suspect designs, run the red-team search against exact FEM, retrain on the counterexamples and search again.",
                 "arguments": [
@@ -1875,6 +1883,23 @@ class FormaMechMcpServer:
                 + "; 2) show every finding with the words it came from, the assumptions and the questions; "
                 "3) if the status is INSUFFICIENT, ask the questions and read again; never invent a support, load or material; "
                 "4) once the person confirms, pass proposed_brief to cad.set_design_brief_3d; 5) run certify.check_part_3d.",
+            ),
+            "requirements-to-closed-task": (
+                "Close a 3D part task only with receipts that prove every requirement.",
+                f"In workspace '{ws}': 1) cad.propose_brief_from_text with the person's words"
+                + (f" ('{args['text']}')" if args.get("text") else "")
+                + "; show the brief findings and the proposed_contract windows with the words they came from; "
+                "2) once the person confirms, cad.set_design_brief_3d with proposed_brief and "
+                "cad.set_requirement_contract_3d with proposed_contract (or windows the person states directly); "
+                "3) certify.check_part_3d, then certify.evaluate_contract_3d; "
+                "4) for each requirement that is not MET, do its next_step: MISSING means run the evidence it names, "
+                "UNPROVEN means a certified interval straddles a limit or the asked evidence does not exist on this mesh "
+                "(remesh finer, with element_type tet4 for a certified stiffness bound), VIOLATED means the design must change "
+                "(optimize.ffd_shape_3d or design.rank_candidates_3d, then check again); "
+                "5) certify.close_contract_3d; it refuses with CONTRACT_NOT_SATISFIED while any window is unproven. "
+                "Never loosen a window, change the loads or swap the material to make it pass: only the person may change "
+                "the contract, and a replacement is recorded with the contract it supersedes. Report the closure sha256 and "
+                "say that it rests on numerical evidence, not on experimental validation.",
             ),
             "red-team-surrogate": (
                 "Red-team a 3D parametric surrogate against exact FEM and close the loop.",

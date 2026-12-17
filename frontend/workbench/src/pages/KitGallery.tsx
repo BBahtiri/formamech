@@ -1,4 +1,4 @@
-import { Button, Card, CostChip, EmptyState, EpistemicBanner, Kbd, ReceiptChip, Spinner, Stat, StatusBadge } from "../kit";
+import { Button, Card, CostChip, EmptyState, EpistemicBanner, Kbd, ReceiptChip, Spinner, Stat, StatusBadge, WindowBar } from "../kit";
 
 /** Visual reference for every kit component, used for screenshot baselines. */
 export function KitGallery() {
@@ -33,6 +33,14 @@ export function KitGallery() {
             <StatusBadge tone="unverified">Not verified</StatusBadge>
             <StatusBadge tone="running">Running</StatusBadge>
           </div>
+        </div>
+      </Card>
+      <Card>
+        <div className="stack">
+          <h2 className="h-card">Window bars</h2>
+          <WindowBar label="Stiffness" domain={[160, 240]} min={180} max={220} points={[201]} display="201 N/mm" />
+          <WindowBar label="Stiffness, certified" domain={[160, 240]} min={180} max={220} interval={[171, 196]} display="171 to 196 N/mm" />
+          <WindowBar label="Largest displacement" domain={[0, 0.6]} min={null} max={0.5} points={[0.31, 0.34, 0.36]} display="0.31 to 0.36 mm" />
         </div>
       </Card>
       <Card>

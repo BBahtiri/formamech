@@ -1,3 +1,4 @@
+import { ContractSection } from "../components/ContractSection";
 import { PartCheckSection } from "../components/PartCheckSection";
 import { LedgerPanel } from "../components/LedgerPanel";
 import { ReferenceSolverNote } from "../components/ReferenceSolverNote";
@@ -5,7 +6,7 @@ import { ReadinessCard } from "../components/ReadinessCard";
 import { SignoffForm } from "../components/SignoffForm";
 import { PageView } from "./PageView";
 
-/** Certify hub: does the part meet its brief, and is the work reproducible, audited and signed off by a person? */
+/** Certify hub: does the part meet its brief and its requirements, and is the work reproducible, audited and signed off by a person? */
 export function CertifyPage() {
   return (
     <PageView
@@ -13,6 +14,7 @@ export function CertifyPage() {
       lead={
         <>
           <PartCheckSection />
+          <ContractSection />
           <ReadinessCard here="certify" />
           <section className="stack">
             <h2>Audit trail</h2>
