@@ -968,6 +968,26 @@ def job_history(populated_study):
                 process.wait(timeout=5)
 
 
+def _choose_recorded_job(page, combobox, job_id: str) -> None:
+    """Pick a job in the polled job picker and wait until the pick has landed.
+
+    While a job runs, the history fragment reruns every second and rebuilds the
+    picker. A rebuild between typing and Enter drops the keystroke, and until the
+    run settles the old and the new job detail can stand side by side, so a text
+    check can pass on the stale copy. Settle, read the picker's own label, and
+    type the pick again only if a rebuild ate the keystroke.
+    """
+    label = re.compile(rf"Selected {re.escape(job_id)} .*Recorded job")
+    for _ in range(3):
+        _open_selectbox(combobox)
+        combobox.fill(job_id)
+        combobox.press("Enter")
+        _wait_until_settled(page)
+        if label.search(combobox.get_attribute("aria-label") or ""):
+            return
+    playwright.expect(combobox).to_have_attribute("aria-label", label)
+
+
 @pytest.mark.parametrize("workbench_server", ["known_fields"], indirect=True)
 def test_old_job_owns_its_log_during_new_job_polling(job_history, workbench_page):
     page = workbench_page
@@ -976,8 +996,8 @@ def test_old_job_owns_its_log_during_new_job_polling(job_history, workbench_page
     selector = page.get_by_role("combobox", name="Recorded job")
     _open_selectbox(selector)
     playwright.expect(page.get_by_role("option")).to_have_count(8)
-    selector.fill("compile-0")
-    selector.press("Enter")
+    selector.press("Escape")
+    _choose_recorded_job(page, selector, "compile-0")
     details = page.locator(".st-key-wb-job-detail")
     detail = details.filter(has_text="compile-0").last
     playwright.expect(detail).to_contain_text("Execution failure")
@@ -1020,8 +1040,8 @@ def test_old_job_owns_its_log_during_new_job_polling(job_history, workbench_page
     ).to_be_visible()
     _open_selectbox(selector)
     playwright.expect(page.get_by_role("option")).to_have_count(2)
-    selector.fill("compile-1")
-    selector.press("Enter")
+    selector.press("Escape")
+    _choose_recorded_job(page, selector, "compile-1")
     playwright.expect(details.filter(has_text="compile-1").last).to_contain_text(
         "Log unavailable for this run"
     )
