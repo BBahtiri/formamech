@@ -31,6 +31,11 @@ PLATE = (
 )
 BUNDLE = Path(__file__).resolve().parents[2] / "bundles" / "notched-v1-cp-freeze"
 
+# Every rerun here goes through a real Streamlit server and a real browser. On a
+# loaded Windows runner one rerun of the inspector, with its Plotly maps, can
+# take longer than Playwright's 5 s default, so give assertions more room.
+playwright.expect.set_options(timeout=15_000)
+
 
 def _free_port() -> int:
     with socket.socket() as listener:
@@ -351,8 +356,10 @@ def test_field_probe_uses_cached_result_and_applies_inclusive_floor(
     evaluations = probe_log.read_text(encoding="utf-8").splitlines().count("inspector")
 
     choice = page.get_by_role("combobox", name="Probe location")
-    choice.focus()
-    choice.press("ArrowDown")
+    # The warm-start run rebuilds the inspector, so the old and the new picker
+    # can stand side by side until Streamlit settles.
+    _wait_until_settled(page)
+    _open_selectbox(choice)
     choice.fill("Minimum determinant")
     choice.press("Enter")
     detail = page.locator(".st-key-wb-probe-detail")
@@ -362,7 +369,8 @@ def test_field_probe_uses_cached_result_and_applies_inclusive_floor(
     playwright.expect(detail).to_contain_text("Non-finite")
     playwright.expect(detail).to_contain_text("Exact FEM reference unavailable")
 
-    choice.press("ArrowDown")
+    _wait_until_settled(page)
+    _open_selectbox(choice)
     page.get_by_role("option", name="QoI · peak_u").click()
     playwright.expect(detail).to_contain_text("Vertex 2")
     playwright.expect(detail).to_contain_text("peak_u 0.2 mm")
