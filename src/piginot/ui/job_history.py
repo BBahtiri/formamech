@@ -42,39 +42,27 @@ def _select_job(st: Any, jobs: list[JobRecord], scope: str) -> JobRecord | None:
         st.write(f"{len(records)} of {len(jobs)} recorded jobs")
 
     selected_key = f"{scope}-selected"
-    widget_key = f"{scope}-selector"
-    options_key = f"{scope}-options"
     labels = {job_id: _job_label(job) for job_id, job in records.items()}
-    options = tuple(labels.items())
+    job_ids = tuple(records)
     previous = st.session_state.get(selected_key)
-    target = previous if previous in records else next(iter(records))
-    if previous is None:
-        st.session_state[selected_key] = target
-    if (
-        st.session_state.get(options_key) != options
-        or st.session_state.get(widget_key) != target
-    ):
-        st.session_state[widget_key] = target
-        st.session_state[options_key] = options
-
-    def remember_selection() -> None:
-        chosen = st.session_state.get(widget_key)
-        # The picker is rebuilt whenever a job label changes, for example when a
-        # job finishes. A rebuilt picker can report no choice for a moment. That
-        # is not the user picking nothing, so keep the job they chose rather
-        # than falling back to the newest one.
-        if chosen in records:
-            st.session_state[selected_key] = chosen
-
+    target = previous if previous in records else job_ids[0]
+    # Streamlit gives the picker a new identity whenever a label changes, for
+    # example when a job finishes, and the browser then mounts a fresh widget.
+    # The remembered job is that widget's default, so the fresh widget opens on
+    # it without the server pushing a value. A pushed value races the 1 s
+    # polling reruns: a slow browser can drop it, leaving the picker blank or
+    # on the newest job while the detail still shows the job the user chose.
     job_id = st.selectbox(
         "Recorded job",
-        tuple(records),
+        job_ids,
         format_func=labels.__getitem__,
-        index=None,
-        key=widget_key,
-        on_change=remember_selection,
+        index=job_ids.index(target),
+        key=f"{scope}-selector",
     )
-    return records.get(job_id)
+    if job_id not in records:
+        job_id = target
+    st.session_state[selected_key] = job_id
+    return records[job_id]
 
 
 def _render_job_detail(

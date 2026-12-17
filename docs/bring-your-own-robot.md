@@ -1,0 +1,93 @@
+# Bring your own robot
+
+FormaMech's controllers (the condensed QP-MPC, the rollout safety filter, closed-loop IK with the
+adaptive conformal barrier filter) used to run on built-in plants: a block against a wall, a
+tendon-driven continuum arm. With a URDF or MJCF file they now run on your robot, with its own
+kinematics, masses and limits, and with the part you designed in FormaMech mounted on it.
+
+## The steps
+
+All five are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
+CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same code.
+
+| Capability | What it does |
+|---|---|
+| `robotics.import_robot` | Reads a URDF or MJCF file from the project (or the built-in `demo_arm_6dof`) and saves it as `robots/<name>.robot.json` with a SHA-256 hash. |
+| `robotics.robot_pose` | At given joint positions: tool position and orientation, joint limits, singular values of the position Jacobian, the torque each joint needs to hold the arm and a payload against gravity, and the heaviest payload the arm can hold there. |
+| `robotics.mount_part_on_robot` | Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, centre of mass and inertia at a density you give, and fixes it to a link (default: the tool). The robot file is saved again with the part. |
+| `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
+| `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. |
+
+Every result carries the `model_sha256` of the robot it ran on, so a pose check or a controller run
+can be traced to the exact model, including a mounted part.
+
+```bash
+formamech agent invoke robotics.import_robot --workspace ./study --args-json '{"robot_path": "uploads/my_arm.urdf"}'
+formamech agent invoke robotics.robot_pose --workspace ./study --args-json '{"joint_positions": [0, 45, -100, 0, -35, 0], "payload_kg": 2}'
+formamech agent invoke control.robot_mpc_track --workspace ./study \
+  --args-json '{"start_joint_positions": [-60, 45, -100, 0, -35, 0], "target_joint_positions": [60, 45, -100, 0, -35, 0],
+                "payload_range_kg": [0, 4], "true_payload_kg": 4, "assumed_payload_kg": 0, "floor_z_mm": 150}'
+```
+
+Joint positions are in degrees for hinges and millimetres for sliders, positions in mm, torques in
+N m (N for sliders), masses in kg.
+
+## What is imported, and what is not
+
+| | URDF | MJCF |
+|---|---|---|
+| Joints | revolute, continuous, prismatic, fixed | hinge, slide; several joints in one body become a chain |
+| Inertia | `<inertial>` | `<inertial>` (diagonal or full), or computed from primitive geoms at their density |
+| Limits | `<limit>` position, effort, velocity | `range` (degrees by default, `autolimits`), effort from `actuatorfrcrange`, actuator `forcerange` or motor `gear × ctrlrange` |
+| Damping, armature | `<dynamics damping>` | `damping`, `armature`, through `<default>` classes and `childclass` |
+| Imported with a warning | mimic joints (as independent joints), `<transmission>`, joint friction (not applied) | tendons, equality constraints, mesh-only bodies (no mass) |
+| Refused, with the reason | floating and planar joints, several root links | free and ball joints, `<include>`, `<frame>` |
+
+DOCTYPE and entity declarations are refused in both, and files above 5 MB are refused. Mesh
+geometry is referenced, not loaded: the pose figures draw the joint tree, not the link shapes.
+
+Fixed links stay in the model as frames (a tool tip, a camera mount) and their mass is lumped onto the
+moving body that carries them. A robot whose moving links carry no mass still gets kinematics, reach
+and pose checks; torques, payload and MPC report that dynamics are unavailable and name the links.
+
+## How it is computed
+
+`piginot.robotics.rigid_body.KinematicTree` implements forward kinematics, point Jacobians, the
+recursive Newton-Euler algorithm, the composite rigid-body algorithm and forward dynamics by Cholesky
+factorisation in spatial algebra, batched in PyTorch (float64). A payload is a point mass at an
+offset in a link frame. The integrator is semi-implicit Euler with joint damping integrated
+implicitly, so light wrist links stay stable at control-rate time steps.
+
+The tests check it against first principles on every run (a pendulum's torque, inverse dynamics
+against the Lagrangian differentiated by autograd, forward dynamics inverting inverse dynamics,
+energy conservation of a free swing, Jacobians against finite differences, a tetrahedral box against
+the textbook box inertia). Where [Pinocchio](https://github.com/stack-of-tasks/pinocchio) or
+[MuJoCo](https://github.com/google-deepmind/mujoco) happen to be installed, the same quantities are
+compared with them; on the demo arm and on a branching URDF with a prismatic joint, a lumped fixed
+bracket and an oblique axis they agree to about 1e-14. Neither is a FormaMech dependency.
+
+## The MPC and its filter on a robot
+
+The planner linearises the robot about its current state each control step, around gravity
+compensation for the payload it assumes. The rollout filter knows only the payload range. Its backup
+holds the joints where the filter last let the plan through, with gravity compensation for the
+middle of the range and gains capped by each joint's effective inertia; its candidate torques are
+searched between the requested torque and the backup, plus a band sized by each joint's inertia, so a
+light wrist is not kicked by a random candidate.
+
+On the demo arm swinging over a table at 150 mm with an unexpected 4 kg at the tool (planned for 0 kg,
+filter range 0 to 4 kg), the arm without the filter sags 86 mm into the table; with the filter it
+stays above it. The filter rolls the dynamics forward for every candidate torque, so in this Python
+implementation one filtered step takes about 0.3 s: the run is an offline simulation and the
+Workbench runs it as a background job, and the result says that it is slower than the control period.
+
+## Scope
+
+- Results come from the masses, inertias and limits in the robot file, which FormaMech does not check
+  against the real robot.
+- Reach is kinematic: joints move as commanded, without speed limits or torques.
+- Clearance (reach and MPC) is measured on the link origins and the lines between them, not on the
+  link shapes.
+- The filter's guarantee holds for the three payload samples it rolls out, at its horizon, not for
+  every payload in the range.
+- No joint friction and no contact in the simulation; a mounted part is rigid.

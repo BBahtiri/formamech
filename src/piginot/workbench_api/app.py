@@ -57,6 +57,8 @@ _UPLOAD_SUFFIXES = frozenset(
         ".xdmf",
         ".csv",
         ".fmb",
+        ".urdf",
+        ".xml",
     }
 )
 MAX_HASH_BYTES = 1 << 30

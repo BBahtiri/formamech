@@ -31,6 +31,11 @@ PLATE = (
 )
 BUNDLE = Path(__file__).resolve().parents[2] / "bundles" / "notched-v1-cp-freeze"
 
+# Every rerun here goes through a real Streamlit server and a real browser. On a
+# loaded Windows runner one rerun of the inspector, with its Plotly maps, can
+# take longer than Playwright's 5 s default, so give assertions more room.
+playwright.expect.set_options(timeout=15_000)
+
 
 def _free_port() -> int:
     with socket.socket() as listener:
