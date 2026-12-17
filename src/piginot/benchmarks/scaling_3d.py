@@ -10,7 +10,7 @@ decoding. Logs:
   ``resource``) and Python ``tracemalloc`` peak allocation,
 * Encode latency and decode P50 / P99 latency (ms) and throughput (nodes/sec),
 * Numerical drift between chunked and unchunked decoding,
-* ONNX / TorchScript runtime export parity (``<= 1e-5`` via
+* ONNX / ``torch.export`` runtime export parity (``<= 1e-5`` via
   :func:`~piginot.export.onnx_export_3d.export_surface_3d_runtime`),
 * Canonical SHA-256 benchmark receipt backing all industrial scaling claims.
 """
@@ -273,7 +273,7 @@ def run_surface_3d_scaling_benchmark(
         0.25, 0.75, cfg.parameter_dim, dtype=torch.float32
     ).unsqueeze(0)
 
-    # Verify ONNX / TorchScript export parity once on a representative node slice
+    # Verify ONNX / torch.export export parity once on a representative node slice
     export_fmt = "skipped"
     export_diff = 0.0
     export_ok = True
