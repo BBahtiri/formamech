@@ -1,6 +1,6 @@
 """The 6x6 stiffness of a part between the faces that hold it and the face that carries the load.
 
-A gripper finger, a compliant flange or a tool adapter is held on some faces and loaded on
+A soft finger, a compliant flange or a tool adapter is held on some faces and loaded on
 another. For a robot model or a simulator the useful number is not one stress field but the
 **interface stiffness**: the 6x6 matrix ``K`` that maps a small rigid motion of the loaded face
 (three translations in mm, three rotations in rad about a reference point) to the wrench the
