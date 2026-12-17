@@ -14,9 +14,13 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 |---|---|
 | `robotics.import_robot` | Reads a URDF or MJCF file from the project (or the built-in `demo_arm_6dof`) and saves it as `robots/<name>.robot.json` with a SHA-256 hash. |
 | `robotics.robot_pose` | At given joint positions: tool position and orientation, joint limits, singular values of the position Jacobian, the torque each joint needs to hold the arm and a payload against gravity, and the heaviest payload the arm can hold there. |
-| `robotics.mount_part_on_robot` | Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, centre of mass and inertia at a density you give, and fixes it to a link (default: the tool). The robot file is saved again with the part. |
+| `robotics.mount_part_on_robot` | Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, centre of mass and inertia at the density of the design brief's material (or one you give), and fixes it to a link (default: the tool). The robot file is saved again with the part. With `compliant`, the part's springs from `robotics.part_interface_stiffness` are recorded for the exports. |
 | `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
 | `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. |
+
+To hand the robot and the part on to MuJoCo, Isaac Sim, Newton or ROS 2 (URDF, MJCF and USD with
+the part's stiffness, and a generated ROS 2 safety node), see
+[Hand your robot and part on](robot-exports.md).
 
 Every result carries the `model_sha256` of the robot it ran on, so a pose check or a controller run
 can be traced to the exact model, including a mounted part.
