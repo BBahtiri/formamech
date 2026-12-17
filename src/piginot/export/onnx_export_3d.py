@@ -1,10 +1,16 @@
-"""3D neural operator & input-sensitivity ONNX / TorchScript exporter (V6-R4).
+"""3D neural operator & input-sensitivity ONNX / ``torch.export`` exporter (V6-R4).
 
 Packages a trained :class:`~piginot.operators.surface_operator_3d.Surface3DEnergyOperator`
 (with frozen pre-encoded surface slices) into a pure tensor-in / tensor-out
 real-time module outputting both 3D displacements and parameter sensitivities
-``du / dp`` suitable for ``torch.onnx.export``, TorchScript, and sub-5 ms
+``du / dp`` suitable for ``torch.onnx.export``, ``torch.export`` and sub-5 ms
 robotics control runtimes.
+
+When ONNX is not requested or its runtime is not installed, the module is
+exported as a ``torch.export`` program (``.pt2``), loadable with
+``torch.export.load(path).module()``. It replaces the former TorchScript
+fallback: PyTorch 2.16 removed ``torch.jit.trace``. The report records why the
+fallback was taken, so a missing ONNX runtime is never silent.
 """
 
 from __future__ import annotations
@@ -12,7 +18,6 @@ from __future__ import annotations
 import hashlib
 import importlib
 import time
-import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -118,16 +123,17 @@ class FrozenSurface3DRuntimeModule(nn.Module):
 
 @dataclass(frozen=True, slots=True)
 class Export3DArtifactReport:
-    """Verified 3D runtime export report (TorchScript and optional ONNX)."""
+    """Verified 3D runtime export report (ONNX, or a ``torch.export`` program)."""
 
     artifact_path: Path
-    format_kind: str  # "onnx" | "torchscript"
+    format_kind: str  # "onnx" | "torch_export"
     artifact_sha256: str
     parity_status: OnnxParityStatus
     max_abs_diff: float
     mean_latency_ms: float
     query_count: int
     parameter_dim: int
+    fallback_reason: str | None = None  # why ONNX was not produced, if it was not
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
@@ -140,6 +146,7 @@ class Export3DArtifactReport:
             "mean_latency_ms": float(self.mean_latency_ms),
             "query_count": self.query_count,
             "parameter_dim": self.parameter_dim,
+            "fallback_reason": self.fallback_reason,
         }
         doc["report_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
         return doc
@@ -157,7 +164,13 @@ def export_surface_3d_runtime(
     prefer_onnx: bool = True,
     parity_tol: float = 1.0e-5,
 ) -> Export3DArtifactReport:
-    """Export frozen 3D operator to ONNX (if installed) or TorchScript with parity check."""
+    """Export the frozen 3D operator with a runtime parity check.
+
+    Writes ONNX when ``prefer_onnx`` is set, ``output_path`` ends in ``.onnx`` and
+    ``onnx`` plus ``onnxruntime`` are installed. Otherwise writes a
+    ``torch.export`` program next to ``output_path`` with the ``.pt2`` suffix and
+    states the reason in :attr:`Export3DArtifactReport.fallback_reason`.
+    """
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     operator.eval()
@@ -173,8 +186,11 @@ def export_surface_3d_runtime(
     with torch.no_grad():
         ref_out = wrapper(p_sample).numpy().astype(np.float64)
 
-    onnx_ok = False
-    if prefer_onnx and out.suffix.lower() == ".onnx":
+    if not prefer_onnx:
+        fallback_reason = "ONNX not requested (prefer_onnx=False)"
+    elif out.suffix.lower() != ".onnx":
+        fallback_reason = f"output path suffix {out.suffix!r} is not '.onnx'"
+    else:
         try:
             importlib.import_module("onnx")
             ort: Any = importlib.import_module("onnxruntime")
@@ -191,6 +207,9 @@ def export_surface_3d_runtime(
                 },
                 opset_version=17,
             )
+        except ImportError as exc:
+            fallback_reason = f"ONNX export unavailable: {exc}"
+        else:
             sess = ort.InferenceSession(str(out), providers=["CPUExecutionProvider"])
             t0 = time.perf_counter()
             for _ in range(10):
@@ -199,58 +218,61 @@ def export_surface_3d_runtime(
             max_diff = float(
                 np.max(np.abs(ref_out - np.asarray(ort_out, dtype=np.float64)))
             )
-            status = (
-                OnnxParityStatus.VERIFIED_PASS
-                if max_diff <= parity_tol
-                else OnnxParityStatus.VERIFIED_FAIL
-            )
-            onnx_ok = True
             return Export3DArtifactReport(
                 artifact_path=out,
                 format_kind="onnx",
                 artifact_sha256=hashlib.sha256(out.read_bytes()).hexdigest(),
-                parity_status=status,
+                parity_status=_parity_status(max_diff, parity_tol),
                 max_abs_diff=max_diff,
                 mean_latency_ms=lat_ms,
                 query_count=int(query_xyz.shape[1]),
                 parameter_dim=int(p_sample.shape[1]),
             )
-        except ImportError:
-            onnx_ok = False
 
-    if not onnx_ok:
-        ts_path = out if out.suffix.lower() == ".pt" else out.with_suffix(".pt")
-        jit_mod: Any = torch.jit
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            traced = jit_mod.trace(wrapper, (p_sample,))
-            traced.save(str(ts_path))
-            loaded = jit_mod.load(str(ts_path))
-        t0 = time.perf_counter()
-        with torch.no_grad():
-            for _ in range(10):
-                ts_out = loaded(p_sample)
-        lat_ms = ((time.perf_counter() - t0) / 10.0) * 1000.0
-        max_diff = float(
-            np.max(np.abs(ref_out - np.asarray(ts_out.numpy(), dtype=np.float64)))
+    pt2_path = out.with_suffix(".pt2")
+    # A batch of one would specialise the batch dimension to 1, so trace on two rows.
+    p_trace = p_sample if p_sample.shape[0] >= 2 else p_sample.repeat(2, 1)
+    try:
+        program = torch.export.export(
+            wrapper,
+            (p_trace,),
+            dynamic_shapes=({0: torch.export.Dim.AUTO},),
+            strict=False,
         )
-        status = (
-            OnnxParityStatus.VERIFIED_PASS
-            if max_diff <= parity_tol
-            else OnnxParityStatus.VERIFIED_FAIL
-        )
-        return Export3DArtifactReport(
-            artifact_path=ts_path,
-            format_kind="torchscript",
-            artifact_sha256=hashlib.sha256(ts_path.read_bytes()).hexdigest(),
-            parity_status=status,
-            max_abs_diff=max_diff,
-            mean_latency_ms=lat_ms,
-            query_count=int(query_xyz.shape[1]),
-            parameter_dim=int(p_sample.shape[1]),
-        )
+    except Exception as exc:
+        raise RuntimeError(
+            "torch.export could not export the 3D runtime module "
+            f"(ONNX was not written: {fallback_reason})"
+        ) from exc
+    torch.export.save(program, str(pt2_path))
+    loaded = torch.export.load(str(pt2_path)).module()
+    t0 = time.perf_counter()
+    with torch.no_grad():
+        for _ in range(10):
+            ep_out = loaded(p_sample)
+    lat_ms = ((time.perf_counter() - t0) / 10.0) * 1000.0
+    max_diff = float(
+        np.max(np.abs(ref_out - np.asarray(ep_out.numpy(), dtype=np.float64)))
+    )
+    return Export3DArtifactReport(
+        artifact_path=pt2_path,
+        format_kind="torch_export",
+        artifact_sha256=hashlib.sha256(pt2_path.read_bytes()).hexdigest(),
+        parity_status=_parity_status(max_diff, parity_tol),
+        max_abs_diff=max_diff,
+        mean_latency_ms=lat_ms,
+        query_count=int(query_xyz.shape[1]),
+        parameter_dim=int(p_sample.shape[1]),
+        fallback_reason=fallback_reason,
+    )
 
-    raise RuntimeError("unreachable export branch")
+
+def _parity_status(max_diff: float, parity_tol: float) -> OnnxParityStatus:
+    return (
+        OnnxParityStatus.VERIFIED_PASS
+        if max_diff <= parity_tol
+        else OnnxParityStatus.VERIFIED_FAIL
+    )
 
 
 __all__ = (
