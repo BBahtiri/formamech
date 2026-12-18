@@ -1857,8 +1857,10 @@ def _agent(args: argparse.Namespace) -> int:
             if not isinstance(raw_args, Mapping):
                 raise ValueError("capability arguments must be a JSON object")
             sfile = ws / ".formamech-agent" / "session.json"
+            # Who runs the call, recorded on its ledger entry.
+            client = {"kind": str(getattr(args, "client", "cli"))}
             if sfile.is_file():
-                harness = FormaMechAgentHarness.resume(ws)
+                harness = FormaMechAgentHarness.resume(ws, client=client)
                 if getattr(args, "extend_budget", False):
                     # Only on request: Workbench jobs pass --max-fem-solves on every
                     # call, and each must not grant the session more.
@@ -1877,6 +1879,7 @@ def _agent(args: argparse.Namespace) -> int:
                         max_fem_solves=int(args.max_fem_solves),
                         max_dofs=int(args.max_dofs),
                     ),
+                    client=client,
                 )
             with redirect_native_stdout_to_stderr():
                 env = harness.invoke(
@@ -2998,6 +3001,12 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     )
     ag_inv.add_argument("--max-dofs", type=int, default=150_000)
     ag_inv.add_argument("--output", type=Path, default=None)
+    ag_inv.add_argument(
+        "--client",
+        choices=("cli", "workbench"),
+        default="cli",
+        help="who runs the call, recorded on its ledger entry (the Workbench's jobs pass workbench)",
+    )
     ag_inv.set_defaults(handler=_agent)
 
     ag_stat = agent_commands.add_parser(

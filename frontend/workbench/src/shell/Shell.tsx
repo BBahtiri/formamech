@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Button, Kbd, StatusBadge } from "../kit";
 import { useMode } from "../lib/mode";
-import { useCapabilities, useJobCompletionSync, useJobs, usePages, useProject } from "../lib/queries";
+import { useCapabilities, useJobCompletionSync, useJobs, useOutsideRunSync, usePages, useProject } from "../lib/queries";
 import { pageStates } from "../lib/projectState";
 import { Palette, openPalette } from "./Palette";
 
@@ -24,6 +24,7 @@ const GROUP_ORDER = ["Build", "Learn", "Design", "Trust", "Robotics", "Workflows
 export function Shell() {
   const [mode, toggleMode] = useMode();
   useJobCompletionSync();
+  useOutsideRunSync();
   const pageList = usePages().data;
   const pages = pageList ?? [];
   const caps = useCapabilities().data ?? [];

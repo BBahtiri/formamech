@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Iterator, Mapping
@@ -15,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from piginot._filelock import LockTimeoutError, exclusive_lock
 from piginot.certify.requirement_contract import (
     ContractNotSatisfiedError,
     OpenContractError,
@@ -49,85 +51,6 @@ from piginot.mcp_server import ResourceLimitError, SandboxViolationError
 from piginot.reference_solvers import ReferenceSolverUnavailableError
 
 _GENESIS_SHA = "0" * 64
-_LEDGER_LOCK_TIMEOUT_S = 30.0
-
-
-@contextmanager
-def _exclusive_lock(
-    path: Path, *, timeout_s: float = _LEDGER_LOCK_TIMEOUT_S
-) -> Iterator[None]:
-    """Hold an exclusive lock on the sidecar file ``path``, across processes.
-
-    The Workbench, its job processes, the MCP server and the CLI can all write to one
-    project's ledger. The lock makes reading the chain's tail and appending one step.
-    """
-    if path.is_symlink():
-        raise ValueError(f"ledger lock cannot be a symlink: {path}")
-    with path.open("a+b") as handle:
-        if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
-        handle.seek(0)
-        deadline = time.monotonic() + timeout_s
-        while True:
-            try:
-                if sys.platform == "win32":
-                    import msvcrt
-
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError as exc:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(
-                        f"another process has held the ledger lock {path} for {timeout_s:g} s"
-                    ) from exc
-                time.sleep(0.02)
-        try:
-            yield
-        finally:
-            handle.seek(0)
-            if sys.platform == "win32":
-                import msvcrt
-
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-
-
-def _last_entry_sha(ledger: Path) -> str | None:
-    """``entry_sha256`` of the ledger's last entry, the genesis hash if it is empty.
-
-    Returns ``None`` when the last line cannot be read as an entry, so the caller can
-    keep its own chain position and let verification report the damage.
-    """
-    if not ledger.is_file():
-        return _GENESIS_SHA
-    with ledger.open("rb") as handle:
-        handle.seek(0, 2)
-        end = handle.tell()
-        block, data = 1 << 16, b""
-        pos = end
-        while pos > 0:
-            step = min(block, pos)
-            pos -= step
-            handle.seek(pos)
-            data = handle.read(step) + data
-            if data.strip().count(b"\n") >= 1:
-                break
-    lines = [ln for ln in data.splitlines() if ln.strip()]
-    if not lines:
-        return _GENESIS_SHA
-    try:
-        sha = json.loads(lines[-1]).get("entry_sha256")
-    except (json.JSONDecodeError, AttributeError):
-        return None
-    return sha if isinstance(sha, str) and len(sha) == 64 else None
 
 
 def _utc_now() -> str:
@@ -137,6 +60,11 @@ def _utc_now() -> str:
 def _sha256_doc(doc: object) -> str:
     return hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
 
+
+#: Where each successful result is kept, under the session directory.
+RESULTS_DIRNAME = "results"
+#: Results larger than this are not kept (the ledger entry then has no result hash).
+MAX_STORED_RESULT_BYTES = 16 * 1024 * 1024
 
 # Which install brings back a missing package, by its import name.
 _INSTALL_HINTS: dict[str, str] = {
@@ -430,6 +358,7 @@ class FormaMechAgentHarness:
         budget: HarnessBudget | None = None,
         session_dir: Path | str | None = None,
         session_id: str | None = None,
+        client: Mapping[str, str] | None = None,
         _persist_initial: bool = True,
     ) -> None:
         root = Path(workspace_root).resolve()
@@ -456,6 +385,19 @@ class FormaMechAgentHarness:
         self.session_dir = sdir
         self.session_file = sdir / "session.json"
         self.ledger_file = sdir / "ledger.jsonl"
+        # Every successful result, content-addressed, so any client of the project
+        # (the Workbench, an agent over MCP, the CLI) can show what another one ran.
+        self.results_dir = sdir / RESULTS_DIRNAME
+        self.lock_file = sdir / "session.lock"
+        # Who drives this harness, recorded on each ledger entry it appends.
+        self.client: dict[str, str] | None = (
+            None if client is None else {str(k): str(v) for k, v in client.items()}
+        )
+        # How long an invocation waits while another process of the same project
+        # runs one. The default lets a queued job wait out one full call.
+        self.session_lock_timeout_s: float = float(self.budget.max_call_wall_time_s)
+        self._thread_lock = threading.RLock()
+        self._lock_depth = 0
 
         self.session_id = session_id or f"fm-agent-{uuid.uuid4().hex[:12]}"
         self.state: HarnessSessionState = HarnessSessionState.INITIALIZED
@@ -463,7 +405,6 @@ class FormaMechAgentHarness:
         self.fem_solves_used: int = 0
         self.training_epochs_used: int = 0
         self.total_wall_time_s: float = 0.0
-        self.ledger_lock_file = sdir / "ledger.lock"
         self._prev_ledger_sha: str = _GENESIS_SHA
         self._artifacts: list[str] = []
         self._state_kv: dict[str, Any] = {}
@@ -478,6 +419,7 @@ class FormaMechAgentHarness:
         *,
         session_dir: Path | str | None = None,
         registry: CapabilityRegistry | None = None,
+        client: Mapping[str, str] | None = None,
     ) -> FormaMechAgentHarness:
         """Reload a persisted session after verifying its SHA-256 hash-chained ledger."""
         root = Path(workspace_root).resolve()
@@ -503,6 +445,7 @@ class FormaMechAgentHarness:
             budget=HarnessBudget.from_document(raw["budget"]),
             session_dir=sdir,
             session_id=str(raw["session_id"]),
+            client=client,
             _persist_initial=False,
         )
         harness.state = HarnessSessionState(str(raw["state"]))
@@ -526,6 +469,48 @@ class FormaMechAgentHarness:
             ).to_state
         harness._persist_session()
         return harness
+
+    @classmethod
+    def open_project(
+        cls,
+        workspace_root: Path | str,
+        *,
+        budget: HarnessBudget | None = None,
+        client: Mapping[str, str] | None = None,
+        registry: CapabilityRegistry | None = None,
+    ) -> FormaMechAgentHarness:
+        """Join the project's session, or start it when the project has none.
+
+        Every client of one project (the Workbench and its jobs, an agent over MCP,
+        the CLI) should open it this way: they then append to one hash chain and
+        see the same state (the last 3D workspace, the last design, the budget and
+        what it spent), instead of a second session overwriting the first.
+        ``budget`` applies only when the project has no session yet; a joined
+        session keeps its own, which only :meth:`grant_headroom` raises.
+        """
+        root = Path(workspace_root).resolve()
+        if (root / ".formamech-agent" / "session.json").is_file():
+            return cls.resume(root, registry=registry, client=client)
+        return cls(root, registry=registry, budget=budget, client=client)
+
+    @contextmanager
+    def _session_locked(self) -> Iterator[None]:
+        """Hold the project's session lock and take over what others appended.
+
+        Re-entrant within this harness. Raises :class:`LockTimeoutError` when
+        another process holds the lock past :attr:`session_lock_timeout_s`.
+        """
+        with self._thread_lock:
+            if self._lock_depth:
+                yield
+                return
+            with exclusive_lock(self.lock_file, timeout_s=self.session_lock_timeout_s):
+                self._lock_depth += 1
+                try:
+                    self._sync_from_disk()
+                    yield
+                finally:
+                    self._lock_depth -= 1
 
     def resolve_path(self, raw_path: str | Path) -> Path:
         if not isinstance(raw_path, (str, Path)) or not str(raw_path).strip():
@@ -607,8 +592,13 @@ class FormaMechAgentHarness:
         session has used plus the allowance; no limit is ever lowered, and the
         per-call and mesh limits stay as they are. A session that was out of budget
         becomes active again. The grant is written to the ledger with its reason.
-        Returns False when nothing had to change.
+        Returns False when nothing had to change. Holds the session lock, like a
+        call, and raises :class:`LockTimeoutError` when another client keeps it.
         """
+        with self._session_locked():
+            return self._grant_headroom_locked(allowance, reason=reason)
+
+    def _grant_headroom_locked(self, allowance: HarnessBudget, *, reason: str) -> bool:
         new = replace(
             self.budget,
             max_fem_solves=max(
@@ -718,37 +708,7 @@ class FormaMechAgentHarness:
         artifact_paths: tuple[str, ...],
         wall_time_s: float,
         resolved_arguments: Mapping[str, Any] | None = None,
-    ) -> str:
-        with _exclusive_lock(self.ledger_lock_file):
-            # Continue the project's one chain, whoever wrote its last entry: another
-            # session, a Workbench job or an MCP server running at the same time.
-            tail = _last_entry_sha(self.ledger_file)
-            if tail is not None:
-                self._prev_ledger_sha = tail
-            return self._write_ledger_entry(
-                capability=capability,
-                arguments=arguments,
-                dry_run=dry_run,
-                ok=ok,
-                error_code=error_code,
-                receipt_sha256=receipt_sha256,
-                artifact_paths=artifact_paths,
-                wall_time_s=wall_time_s,
-                resolved_arguments=resolved_arguments,
-            )
-
-    def _write_ledger_entry(
-        self,
-        *,
-        capability: str,
-        arguments: Mapping[str, Any],
-        dry_run: bool,
-        ok: bool,
-        error_code: str | None,
-        receipt_sha256: str | None,
-        artifact_paths: tuple[str, ...],
-        wall_time_s: float,
-        resolved_arguments: Mapping[str, Any] | None,
+        result_sha256: str | None = None,
     ) -> str:
         body = {
             "schema": HARNESS_LEDGER_ENTRY_SCHEMA,
@@ -767,6 +727,10 @@ class FormaMechAgentHarness:
         }
         if resolved_arguments:
             body["resolved_arguments"] = dict(resolved_arguments)
+        if self.client:
+            body["client"] = dict(self.client)
+        if result_sha256:
+            body["result_sha256"] = result_sha256
         entry_sha = _sha256_doc(body)
         record = {**body, "entry_sha256": entry_sha}
         with self.ledger_file.open("a", encoding="utf-8") as fh:
@@ -847,7 +811,132 @@ class FormaMechAgentHarness:
         *,
         dry_run: bool = False,
     ) -> HarnessEnvelope:
-        """Execute (or dry-run) any registered FormaMech capability safely."""
+        """Execute (or dry-run) any registered FormaMech capability safely.
+
+        Holds the project's session lock for the call and first takes over what
+        other processes of the project appended meanwhile, so several clients can
+        share one session without forking its ledger.
+        """
+        try:
+            with self._session_locked():
+                return self._invoke_locked(capability, arguments, dry_run=dry_run)
+        except LockTimeoutError as exc:
+            return self._busy_envelope(capability, dry_run=dry_run, reason=str(exc))
+
+    def _busy_envelope(
+        self, capability: str, *, dry_run: bool, reason: str
+    ) -> HarnessEnvelope:
+        """Refuse without touching the ledger: another process owns the session."""
+        return HarnessEnvelope(
+            ok=False,
+            capability=capability,
+            session_id=self.session_id,
+            invocation_index=self.invocation_count,
+            dry_run=dry_run,
+            result=None,
+            error_code="SESSION_BUSY",
+            error_message=(
+                "another client of this project (the Workbench, a job, an agent over MCP "
+                f"or the CLI) is running a capability: {reason}"
+            ),
+            recovery_hint=(
+                "Wait for that call to finish and invoke again; nothing was run or recorded."
+            ),
+            allowed_next_actions=(capability, "session_status"),
+            state_snapshot=self.snapshot(),
+            budget=self.budget_status(),
+            wall_time_s=0.0,
+        )
+
+    def _ledger_tail_sha(self) -> str | None:
+        """The entry hash of the ledger's last line, read from the end of the file."""
+        if not self.ledger_file.is_file():
+            return None
+        with self.ledger_file.open("rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            chunk = 4096
+            data = b""
+            while size > 0:
+                step = min(chunk, size)
+                size -= step
+                fh.seek(size)
+                data = fh.read(step) + data
+                lines = [ln for ln in data.splitlines() if ln.strip()]
+                if len(lines) > 1 or (lines and size == 0):
+                    try:
+                        sha = json.loads(lines[-1]).get("entry_sha256")
+                    except ValueError:
+                        # A damaged last line: verify_ledger reports it; keep our chain.
+                        return None
+                    return str(sha) if sha else None
+                chunk *= 2
+        return None
+
+    def _sync_from_disk(self) -> None:
+        """Take over the session state another process of the project persisted.
+
+        A no-op when this harness wrote the ledger's last entry. Otherwise the
+        counters, artifacts and state (the last workspace, the last design) are
+        reloaded, and the chain continues from the ledger's actual last entry.
+        """
+        tail = self._ledger_tail_sha()
+        if tail is None or tail == self._prev_ledger_sha:
+            return
+        try:
+            raw = json.loads(self.session_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            # No readable session file: the counters stay as they are, but the chain
+            # still continues from the ledger's real last entry below.
+            raw = None
+        if isinstance(raw, dict):
+            if raw.get("schema") == HARNESS_SESSION_SCHEMA:
+                self.session_id = str(raw["session_id"])
+                self.state = HarnessSessionState(str(raw["state"]))
+                self.invocation_count = int(raw["invocation_count"])
+                self.fem_solves_used = int(raw["fem_solves_used"])
+                self.training_epochs_used = int(raw["training_epochs_used"])
+                self.total_wall_time_s = float(raw["total_wall_time_s"])
+                # The budget is the session's: a grant another client made counts here.
+                self.budget = HarnessBudget.from_document(raw["budget"])
+                self.circuit_breaker = AgentResourceCircuitBreaker(self.budget)
+                self._artifacts = [str(p) for p in raw.get("artifacts", ())]
+                self._state_kv = dict(raw.get("state_kv", {}))
+                self._last_receipt_sha256 = raw.get("last_receipt_sha256")
+        self._prev_ledger_sha = tail
+
+    def _store_result(self, result: Mapping[str, Any]) -> str | None:
+        """Keep a successful result where other clients of the project can read it.
+
+        Content-addressed by the SHA-256 of the stored bytes, which the ledger
+        entry records, so a reader can tell the file is the one this call made.
+        Returns ``None`` (and stores nothing) for a result that is not plain JSON
+        or larger than :data:`MAX_STORED_RESULT_BYTES`.
+        """
+        try:
+            payload = json.dumps(result, sort_keys=True, allow_nan=False).encode(
+                "utf-8"
+            )
+        except (TypeError, ValueError):
+            return None
+        if len(payload) > MAX_STORED_RESULT_BYTES:
+            return None
+        sha = hashlib.sha256(payload).hexdigest()
+        self.results_dir.mkdir(parents=True, exist_ok=True)
+        target = self.results_dir / f"{sha}.json"
+        if not target.is_file():
+            tmp = target.with_suffix(".json.partial")
+            tmp.write_bytes(payload)
+            tmp.replace(target)
+        return sha
+
+    def _invoke_locked(
+        self,
+        capability: str,
+        arguments: Mapping[str, Any] | None = None,
+        *,
+        dry_run: bool = False,
+    ) -> HarnessEnvelope:
         t0 = time.perf_counter()
         args = {} if arguments is None else dict(arguments)
         self.invocation_count += 1
@@ -987,6 +1076,7 @@ class FormaMechAgentHarness:
                 artifact_paths=ctx.emitted_artifacts,
                 wall_time_s=dt,
                 resolved_arguments=ctx.resolved_arguments,
+                result_sha256=self._store_result(result),
             )
             self._persist_session()
             return HarnessEnvelope(

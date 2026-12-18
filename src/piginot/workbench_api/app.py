@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from piginot import __version__
+from piginot._filelock import LockTimeoutError
 from piginot.harness import FormaMechAgentHarness, HarnessBudget, HarnessSessionState
 from piginot.workbench_api import doctor as doctor_mod
 from piginot.workbench_api.jobs import TERMINAL, JobStore
@@ -30,6 +31,7 @@ from piginot.workbench_api.measurements import measure_costs
 from piginot.workbench_api.pages import page_catalog, page_for
 from piginot.workbench_api.projects import ProjectStore
 from piginot.workbench_api.reuse import reuse_curves
+from piginot.workbench_api.runs import list_runs, run_detail
 from piginot.workbench_api.security import (
     MAX_UPLOAD_BYTES,
     PathEscapeError,
@@ -62,6 +64,8 @@ _UPLOAD_SUFFIXES = frozenset(
     }
 )
 MAX_HASH_BYTES = 1 << 30
+# How long a synchronous invocation waits while another client of the project runs a call.
+SYNC_LOCK_TIMEOUT_S = 5.0
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -107,10 +111,18 @@ class HarnessGate:
             stale = self._generation != self.jobs.generation
             if self._harness is None or stale:
                 session = self.root / ".formamech-agent" / "session.json"
+                client = {"kind": "workbench"}
                 if session.is_file():
-                    self._harness = FormaMechAgentHarness.resume(self.root)
+                    self._harness = FormaMechAgentHarness.resume(
+                        self.root, client=client
+                    )
                 else:
-                    self._harness = FormaMechAgentHarness(self.root, budget=self.budget)
+                    self._harness = FormaMechAgentHarness(
+                        self.root, budget=self.budget, client=client
+                    )
+                # A request thread waits only briefly while a job or an agent over
+                # MCP runs a call; the caller gets SESSION_BUSY instead of a hang.
+                self._harness.session_lock_timeout_s = SYNC_LOCK_TIMEOUT_S
                 self._generation = self.jobs.generation
             return self._harness
 
@@ -140,13 +152,18 @@ class HarnessGate:
             ):
                 # Enough left already; a start records nothing.
                 return False
-            return harness.grant_headroom(
-                self.budget,
-                reason=(
-                    "Workbench started with --max-fem-solves "
-                    f"{self.budget.max_fem_solves} on a resumed session"
-                ),
-            )
+            try:
+                return harness.grant_headroom(
+                    self.budget,
+                    reason=(
+                        "Workbench started with --max-fem-solves "
+                        f"{self.budget.max_fem_solves} on a resumed session"
+                    ),
+                )
+            except LockTimeoutError:
+                # Another client (an agent over MCP, a job) is running a call. The
+                # Workbench starts anyway; a refused call's hint says how to grant more.
+                return False
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -497,6 +514,31 @@ def create_app(
             "offset": start,
             "entries": entries[start : start + limit],
         }
+
+    @app.get(f"{API_PREFIX}/runs", dependencies=[api])
+    def runs(
+        capability: str | None = None,
+        origin: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Successful runs of the project from every client (Workbench, agent, CLI)."""
+        harness = gate.get()
+        return list_runs(
+            harness.session_dir,
+            harness.read_ledger(),
+            capability=capability or None,
+            origin=origin or None,
+            limit=max(1, min(int(limit), 500)),
+        )
+
+    @app.get(f"{API_PREFIX}/runs/{{entry_sha256}}", dependencies=[api])
+    def run(entry_sha256: str) -> dict[str, Any]:
+        """One run with its result, if the stored result still matches the ledger."""
+        harness = gate.get()
+        doc = run_detail(harness.session_dir, harness.read_ledger(), entry_sha256)
+        if doc is None:
+            raise _error(404, "not_found", entry_sha256)
+        return doc
 
     @app.get(f"{API_PREFIX}/project/sha256", dependencies=[api])
     def project_sha256(path: str) -> dict[str, Any]:

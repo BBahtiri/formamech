@@ -63,16 +63,18 @@ def test_concurrent_appends_are_serialised(tmp_path: Path) -> None:
     def run(h: FormaMechAgentHarness) -> None:
         try:
             for i in range(per_writer):
-                h._append_ledger(
-                    capability="test.append",
-                    arguments={"i": i},
-                    dry_run=False,
-                    ok=True,
-                    error_code=None,
-                    receipt_sha256=None,
-                    artifact_paths=(),
-                    wall_time_s=0.0,
-                )
+                # Every append runs under the project's session lock, as calls do.
+                with h._session_locked():
+                    h._append_ledger(
+                        capability="test.append",
+                        arguments={"i": i},
+                        dry_run=False,
+                        ok=True,
+                        error_code=None,
+                        receipt_sha256=None,
+                        artifact_paths=(),
+                        wall_time_s=0.0,
+                    )
         except BaseException as exc:  # pragma: no cover - reported below
             errors.append(exc)
 

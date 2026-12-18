@@ -15,7 +15,7 @@ import pytest
 import formamech
 import piginot
 import piginot_campaigns
-from piginot import cli
+from piginot import _filelock, cli
 from piginot.compiler import cli as compiler_cli
 from piginot.compiler import planning, records
 from piginot.compiler.adapters import GeometryIdentity
@@ -195,7 +195,8 @@ def test_windows_lock_interface_locks_one_byte_and_releases_on_error(
         locking=lambda fd, mode, count: calls.append((mode, count)),
     )
     monkeypatch.setitem(sys.modules, "msvcrt", fake)
-    monkeypatch.setattr(records, "sys", SimpleNamespace(platform="win32"))
+    # The run lock takes its platform locking from the shared file lock.
+    monkeypatch.setattr(_filelock, "sys", SimpleNamespace(platform="win32"))
     with pytest.raises(RuntimeError):
         with records.run_lock(tmp_path):
             assert (tmp_path / ".compiler.lock").read_bytes() == b"\0"
