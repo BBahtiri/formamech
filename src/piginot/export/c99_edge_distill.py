@@ -17,7 +17,8 @@ this module distils those numbers into a small tanh MLP over the bundle's parame
    so the designs it refused that the ball still admits are counted. The safety filter is the
    emitter's second-order HOCBF on the first output against ``guard_limit``.
 5. The C99 source is emitted, checked for heap use, compiled when ``gcc`` or ``clang`` is on the
-   path, compared with the PyTorch head, and timed by a small benchmark compiled with it.
+   path, compared with the PyTorch head (a mismatch refuses the export and removes the C), and
+   timed by a small benchmark compiled with it.
 
 The margin covers the distillation error with respect to the surrogate, not the surrogate's own
 error with respect to FEM: the bundle's claim level (from its qualification) is carried over and
@@ -401,6 +402,18 @@ def _safe_name(name: str) -> str:
     return cleaned[:40]
 
 
+class C99ParityError(RuntimeError):
+    """The compiled C did not reproduce the distilled network, so nothing was exported."""
+
+    def __init__(self, parity: Mapping[str, Any]) -> None:
+        self.parity = dict(parity)
+        super().__init__(
+            "the compiled C does not match the distilled network (largest difference "
+            f"{parity.get('max_abs_error')}, tolerance {parity.get('tolerance')}, compiler "
+            f"{parity.get('native_compiler_used') or 'none'}); the C files were removed"
+        )
+
+
 def _warnings(manifest: Mapping[str, Any]) -> list[str]:
     """What a user must know before putting this export on a controller."""
     out: list[str] = []
@@ -416,8 +429,6 @@ def _warnings(manifest: Mapping[str, Any]) -> list[str]:
         out.append(
             "no guard limit was set, so the safety filter only holds outside the guard region"
         )
-    if not manifest["parity"].get("passed", False):
-        out.append("the compiled C did not match the PyTorch head; do not deploy it")
     latency = manifest["latency"]
     if latency is None or not latency.get("measured", False):
         why = "not requested" if latency is None else latency.get("reason", "unknown")
@@ -580,6 +591,10 @@ def distill_surrogate_to_c99(
         torch_fn,
         tolerance=1.0e-8 if precision == "double" else 1.0e-3,
     )
+    if not parity.passed:
+        # A C file that does not compute what was calibrated must not be handed on.
+        shutil.rmtree(c99_dir, ignore_errors=True)
+        raise C99ParityError(parity.document())
     latency = (
         measure_c99_latency(codegen, x_cal[:32])
         if measure_latency
@@ -703,6 +718,7 @@ def distill_surrogate_to_c99(
 __all__ = (
     "EDGE_EXPORT_SCHEMA",
     "EDGE_OUTPUTS",
+    "C99ParityError",
     "DistilledHead",
     "distill_surrogate_to_c99",
     "fit_distilled_head",

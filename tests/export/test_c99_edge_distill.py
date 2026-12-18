@@ -14,9 +14,10 @@ import pytest
 
 from piginot.contracts.canonical import canonical_json_bytes
 from piginot.export import c99_edge_distill as edge
-from piginot.export.c99_codegen import evaluate_c99_spec_reference
+from piginot.export.c99_codegen import C99ParityReport, evaluate_c99_spec_reference
 from piginot.export.c99_edge_distill import (
     EDGE_EXPORT_SCHEMA,
+    C99ParityError,
     distill_surrogate_to_c99,
     fit_distilled_head,
     halton_box,
@@ -220,3 +221,25 @@ def test_without_a_compiler_latency_says_why(
     assert lat["measured"] is False
     assert "no C compiler" in lat["reason"]
     assert m["efmi"] is None
+
+
+def test_a_c_file_that_does_not_match_is_refused_and_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def mismatch(*_args: object, **kw: object) -> C99ParityReport:
+        return C99ParityReport(
+            passed=False,
+            max_abs_error=0.5,
+            max_rel_error=0.1,
+            max_jacobian_error=0.2,
+            tolerance=float(kw["tolerance"]),  # type: ignore[arg-type]
+            samples_checked=32,
+            native_compiler_used="gcc",
+            receipt_sha256="0" * 64,
+        )
+
+    monkeypatch.setattr(edge, "verify_c99_parity", mismatch)
+    with pytest.raises(C99ParityError, match="does not match the distilled network"):
+        _run(tmp_path)
+    assert not (tmp_path / "out" / "c99").exists()
+    assert not (tmp_path / "out" / "probe.edge.json").exists()

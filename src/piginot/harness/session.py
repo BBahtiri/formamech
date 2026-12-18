@@ -190,6 +190,15 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "mesh.",
             ("discover.capabilities", "governance.verify_session_ledger"),
         )
+    edge = sys.modules.get("piginot.export.c99_edge_distill")
+    if edge is not None and isinstance(exc, edge.C99ParityError):
+        return (
+            "C99_PARITY_FAILED",
+            "The compiled C did not reproduce the distilled network, so no C was exported. "
+            "Retry with precision 'double', or check the C compiler named in the message "
+            "(a compiler with fast-math or non-IEEE defaults can cause this).",
+            ("discover.backends", "discover.describe"),
+        )
     red_team_info = sys.modules.get("piginot.training.parametric_3d_bundle_info")
     if red_team_info is not None and isinstance(
         exc, red_team_info.RedTeamReportInvalid

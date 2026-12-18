@@ -19,7 +19,6 @@ export function EdgeRuntimeView({ result }: { result: EdgeRuntime }) {
   const lat = result.latency;
   const e = result.efmi;
   const guarded = EDGE_OUTPUT_LABEL[g.output] ?? g.output;
-  const parityBad = !result.parity.passed;
   return (
     <Card featured>
       <div className="stack">
@@ -29,7 +28,7 @@ export function EdgeRuntimeView({ result }: { result: EdgeRuntime }) {
           <span className="muted mono">{result.output_dir}</span>
         </div>
         {result.warnings.length ? (
-          <div className={`banner ${parityBad ? "banner-danger" : ""}`.trim()} role={parityBad ? "alert" : "status"}>
+          <div className="banner" role="status">
             <span className="eyebrow">Before you deploy</span>
             <ul style={{ margin: 0 }}>
               {result.warnings.map((w) => (
@@ -63,7 +62,7 @@ export function EdgeRuntimeView({ result }: { result: EdgeRuntime }) {
           </p>
         ) : null}
         <div className="row">
-          <StatusBadge tone={parityBad ? "refused" : "ok"}>{parityBad ? "C does not match" : "C matches"}</StatusBadge>
+          <StatusBadge tone="ok">C matches</StatusBadge>
           <span className="muted">
             Compiled C against the distilled network on {result.parity.samples_checked} designs: largest difference{" "}
             <span className="mono">{formatNumber(result.parity.max_abs_error)}</span> (tolerance{" "}

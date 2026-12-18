@@ -57,15 +57,4 @@ describe("C99 edge runtime export", () => {
     expect(screen.getByText(/Numerical verification, not experimental validation/)).toBeInTheDocument();
     expect(screen.getByText(/an estimate from the FLOP count, not a measurement/)).toBeInTheDocument();
   });
-
-  it("raises an alert when the compiled C does not match", () => {
-    const bad: EdgeRuntime = {
-      ...result,
-      parity: { ...result.parity, passed: false },
-      warnings: ["the compiled C did not match the PyTorch head; do not deploy it"],
-    };
-    wrap(<EdgeRuntimeView result={bad} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("do not deploy it");
-    expect(screen.getByText("C does not match")).toBeInTheDocument();
-  });
 });

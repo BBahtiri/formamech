@@ -85,8 +85,9 @@ static memory and 725 floating-point operations per step.
   clock and the FLOPs per cycle, an estimate rather than a measurement. Compile `bench.c` on the
   target for a real number. Without a C compiler on the export machine, latency reads "not
   measured" with the reason, and parity is checked against the emitter's Python reference instead.
-- **A parity failure is a stop.** If the compiled C does not match the network, the result warns
-  "do not deploy it" and the Workbench shows it as an alert.
+- **A parity failure is a stop.** If the compiled C does not match the network, the export is
+  refused with `C99_PARITY_FAILED` and the C files are removed, so nothing that was not checked can
+  be handed on.
 
 All of it is numerical verification, not experimental validation.
 

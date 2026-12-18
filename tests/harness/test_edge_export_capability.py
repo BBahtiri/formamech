@@ -177,3 +177,21 @@ def test_the_frontend_fixture_has_the_fields_the_export_returns(
     current = exported[1]["result"]
     assert _keys(fixture) == _keys(current)
     assert fixture["schema"] == current["schema"]
+
+
+def test_a_parity_failure_refuses_with_its_own_code(
+    trained: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from piginot.export import c99_edge_distill as edge  # noqa: PLC0415
+    from piginot.export.c99_codegen import C99ParityReport  # noqa: PLC0415
+
+    def mismatch(*_args: object, **_kw: object) -> C99ParityReport:
+        return C99ParityReport(False, 0.5, 0.1, 0.2, 1e-8, 32, "gcc", "0" * 64)
+
+    monkeypatch.setattr(edge, "verify_c99_parity", mismatch)
+    ws = _workspace(trained, tmp_path)
+    env = FormaMechAgentHarness(ws).invoke(CAP, {"bundle_path": "bundle", **_SMALL})
+    assert not env.ok
+    assert env.error_code == "C99_PARITY_FAILED"
+    assert "no C was exported" in env.recovery_hint
+    assert not (ws / "exports" / "c99" / "plate" / "c99").exists()
