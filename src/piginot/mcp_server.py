@@ -681,7 +681,8 @@ class FormaMechMcpServer:
                 name="inspect_bundle",
                 description=(
                     "Inspect a verified FormaMech bundle's manifest digests, "
-                    "claim level, parameter envelope bounds, QoIs, and limitations."
+                    "claim level, parameter envelope bounds, QoIs, and limitations. "
+                    "Accepts 2D verified bundles and parametric 3D bundle directories."
                 ),
                 input_schema={
                     "type": "object",
@@ -773,7 +774,9 @@ class FormaMechMcpServer:
                 name="verify_receipt",
                 description=(
                     "Independently verify the RFC 8785 JCS SHA-256 digest, tier "
-                    "consistency, and epistemic scope of a FormaMech Trust Receipt."
+                    "consistency, and epistemic scope of a FormaMech Trust Receipt, "
+                    "or the report hash, counterexample receipts and fences of a "
+                    "red-team report (red_team.json)."
                 ),
                 input_schema={
                     "type": "object",
@@ -1028,12 +1031,10 @@ class FormaMechMcpServer:
         )
 
     def _tool_inspect_bundle(self, args: Mapping[str, Any]) -> dict[str, Any]:
-        from piginot.bundle import inspect as inspect_bundle
-        from piginot.bundle import load_bundle
+        from piginot.training.parametric_3d_bundle_info import inspect_bundle_dir
 
-        bpath = self.resolve_path(str(args["bundle_path"]))
-        bundle = load_bundle(bpath)
-        return dict(inspect_bundle(bundle))
+        # The same code path as surrogate.inspect_bundle: 2D and parametric 3D.
+        return inspect_bundle_dir(self.resolve_path(str(args["bundle_path"])))
 
     def _tool_inspect_cad_project(self, args: Mapping[str, Any]) -> dict[str, Any]:
         from piginot.cad.project import inspect_geometry
@@ -1203,6 +1204,28 @@ class FormaMechMcpServer:
             receipt_obj = json.loads(rpath.read_text(encoding="utf-8"))
         if not isinstance(receipt_obj, Mapping):
             raise TypeError("receipt must be a JSON object")
+        from piginot.training.parametric_3d_red_team import (
+            PARAMETRIC_3D_RED_TEAM_SCHEMA,
+        )
+
+        if receipt_obj.get("schema") == PARAMETRIC_3D_RED_TEAM_SCHEMA:
+            # A red-team report (red_team.json): its own hash, every counterexample
+            # receipt and the fence around each.
+            from piginot.training.parametric_3d_bundle_info import (
+                check_red_team_report,
+            )
+
+            rt_ok, rt_errors = check_red_team_report(receipt_obj)
+            cxs = receipt_obj.get("counterexamples")
+            return {
+                "verified": rt_ok,
+                "errors": list(rt_errors),
+                "kind": "red_team_report",
+                "verdict": receipt_obj.get("verdict"),
+                "counterexamples": len(cxs) if isinstance(cxs, list) else 0,
+                "bundle_hash": receipt_obj.get("bundle_hash"),
+                "receipt_sha256": receipt_obj.get("report_sha256"),
+            }
         ok, errors = verify_receipt_document(receipt_obj)
         return {
             "verified": ok,
@@ -1833,6 +1856,7 @@ class FormaMechMcpServer:
     ) -> dict[str, Any]:
         args = {} if arguments is None else dict(arguments)
         ws = str(args.get("workspace_dir", "study_3d"))
+        bdir = str(args.get("bundle_dir", "parametric_3d_bundle"))
         templates: dict[str, tuple[str, str]] = {
             "cad-to-verified-surrogate": (
                 "Guide a verified 3D CAD-to-surrogate workflow.",
@@ -1919,16 +1943,23 @@ class FormaMechMcpServer:
             ),
             "red-team-surrogate": (
                 "Red-team a 3D parametric surrogate against exact FEM and close the loop.",
-                f"In workspace '{ws}', bundle '{args.get('bundle_dir', 'parametric_3d_bundle')}': "
-                "1) surrogate.inspect_bundle to read the envelope (parameter names and ranges), the earned "
-                "claim and any earlier red-team result; "
+                f"In workspace '{ws}', bundle '{bdir}': "
+                f"1) surrogate.inspect_bundle with bundle_path='{bdir}' to read the envelope (parameter names "
+                "and ranges), the earned claim and any earlier red-team result; "
                 "2) reason about where this surrogate is most likely wrong (thin walls, large holes, the corners "
                 "and edges of the envelope, combinations far from typical designs) and write up to 4 such "
                 "designs, in parameter units and inside the envelope, with one sentence each on why; "
-                f"3) surrogate.red_team_3d with proposed_designs set to them and fem_budget={args.get('fem_budget', 12)} "
-                "(use dry_run first to see the cost); the search checks your designs first, then its own; "
+                f"3) surrogate.red_team_3d with bundle_dir='{bdir}', proposed_designs set to them and "
+                f"fem_budget={args.get('fem_budget', 12)} "
+                "(use dry_run first to see the cost); the search checks your designs first, then its own. "
+                "If the verdict is INCOMPLETE because the search stopped at the per-call time limit "
+                "(summary.stopped_at_time_limit), call it again with the same bundle_dir, no proposed_designs and a fem_budget that fits the solves left: "
+                "it keeps the earlier probes, does not solve them again and continues, and only the solves that "
+                "ran are charged; repeat until the agreed budget is spent; "
                 "4) report the verdict, each counterexample (id, design, field and peak-stress error, receipt sha256) "
-                "and whether your designs or the automatic search found them; "
+                "and whether your designs or the automatic search found them; verify_receipt with "
+                f"receipt_path='{bdir}/red_team.json' checks the report hash, every counterexample receipt and "
+                "its fence; "
                 "5) if counterexamples were found and the person agrees, surrogate.train_parametric_3d with "
                 "the search's retrain_arguments (base_bundle_dir and extra_designs, so it trains like for like) "
                 "and a new output_dir, using dry_run first to see its FEM cost; then surrogate.qualify_parametric_3d "

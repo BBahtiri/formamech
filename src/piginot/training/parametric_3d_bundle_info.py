@@ -214,6 +214,40 @@ def _check_red_team(doc: dict[str, Any]) -> str | None:
     return None
 
 
+def check_red_team_report(doc: Mapping[str, Any]) -> tuple[bool, tuple[str, ...]]:
+    """Check a red-team report on its own: schema, report hash, receipts, fences.
+
+    The same checks :func:`read_red_team` applies before it trusts a sidecar,
+    without needing the bundle; for ``verify_receipt`` and other readers handed
+    only the file.
+    """
+    from piginot.training.parametric_3d_red_team import PARAMETRIC_3D_RED_TEAM_SCHEMA
+
+    if not isinstance(doc, Mapping):
+        return False, ("a red-team report must be a JSON object",)
+    if doc.get("schema") != PARAMETRIC_3D_RED_TEAM_SCHEMA:
+        return False, (
+            f"unexpected schema {doc.get('schema')!r}; "
+            f"expected {PARAMETRIC_3D_RED_TEAM_SCHEMA!r}",
+        )
+    problem = _check_red_team(dict(doc))
+    return (problem is None), (() if problem is None else (problem,))
+
+
+def inspect_bundle_dir(bundle_dir: Path | str) -> dict[str, Any]:
+    """Inspect any FormaMech bundle directory: a parametric 3D bundle or a 2D one.
+
+    One code path for every surface (the ``surrogate.inspect_bundle`` capability and
+    the MCP ``inspect_bundle`` tool), so they never disagree on the same bundle.
+    """
+    if is_parametric_3d_bundle(bundle_dir):
+        return inspect_parametric_3d_bundle(bundle_dir)
+    from piginot.bundle import inspect as inspect_bundle
+    from piginot.bundle import load_bundle
+
+    return dict(inspect_bundle(load_bundle(bundle_dir)))
+
+
 def read_red_team(
     bundle_dir: Path | str, *, bundle_hash: str
 ) -> tuple[dict[str, Any] | None, str | None]:
@@ -493,9 +527,11 @@ __all__ = (
     "RED_TEAM_NAME",
     "SCOPE_NOTE",
     "RedTeamReportInvalid",
+    "check_red_team_report",
     "claim_at_design",
     "discretization_summary",
     "fence_containing",
+    "inspect_bundle_dir",
     "inspect_parametric_3d_bundle",
     "is_parametric_3d_bundle",
     "read_discretization_check",

@@ -137,17 +137,9 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
     def _inspect_bundle(
         ctx: HarnessContext, args: Mapping[str, Any]
     ) -> Mapping[str, Any]:
-        from piginot.bundle import inspect as inspect_bundle
-        from piginot.bundle import load_bundle
-        from piginot.training.parametric_3d_bundle_info import (
-            inspect_parametric_3d_bundle,
-            is_parametric_3d_bundle,
-        )
+        from piginot.training.parametric_3d_bundle_info import inspect_bundle_dir
 
-        bpath = ctx.resolve_path(str(args["bundle_path"]))
-        if is_parametric_3d_bundle(bpath):
-            return inspect_parametric_3d_bundle(bpath)
-        return dict(inspect_bundle(load_bundle(bpath)))
+        return inspect_bundle_dir(ctx.resolve_path(str(args["bundle_path"])))
 
     reg.register(
         CapabilitySpec(
