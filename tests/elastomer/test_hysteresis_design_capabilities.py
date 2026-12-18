@@ -89,6 +89,19 @@ def test_adopt_refuses_a_tampered_design_and_unverified_candidates(
     bad = h.invoke("design.adopt_bushing_design", {"candidate_id": unverified})
     assert not bad.ok and "only verified candidates" in (bad.error_message or "")
 
+    # Each search keeps its own copy, so a result shown later adopts the search it shows,
+    # and naming the search's receipt refuses a file that holds another one.
+    receipt = env.result["receipt_sha256"]
+    assert env.result["design_path"] == (
+        f"study_3d/bushing_design/runs/{receipt[:16]}.json"
+    )
+    assert (tmp_path / "study_3d/bushing_design/design.json").is_file()
+    other = h.invoke(
+        "design.adopt_bushing_design",
+        {"design_receipt_sha256": "0" * 64, "with_step": False},
+    )
+    assert not other.ok and "another search" in (other.error_message or "")
+
     path = tmp_path / env.result["design_path"]
     doc = json.loads(path.read_text())
     doc["best"]["scale"] = 9.0

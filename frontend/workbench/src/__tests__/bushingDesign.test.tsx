@@ -1,9 +1,11 @@
 import type { ReactElement } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BushingDesignResult } from "../components/BushingDesignResult";
+import { BushingDesignRuns, designTargetText } from "../components/BushingDesignRuns";
+import { originBadge, originText } from "../lib/runs";
 import { geometryText, parseAdopted, parseDesign } from "../lib/bushingDesign";
 
 const achieved = (f: number, k: number, eta: number | null) => ({
@@ -202,5 +204,126 @@ describe("hysteresis-to-part results", () => {
     expect(screen.getByText("material card only close to the targets")).toBeTruthy();
     expect(screen.getByText(/rate-independent part of the damping/)).toBeTruthy();
     expect(screen.getByText("study_3d/geometry_3d/bushing_design.step")).toBeTruthy();
+  });
+
+  it("does not mark a candidate of another search as taken over", () => {
+    const adopted = {
+      schema: "formamech.bushing-design-adopted-v1",
+      claim: {},
+      data: { design_receipt_sha256: "cd".repeat(32) },
+      design: { candidate: { candidate_id: "c11" } },
+      geometry: {},
+    };
+    expect(parseAdopted(adopted)?.designReceipt).toBe("cd".repeat(32));
+    wrap(<BushingDesignResult result={design()} adoptedLatest={adopted} />);
+    expect(screen.queryByText("Taken over")).toBeNull();
+  });
+});
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+const AGENT_SHA = "c".repeat(64);
+const OWN_SHA = "d".repeat(64);
+
+const run = (sha: string, origin: string, client: Record<string, string> | null, at: string) => ({
+  entry_sha256: sha,
+  index: 3,
+  timestamp_utc: at,
+  capability: "design.bushing_for_hysteresis",
+  session_id: "fm-agent-1",
+  origin,
+  client,
+  arguments: { target_source: "bundled_twin", target_bushing: "bush1", outer_radius_range_mm: [18, 21] },
+  receipt_sha256: "ab".repeat(32),
+  artifact_paths: [],
+  wall_time_s: 40,
+  result_available: true,
+});
+
+describe("searches other clients of the project ran", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("names who ran a search and what it asked for", () => {
+    expect(originText("agent", { kind: "mcp", name: "claude-code" })).toBe("an agent over MCP (claude-code)");
+    expect(originBadge("agent", null)).toBe("Agent");
+    expect(originBadge("cli", { kind: "cli" })).toBe("CLI");
+    expect(originText("unrecorded", null)).toMatch(/did not record/);
+    expect(designTargetText({ target_source: "bundled_twin", target_bushing: "bush2", length_range_mm: [30, 60] })).toBe(
+      "like bush2, length 30–60 mm",
+    );
+    expect(designTargetText({ targets: [{}, {}] })).toBe("2 typed targets");
+  });
+
+  it("opens an agent's newest search and takes its candidate over with the search's receipt", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes(`/runs/${AGENT_SHA}`)) {
+        return json({
+          ...run(AGENT_SHA, "agent", { kind: "mcp", name: "claude-code" }, "2026-12-17T17:42:00Z"),
+          result_status: "verified",
+          result: design({ design_path: "study_3d/bushing_design/runs/abababababababab.json" }),
+        });
+      }
+      if (url.includes("/runs")) {
+        return json({
+          schema: "formamech.workbench-runs-v1",
+          runs: [
+            run(AGENT_SHA, "agent", { kind: "mcp", name: "claude-code" }, "2026-12-17T17:42:00Z"),
+            run(OWN_SHA, "workbench", { kind: "workbench" }, "2026-12-17T16:00:00Z"),
+          ],
+        });
+      }
+      if (url.includes("/capabilities/design.adopt_bushing_design/invoke")) {
+        return json({ ok: false, capability: "x", dry_run: false, result: null, error_code: "INVALID_ARGUMENTS", error_message: "stop here", recovery_hint: null, allowed_next_actions: [], artifact_paths: [], receipt_sha256: null, wall_time_s: 0, budget: {} }, 422);
+      }
+      if (url.includes("/project")) return json({ name: "p", root: "/work/p" });
+      throw new Error(`unexpected ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    wrap(<BushingDesignRuns />);
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("Agent · claude-code")).toBeTruthy();
+    expect(within(table).getByText("Workbench")).toBeTruthy();
+    expect(within(table).getAllByText("like bush1, outer radius 18–21 mm")).toHaveLength(2);
+    expect(await screen.findByText(/Run by an agent over MCP \(claude-code\)/)).toBeTruthy();
+    expect(screen.getByText("a verified part meets every target")).toBeTruthy();
+    fireEvent.click(screen.getAllByText("Make it the project's part")[0] as HTMLElement);
+    await waitFor(() =>
+      expect((fetchMock.mock.calls as unknown as [string][]).some(([u]) => u.includes("adopt_bushing_design/invoke"))).toBe(true),
+    );
+    const call = (fetchMock.mock.calls as unknown as [string, RequestInit][]).find(([u]) => u.includes("adopt_bushing_design/invoke"));
+    expect(JSON.parse(String(call?.[1].body)).arguments).toEqual({
+      candidate_id: "c11",
+      design_path: "study_3d/bushing_design/runs/abababababababab.json",
+      design_receipt_sha256: "ab".repeat(32),
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Hide the search/ }));
+    expect(screen.queryByText("a verified part meets every target")).toBeNull();
+  });
+
+  it("withholds a kept result that no longer matches the ledger", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes(`/runs/${AGENT_SHA}`)) {
+          return json({ ...run(AGENT_SHA, "agent", null, "2026-12-17T17:42:00Z"), result_status: "changed", result: null });
+        }
+        if (url.includes("/runs")) return json({ schema: "x", runs: [run(AGENT_SHA, "agent", null, "2026-12-17T17:42:00Z")] });
+        return json({ name: "p", root: "/work/p" });
+      }),
+    );
+    wrap(<BushingDesignRuns />);
+    expect(await screen.findByText(/no longer matches the hash in the ledger/)).toBeTruthy();
+  });
+
+  it("says how to let an agent run the search when none has", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        url.includes("/runs") ? json({ schema: "x", runs: [] }) : json({ name: "p", root: "/work/p" }),
+      ),
+    );
+    wrap(<BushingDesignRuns />);
+    expect(await screen.findByText("formamech mcp serve --workspace /work/p")).toBeTruthy();
   });
 });

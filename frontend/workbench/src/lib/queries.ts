@@ -18,6 +18,12 @@ export const useJobs = () =>
 export const useFiles = (suffixes: string[] = []) =>
   useQuery({ queryKey: ["files", suffixes.join(",")], queryFn: () => api.files(suffixes) });
 export const useLedger = () => useQuery({ queryKey: ["ledger"], queryFn: () => api.ledger(200) });
+/**
+ * Runs of every client of the project. Polled, because an agent over MCP or the CLI can add one at any time
+ * without the Workbench knowing.
+ */
+export const useRuns = () =>
+  useQuery({ queryKey: ["runs"], queryFn: () => api.runs(200), refetchInterval: 10_000 });
 export const useSession = () => useQuery({ queryKey: ["session"], queryFn: api.session });
 export const useDoctor = () => useQuery({ queryKey: ["doctor"], queryFn: api.doctor });
 export const useReferenceSolvers = () =>
@@ -49,6 +55,7 @@ const PROJECT_VIEWS = [
   "files",
   "session",
   "ledger",
+  "runs",
   "qualification",
   "discretization",
   "red-team",
@@ -83,4 +90,22 @@ export function useJobCompletionSync(): void {
     primed.current = true;
     if (changed) refreshProjectViews(qc);
   }, [jobs, qc]);
+}
+
+/**
+ * When another client of the project (an agent over MCP, the CLI) finishes a run, the project changed under the
+ * Workbench: a new part, a new design, new fields. Every derived view is refreshed, as after a job. Mounted once in
+ * the shell next to {@link useJobCompletionSync}; the Workbench's own runs are already covered by that.
+ */
+export function useOutsideRunSync(): void {
+  const qc = useQueryClient();
+  const runs = useRuns().data?.runs;
+  const newest = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!runs) return;
+    const outside = runs.find((r) => r.origin !== "workbench");
+    const sha = outside?.entry_sha256 ?? null;
+    if (newest.current !== undefined && sha !== null && sha !== newest.current) refreshProjectViews(qc);
+    newest.current = sha;
+  }, [runs, qc]);
 }

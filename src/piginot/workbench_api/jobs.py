@@ -287,6 +287,8 @@ class JobStore:
             str(self.max_fem_solves),
             "--max-dofs",
             str(self.max_dofs),
+            "--client",
+            "workbench",
         ]
         if job.get("dry_run"):
             argv.append("--dry-run")
