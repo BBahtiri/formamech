@@ -127,7 +127,7 @@ export function EdgeRuntimeView({ result }: { result: EdgeRuntime }) {
                 , treating the inputs as states driven by your command.
               </>
             ) : (
-              "No limit was set, so the filter passes the command through."
+              "No limit was set, so inside the region the filter passes the command through; outside it still holds."
             )}
           </span>
         </div>

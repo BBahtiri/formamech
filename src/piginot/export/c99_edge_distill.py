@@ -414,7 +414,7 @@ def _warnings(manifest: Mapping[str, Any]) -> list[str]:
         )
     if not guard["active"]:
         out.append(
-            "no guard limit was set, so the safety filter never modifies the command"
+            "no guard limit was set, so the safety filter only holds outside the guard region"
         )
     if not manifest["parity"].get("passed", False):
         out.append("the compiled C did not match the PyTorch head; do not deploy it")
