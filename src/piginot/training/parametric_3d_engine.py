@@ -93,6 +93,12 @@ from piginot.training.energy_engine_3d import (
     _volumetric_quadrature_3d,
     lifted_displacement_and_gradient,
 )
+from piginot.training.parametric_3d_progress import (
+    TrainingControl,
+    TrainingStoppedAtTimeLimit,
+    array_digest,
+    binding_hash,
+)
 from piginot.training.preconditioned_pino import (
     MeshHelmholtzPreconditioner,
     PreconditionerKind,
@@ -312,6 +318,44 @@ def _build_fem_request(
     )
 
 
+def _training_binding(
+    spec: ParametricCadSpec3D,
+    physics: Parametric3DPhysicsConfig,
+    train_instances: Sequence[ParametricInstance3D],
+    op_cfg: Surface3DConfig,
+    t_cfg: Parametric3DTrainingConfig,
+    dtype: torch.dtype,
+    solver: object,
+) -> str:
+    """Hash of everything that defines a training run, to bind kept progress to it."""
+    return binding_hash(
+        {
+            "spec": spec.name,
+            "physics": physics.document(),
+            "instances": [
+                {
+                    "parameters": {
+                        k: float(v) for k, v in sorted(inst.parameters.items())
+                    },
+                    "mesh": array_digest(
+                        inst.imported.mesh.nodes, inst.imported.mesh.cells
+                    ),
+                    "clamped": sorted(str(t) for t in inst.clamped_face_tags),
+                    "loaded": sorted(str(t) for t in inst.loaded_face_tags),
+                }
+                for inst in train_instances
+            ],
+            "operator_config": asdict(op_cfg),
+            "training": training_settings_document(t_cfg),
+            "preconditioning": repr(t_cfg.preconditioning),
+            "compute": repr(t_cfg.compute_config),
+            "dtype": str(dtype),
+            "solver": f"{type(solver).__module__}.{type(solver).__qualname__}",
+            "torch": torch.__version__,
+        }
+    )
+
+
 def train_parametric_3d_operator(
     spec: ParametricCadSpec3D,
     physics: Parametric3DPhysicsConfig,
@@ -321,8 +365,15 @@ def train_parametric_3d_operator(
     training_config: Parametric3DTrainingConfig | None = None,
     dtype: torch.dtype = torch.float64,
     backend: TorchFemBackend3D | None = None,
+    control: TrainingControl | None = None,
 ) -> Parametric3DBundle:
-    """Train one GALE ``Surface3DEnergyOperator`` across heterogeneous 3D CAD meshes."""
+    """Train one GALE ``Surface3DEnergyOperator`` across heterogeneous 3D CAD meshes.
+
+    ``control`` (optional) gives a deadline, charges each FEM anchor solve and each
+    epoch as it runs, and keeps the progress of a run that would pass the deadline:
+    it then raises :class:`~piginot.training.parametric_3d_progress.TrainingStoppedAtTimeLimit`
+    and the next call with the same inputs continues where it stopped.
+    """
     if len(train_instances) < 2:
         raise ValueError(
             "train_parametric_3d_operator requires >= 2 TRAIN 3D CAD variants"
@@ -362,6 +413,33 @@ def train_parametric_3d_operator(
         )
 
     operator = Surface3DEnergyOperator(op_cfg).to(dtype=dtype, device=device)
+    solver = TorchFemBackend3D() if backend is None else backend
+    store = (
+        None
+        if control is None
+        else control.bind(
+            _training_binding(
+                spec, physics, train_instances, op_cfg, t_cfg, dtype, solver
+            )
+        )
+    )
+    anchors_total = len(train_instances) if t_cfg.use_fem_supervision else 0
+    anchors_done = 0
+
+    def _stop(what: str, epochs_done: int) -> TrainingStoppedAtTimeLimit:
+        session.abort()
+        return TrainingStoppedAtTimeLimit(
+            f"training stopped before the call's time limit during the {what}: "
+            f"{anchors_done} of {anchors_total} FEM anchors and {epochs_done} of "
+            f"{t_cfg.epochs} epochs are done"
+            + (" and kept" if store is not None else ""),
+            {
+                "anchors_done": anchors_done,
+                "anchors_total": anchors_total,
+                "epochs_done": epochs_done,
+                "epochs_total": t_cfg.epochs,
+            },
+        )
 
     # Precompute surface GALE tensors, 3D ADF liftings, quadrature & optional FEM anchors
     surf_items: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] = []
@@ -369,7 +447,6 @@ def train_parametric_3d_operator(
     quad_data: list[tuple[torch.Tensor, torch.Tensor, float]] = []
     nodes_list: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] = []
     fem_targets: list[torch.Tensor | None] = []
-    solver = TorchFemBackend3D() if backend is None else backend
 
     for inst in train_instances:
         mesh = inst.imported.mesh
@@ -401,16 +478,28 @@ def train_parametric_3d_operator(
         nodes_list.append((n_t, n_sc, n_off, f_ext))
 
         if t_cfg.use_fem_supervision:
-            fem_res = solver.solve(_build_fem_request(inst, physics))
-            if not fem_res.converged:
-                session.abort()
-                raise RuntimeError(
-                    f"3D FEM anchor failed on {inst.instance_id}: {fem_res.reason}"
-                )
+            key = array_digest(mesh.nodes, mesh.cells)
+            u_anchor = None if store is None else store.anchor(key)
+            if u_anchor is None:
+                if control is not None and not control.room_for_a_solve():
+                    raise _stop("FEM anchor solves", 0)
+                if control is not None and control.charge_solve is not None:
+                    control.charge_solve(1)
+                solve_started = time.monotonic()
+                fem_res = solver.solve(_build_fem_request(inst, physics))
+                if control is not None:
+                    control.timed_solve(solve_started)
+                if not fem_res.converged:
+                    session.abort()
+                    raise RuntimeError(
+                        f"3D FEM anchor failed on {inst.instance_id}: {fem_res.reason}"
+                    )
+                u_anchor = np.asarray(fem_res.nodal_displacement, dtype=np.float64)
+                if store is not None:
+                    store.save_anchor(key, u_anchor)
+            anchors_done += 1
             fem_targets.append(
-                torch.tensor(
-                    fem_res.nodal_displacement, dtype=dtype, device=device
-                ).unsqueeze(0)
+                torch.tensor(u_anchor, dtype=dtype, device=device).unsqueeze(0)
             )
         else:
             fem_targets.append(None)
@@ -433,6 +522,44 @@ def train_parametric_3d_operator(
     loss_history: list[float] = []
     pre_cfg = t_cfg.preconditioning
     use_pre_pino = pre_cfg is not None and pre_cfg.kind is not PreconditionerKind.NONE
+
+    # A run stopped at a time limit saved everything the next epoch depends on
+    # (weights, optimizer, schedule, random streams, losses), so continuing gives
+    # the same bundle as an uninterrupted run.
+    resumed = None if store is None else store.checkpoint("cpu")
+    start_epoch = 0
+    if resumed is not None:
+        operator.load_state_dict(resumed["operator"])
+        optimizer.load_state_dict(resumed["optimizer"])
+        scheduler.load_state_dict(resumed["scheduler"])
+        gen.set_state(resumed["gen"])
+        torch.set_rng_state(resumed["torch_rng"])
+        loss_history = [float(v) for v in resumed["loss_history"]]
+        start_epoch = int(resumed["epoch"])
+
+    def _before_epoch(
+        epoch: int, best: tuple[float, dict[str, torch.Tensor]] | None = None
+    ) -> float:
+        """Stop (keeping the run) when the next epoch would pass the deadline."""
+        if control is not None and not control.room_for_an_epoch():
+            if store is not None:
+                store.save_checkpoint(
+                    {
+                        "epoch": epoch,
+                        "operator": operator.state_dict(),
+                        "optimizer": optimizer.state_dict(),
+                        "scheduler": scheduler.state_dict(),
+                        "gen": gen.get_state(),
+                        "torch_rng": torch.get_rng_state(),
+                        "loss_history": list(loss_history),
+                        "best_energy": None if best is None else best[0],
+                        "best_state": None if best is None else best[1],
+                    }
+                )
+            raise _stop("training epochs", epoch)
+        if control is not None and control.charge_epochs is not None:
+            control.charge_epochs(1)
+        return time.monotonic()
 
     if use_pre_pino and pre_cfg is not None:
         tet_grads = [
@@ -484,8 +611,14 @@ def train_parametric_3d_operator(
 
         best_energy = float("inf")
         best_state = {k: v.detach().clone() for k, v in operator.state_dict().items()}
+        if resumed is not None and resumed.get("best_state") is not None:
+            best_energy = float(resumed["best_energy"])
+            best_state = {
+                k: v.to(device=device) for k, v in resumed["best_state"].items()
+            }
 
-        for _ in range(t_cfg.epochs):
+        for epoch in range(start_epoch, t_cfg.epochs):
+            epoch_started = _before_epoch(epoch, (best_energy, best_state))
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(c_cfg):
                 enc_all = operator.encode_surface(
@@ -528,6 +661,8 @@ def train_parametric_3d_operator(
             optimizer.step()
             scheduler.step()
             loss_history.append(loss_val)
+            if control is not None:
+                control.timed_epoch(epoch_started)
 
         operator.load_state_dict(best_state)
         if pre_cfg.kind is PreconditionerKind.SOBOLEV_LBFGS and pre_cfg.lbfgs_steps > 0:
@@ -595,7 +730,8 @@ def train_parametric_3d_operator(
             except RuntimeError:
                 operator.load_state_dict(best_state)
     else:
-        for _ in range(t_cfg.epochs):
+        for epoch in range(start_epoch, t_cfg.epochs):
+            epoch_started = _before_epoch(epoch)
             optimizer.zero_grad(set_to_none=True)
             with autocast_context(c_cfg):
                 enc_all = operator.encode_surface(
@@ -675,6 +811,8 @@ def train_parametric_3d_operator(
             optimizer.step()
             scheduler.step()
             loss_history.append(loss_val)
+            if control is not None:
+                control.timed_epoch(epoch_started)
 
     session.complete()
     operator = operator.to(device="cpu")
@@ -709,6 +847,9 @@ def train_parametric_3d_operator(
             if t_cfg.use_fem_supervision
             else "variational-energy-label-free"
         )
+    if store is not None:
+        # Done: the kept anchors and checkpoint have served their purpose.
+        store.clear()
     return Parametric3DBundle(
         spec=spec,
         physics=physics,
