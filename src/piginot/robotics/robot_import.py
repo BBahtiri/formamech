@@ -239,13 +239,21 @@ def parse_urdf(
             for g in (_urdf_geometry(v) for v in el.findall("visual"))
             if g is not None
         )
+        collision = tuple(
+            g
+            for g in (_urdf_geometry(v) for v in el.findall("collision"))
+            if g is not None
+        )
         if not geometry:
-            geometry = tuple(
-                g
-                for g in (_urdf_geometry(v) for v in el.findall("collision"))
-                if g is not None
+            geometry = collision
+        links.append(
+            Link(
+                lname,
+                _urdf_inertial(el.find("inertial"), lname),
+                geometry,
+                collision,
             )
-        links.append(Link(lname, _urdf_inertial(el.find("inertial"), lname), geometry))
+        )
     joints: list[Joint] = []
     pinned: list[str] = []
     for el in root.findall("joint"):
@@ -390,6 +398,40 @@ class _MjcfDefaults:
         merged = dict(self.classes.get(cls, {}).get(tag, {}))
         merged.update({k: v for k, v in el.attrib.items()})
         return merged
+
+
+def _mjcf_mesh_assets(
+    root: ET.Element, compiler: ET.Element | None, defaults: _MjcfDefaults
+) -> dict[str, tuple[str, tuple[float, ...]]]:
+    """Mesh asset name -> (file path relative to the MJCF file, scale)."""
+    folder = ""
+    if compiler is not None:
+        folder = compiler.get("meshdir") or compiler.get("assetdir") or ""
+    out: dict[str, tuple[str, tuple[float, ...]]] = {}
+    for el in root.findall("asset/mesh"):
+        attrs = defaults.attrs(el.get("class", "main"), "mesh", el)
+        file = attrs.get("file", "")
+        if not file:
+            continue
+        name = (
+            attrs.get("name")
+            or file.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        )
+        path = f"{folder.rstrip('/')}/{file}" if folder else file
+        scale = _floats(attrs.get("scale"), 3, "mesh scale", (1.0, 1.0, 1.0))
+        out[name] = (path, scale)
+    return out
+
+
+def _mj_collides(attrs: Mapping[str, str]) -> bool:
+    """MuJoCo collides a geom when its contype or conaffinity is non-zero (both default 1)."""
+    try:
+        return (
+            int(attrs.get("contype", "1")) != 0
+            or int(attrs.get("conaffinity", "1")) != 0
+        )
+    except ValueError:
+        return True
 
 
 def _read_defaults(root: ET.Element) -> _MjcfDefaults:
@@ -621,6 +663,7 @@ def parse_mjcf(
         comp.inertia_from_geom = c_el.get("inertiafromgeom", "auto")
         comp.autolimits = c_el.get("autolimits", "true") != "false"
     defaults = _read_defaults(root)
+    mesh_assets = _mjcf_mesh_assets(root, c_el, defaults)
     world = root.find("worldbody")
     if world is None:
         raise RobotImportError("the MJCF file has no <worldbody>")
@@ -724,9 +767,23 @@ def parse_mjcf(
             LinkGeometry(g.kind, shift.compose(g.origin), g.size_m, g.mesh_file)
             for g, _ in body.geoms
         )
+        collision = tuple(
+            LinkGeometry(
+                g.kind,
+                shift.compose(g.origin),
+                mesh_assets.get(g.mesh_file, ("", ()))[1]
+                if g.kind == "mesh"
+                else g.size_m,
+                mesh_assets.get(g.mesh_file, (g.mesh_file, ()))[0]
+                if g.kind == "mesh"
+                else "",
+            )
+            for g, attrs in body.geoms
+            if _mj_collides(attrs)
+        )
         inertial = body.inertial.transformed(shift)
         if not body.joints:
-            links.append(Link(body.name, inertial, geometry))
+            links.append(Link(body.name, inertial, geometry, collision))
             joints_out.append(
                 Joint(f"{body.name}_fixed", "fixed", parent_link, body.name, pose)
             )
@@ -744,7 +801,9 @@ def parse_mjcf(
                     _mj_joint(attrs, prev_link, link_name, origin, comp, effort)
                 )
                 links.append(
-                    Link(link_name, inertial, geometry) if is_last else Link(link_name)
+                    Link(link_name, inertial, geometry, collision)
+                    if is_last
+                    else Link(link_name)
                 )
                 prev_link, prev_anchor = link_name, anchors[k]
         for child in body.children:
@@ -886,19 +945,34 @@ def parse_robot(
 
 
 def load_robot_file(
-    path: Path, *, source_path: str = "", fix_floating_base: bool = False
+    path: Path,
+    *,
+    source_path: str = "",
+    fix_floating_base: bool = False,
+    mesh_root: Path | None = None,
 ) -> RobotModel:
-    """Read a URDF or MJCF file from disk."""
+    """Read a URDF or MJCF file from disk.
+
+    Collision meshes the file names are read from next to it, never from outside
+    ``mesh_root`` (default: the robot file's folder), and each becomes the capsule that holds it.
+    """
+    from piginot.robotics.collision import attach_mesh_capsules
+
     if path.stat().st_size > MAX_ROBOT_FILE_BYTES:
         raise RobotImportError(
             f"the robot file is {path.stat().st_size} bytes; the limit is "
             f"{MAX_ROBOT_FILE_BYTES}"
         )
-    return parse_robot(
+    model = parse_robot(
         path.read_bytes(),
         source_path=source_path or path.name,
         fix_floating_base=fix_floating_base,
     )
+    if any(g.kind == "mesh" for lk in model.links for g in lk.collision):
+        model, _ = attach_mesh_capsules(
+            model, path.resolve().parent, mesh_root or path.resolve().parent
+        )
+    return model
 
 
 def load_builtin_robot(name: str) -> RobotModel:

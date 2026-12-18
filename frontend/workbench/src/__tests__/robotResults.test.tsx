@@ -109,6 +109,46 @@ describe("bring your own robot", () => {
     expect(screen.getByText("64% of the gains")).toBeInTheDocument();
   });
 
+  it("shows self-collision only for robots whose file has collision shapes", () => {
+    // The demo arm has none, so nothing is claimed about it.
+    wrap(<RobotPoseView result={pose} />);
+    expect(screen.queryByText("Closest between its own links")).not.toBeInTheDocument();
+    expect(screen.queryByText("touches itself")).not.toBeInTheDocument();
+    const touching = {
+      pairs_checked: 329,
+      pairs_touching_at_home: ["left_shoulder_roll_link / torso_link"],
+      pairs_touching_at_start: [],
+      shape_sources: { collision: 31, unread_mesh: 0 },
+      min_clearance_mm: -12.5,
+      closest_links: ["torso_link", "left_elbow_link"],
+      at_step: 4,
+      first_contact_step: 3,
+      in_collision: true,
+    };
+    wrap(<RobotPoseView result={{ ...pose, self_collision: touching }} />);
+    expect(screen.getByText("touches itself")).toBeInTheDocument();
+    expect(screen.getByText("-12.5 mm")).toBeInTheDocument();
+    expect(screen.getByText(/torso_link and left_elbow_link; 329 link pairs checked as capsules, 1 touching by design left out/)).toBeInTheDocument();
+    wrap(<RobotReachView run={{ ...reach, self_collision: touching }} />);
+    expect(screen.getByText("touches itself at update 3")).toBeInTheDocument();
+  });
+
+  it("charts the clearance between the robot's own links when the MPC filter keeps them apart", () => {
+    const checks = { pairs_checked: 329, pairs_touching_at_home: [], pairs_touching_at_start: [], shape_sources: { collision: 31, unread_mesh: 0 } };
+    const run: RobotMpc = {
+      ...mpc,
+      self_collision: { checked: true, ...checks },
+      closed_loop: { ...mpc.closed_loop, self_clearance_mm: [40, 10, 0.8], min_self_clearance_mm: 0.8, self_collided: false },
+      unfiltered: mpc.unfiltered && { ...mpc.unfiltered, self_clearance_mm: [40, 5, -8.5], min_self_clearance_mm: -8.5, self_collided: true },
+    };
+    wrap(<RobotMpcView run={mpc} />);
+    expect(screen.queryByRole("img", { name: /Clearance between the robot's own links over time/ })).not.toBeInTheDocument();
+    wrap(<RobotMpcView run={run} />);
+    expect(screen.getByText("0.8 mm")).toBeInTheDocument();
+    expect(screen.getByText(/-8.5 mm without the filter; 329 link pairs checked as capsules/)).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Clearance between the robot's own links over time/ })).toBeInTheDocument();
+  });
+
   it("shows the mounted part's mass", () => {
     const mount: RobotMount = {
       schema: "formamech.robot-mounted-part-v1",

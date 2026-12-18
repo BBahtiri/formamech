@@ -295,6 +295,8 @@ export interface RobotImport {
     warnings: string[];
   };
   home_drawing: RobotDrawing;
+  /** Which link pairs the pose check, reach and MPC check for self-collision. */
+  self_collision?: RobotSelfCollisionChecks;
   /** Whether torques and MPC can run: every moving joint has to carry some mass. */
   dynamics: { ready: boolean; massless_links: string[] };
 }
@@ -306,6 +308,25 @@ export interface RobotLimitRow {
   lower: number | null;
   upper: number | null;
   inside_limits: boolean;
+}
+
+/** Which of the robot's own links were checked against each other, and what was found. */
+export interface RobotSelfCollisionChecks {
+  pairs_checked: number;
+  /** Pairs whose capsules overlap with every joint at home: touching by design, not checked. */
+  pairs_touching_at_home: string[];
+  /** Pairs whose capsules overlap where the run starts: capsule overshoot, not checked. */
+  pairs_touching_at_start: string[];
+  /** Links with collision shapes, and links with a collision mesh that was not read. */
+  shape_sources: { collision: number; unread_mesh: number };
+}
+
+export interface RobotSelfCollision extends RobotSelfCollisionChecks {
+  min_clearance_mm: number | null;
+  closest_links: string[] | null;
+  at_step?: number;
+  first_contact_step: number | null;
+  in_collision: boolean;
 }
 
 export interface RobotPose {
@@ -322,6 +343,7 @@ export interface RobotPose {
   position_rank: number;
   drawing: RobotDrawing;
   payload_kg: number;
+  self_collision?: RobotSelfCollision;
   dynamics:
     | { available: false; reason: string }
     | {
@@ -394,6 +416,8 @@ export interface RobotReach {
   tolerance_mm: number;
   reached: boolean;
   collided: boolean;
+  /** Reported along the path; reaching does not steer around the robot's own links. */
+  self_collision?: RobotSelfCollision;
   at_joint_limit: boolean[];
   mean_step_ms: number;
   scope: string;
@@ -410,6 +434,10 @@ export interface RobotLoop {
   clearance_mm: number[] | null;
   violated: boolean;
   min_clearance_mm: number | null;
+  /** Capsule clearance between the robot's own links, when they are checked. */
+  self_clearance_mm?: number[] | null;
+  min_self_clearance_mm?: number | null;
+  self_collided?: boolean;
   final_joint_error: number[];
   max_joint_error_final: number;
   max_solve_ms: number;
@@ -442,6 +470,7 @@ export interface RobotMpc {
   floor_z_mm: number | null;
   keep_out: { center_mm: number[]; radius_mm: number } | null;
   monitored_links: string[];
+  self_collision?: { checked: false } | ({ checked: true } & RobotSelfCollisionChecks);
   safety_margin_mm: number;
   /** 1 unless coupled joints needed softer hold gains for the filter's backup to stay stable. */
   backup_gain_scale?: number;

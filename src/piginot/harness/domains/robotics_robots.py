@@ -166,6 +166,7 @@ def _safe_name(value: Any) -> str:
 
 def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     def _import(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.robotics.collision import SelfCollision
         from piginot.robotics.rigid_body import KinematicTree
         from piginot.robotics.robot_import import (
             load_builtin_robot,
@@ -191,6 +192,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 src,
                 source_path=ctx.relative_path(src),
                 fix_floating_base=bool(args.get("fix_floating_base", False)),
+                mesh_root=ctx.workspace_root,
             )
         else:
             model = load_builtin_robot(str(builtin))
@@ -203,6 +205,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             "schema": "formamech.robot-import-v1",
             **saved,
             "summary": summary_document(model),
+            "self_collision": SelfCollision(model, tree).summary(),
             "dynamics": {
                 "ready": not tree.massless_bodies(),
                 "massless_links": list(tree.massless_bodies()),
@@ -235,8 +238,10 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "refused with a reason, except that fix_floating_base pins a floating or free "
                 "root joint where the file puts it (a humanoid on a stand); mimic joints, "
                 "transmissions, tendons and equality constraints are imported with a warning "
-                "that says what is left out. Mesh "
-                "geometry is referenced, not loaded. builtin 'demo_arm_6dof' is a 6-joint arm "
+                "that says what is left out. Drawing meshes are referenced, not loaded; "
+                "collision meshes (STL or OBJ, found next to the robot file in the project) "
+                "are read and covered by capsules for the self-collision check, and the result "
+                "says how many link pairs are checked. builtin 'demo_arm_6dof' is a 6-joint arm "
                 "that ships with FormaMech; robot_path wins when both are given."
             ),
             input_schema={
@@ -511,6 +516,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             else float(args["floor_z_mm"]),
             keep_out_center_mm=args.get("keep_out_center_mm"),
             keep_out_radius_mm=float(args.get("keep_out_radius_mm", 100.0)),
+            self_collision=bool(args.get("self_collision", True)),
             safety_filter=bool(args.get("safety_filter", True)),
             safety_margin_mm=float(args.get("safety_margin_mm", 5.0)),
             steps=int(args.get("steps", 100)),
@@ -533,7 +539,9 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "safety_filter on, each torque passes the rollout safety filter of "
                 "control.mpc_track, which rolls the robot forward under the lowest, middle and "
                 "highest payload of payload_range_kg with a braking backup and keeps the moving "
-                "link origins above floor_z_mm and outside the keep-out sphere; the unfiltered run "
+                "link origins above floor_z_mm and outside the keep-out sphere and, with "
+                "self_collision, the robot's links apart (capsules around the collision shapes of "
+                "the robot file, such as an arm and the torso); the unfiltered run "
                 "is returned alongside for comparison. Robots whose file gives no effort limits "
                 "need effort_limits. Runs about 10 to 60 s with the filter."
             ),
@@ -558,6 +566,15 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "floor_z_mm": {"type": "number"},
                     "keep_out_center_mm": _VEC3,
                     "keep_out_radius_mm": {"type": "number", "exclusiveMinimum": 0.0},
+                    "self_collision": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "Keep the robot's own links apart too (capsules around the "
+                            "collision shapes in the robot file). Off: only the floor and the "
+                            "keep-out sphere."
+                        ),
+                    },
                     "safety_filter": {"type": "boolean", "default": True},
                     "safety_margin_mm": {"type": "number", "minimum": 0.0},
                     "steps": {"type": "integer", "minimum": 5, "maximum": 400},
