@@ -13,6 +13,7 @@ import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.bundle_3d import register_bundle_3d_capabilities
+from piginot.harness.domains.edge_export import register_edge_export_capabilities
 from piginot.harness.domains.reference_solver import (
     register_capabilities as register_reference_solver_capabilities,
 )
@@ -1837,6 +1838,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all surrogate_governance capabilities into ``reg``."""
     _register_surrogate_opt_ingest_export_governance(reg)
     register_bundle_3d_capabilities(reg)
+    register_edge_export_capabilities(reg)
     register_reference_solver_capabilities(reg)
     _register_run2_reuse_economics(reg)
     _register_run2_amortized_identification(reg)
