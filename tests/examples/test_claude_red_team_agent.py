@@ -251,3 +251,13 @@ def test_real_mcp_server_offers_the_agent_tools_and_prompt(tmp_path: Path) -> No
     assert "surrogate.red_team_3d" in prompt
     assert "fem_budget=5" in prompt
     assert "budget" in json.loads(status)
+
+
+def test_a_pre_approved_retrain_is_said_up_front() -> None:
+    asked = agent.system_prompt(False)
+    approved = agent.system_prompt(True)
+    assert asked == agent.SYSTEM_PROMPT
+    assert "approves it at the terminal" in asked
+    assert "already approved" in approved and "without asking" in approved
+    assert "TRAINING_STOPPED_AT_TIME_LIMIT" in approved
+    assert "approves it at the terminal" not in approved
