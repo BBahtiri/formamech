@@ -32,6 +32,7 @@ def _keys(doc: Any, prefix: str = "") -> set[str]:
             out.add(prefix + k)
             if k not in {
                 "links",
+                "link_rotations",
                 "inertia_sources",
             }:  # keyed by link name, not by schema
                 out |= _keys(v, prefix + k + ".")

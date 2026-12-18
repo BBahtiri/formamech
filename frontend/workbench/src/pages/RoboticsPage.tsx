@@ -26,6 +26,7 @@ import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../componen
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
 import { Tabs } from "../kit";
+import { RobotSelectionProvider, useRobotSelection } from "../lib/robotSelection";
 import { PageView } from "./PageView";
 
 const CONTROLLERS = [
@@ -199,6 +200,17 @@ function Controllers() {
 /** The same planner, filters and IK as the built-in plants, on a robot the user brings. */
 function YourRobot() {
   return (
+    <RobotSelectionProvider>
+      <YourRobotSteps />
+    </RobotSelectionProvider>
+  );
+}
+
+function YourRobotSteps() {
+  const sel = useRobotSelection();
+  const holds = sel?.patchFor(false);
+  const grip = sel?.patchFor(true);
+  return (
     <div className="stack">
       <CapabilityTool
         capability="robotics.import_robot"
@@ -206,7 +218,8 @@ function YourRobot() {
         intro={
           <>
             Upload a URDF or MuJoCo MJCF file with the file picker, or keep the built-in six-joint demo arm. The robot is
-            saved in the project with a hash, and every step below works on that saved robot. Anything FormaMech cannot
+            saved in the project with a hash, and every step below works on that saved robot. Its meshes are saved for the
+            3D view, where you can pick a hand or fingertip for the grip check or a joint to hold still. Anything FormaMech cannot
             model faithfully (a floating base, ball joints, included files) is refused with the reason, and what it leaves
             out (mimic joints, transmissions, tendons) is listed after the import.
           </>
@@ -217,6 +230,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="robotics.robot_pose"
+        {...(holds ? { patch: holds } : {})}
         title="2. Check a pose and a payload"
         intro={
           <>
@@ -261,6 +275,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="control.robot_reach_clik"
+        {...(holds ? { patch: holds } : {})}
         title="5. Reach a target around an obstacle"
         intro={
           <>
@@ -282,6 +297,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="control.robot_mpc_track"
+        {...(holds ? { patch: holds } : {})}
         title="6. Drive it with MPC behind the safety filter"
         intro={
           <>
@@ -308,6 +324,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="robotics.robot_grip_check"
+        {...(grip ? { patch: grip } : {})}
         title="7. Check a grip"
         intro={
           <>

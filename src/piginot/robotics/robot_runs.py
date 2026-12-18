@@ -189,10 +189,11 @@ def limit_report(model: RobotModel, q: FloatArray) -> list[dict[str, Any]]:
 def robot_drawing(
     model: RobotModel, tree: KinematicTree, q: FloatArray
 ) -> dict[str, Any]:
-    """Link origins in mm and the joint segments between them: enough to draw a stick figure."""
+    """Link origins in mm, their rotations and the joint segments: a stick figure or a 3D view."""
     names = tuple(lk.name for lk in model.links)
-    _, pos = tree.link_poses(q, names)
+    rot, pos = tree.link_poses(q, names)
     p = pos[0].numpy() * MM_PER_M
+    r = rot[0].numpy()
     index = {n: i for i, n in enumerate(names)}
     segments = [
         {
@@ -207,6 +208,10 @@ def robot_drawing(
     ]
     return {
         "links": {n: [float(v) for v in p[i]] for n, i in index.items()},
+        # World rotation of each link frame, row-major 3x3, for the 3D view.
+        "link_rotations": {
+            n: [round(float(v), 9) for v in r[i].reshape(-1)] for n, i in index.items()
+        },
         "segments": segments,
         "mounted_parts": [mp.link for mp in model.mounted_parts],
     }
