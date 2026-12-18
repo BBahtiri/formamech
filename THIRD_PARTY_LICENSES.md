@@ -28,6 +28,7 @@ or PSF-compatible licenses. Zero GPL or AGPL packages are permitted in these ext
 | `matplotlib` | PSF-based (Matplotlib) | `plot`, `all-mit` | Visualization |
 | `mcp` | MIT | `mcp`, `all-mit` | Model Context Protocol (2024-11-05) |
 | `onnx` / `onnxruntime` | Apache-2.0 / MIT | `export`, `all-mit` | Edge surrogate export |
+| `mujoco` (with `glfw` MIT, `PyOpenGL` BSD-3-Clause) | Apache-2.0 | `sim-mujoco` | Replays robot runs in MuJoCo as an independent check of the dynamics |
 | `pyamg` | MIT | `scale`, `all-mit` | Algebraic multigrid preconditioner |
 | `threadpoolctl` | BSD-3-Clause | `verify`, `all-mit` | Deterministic BLAS/OpenMP thread control |
 | `model-signing` | Apache-2.0 | `trust-sign` | OpenSSF Sigstore DSSE model provenance |

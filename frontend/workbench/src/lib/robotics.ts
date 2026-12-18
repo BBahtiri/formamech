@@ -451,6 +451,29 @@ export interface RobotLoop {
   final_drawing: RobotDrawing;
 }
 
+/** One MPC run replayed open loop in MuJoCo (robotics.mujoco_replay). */
+export interface RobotMujocoRun {
+  steps: number;
+  max_joint_difference: number[];
+  worst_joint: string | null;
+  max_joint_difference_any: number;
+  tool_difference_mm: number[];
+  max_tool_difference_mm: number;
+  mujoco_joint_positions: number[][];
+  mjcf_sha256: string;
+  mujoco_version: string;
+}
+
+export interface RobotMujocoReplay {
+  schema: "formamech.robot-mujoco-replay-v1";
+  runs: { closed_loop?: RobotMujocoRun; unfiltered?: RobotMujocoRun };
+  max_tool_difference_mm: number;
+  agrees: boolean;
+  agreement_tolerance_mm: number;
+  joint_units: string[];
+  scope: string;
+}
+
 export interface RobotMpc {
   schema: "formamech.robot-mpc-run-v1";
   robot: string;
@@ -467,6 +490,7 @@ export interface RobotMpc {
   true_payload_kg: number;
   true_payload_inside_range: boolean;
   assumed_payload_kg: number;
+  payload_offset_mm?: number[];
   floor_z_mm: number | null;
   keep_out: { center_mm: number[]; radius_mm: number } | null;
   monitored_links: string[];
@@ -477,6 +501,8 @@ export interface RobotMpc {
   initial_drawing: RobotDrawing;
   closed_loop: RobotLoop;
   unfiltered?: RobotLoop;
+  /** Present when the run was asked to replay itself in MuJoCo (mujoco_check). */
+  mujoco_replay?: RobotMujocoReplay;
   wall_time_s: number;
   scope: string;
 }
