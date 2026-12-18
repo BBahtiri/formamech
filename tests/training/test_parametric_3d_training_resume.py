@@ -82,12 +82,41 @@ def test_a_stopped_training_continues_to_the_same_bundle_and_pays_once(
 
 
 def test_kept_progress_serves_only_the_run_it_belongs_to(tmp_path: Path) -> None:
+    import torch
+
     store = TrainingProgressStore(tmp_path, "a" * 64)
-    store.save_checkpoint({"epoch": 1})
+    store.save_checkpoint({"epoch": 1}, {"w": torch.ones(2)})
     other = TrainingProgressStore(tmp_path, "a" * 32 + "b" * 32)
     with pytest.raises(ValueError, match="another run"):
         other.checkpoint()
-    assert store.checkpoint() is not None
+    kept = store.checkpoint()
+    assert kept is not None and kept.meta["epoch"] == 1
+    assert torch.equal(kept.tensors["w"], torch.ones(2))
+    # Only safetensors and JSON are written.
+    assert sorted(p.suffix for p in store.directory.iterdir()) == [
+        ".json",
+        ".safetensors",
+    ]
+
+
+def test_an_optimizer_state_round_trips_through_the_packed_form() -> None:
+    import torch
+
+    from piginot.training.parametric_3d_progress import pack_state, unpack_state
+
+    w = torch.nn.Parameter(torch.randn(3, dtype=torch.float64))
+    opt = torch.optim.Adam([w], lr=1e-2)
+    w.sum().backward()
+    opt.step()
+    state = {"optimizer": opt.state_dict(), "best": float("inf"), "pair": (1, 2)}
+    tensors: dict[str, torch.Tensor] = {}
+    doc = pack_state("s", state, tensors)
+    back = unpack_state(doc, tensors)
+    assert back["best"] == float("inf") and back["pair"] == (1, 2)
+    assert set(back["optimizer"]["state"]) == {0}
+    for name, value in opt.state_dict()["state"][0].items():
+        assert torch.equal(back["optimizer"]["state"][0][name], value)
+    assert back["optimizer"]["param_groups"] == opt.state_dict()["param_groups"]
 
 
 def test_an_anchor_is_kept_exactly(tmp_path: Path) -> None:

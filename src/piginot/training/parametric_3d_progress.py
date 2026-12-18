@@ -15,6 +15,8 @@ an uninterrupted run would have saved. Only the work that ran is charged.
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import os
 import shutil
 import time
@@ -26,11 +28,13 @@ from typing import Any, Final
 import numpy as np
 import torch
 from numpy.typing import ArrayLike, NDArray
+from safetensors.torch import load_file, save_file
 
 from piginot.contracts import canonical_json_bytes
 
 TRAINING_PROGRESS_SCHEMA: Final = "formamech.parametric-3d-training-progress-v1"
-_CHECKPOINT_NAME: Final = "checkpoint.pt"
+_CHECKPOINT_META: Final = "checkpoint.json"
+_CHECKPOINT_TENSORS: Final = "checkpoint.safetensors"
 
 
 class TrainingStoppedAtTimeLimit(RuntimeError):
@@ -64,7 +68,11 @@ def array_digest(*arrays: ArrayLike) -> str:
 
 @dataclass(slots=True)
 class TrainingProgressStore:
-    """FEM anchors and an epoch checkpoint of one run, in ``root/<binding>``."""
+    """FEM anchors and an epoch checkpoint of one run, in ``root/<binding>``.
+
+    Everything is written as safetensors (tensors) and JSON (the rest), never as
+    executable serialization, and the checkpoint names the run it belongs to.
+    """
 
     root: Path
     binding: str
@@ -74,44 +82,123 @@ class TrainingProgressStore:
         return self.root / self.binding[:32]
 
     def anchor(self, key: str) -> NDArray[np.float64] | None:
-        path = self.directory / f"anchor-{key}.npy"
+        path = self.directory / f"anchor-{key}.safetensors"
         if not path.is_file():
             return None
-        arr = np.load(path, allow_pickle=False)
-        return np.asarray(arr, dtype=np.float64)
+        values = load_file(str(path))["u"]
+        return np.asarray(values.numpy(), dtype=np.float64)
 
     def save_anchor(self, key: str, values: NDArray[Any]) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
-        tmp = self.directory / f".anchor-{key}.npy.tmp"
-        with tmp.open("wb") as fh:
-            np.save(fh, np.asarray(values, dtype=np.float64), allow_pickle=False)
-        os.replace(tmp, self.directory / f"anchor-{key}.npy")
+        tensor = torch.from_numpy(np.ascontiguousarray(values, dtype=np.float64))
+        _write_atomic(
+            self.directory / f"anchor-{key}.safetensors",
+            lambda tmp: save_file({"u": tensor}, str(tmp)),
+        )
 
-    def checkpoint(self, device: torch.device | str = "cpu") -> dict[str, Any] | None:
+    def checkpoint(self) -> TrainingCheckpoint | None:
         """The saved epoch checkpoint of this run, or ``None``.
 
-        Loaded with ``weights_only=True`` (tensors and plain containers only), and
-        refused unless it names this run's binding.
+        Refused unless it names this run's binding.
         """
-        path = self.directory / _CHECKPOINT_NAME
-        if not path.is_file():
+        meta_path = self.directory / _CHECKPOINT_META
+        tensor_path = self.directory / _CHECKPOINT_TENSORS
+        if not meta_path.is_file() or not tensor_path.is_file():
             return None
-        state = torch.load(path, map_location=device, weights_only=True)
-        if not isinstance(state, dict) or state.get("binding") != self.binding:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict) or meta.get("binding") != self.binding:
             raise ValueError(
                 "the saved training checkpoint belongs to another run; delete "
-                f"{path} to start over"
+                f"{self.directory} to start over"
             )
-        return state
+        return TrainingCheckpoint(meta=meta, tensors=load_file(str(tensor_path)))
 
-    def save_checkpoint(self, state: Mapping[str, Any]) -> None:
+    def save_checkpoint(
+        self, meta: Mapping[str, Any], tensors: Mapping[str, torch.Tensor]
+    ) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
-        tmp = self.directory / f".{_CHECKPOINT_NAME}.tmp"
-        torch.save({**dict(state), "binding": self.binding}, tmp)
-        os.replace(tmp, self.directory / _CHECKPOINT_NAME)
+        flat = {k: v.detach().to(device="cpu").contiguous() for k, v in tensors.items()}
+        _write_atomic(
+            self.directory / _CHECKPOINT_TENSORS,
+            lambda tmp: save_file(flat, str(tmp)),
+        )
+        body = {**dict(meta), "binding": self.binding}
+        _write_atomic(
+            self.directory / _CHECKPOINT_META,
+            lambda tmp: tmp.write_text(json.dumps(body, sort_keys=True), "utf-8"),
+        )
 
     def clear(self) -> None:
         shutil.rmtree(self.directory, ignore_errors=True)
+
+
+@dataclass(frozen=True, slots=True)
+class TrainingCheckpoint:
+    """A saved epoch checkpoint: JSON metadata and named tensors."""
+
+    meta: dict[str, Any]
+    tensors: dict[str, torch.Tensor]
+
+
+def _write_atomic(path: Path, write: Callable[[Path], object]) -> None:
+    tmp = path.with_name(f".{path.name}.tmp")
+    write(tmp)
+    os.replace(tmp, path)
+
+
+def pack_state(
+    prefix: str, state: Mapping[str, Any], tensors: dict[str, torch.Tensor]
+) -> Any:
+    """Move the tensors of a nested state dict into ``tensors``; return the rest.
+
+    Each tensor is replaced by ``{"__tensor__": key}``, so the remainder is plain
+    JSON and :func:`unpack_state` can rebuild the original structure.
+    """
+
+    def walk(path: str, value: Any) -> Any:
+        if isinstance(value, torch.Tensor):
+            tensors[path] = value
+            return {"__tensor__": path}
+        if isinstance(value, Mapping):
+            return {
+                "__map__": [
+                    [_key_doc(k), walk(f"{path}.{k}", v)] for k, v in value.items()
+                ]
+            }
+        if isinstance(value, tuple):
+            return {"__tuple__": [walk(f"{path}.{i}", v) for i, v in enumerate(value)]}
+        if isinstance(value, list):
+            return [walk(f"{path}.{i}", v) for i, v in enumerate(value)]
+        if isinstance(value, float) and not math.isfinite(value):
+            return {"__float__": repr(value)}
+        return value
+
+    return walk(prefix, state)
+
+
+def unpack_state(doc: Any, tensors: Mapping[str, torch.Tensor]) -> Any:
+    """Inverse of :func:`pack_state`."""
+    if isinstance(doc, dict):
+        if "__tensor__" in doc:
+            return tensors[str(doc["__tensor__"])]
+        if "__map__" in doc:
+            return {_key_value(k): unpack_state(v, tensors) for k, v in doc["__map__"]}
+        if "__tuple__" in doc:
+            return tuple(unpack_state(v, tensors) for v in doc["__tuple__"])
+        if "__float__" in doc:
+            return float(doc["__float__"])
+    if isinstance(doc, list):
+        return [unpack_state(v, tensors) for v in doc]
+    return doc
+
+
+def _key_doc(key: Any) -> Any:
+    # Optimizer state is keyed by parameter index (an int); keep the type.
+    return {"__int__": key} if isinstance(key, int) else str(key)
+
+
+def _key_value(doc: Any) -> Any:
+    return int(doc["__int__"]) if isinstance(doc, dict) else str(doc)
 
 
 @dataclass(slots=True)
@@ -161,9 +248,12 @@ class TrainingControl:
 
 __all__ = (
     "TRAINING_PROGRESS_SCHEMA",
+    "TrainingCheckpoint",
     "TrainingControl",
     "TrainingProgressStore",
     "TrainingStoppedAtTimeLimit",
     "array_digest",
     "binding_hash",
+    "pack_state",
+    "unpack_state",
 )

@@ -98,6 +98,8 @@ from piginot.training.parametric_3d_progress import (
     TrainingStoppedAtTimeLimit,
     array_digest,
     binding_hash,
+    pack_state,
+    unpack_state,
 )
 from piginot.training.preconditioned_pino import (
     MeshHelmholtzPreconditioner,
@@ -526,7 +528,10 @@ def train_parametric_3d_operator(
     # A run stopped at a time limit saved everything the next epoch depends on
     # (weights, optimizer, schedule, random streams, losses), so continuing gives
     # the same bundle as an uninterrupted run.
-    resumed = None if store is None else store.checkpoint("cpu")
+    kept = None if store is None else store.checkpoint()
+    resumed: dict[str, Any] | None = (
+        None if kept is None else unpack_state(kept.meta["state"], kept.tensors)
+    )
     start_epoch = 0
     if resumed is not None:
         operator.load_state_dict(resumed["operator"])
@@ -543,7 +548,9 @@ def train_parametric_3d_operator(
         """Stop (keeping the run) when the next epoch would pass the deadline."""
         if control is not None and not control.room_for_an_epoch():
             if store is not None:
-                store.save_checkpoint(
+                tensors: dict[str, torch.Tensor] = {}
+                state = pack_state(
+                    "s",
                     {
                         "epoch": epoch,
                         "operator": operator.state_dict(),
@@ -554,8 +561,10 @@ def train_parametric_3d_operator(
                         "loss_history": list(loss_history),
                         "best_energy": None if best is None else best[0],
                         "best_state": None if best is None else best[1],
-                    }
+                    },
+                    tensors,
                 )
+                store.save_checkpoint({"state": state}, tensors)
             raise _stop("training epochs", epoch)
         if control is not None and control.charge_epochs is not None:
             control.charge_epochs(1)
