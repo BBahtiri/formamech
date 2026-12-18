@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { BushingLink } from "../components/BushingLink";
 import { CapabilityTool } from "../components/CapabilityTool";
+import { EdgeRuntimeExport } from "../components/EdgeRuntimeExport";
 import { ExportCard } from "../components/ExportCard";
 import { FmuExport } from "../components/FmuExport";
 import { ReadinessCard } from "../components/ReadinessCard";
@@ -37,6 +38,10 @@ export function DeliverPage() {
           <section className="stack">
             <h2>Export a surrogate as FMU</h2>
             <FmuExport />
+          </section>
+          <section className="stack">
+            <h2>Put a surrogate on a controller</h2>
+            <EdgeRuntimeExport />
           </section>
           <section className="stack">
             <h2>Hand a material to your solver</h2>

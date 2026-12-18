@@ -1,0 +1,191 @@
+{
+  "bundle_manifest_sha256": "4703d731750a96757cdeffc64a3f1756f3a0be607515b7fd55f397992f04145c",
+  "bundle_path": "bundle",
+  "claim_level": "NOT_VERIFIED",
+  "distillation": {
+    "calibration_designs": 25,
+    "calibration_max_error": [
+      {
+        "output": "peak_von_mises_mpa",
+        "unit": "MPa",
+        "value": 0.0015334343514585395
+      },
+      {
+        "output": "max_displacement_mm",
+        "unit": "mm",
+        "value": 0.0002888003296514924
+      }
+    ],
+    "calibration_refused": 15,
+    "coverage": 0.95,
+    "hidden": 16,
+    "margin": [
+      {
+        "output": "peak_von_mises_mpa",
+        "unit": "MPa",
+        "value": 0.0015334343514585395
+      },
+      {
+        "output": "max_displacement_mm",
+        "unit": "mm",
+        "value": 0.0016401931425622726
+      }
+    ],
+    "train_rmse_standardised": 0.00028356753893916,
+    "training_designs": 36,
+    "training_refused": 28
+  },
+  "efmi": {
+    "estimate_note": "FLOP count divided by the profile's clock rate and FLOPs per cycle; an estimate for the target, not a measurement",
+    "estimated_exec_us": 3.625,
+    "static_ram_bytes": 1064,
+    "target_mcu": "arm-cortex-m7-fpu",
+    "within_ram_budget": true,
+    "within_timing_budget": true
+  },
+  "files": [
+    {
+      "path": "c99/plate.h",
+      "sha256": "221b24d721dea7db9751927f6321eb25156d26ed78592378d55862a9a80b8193"
+    },
+    {
+      "path": "c99/plate.c",
+      "sha256": "3e0221ed7b34c969d2da186598938ced22b8d8a8729cb77af4fd7e135534146b"
+    },
+    {
+      "path": "c99/plate_manifest.json",
+      "sha256": "7d1b38b10407d0bf70ea1cd0994773a6f7e91b67c462567719ec823fae6ec9d1"
+    },
+    {
+      "path": "c99/bench.c",
+      "sha256": "30c01043b912f7e2a5e02e323bb512ce4796022f92e82ccef9fe400e5949f0c7"
+    },
+    {
+      "path": "efmi/BehavioralModel/reference_vectors.json",
+      "sha256": "b626a84efb4357c866a832d73d7f409cd09146052dc34a632ff93d8fe1a01614"
+    },
+    {
+      "path": "efmi/ProductionCode/plate.c",
+      "sha256": "3e0221ed7b34c969d2da186598938ced22b8d8a8729cb77af4fd7e135534146b"
+    },
+    {
+      "path": "efmi/ProductionCode/plate.h",
+      "sha256": "221b24d721dea7db9751927f6321eb25156d26ed78592378d55862a9a80b8193"
+    },
+    {
+      "path": "efmi/ProductionCode/plate_manifest.json",
+      "sha256": "7d1b38b10407d0bf70ea1cd0994773a6f7e91b67c462567719ec823fae6ec9d1"
+    },
+    {
+      "path": "efmi/efmi_receipt.json",
+      "sha256": "88572d383f83ebb650df6c398bd0e87298ee83741b6c5904075ad3638a0e6b73"
+    },
+    {
+      "path": "efmi/manifest.xml",
+      "sha256": "5ea8c0e7ead2cbc8e57bd5286a783fead48612936b6c5a99637b701410cf122a"
+    }
+  ],
+  "guard": {
+    "active": true,
+    "limit": 0.03,
+    "ood_note": "the guard admits a ball around the designs the surrogate served (inputs scaled by their spread); the surrogate's own detector works on the meshed geometry and cannot run in C",
+    "ood_radius_normalised": 2.6081920325172923,
+    "output": "peak_von_mises_mpa",
+    "refusal_reasons": {
+      "OOD refused": 43
+    },
+    "refused_admitted_by_guard": 35,
+    "surrogate_refused": 43
+  },
+  "inputs": [
+    {
+      "lower": 16.0,
+      "name": "lx",
+      "unit": "mm",
+      "upper": 24.0
+    },
+    {
+      "lower": 10.0,
+      "name": "ly",
+      "unit": "mm",
+      "upper": 15.0
+    },
+    {
+      "lower": 1.6,
+      "name": "hole_radius",
+      "unit": "mm",
+      "upper": 3.4
+    }
+  ],
+  "latency": {
+    "batches": 200,
+    "bench_source": "bench.c",
+    "calls_per_batch": 500,
+    "compiler": "gcc",
+    "compiler_version": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "eval": {
+      "median_us": 0.40180499999999997,
+      "min_us": 0.394952,
+      "p99_us": 0.491642
+    },
+    "eval_and_filter": {
+      "median_us": 1.277834,
+      "min_us": 1.213696,
+      "p99_us": 1.362404
+    },
+    "flags": [
+      "-std=c99",
+      "-O2",
+      "-Wall",
+      "-Wextra"
+    ],
+    "machine": {
+      "machine": "x86_64",
+      "processor": "x86_64",
+      "python": "3.11.18",
+      "system": "Linux"
+    },
+    "measured": true
+  },
+  "manifest_file_sha256": "4eb45a8102d474cb717e6f6b3f9fc7e878f0857162672ea6a1c6901badaba9cf",
+  "manifest_path": "exports/c99/plate/plate.edge.json",
+  "manifest_sha256": "7daa454c795b3982b1dc50721427832dbbf231a1c887a2d6944cc19c38f201fd",
+  "name": "plate",
+  "output_dir": "exports/c99/plate",
+  "outputs": [
+    {
+      "name": "peak_von_mises_mpa",
+      "unit": "MPa"
+    },
+    {
+      "name": "max_displacement_mm",
+      "unit": "mm"
+    }
+  ],
+  "parity": {
+    "max_abs_error": 1.3877787807814457e-17,
+    "max_jacobian_error": 2.6020852139652106e-18,
+    "max_rel_error": 5.964621599077363e-16,
+    "native_compiler_used": "gcc",
+    "passed": true,
+    "receipt_sha256": "a0a4cad8739a20b442c91553268e2bbaba5164f7ea93c1dd57b0e6345d85a066",
+    "samples_checked": 25,
+    "tolerance": 1e-08
+  },
+  "precision": "double",
+  "qualification": null,
+  "runtime": {
+    "flops_per_step": 725,
+    "parameter_count": 370,
+    "receipt_sha256": "cc10ed2516536b4306ddc678957e5bdc2d5cb032d0c9095ad733d521627f2492",
+    "source_sha256": "3e0221ed7b34c969d2da186598938ced22b8d8a8729cb77af4fd7e135534146b",
+    "static_ram_bytes": 1064,
+    "zero_heap_verified": true
+  },
+  "schema": "formamech.c99-edge-export-v1",
+  "scope": "A compact network distilled from the surrogate over its parameter box. Its upper bound covers the distillation error with respect to the surrogate for designs drawn uniformly from the box that the surrogate serves, at the stated coverage; designs the surrogate refuses and the C guard still admits are counted in the result; the surrogate's own error with respect to FEM is what its qualification reports, and the claim level is the surrogate's. Latency was measured on the machine that ran the export, not on your controller. Numerical verification, not experimental validation.",
+  "warnings": [
+    "35 of 43 designs the surrogate refused lie inside the C guard, so the C answers there where the surrogate would not; keep the controller's inputs to designs the surrogate serves",
+    "the surrogate is not qualified, so its numbers are not verified against FEM"
+  ]
+}
