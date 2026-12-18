@@ -60,6 +60,25 @@ def _robot_path(ctx: HarnessContext, args: Mapping[str, Any]) -> Path:
     return ctx.resolve_path(str(raw))
 
 
+def part_density_kg_m3(args: Mapping[str, Any], ws: Any) -> float:
+    """The part's density in kg/m3: given, or from the design brief's material.
+
+    ``ws`` is the part's ``Workbench3DWorkspace``.
+    """
+    if args.get("density_kg_m3") is not None:
+        return float(args["density_kg_m3"])
+    from piginot.ui.workbench_3d.brief_3d import load_design_brief
+
+    loaded = load_design_brief(ws)
+    if loaded is None:
+        raise ValueError(
+            "density_kg_m3 is needed: the mesh does not store what the part is made of. Give "
+            "it (steel is about 7850, aluminium 2700, PLA 1240) or state a design brief with "
+            "a material on the Geometry page"
+        )
+    return float(loaded[0].material.density_g_per_cm3) * 1000.0
+
+
 def _load_model(ctx: HarnessContext, args: Mapping[str, Any]) -> tuple[Any, Path]:
     from piginot.robotics.robot_model import RobotModel
 
@@ -233,11 +252,6 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
         from piginot.robotics.robot_runs import mount_part
         from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
-        if "density_kg_m3" not in args:
-            raise ValueError(
-                "density_kg_m3 is needed: the mesh does not store what the part is made of "
-                "(steel is about 7850, aluminium 2700, PLA 1240)"
-            )
         model, path = _load_model(ctx, args)
         ws_path = ctx.resolve_path(
             str(
@@ -247,6 +261,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             )
         )
         ws = Workbench3DWorkspace(ws_path)
+        density = part_density_kg_m3(args, ws)
         mesh = ws.load_mesh()
         if mesh is None:
             raise FileNotFoundError(
@@ -259,16 +274,22 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             if ws.mesh_path.is_file()
             else ""
         )
+        compliance = None
+        if args.get("compliant", False):
+            from piginot.harness.domains.robotics_exports import load_part_compliance
+
+            compliance = load_part_compliance(ctx, mesh_sha)
         new_model, doc = mount_part(
             model,
             nodes_mm=nodes_mm,
             tets=tets,
-            density_kg_m3=float(args["density_kg_m3"]),
+            density_kg_m3=density,
             parent_link=args.get("parent_link"),
             offset_mm=tuple(args.get("offset_mm", (0.0, 0.0, 0.0))),
             rpy_deg=tuple(args.get("rpy_deg", (0.0, 0.0, 0.0))),
             mesh_sha256=mesh_sha,
             workspace_dir=ctx.relative_path(ws_path),
+            compliance=compliance,
         )
         doc.update(_save_model(ctx, new_model, path))
         ctx.set_receipt(str(doc["receipt_sha256"]))
@@ -284,7 +305,9 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "centre of mass and inertia at the given density, and fixes it to a robot link "
                 "(default: the tool link) at offset_mm and rpy_deg in that link's frame. The robot "
                 "file is saved again with the part, so the pose check and the controllers carry "
-                "it. A part mounted earlier is replaced. The part is rigid on the robot."
+                "it. A part mounted earlier is replaced. The part is rigid in the robot "
+                "dynamics; with compliant, its springs from robotics.part_interface_stiffness "
+                "are recorded for export.robot_model."
             ),
             input_schema={
                 "type": "object",
@@ -295,12 +318,23 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                         "type": "number",
                         "exclusiveMinimum": 0.0,
                         "maximum": 30000.0,
+                        "description": (
+                            "Density of the part in kg/m3. Default: the material of the "
+                            "design brief."
+                        ),
                     },
                     "parent_link": {"type": "string", "maxLength": 128},
                     "offset_mm": _VEC3,
                     "rpy_deg": _VEC3,
+                    "compliant": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "Record the part's springs from robotics.part_interface_stiffness "
+                            "for the exports."
+                        ),
+                    },
                 },
-                "required": ["density_kg_m3"],
                 "additionalProperties": False,
             },
             cost_class=CostClass.ZERO_SOLVE,

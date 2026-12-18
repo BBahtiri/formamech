@@ -35,14 +35,11 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import (  # type: ignore[import-untyped]
-    coo_matrix,
-    csc_matrix,
     csr_matrix,
 )
 from scipy.sparse.linalg import (  # type: ignore[import-untyped]
     LinearOperator,
     gmres,
-    splu,
 )
 
 from piginot.fem.backend_3d import (
@@ -50,6 +47,7 @@ from piginot.fem.backend_3d import (
     _tet_quadrature,
     face_node_indices_3d,
 )
+from piginot.fem.interface_stiffness_3d import elastic_operators_3d, factor_symmetric
 from piginot.fem.thermo_mechanical_3d import (
     ConvectionBC3D,
     ThermalMaterialSpec,
@@ -84,36 +82,15 @@ def assemble_bushing_operators(mesh: CanonicalMesh3D) -> _Operators:
             raise ValueError(
                 f"the mesh has no {tag!r} face: build it with make_bushing_mesh"
             )
-    helper = TorchFemBackend3D()
-    cells, d_phys, w_vol, _vols, rows, cols = helper._precompute_geometry(mesh)
-    n_elem, n_loc = cells.shape
-    n_dofs = 3 * len(mesh.nodes)
-    # P[e,a,i,b,k] = sum_q w d_a,i d_b,k ; G[e,a,b] = sum_i P[e,a,i,b,i]
-    p = np.einsum("eq,eqai,eqbk->eaibk", w_vol, d_phys, d_phys)
-    g = np.einsum("eaibi->eab", p)
-    eye = np.eye(3)
-    k_vol = p
-    k_dev = (
-        np.einsum("ik,eab->eaibk", eye, g)
-        + np.transpose(p, (0, 1, 4, 3, 2))
-        - (2.0 / 3.0) * p
-    )
-    n_edof = 3 * n_loc
-
-    def to_csr(k: FloatArray) -> csr_matrix:
-        return coo_matrix(
-            (k.reshape(n_elem, n_edof, n_edof).reshape(-1), (rows, cols)),
-            shape=(n_dofs, n_dofs),
-        ).tocsr()
-
+    unit = elastic_operators_3d(mesh)
     inner = np.asarray(face_node_indices_3d(mesh, (INNER,)), dtype=np.int64)
     outer = np.asarray(face_node_indices_3d(mesh, (OUTER,)), dtype=np.int64)
     if np.intersect1d(inner, outer).size:
         raise ValueError("inner and outer sleeve faces share nodes")
     nodes = np.asarray(mesh.nodes, dtype=np.float64)
     return _Operators(
-        a_dev=to_csr(k_dev),
-        a_vol=to_csr(k_vol),
+        a_dev=unit.a_dev,
+        a_vol=unit.a_vol,
         inner=inner,
         outer=outer,
         nodes=nodes,
@@ -144,19 +121,8 @@ def _rigid_motion(ops: _Operators, case: str) -> tuple[FloatArray, FloatArray]:
 
 
 def _factor(matrix: Any) -> Any:
-    """Sparse LU of a symmetric stiffness: minimum-degree ordering on A + A^T, no pivoting.
-
-    SuperLU's default column ordering ignores symmetry and fills in several times more; for the
-    (complex-)symmetric matrices here the symmetric mode is exact and about seven times faster.
-    """
-    a = csc_matrix(matrix)
-    a.sort_indices()
-    return splu(
-        a,
-        permc_spec="MMD_AT_PLUS_A",
-        diag_pivot_thresh=0.0,
-        options={"SymmetricMode": True},
-    )
+    """Sparse LU of a symmetric stiffness (see ``factor_symmetric``)."""
+    return factor_symmetric(matrix)
 
 
 def _solve_case(

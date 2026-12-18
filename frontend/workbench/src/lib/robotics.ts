@@ -352,6 +352,18 @@ export interface RobotMount {
   model_sha256: string;
   receipt_sha256: string;
   scope: string;
+  /** Present when the part was mounted with its FEM springs (robotics.part_interface_stiffness). */
+  compliance?: RobotMountCompliance;
+}
+
+export interface RobotMountCompliance {
+  elastic_center_m: number[];
+  translation_axes: number[][];
+  translation_stiffness_n_per_m: number[];
+  rotation_axes: number[][];
+  rotation_stiffness_nm_per_rad: number[];
+  spring_model_error_rel: number;
+  stiffness_sha256: string;
 }
 
 export interface RobotObstacle {

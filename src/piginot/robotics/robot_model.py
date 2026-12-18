@@ -451,6 +451,66 @@ class RobotSource:
 
 
 @dataclass(frozen=True, slots=True)
+class PartCompliance:
+    """The part's elastic mount as three slide and three hinge springs (SI, part link frame).
+
+    Comes from the FEM interface stiffness of the part (held faces against loaded faces): the
+    springs act at the elastic centre along the principal axes of the compliance. The rigid-body
+    dynamics in FormaMech still treat the part as rigid; exports to simulators carry the springs.
+    """
+
+    elastic_center_m: Vec3
+    translation_axes: Mat3  # rows: unit axes
+    translation_stiffness_n_per_m: Vec3
+    rotation_axes: Mat3  # rows: unit axes
+    rotation_stiffness_nm_per_rad: Vec3
+    spring_model_error_rel: float
+    stiffness_sha256: str
+
+    def __post_init__(self) -> None:
+        for label, values in (
+            ("translation_stiffness_n_per_m", self.translation_stiffness_n_per_m),
+            ("rotation_stiffness_nm_per_rad", self.rotation_stiffness_nm_per_rad),
+        ):
+            if not all(math.isfinite(v) and v > 0.0 for v in values):
+                raise ValueError(f"{label} must be finite and positive")
+        for label, axes in (
+            ("translation_axes", self.translation_axes),
+            ("rotation_axes", self.rotation_axes),
+        ):
+            a = np.asarray(axes, dtype=np.float64)
+            if not np.allclose(a @ a.T, np.eye(3), atol=1.0e-6):
+                raise ValueError(f"{label} must be orthonormal")
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "elastic_center_m": list(self.elastic_center_m),
+            "translation_axes": [list(r) for r in self.translation_axes],
+            "translation_stiffness_n_per_m": list(self.translation_stiffness_n_per_m),
+            "rotation_axes": [list(r) for r in self.rotation_axes],
+            "rotation_stiffness_nm_per_rad": list(self.rotation_stiffness_nm_per_rad),
+            "spring_model_error_rel": self.spring_model_error_rel,
+            "stiffness_sha256": self.stiffness_sha256,
+        }
+
+    @staticmethod
+    def from_document(doc: Mapping[str, Any]) -> PartCompliance:
+        return PartCompliance(
+            elastic_center_m=_vec3(doc["elastic_center_m"], "elastic_center_m"),
+            translation_axes=_mat3(doc["translation_axes"], "translation_axes"),
+            translation_stiffness_n_per_m=_vec3(
+                doc["translation_stiffness_n_per_m"], "translation_stiffness_n_per_m"
+            ),
+            rotation_axes=_mat3(doc["rotation_axes"], "rotation_axes"),
+            rotation_stiffness_nm_per_rad=_vec3(
+                doc["rotation_stiffness_nm_per_rad"], "rotation_stiffness_nm_per_rad"
+            ),
+            spring_model_error_rel=float(doc["spring_model_error_rel"]),
+            stiffness_sha256=str(doc["stiffness_sha256"]),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class MountedPart:
     """A FormaMech part fixed to a link, recorded so the pose check can say what it carries."""
 
@@ -461,9 +521,10 @@ class MountedPart:
     volume_mm3: float
     mass_kg: float
     workspace_dir: str
+    compliance: PartCompliance | None = None
 
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "link": self.link,
             "parent_link": self.parent_link,
             "mesh_sha256": self.mesh_sha256,
@@ -472,9 +533,13 @@ class MountedPart:
             "mass_kg": self.mass_kg,
             "workspace_dir": self.workspace_dir,
         }
+        if self.compliance is not None:
+            doc["compliance"] = self.compliance.document()
+        return doc
 
     @staticmethod
     def from_document(doc: Mapping[str, Any]) -> MountedPart:
+        raw = doc.get("compliance")
         return MountedPart(
             link=str(doc["link"]),
             parent_link=str(doc["parent_link"]),
@@ -483,6 +548,9 @@ class MountedPart:
             volume_mm3=float(doc["volume_mm3"]),
             mass_kg=float(doc["mass_kg"]),
             workspace_dir=str(doc["workspace_dir"]),
+            compliance=None
+            if raw is None
+            else PartCompliance.from_document(cast(Mapping[str, Any], raw)),
         )
 
 
@@ -811,6 +879,7 @@ __all__ = (
     "Link",
     "LinkGeometry",
     "MountedPart",
+    "PartCompliance",
     "RobotModel",
     "RobotSource",
     "Transform",

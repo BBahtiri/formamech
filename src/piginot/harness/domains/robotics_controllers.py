@@ -862,7 +862,8 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
                 "Writes a JSON manifest of the topics a safety node subscribes and publishes "
                 "(nominal command in, safe command out, certified wrench, barrier margin), the control "
                 "rate, and the hash of the surrogate bundle behind it. It is an interface contract to "
-                "implement against, not generated node code."
+                "implement against, not generated node code. For a buildable package that enforces "
+                "an imported robot's joint limits, use export.ros2_robot_safety_package."
             ),
             input_schema={
                 "type": "object",

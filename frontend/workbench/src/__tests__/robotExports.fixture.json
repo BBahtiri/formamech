@@ -1,0 +1,599 @@
+{
+ "export": {
+  "artifact_paths": [
+   "exports/robots/formamech_demo_arm/meshes/formamech_part.stl",
+   "exports/robots/formamech_demo_arm/formamech_demo_arm.urdf",
+   "exports/robots/formamech_demo_arm/formamech_demo_arm.xml",
+   "exports/robots/formamech_demo_arm/formamech_demo_arm.usda",
+   "exports/robots/formamech_demo_arm/formamech_demo_arm.export.json"
+  ],
+  "checks": {
+   "mjcf": {
+    "gravity_torque_max_rel_diff": 3.800162624483977e-17,
+    "mass_matrix_max_rel_diff": 1.1641570621880256e-16,
+    "ok": true,
+    "samples": 8
+   },
+   "urdf": {
+    "gravity_torque_max_rel_diff": 2.311951798356804e-14,
+    "mass_matrix_max_rel_diff": 3.271281344748352e-14,
+    "ok": true,
+    "samples": 8
+   },
+   "usd": {
+    "bodies": 8,
+    "joints": 7,
+    "ok": true,
+    "part_drive_translation_offdiagonal_rel": 0.008698973792944216,
+    "read_back": false
+   }
+  },
+  "compliance": {
+   "damping_ratio": 0.05,
+   "elastic_center_m": [
+    0.02999999999996863,
+    0.005999999999990153,
+    0.003999999999999586
+   ],
+   "highest_frequency_hz": 390.03077589635996,
+   "mjcf_timestep_s": 0.00040805739681985104,
+   "part_link": "formamech_part",
+   "rotation_stiffness_nm_per_rad": [
+    0.49913904926092517,
+    0.22321947937475045,
+    0.18598917332011738
+   ],
+   "spring_model_error_rel": 1.5648147297029512e-13,
+   "stiffness_sha256": "60daa343136a4c9d6d8c745ee0fd9cd5e3237e2530d0f1392b46cb84108e2d5a",
+   "translation_stiffness_n_per_m": [
+    41510.81117232315,
+    1561.9732192668907,
+    759.8655875005272
+   ]
+  },
+  "dof": 6,
+  "files": [
+   {
+    "format": "stl",
+    "path": "meshes/formamech_part.stl",
+    "sha256": "27c53735dac5f5ae455562824c77a23c2687b0375f4ecc4fd6ec1fe58e8d399d"
+   },
+   {
+    "format": "urdf",
+    "path": "formamech_demo_arm.urdf",
+    "sha256": "73a1df97135ecda8187e778d18226ce7682a974b3aed72f1f30a4be915e8d588"
+   },
+   {
+    "format": "mjcf",
+    "path": "formamech_demo_arm.xml",
+    "sha256": "ebfc8606810b3dd2b87adff6b78b596a1305720838a92e2c683d44e6977e940d"
+   },
+   {
+    "format": "usd",
+    "path": "formamech_demo_arm.usda",
+    "sha256": "1d83d76e9f32e008644dbb7fc6f8ebc021f6c9815cfe285d42ce5b3427a2916b"
+   }
+  ],
+  "manifest_sha256": "4a940f36241a68b59eeafa4f52a34400917a3951a70bad0674eea8dd7639f04d",
+  "model_sha256": "40fc6aa974c0400fdfc744051aad513cefec84761f652364f27eca0676f77ae6",
+  "mounted_parts": [
+   {
+    "compliance": {
+     "elastic_center_m": [
+      0.02999999999996863,
+      0.005999999999990153,
+      0.003999999999999586
+     ],
+     "rotation_axes": [
+      [
+       -0.0027072450890336455,
+       0.0031422458291548994,
+       -0.9999913985205956
+      ],
+      [
+       -0.005887793695196185,
+       0.9999776797613941,
+       0.0031581425587429105
+      ],
+      [
+       0.99997900213426,
+       0.005896292917392604,
+       -0.0026886837674956355
+      ]
+     ],
+     "rotation_stiffness_nm_per_rad": [
+      0.49913904926092517,
+      0.22321947937475045,
+      0.18598917332011738
+     ],
+     "spring_model_error_rel": 1.5648147297029512e-13,
+     "stiffness_sha256": "60daa343136a4c9d6d8c745ee0fd9cd5e3237e2530d0f1392b46cb84108e2d5a",
+     "translation_axes": [
+      [
+       0.9999999555268274,
+       0.00022011313797833603,
+       0.00020123754525324435
+      ],
+      [
+       -0.00022167998549884566,
+       0.9999694028451505,
+       0.007819477699771671
+      ],
+      [
+       -0.00019951021818306235,
+       -0.007819521962350917,
+       0.9999694071680159
+      ]
+     ],
+     "translation_stiffness_n_per_m": [
+      41510.81117232315,
+      1561.9732192668907,
+      759.8655875005272
+     ]
+    },
+    "density_kg_m3": 1200.0,
+    "link": "formamech_part",
+    "mass_kg": 0.006912000000000001,
+    "mesh_sha256": "bd527a8253ea7afc03e314359b8e79c6fc9f3cb9517ef65a110d291d95ffbff0",
+    "parent_link": "tool_tip",
+    "volume_mm3": 5760.000000000001,
+    "workspace_dir": "study_3d"
+   }
+  ],
+  "notes": {
+   "mjcf": [],
+   "urdf": [
+    "formamech_part: URDF has no joint springs, so the part's elastic mount is written as a fixed joint (rigid). Use the MJCF or USD file for its compliance."
+   ],
+   "usd": [
+    "links joined by fixed joints are merged into the body they hang on: tool_tip",
+    "USD drives act along one frame per joint: the part's translational springs are taken on the rotation principal axes, dropping 0.9% (relative) of cross terms. MJCF keeps both sets of axes.",
+    "UsdPhysics has no passive joint damping; it is kept as formamech:damping on each joint for the engine-specific setting"
+   ]
+  },
+  "output_dir": "exports/robots/formamech_demo_arm",
+  "part_surface_exported": true,
+  "robot": "formamech_demo_arm",
+  "schema": "formamech.robot-export-v1",
+  "scope": "The files carry the masses, inertias, limits and shapes of the FormaMech robot model, which come from the source file and the mounted part's mesh. A compliant part is a lumped six-spring model of its FEM interface stiffness: its whole mass moves on the springs. Numerical consistency of the files with the model is checked by reading URDF and MJCF back; nothing here is validated against the real robot.",
+  "source": "robots/formamech_demo_arm.robot.json",
+  "total_mass_kg": 17.706912
+ },
+ "mount": {
+  "bounding_box_mm": [
+   60.0,
+   12.0,
+   8.0
+  ],
+  "com_in_part_mm": [
+   29.999999999999986,
+   6.000000000000002,
+   3.999999999999999
+  ],
+  "compliance": {
+   "elastic_center_m": [
+    0.02999999999996863,
+    0.005999999999990153,
+    0.003999999999999586
+   ],
+   "rotation_axes": [
+    [
+     -0.0027072450890336455,
+     0.0031422458291548994,
+     -0.9999913985205956
+    ],
+    [
+     -0.005887793695196185,
+     0.9999776797613941,
+     0.0031581425587429105
+    ],
+    [
+     0.99997900213426,
+     0.005896292917392604,
+     -0.0026886837674956355
+    ]
+   ],
+   "rotation_stiffness_nm_per_rad": [
+    0.49913904926092517,
+    0.22321947937475045,
+    0.18598917332011738
+   ],
+   "spring_model_error_rel": 1.5648147297029512e-13,
+   "stiffness_sha256": "60daa343136a4c9d6d8c745ee0fd9cd5e3237e2530d0f1392b46cb84108e2d5a",
+   "translation_axes": [
+    [
+     0.9999999555268274,
+     0.00022011313797833603,
+     0.00020123754525324435
+    ],
+    [
+     -0.00022167998549884566,
+     0.9999694028451505,
+     0.007819477699771671
+    ],
+    [
+     -0.00019951021818306235,
+     -0.007819521962350917,
+     0.9999694071680159
+    ]
+   ],
+   "translation_stiffness_n_per_m": [
+    41510.81117232315,
+    1561.9732192668907,
+    759.8655875005272
+   ]
+  },
+  "density_kg_m3": 1200.0,
+  "inertia_about_com_kg_mm2": [
+   [
+    0.1198079999999999,
+    9.451184733271898e-18,
+    4.846761401677897e-19
+   ],
+   [
+    9.451184733271898e-18,
+    2.110464,
+    -1.4888645180779288e-17
+   ],
+   [
+    4.846761401677897e-19,
+    -1.4888645180779288e-17,
+    2.156544
+   ]
+  ],
+  "link": "formamech_part",
+  "mass_kg": 0.006912000000000001,
+  "mesh_sha256": "bd527a8253ea7afc03e314359b8e79c6fc9f3cb9517ef65a110d291d95ffbff0",
+  "model_sha256": "40fc6aa974c0400fdfc744051aad513cefec84761f652364f27eca0676f77ae6",
+  "offset_mm": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "parent_link": "tool_tip",
+  "receipt_sha256": "0f03a63b65fb2e5c152ffbdfb949f6bccd90bb975ea7bc8556f3d7e4159bef1c",
+  "robot_file": "robots/formamech_demo_arm.robot.json",
+  "robot_total_mass_kg": 17.706912,
+  "rpy_deg": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "schema": "formamech.robot-mounted-part-v1",
+  "scope": "Rigid mass properties of the meshed part at a uniform density. The part is treated as rigid on the robot; its compliance is not part of the robot dynamics. Its elastic mount (FEM interface stiffness as six springs at the elastic centre) is recorded for the URDF, MJCF and USD exports.",
+  "volume_mm3": 5760.000000000001,
+  "workspace_dir": "study_3d"
+ },
+ "ros2": {
+  "artifact_paths": [
+   "exports/ros2/formamech_demo_arm_safety/README.md",
+   "exports/ros2/formamech_demo_arm_safety/config/limits.yaml",
+   "exports/ros2/formamech_demo_arm_safety/formamech_demo_arm_safety/__init__.py",
+   "exports/ros2/formamech_demo_arm_safety/formamech_demo_arm_safety/safety_core.py",
+   "exports/ros2/formamech_demo_arm_safety/formamech_demo_arm_safety/safety_node.py",
+   "exports/ros2/formamech_demo_arm_safety/launch/safety.launch.py",
+   "exports/ros2/formamech_demo_arm_safety/package.xml",
+   "exports/ros2/formamech_demo_arm_safety/resource/formamech_demo_arm_safety",
+   "exports/ros2/formamech_demo_arm_safety/setup.cfg",
+   "exports/ros2/formamech_demo_arm_safety/setup.py",
+   "exports/ros2/formamech_demo_arm_safety/test/test_safety_core.py",
+   "exports/ros2/formamech_demo_arm_safety/formamech_manifest.json"
+  ],
+  "control_rate_hz": 250.0,
+  "fail_closed_behavior": "hold_last_safe_target_on_bad_or_missing_command_or_stale_state",
+  "files": [
+   {
+    "path": "formamech_demo_arm_safety/README.md",
+    "sha256": "074deb3319a0aaef69b5966ff847d5ea4061238fc35cdd762e23fdf4a7c7a710"
+   },
+   {
+    "path": "formamech_demo_arm_safety/config/limits.yaml",
+    "sha256": "6283c409fab91994715e79e6f992599ad724641276e4a2addceb165ee818375f"
+   },
+   {
+    "path": "formamech_demo_arm_safety/formamech_demo_arm_safety/__init__.py",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "path": "formamech_demo_arm_safety/formamech_demo_arm_safety/safety_core.py",
+    "sha256": "4a84e9ae56bc5fa8a194059bc79b25a3309b7d098969e4b0b758d950f70af136"
+   },
+   {
+    "path": "formamech_demo_arm_safety/formamech_demo_arm_safety/safety_node.py",
+    "sha256": "82b63036bd4878f0c36d94ff4ba91da3b23fb0ee9da5c0edf0cff45049e4d48b"
+   },
+   {
+    "path": "formamech_demo_arm_safety/launch/safety.launch.py",
+    "sha256": "2b0461e0673bc46fa7a9fd226e822b2e4846e5ab1fd3d14e592d9e42e122bd2f"
+   },
+   {
+    "path": "formamech_demo_arm_safety/package.xml",
+    "sha256": "7bbbb2e501d96706c9219d0dfe2c7ceb40c923c7b28bb4f7fec638b0af3e3904"
+   },
+   {
+    "path": "formamech_demo_arm_safety/resource/formamech_demo_arm_safety",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   {
+    "path": "formamech_demo_arm_safety/setup.cfg",
+    "sha256": "e6d188b951a0d7eae535adf48cfd279f9cd9d8048daba716e21ed8a140d1f0c9"
+   },
+   {
+    "path": "formamech_demo_arm_safety/setup.py",
+    "sha256": "81297396bc67591a517ed3120666d7f4c9ad7cd6af9113f7c5db391828b8d7c7"
+   },
+   {
+    "path": "formamech_demo_arm_safety/test/test_safety_core.py",
+    "sha256": "0d861268cb82053a2017d1aa3cbad6a4163154968df7b43d46ac03226621b99d"
+   }
+  ],
+  "joints": [
+   {
+    "kind": "revolute",
+    "lower": -3.14159265,
+    "margin": 0.12566370600000001,
+    "max_velocity": 2.0,
+    "name": "shoulder_pan",
+    "upper": 3.14159265
+   },
+   {
+    "kind": "revolute",
+    "lower": -1.74532925,
+    "margin": 0.06981317,
+    "max_velocity": 2.0,
+    "name": "shoulder_lift",
+    "upper": 1.74532925
+   },
+   {
+    "kind": "revolute",
+    "lower": -2.61799388,
+    "margin": 0.10471975520000001,
+    "max_velocity": 2.5,
+    "name": "elbow",
+    "upper": 2.61799388
+   },
+   {
+    "kind": "revolute",
+    "lower": -3.14159265,
+    "margin": 0.12566370600000001,
+    "max_velocity": 3.0,
+    "name": "wrist_1",
+    "upper": 3.14159265
+   },
+   {
+    "kind": "revolute",
+    "lower": -2.0943951,
+    "margin": 0.083775804,
+    "max_velocity": 3.0,
+    "name": "wrist_2",
+    "upper": 2.0943951
+   },
+   {
+    "kind": "revolute",
+    "lower": -3.14159265,
+    "margin": 0.12566370600000001,
+    "max_velocity": 3.0,
+    "name": "wrist_3",
+    "upper": 3.14159265
+   }
+  ],
+  "manifest_sha256": "9959c234730a188f4ee6e0e58d0dd2ae1d22c7bdcdb6c39dac810f9ccf30c5b1",
+  "model_sha256": "40fc6aa974c0400fdfc744051aad513cefec84761f652364f27eca0676f77ae6",
+  "node_name": "formamech_demo_arm_safety",
+  "output_dir": "exports/ros2",
+  "package": "formamech_demo_arm_safety",
+  "robot": "formamech_demo_arm",
+  "schema": "formamech.ros2-safety-package-v1",
+  "scope": "Generated ROS 2 code that enforces the robot model's joint position and velocity limits with a watchdog. Not a certified safety function; it was not run on ROS here, only its guard logic was tested.",
+  "source": "robots/formamech_demo_arm.robot.json",
+  "topics": {
+   "command_in": "/controller/nominal_cmd",
+   "command_out": "/controller/safe_cmd",
+   "joint_states_in": "/joint_states",
+   "limit_margin": "/formamech/limit_margin"
+  }
+ },
+ "stiffness": {
+  "brief_sha256": "86bf2a5fe0d83abb53d59aa64c6240c81ad02bb57518d3d4ff1b21db07f41cac",
+  "claim_level": "numerical",
+  "dof_labels": [
+   "ux",
+   "uy",
+   "uz",
+   "rx",
+   "ry",
+   "rz"
+  ],
+  "elastic_center_mm": [
+   29.999999999968633,
+   5.999999999990153,
+   3.999999999999586
+  ],
+  "files": [
+   "robots/part_stiffness.json"
+  ],
+  "held_faces": {
+   "x_min": [
+    "x",
+    "y",
+    "z"
+   ]
+  },
+  "interface_faces": [
+   "x_max"
+  ],
+  "material": {
+   "poisson_ratio": 0.45,
+   "youngs_modulus_mpa": 25.0
+  },
+  "mesh_sha256": "bd527a8253ea7afc03e314359b8e79c6fc9f3cb9517ef65a110d291d95ffbff0",
+  "n_dofs": 1575,
+  "receipt_sha256": "60daa343136a4c9d6d8c745ee0fd9cd5e3237e2530d0f1392b46cb84108e2d5a",
+  "reference_point_mm": [
+   60.0,
+   6.0,
+   4.0
+  ],
+  "schema": "formamech.interface-stiffness-6x6-v1",
+  "scope": "Small-strain linear-elastic FEM of the meshed part with the loaded faces moving as one rigid interface and the held faces fixed. Numerical verification of the discrete model only; mesh convergence is not checked here, and nothing is validated against a physical test.",
+  "spring_model": {
+   "length_scale_mm": 61.70899448216605,
+   "relative_error": 1.5648147297029512e-13,
+   "rotation_axes": [
+    [
+     -0.0027072450890336455,
+     0.0031422458291548994,
+     -0.9999913985205956
+    ],
+    [
+     -0.005887793695196185,
+     0.9999776797613941,
+     0.0031581425587429105
+    ],
+    [
+     0.99997900213426,
+     0.005896292917392604,
+     -0.0026886837674956355
+    ]
+   ],
+   "rotation_stiffness_n_mm_per_rad": [
+    499.13904926092516,
+    223.21947937475045,
+    185.98917332011737
+   ],
+   "translation_axes": [
+    [
+     0.9999999555268274,
+     0.00022011313797833603,
+     0.00020123754525324435
+    ],
+    [
+     -0.00022167998549884566,
+     0.9999694028451505,
+     0.007819477699771671
+    ],
+    [
+     -0.00019951021818306235,
+     -0.007819521962350917,
+     0.9999694071680159
+    ]
+   ],
+   "translation_stiffness_n_per_mm": [
+    41.51081117232315,
+    1.5619732192668907,
+    0.7598655875005272
+   ]
+  },
+  "stiffness_6x6": [
+   [
+    41.510807587092756,
+    0.008792012341682032,
+    0.008199229500753524,
+    7.87370169064161e-13,
+    0.24597688501373316,
+    -0.2637603702561293
+   ],
+   [
+    0.008792012341682032,
+    1.5619261099698813,
+    0.006273675896396769,
+    7.94031507211912e-13,
+    0.1882102769037608,
+    -46.85778329912061
+   ],
+   [
+    0.008199229500753524,
+    0.006273675896396769,
+    0.7599162820279401,
+    -8.564260411958458e-12,
+    22.79748846086455,
+    -0.1882102769039069
+   ],
+   [
+    7.87370169064161e-13,
+    7.94031507211912e-13,
+    -8.564260411958458e-12,
+    185.99275908072,
+    -0.22186338145258055,
+    0.8470738930200845
+   ],
+   [
+    0.24597688501373316,
+    0.1882102769037608,
+    22.79748846086455,
+    -0.22186338145258055,
+    907.1455631920978,
+    -6.512717745601641
+   ],
+   [
+    -0.2637603702561293,
+    -46.85778329912061,
+    -0.1882102769039069,
+    0.8470738930200845,
+    -6.512717745601641,
+    1904.8675324840456
+   ]
+  ],
+  "stiffness_6x6_at_elastic_center": [
+   [
+    41.510807587092756,
+    0.008792012341682032,
+    0.008199229500753524,
+    8.644709656767717e-13,
+    8.051198596703557e-12,
+    -4.141592069295541e-10
+   ],
+   [
+    0.008792012341682032,
+    1.5619261099698813,
+    0.006273675896396769,
+    2.0934247883398376e-13,
+    1.1664585963799823e-11,
+    2.4733992631809087e-11
+   ],
+   [
+    0.008199229500753524,
+    0.006273675896396769,
+    0.7599162820279401,
+    -1.0837834755185841e-12,
+    2.511768570911954e-12,
+    -1.188779630290071e-11
+   ],
+   [
+    8.644709656767717e-13,
+    2.0934247883398376e-13,
+    -1.0837834755185841e-12,
+    185.99275908072,
+    -0.22186338119565274,
+    0.8470738930439055
+   ],
+   [
+    8.051198596703557e-12,
+    1.1664585963799823e-11,
+    2.511768570911954e-12,
+    -0.22186338119565274,
+    223.220909365371,
+    -0.8664094381287024
+   ],
+   [
+    -4.141592069295541e-10,
+    2.4733992631809087e-11,
+    -1.188779630290071e-11,
+    0.8470738930439055,
+    -0.8664094381287021,
+    499.13403350970214
+   ]
+  ],
+  "symmetry_error_rel": 4.9409338778100565e-14,
+  "units": {
+   "force": "N",
+   "moment": "N mm",
+   "rotation": "rad",
+   "stiffness_rr": "N mm/rad",
+   "stiffness_tr": "N/rad",
+   "stiffness_tt": "N/mm",
+   "translation": "mm"
+  },
+  "workspace_dir": "study_3d"
+ }
+}
