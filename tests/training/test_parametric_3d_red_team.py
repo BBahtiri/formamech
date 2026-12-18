@@ -297,9 +297,12 @@ def test_harness_writes_the_sidecar_and_fences_reach_predictions(
     assert result["red_team_path"].endswith(RED_TEAM_NAME)
     assert (ws / "bundle" / RED_TEAM_NAME).is_file()
     assert env.receipt_sha256 == result["report_hash"]
+    # Worst first; every counterexample fits (fewer than the trainer's 16).
     assert result["retrain_designs"] == [
-        c["parameters"] for c in result["counterexamples"]
+        c["parameters"]
+        for c in sorted(result["counterexamples"], key=lambda c: -c["score"])
     ]
+    assert result["retrain_left_out"] == 0
     assert "surrogate.train_parametric_3d" in env.allowed_next_actions
 
     cx = result["counterexamples"][0]
@@ -1007,3 +1010,28 @@ def test_mcp_inspects_a_3d_bundle_and_verifies_its_red_team_report(
     tampered = server.call_tool("verify_receipt", {"receipt": doc})
     assert tampered["verified"] is False
     assert tampered["errors"]
+
+
+def test_retrain_arguments_take_the_worst_counterexamples_the_trainer_accepts(
+    tmp_path: Path,
+) -> None:
+    from piginot.harness.domains.bundle_3d import _retrain_designs
+
+    earlier = [{"lx": 16.0, "ly": 10.0, "hole_radius": 1.0 + 0.1 * i} for i in range(2)]
+    (tmp_path / "bundle.json").write_text(
+        json.dumps({"extra_designs": earlier}), encoding="utf-8"
+    )
+    cxs = [
+        {
+            "parameters": {"lx": 20.0, "ly": 12.0, "hole_radius": 2.0 + 0.05 * i},
+            "score": s,
+        }
+        for i, s in enumerate([1.1 + 0.1 * i for i in range(20)])
+    ]
+    # One counterexample repeats a design the bundle was already given.
+    cxs.append({"parameters": dict(earlier[0]), "score": 9.0})
+    designs, left_out = _retrain_designs(tmp_path, cxs)
+    assert len(designs) == 16 - len(earlier)
+    assert left_out == 20 - len(designs)
+    assert designs[0] == cxs[19]["parameters"]
+    assert all(d not in earlier for d in designs)

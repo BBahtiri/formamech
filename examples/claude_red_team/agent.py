@@ -44,7 +44,7 @@ AGENT_TOOLS = (
 # Capabilities that need the engineer's approval before they run for real.
 NEEDS_APPROVAL = frozenset({"surrogate.train_parametric_3d"})
 
-SYSTEM_PROMPT = """\
+_SYSTEM_TEMPLATE = """\
 You are testing a trained FormaMech surrogate model for an engineer, through \
 FormaMech's MCP tools. Every FormaMech capability runs through invoke_capability, \
 which takes the capability name, its arguments and dry_run.
@@ -56,12 +56,32 @@ counterexample is evidence about the designs it tried, not a proof that the \
 surrogate is right. Agreement with FEM is numerical verification, never \
 experimental validation.
 
-Retraining spends training epochs and FEM solves, and the engineer approves it \
-at the terminal. If they decline, accept it and finish your report.
+{retrain}
 
 End with a short report for the engineer: the verdict, each counterexample \
 (id, design, field and peak-stress error, receipt), which ones came from your \
 own proposed designs, and what they should do next."""
+
+_ASK_FIRST = (
+    "Retraining spends training epochs and FEM solves, and the engineer approves it "
+    "at the terminal when you call it. If they decline, accept it and finish your report."
+)
+_PRE_APPROVED = (
+    "Retraining is already approved for this run (--approve-retrain): when a search "
+    "finds counterexamples, dry-run the retrain and then run it, without asking the "
+    "engineer first. If it stops with TRAINING_STOPPED_AT_TIME_LIMIT, call it again "
+    "with the same arguments until it finishes."
+)
+
+
+def system_prompt(retrain_approved: bool = False) -> str:
+    """The agent's instructions; with ``retrain_approved`` it retrains without asking."""
+    return _SYSTEM_TEMPLATE.format(
+        retrain=_PRE_APPROVED if retrain_approved else _ASK_FIRST
+    )
+
+
+SYSTEM_PROMPT = system_prompt()
 
 Approver = Callable[[str, Mapping[str, Any]], Awaitable[bool]]
 Logger = Callable[[str], None]
@@ -179,6 +199,7 @@ async def run_agent(
     max_turns: int = 40,
     tool_timeout_s: float = 3600.0,
     log: Logger = print,
+    system: str = SYSTEM_PROMPT,
 ) -> RunResult:
     """Run the manual tool-use loop until Claude finishes or a limit is hit.
 
@@ -193,7 +214,7 @@ async def run_agent(
         response = await client.beta.messages.create(
             model=model,
             max_tokens=MAX_TOKENS,
-            system=SYSTEM_PROMPT,
+            system=system,
             tools=tools,
             messages=messages,
             thinking={"type": "adaptive", "display": "summarized"},
@@ -413,6 +434,9 @@ async def _main(args: argparse.Namespace) -> int:
                     max_turns=args.max_turns,
                     tool_timeout_s=60.0 * args.tool_timeout_min,
                     log=log,
+                    # Told up front, so Claude does not stop to ask for a retrain
+                    # the engineer already approved.
+                    system=system_prompt(args.approve_retrain),
                 )
     finally:
         log.close()
