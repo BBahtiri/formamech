@@ -5,7 +5,7 @@ import type { ParametricBundle, ParametricRedTeam } from "../api/types";
 import { Button, CostChip } from "../kit";
 import { useCapability } from "../lib/queries";
 import { useParametricBundles } from "../lib/bundles";
-import { isRedTeamReport, MAX_EXTRA_DESIGNS, retrainArgs, retrainBlocker, retrainDesigns } from "../lib/redTeam";
+import { isRedTeamReport, MAX_EXTRA_DESIGNS, retrainArgs, retrainDesigns, retrainSolves } from "../lib/redTeam";
 import { JobCard } from "./JobCard";
 import { ReferenceSolverNote } from "./ReferenceSolverNote";
 
@@ -90,17 +90,15 @@ export function BundleRedTeam({
       setJobId,
     );
   const plan = d ? retrainDesigns(d.counterexamples, manifest?.extra_designs ?? []) : null;
-  const blocker = manifest ? retrainBlocker(manifest) : null;
+  const solves = plan && manifest ? retrainSolves(manifest, plan.designs) : 0;
   const retrain = () =>
-    plan && manifest
-      ? submit("surrogate.train_parametric_3d", retrainArgs(dir, manifest, plan.designs, existing), setRetrainJob)
-      : Promise.resolve();
+    plan ? submit("surrogate.train_parametric_3d", retrainArgs(dir, plan.designs, existing), setRetrainJob) : Promise.resolve();
 
   if (isLoading) return null;
   // Read-only views (the FMU export) show nothing when no search was run.
   if (!d && !readError && !allowRun) return null;
   const n = d?.counterexamples.length ?? 0;
-  const used = Math.min(n, MAX_EXTRA_DESIGNS);
+  const used = plan?.added ?? 0;
   return (
     <div className="stack" style={{ borderTop: "1px solid var(--hairline)", paddingTop: 12 }}>
       <span className="eyebrow">Red team</span>
@@ -118,28 +116,29 @@ export function BundleRedTeam({
           the surrogate is most likely wrong, and fences off any region where FEM proves it wrong.
         </p>
       )}
-      {allowRun && d && n > 0 && manifest && trainCap ? (
-        blocker ? (
-          <p className="muted">{blocker}</p>
-        ) : (
-          <div className="stack" style={{ gap: 6 }}>
-            <div className="row">
-              <Button variant="secondary" disabled={retrainJob !== null} onClick={() => void retrain()}>
-                {n > used
-                  ? `Retrain with the ${used} worst of ${n} counterexamples`
-                  : `Retrain with the ${n} counterexample${n === 1 ? "" : "s"}`}
-              </Button>
-              <CostChip cost={trainCap.cost_class} />
-              <span className="muted">
-                Trains a new surrogate beside this one with the same settings and sampled designs, plus these designs
-                {manifest.extra_designs?.length ? " and the ones it was already given" : ""}
-                {plan && plan.dropped ? ` (${plan.dropped} left out: one run takes at most ${MAX_EXTRA_DESIGNS})` : ""}.
-                Qualify and search it again to lift the fences.
-              </span>
-            </div>
-            {retrainJob ? <JobCard jobId={retrainJob} /> : null}
+      {allowRun && d && n > 0 && manifest && trainCap && used > 0 ? (
+        <div className="stack" style={{ gap: 6 }}>
+          <div className="row">
+            <Button variant="secondary" disabled={retrainJob !== null} onClick={() => void retrain()}>
+              {n > used
+                ? `Retrain with the ${used} worst of ${n} counterexamples`
+                : `Retrain with the ${n} counterexample${n === 1 ? "" : "s"}`}
+            </Button>
+            <CostChip cost={trainCap.cost_class} />
+            <span className="muted mono">
+              {solves > 0 ? `${solves} FEM solve${solves === 1 ? "" : "s"}` : "no FEM solves"}
+            </span>
           </div>
-        )
+          <span className="muted">
+            Trains a new surrogate beside this one like for like: the same material, mesh, load, network, precision, sampled
+            designs and training settings, plus these designs
+            {manifest.extra_designs?.length ? " and the ones it was already given" : ""}
+            {plan && plan.dropped ? ` (${plan.dropped} left out: one run takes at most ${MAX_EXTRA_DESIGNS} added designs)` : ""}.
+            {solves > 0 ? " It trains against exact FEM, one solve per training design." : ""} Qualify and search it again
+            to lift the fences.
+          </span>
+          {retrainJob ? <JobCard jobId={retrainJob} /> : null}
+        </div>
       ) : null}
       {allowRun && cap ? (
         <details>

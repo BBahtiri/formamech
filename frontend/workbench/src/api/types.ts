@@ -436,6 +436,10 @@ export interface ParametricBundle {
   ood_detector: { threshold: number };
   /** Designs added on purpose when it was trained (for example red-team counterexamples); absent when none. */
   extra_designs?: Record<string, number>[];
+  /** The settings it was trained with; absent in bundles saved before they were recorded. */
+  training?: { epochs: number; use_fem_supervision: boolean; seed: number; [key: string]: unknown };
+  /** The bundle it was retrained from (base_bundle_dir); absent for a first training. */
+  retrained_from?: { bundle_dir: string; bundle_hash: string };
 }
 
 /** qualification.json: what a parametric 3D bundle earned against held-out FEM solves. */
@@ -453,7 +457,23 @@ export interface ParametricQualification {
   mean_error_limit?: number;
   /** The solver the surrogate was compared with. Absent in reports written before it was recorded. */
   reference_solver?: ReferenceSolverRecord;
+  /** Errors of scalar results in their own units, on the same held-out designs. */
+  physical_unit_errors?: Record<string, PhysicalUnitError>;
+  /** Limit on the worst peak-stress error when it was gated too; absent when only measured. */
+  peak_stress_error_limit?: number;
   reason: string;
+}
+
+/** Mean, p90 and worst error of one scalar result (for example the peak stress) over held-out designs. */
+export interface PhysicalUnitError {
+  qoi_name: string;
+  unit: string;
+  sample_count: number;
+  mean_abs_error: number;
+  p90_abs_error: number;
+  max_abs_error: number;
+  mean_rel_error: number;
+  max_rel_error: number;
 }
 
 /** discretization_check.json: how a 3D bundle and its FEM reference behave when the same designs are remeshed. */
@@ -504,8 +524,10 @@ export interface RedTeamErrors {
 
 export interface RedTeamProbe {
   index: number;
-  origin: "corner" | "screen" | "local" | "proposed";
+  origin: "corner" | "screen" | "local" | "proposed" | "lineage";
   why: string;
+  /** The bundle this one was retrained from refused this design. */
+  base_refused?: boolean;
   parameters: Record<string, number>;
   normalized: number[];
   surrogate: {
@@ -572,6 +594,8 @@ export interface ParametricRedTeam {
     worst_displacement_error: number | null;
     qualification_mean_field_error?: number;
     qualification_holdout_count?: number;
+    /** For a retrained surrogate: what the search re-checked from the bundle it came from. */
+    lineage?: RedTeamLineage;
   };
   findings: string[];
   claim_effect: string;
@@ -579,6 +603,28 @@ export interface ParametricRedTeam {
   scope: string;
   /** SHA-256 of the report without this field; the server refuses a file that does not match. */
   report_sha256?: string;
+}
+
+/** A retrained surrogate's search: the base bundle's counterexamples checked again, and the OOD limit change. */
+export interface RedTeamLineage {
+  base_bundle_hash: string;
+  base_available: boolean;
+  base_report_available: boolean;
+  /** Why the base or its report could not be used; null when both were. */
+  note: string | null;
+  base_ood_threshold: number | null;
+  ood_threshold: number;
+  base_counterexamples_rechecked: {
+    base_counterexample_id: string;
+    status: string;
+    score: number | null;
+    probe_index: number | null;
+  }[];
+  base_counterexamples_not_answered: { id: string; reason: string }[];
+  /** Screened designs the base refused and this surrogate answers; null when the base was not available. */
+  newly_answered_screened: number | null;
+  newly_answered_probed: number;
+  newly_answered_wrong: number;
 }
 
 /** Which solver produced the reference solutions behind a claim, as the qualification report records it. */
@@ -630,7 +676,13 @@ export interface ParametricPrediction {
   ood_report: OodReport;
   volume_mm3: number | null;
   max_displacement_mm: number | null;
+  /** Largest von Mises stress at the mesh nodes (recovered from the elements). */
   peak_von_mises_mpa: number | null;
+  /**
+   * Largest von Mises stress at the Gauss points, where the elements compute it.
+   * Qualification and the red team compare this one with FEM.
+   */
+  quadrature_peak_von_mises_mpa?: number | null;
   compliance_n_mm: number | null;
   min_det_f: number | null;
   displacement_rel_l2_error: number | null;

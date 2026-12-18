@@ -37,9 +37,6 @@ export function claimAtDesign(
 /** At most this many designs can be added to one training run (the server's limit). */
 export const MAX_EXTRA_DESIGNS = 16;
 
-/** The material model a retrain from Young's modulus and Poisson's ratio reproduces. */
-export const PLAIN_MATERIAL = "compressible_neo_hookean";
-
 /**
  * Output folder for a retrained bundle: bundle → bundle-r2 → bundle-r3, skipping
  * any folder that already holds a bundle so a retrain never writes over one.
@@ -53,65 +50,61 @@ export function retrainDir(dir: string, existing: readonly string[] = []): strin
   return `${base}-r${n}`;
 }
 
-type Manifest = ParametricBundle & {
-  loss_history?: number[];
-  spec: ParametricBundle["spec"] & { mesh_size_mm?: number };
-  physics: ParametricBundle["physics"] & { traction_mpa?: number[] };
-};
-
-/** Why a bundle cannot be retrained from its manifest here, or null when it can. */
-export function retrainBlocker(manifest: Manifest): string | null {
-  const model = manifest.physics.material_model ?? PLAIN_MATERIAL;
-  return model === PLAIN_MATERIAL
-    ? null
-    : `This surrogate uses the material ${model}, which a retrain from Young's modulus and Poisson's ratio would not reproduce. Retrain it from the training form with that material.`;
-}
-
 const sameDesign = (a: Record<string, number>, b: Record<string, number>) =>
   Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, v]) => b[k] === v);
 
 /**
- * The designs a retrain adds: the counterexamples, worst first, then the designs
- * the bundle was already trained on on purpose, up to the server's limit.
+ * The designs a retrain trains on beyond the sampled ones: every design the bundle
+ * was already given (so an old counterexample cannot come back), then the new
+ * counterexamples worst first, up to the server's limit. `added` counts the new
+ * ones that fit and `dropped` the ones left out.
  */
 export function retrainDesigns(
   counterexamples: readonly { parameters: Record<string, number>; score: number }[],
   earlier: readonly Record<string, number>[] = [],
-): { designs: Record<string, number>[]; dropped: number } {
-  const worstFirst = [...counterexamples].sort((a, b) => b.score - a.score).map((c) => c.parameters);
-  const all: Record<string, number>[] = [];
-  for (const d of [...worstFirst, ...earlier]) if (!all.some((x) => sameDesign(x, d))) all.push(d);
-  return { designs: all.slice(0, MAX_EXTRA_DESIGNS), dropped: Math.max(0, all.length - MAX_EXTRA_DESIGNS) };
+): { designs: Record<string, number>[]; added: number; dropped: number } {
+  const designs: Record<string, number>[] = [];
+  for (const d of earlier) if (!designs.some((x) => sameDesign(x, d))) designs.push(d);
+  const kept = designs.length;
+  const fresh = [...counterexamples]
+    .sort((a, b) => b.score - a.score)
+    .map((c) => c.parameters)
+    .filter((d) => !designs.some((x) => sameDesign(x, d)));
+  const room = Math.max(0, MAX_EXTRA_DESIGNS - kept);
+  designs.push(...fresh.slice(0, room));
+  return { designs, added: designs.length - kept, dropped: Math.max(0, fresh.length - room) };
+}
+
+type Manifest = ParametricBundle & { loss_history?: number[] };
+
+/**
+ * FEM solves a retrain spends: one per training design when FEM supervises it
+ * (the bundle's sampled designs plus the given ones), none when it trains label
+ * free. The server's dry run gives the same number.
+ */
+export function retrainSolves(manifest: Manifest, designs: readonly Record<string, number>[]): number {
+  const supervised = manifest.training?.use_fem_supervision ?? manifest.training_mode.startsWith("multi-fidelity");
+  if (!supervised) return 0;
+  const sampled = Math.max(2, manifest.train_count - (manifest.extra_designs?.length ?? 0));
+  return sampled + designs.length;
 }
 
 /**
- * Arguments that retrain a bundle the way it was trained, plus the given designs.
- * Read from the bundle's own manifest, so nothing is typed again: the same number
- * of sampled designs (the manifest's count minus the designs it added on purpose),
- * the same epochs, supervision, mesh, material constants and load, and never the
- * session's active material.
+ * Arguments that retrain a bundle like for like, plus the given designs. The
+ * server reads everything else from the base bundle: template, mesh, material
+ * (an embedded neural material too), load, network, precision, the same sampled
+ * designs, training mode, epochs and seed, and records which bundle it came from.
  */
 export function retrainArgs(
   dir: string,
-  manifest: Manifest,
   designs: Record<string, number>[],
   existing: readonly string[] = [],
 ): Record<string, unknown> {
-  const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(x)));
-  const sampled = manifest.train_count - (manifest.extra_designs?.length ?? 0);
-  const args: Record<string, unknown> = {
+  return {
     output_dir: retrainDir(dir, existing),
-    train_count: clamp(sampled, 2, 32),
-    epochs: clamp(manifest.loss_history?.length ?? 10, 1, 200),
-    use_fem_supervision: manifest.training_mode.startsWith("multi-fidelity"),
-    use_active_material: false,
-    youngs_modulus_mpa: manifest.physics.youngs_modulus_mpa,
-    poisson_ratio: manifest.physics.poisson_ratio,
+    base_bundle_dir: dir,
     extra_designs: designs.slice(0, MAX_EXTRA_DESIGNS),
   };
-  if (manifest.spec.mesh_size_mm !== undefined) args.mesh_size_mm = manifest.spec.mesh_size_mm;
-  if (manifest.physics.traction_mpa?.length) args.traction_x_mpa = manifest.physics.traction_mpa[0];
-  return args;
 }
 
 /** True when a parsed red_team.json has the shape the Workbench reads. */
