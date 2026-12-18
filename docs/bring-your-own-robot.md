@@ -17,7 +17,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.mount_part_on_robot` | Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, centre of mass and inertia at the density of the design brief's material (or one you give), and fixes it to a link (default: the tool). The robot file is saved again with the part. With `compliant`, the part's springs from `robotics.part_interface_stiffness` are recorded for the exports. |
 | `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
 | `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. |
-| `robotics.robot_grip_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
+| `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
 
 To hand the robot and the part on to MuJoCo, Isaac Sim, Newton or ROS 2 (URDF, MJCF and USD with
 the part's stiffness, and a generated ROS 2 safety node), see
@@ -162,11 +162,11 @@ both compute the robot file's dynamics the same way, not a check against the rea
 
 ## Checking a grip
 
-`robotics.robot_grip_check` answers whether the robot, at a pose, holds an object it touches at
+`robotics.robot_grasp_check` answers whether the robot, at a pose, holds an object it touches at
 two or more points. Each contact is a link and a point in that link's frame (mm): two fingertips,
 two points either side of a parallel gripper's tool, or a humanoid's left and right hand. Every
 contact squeezes towards the object centre (by default the middle of the contacts) with
-`grip_force_n`, and the contacts share the rest of the load equally: the object's weight, its
+`grasp_force_n`, and the contacts share the rest of the load equally: the object's weight, its
 acceleration (`object_acceleration_m_s2`, to check a grip while the arm moves) and any part of the
 squeeze that does not cancel out. The result gives, per contact, the force it presses with, the
 force along the surface and how much of the Coulomb limit `mu * Fn` that uses; the smallest grip

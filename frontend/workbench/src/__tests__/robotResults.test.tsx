@@ -161,7 +161,7 @@ describe("bring your own robot", () => {
     expect(screen.getByText("pad holds")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Forces at each contact" })).toBeInTheDocument();
     expect(screen.getByText("Smallest grip force that holds")).toBeInTheDocument();
-    expect(screen.getByText(`${formatNumber(grip.min_grip_force_n ?? 0)} N per contact`)).toBeInTheDocument();
+    expect(screen.getByText(`${formatNumber(grip.min_grasp_force_n ?? 0)} N per contact`)).toBeInTheDocument();
     expect(screen.getByText("Half the pad slips at")).toBeInTheDocument();
     expect(screen.getByLabelText(/Tangential force on the pad as it is sheared/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download as CSV" })).toBeInTheDocument();
@@ -250,7 +250,7 @@ describe("bring your own robot", () => {
     expect(runsAsJob({ name: "control.robot_mpc_track", cost_class: "ZERO_SOLVE" })).toBe(true);
     expect(runsAsJob({ name: "control.robot_reach_clik", cost_class: "ZERO_SOLVE" })).toBe(false);
     expect(capabilityLabel("robotics.import_robot")).toBe("Import your robot (URDF, MJCF)");
-    expect(capabilityLabel("robotics.robot_grip_check")).toBe("Check a grip with your robot");
-    expect(runsAsJob({ name: "robotics.robot_grip_check", cost_class: "SOLVER_ORACLE" })).toBe(true);
+    expect(capabilityLabel("robotics.robot_grasp_check")).toBe("Check a grip with your robot");
+    expect(runsAsJob({ name: "robotics.robot_grasp_check", cost_class: "SOLVER_ORACLE" })).toBe(true);
   });
 });

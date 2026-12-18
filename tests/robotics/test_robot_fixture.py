@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from piginot.robotics import robot_runs as rr
-from piginot.robotics.grip import grip_check
+from piginot.robotics.grasp import grasp_check
 from piginot.robotics.robot_import import load_builtin_robot, summary_document
 
 FIXTURE = (
@@ -64,7 +64,7 @@ def test_the_frontend_fixture_has_the_fields_the_runs_return() -> None:
             true_payload_kg=4,
             assumed_payload_kg=0,
         ),
-        "grip": grip_check(
+        "grip": grasp_check(
             model,
             rr.to_internal(model, [0, 45, -100, 0, -35, 0]),
             contacts=[
@@ -72,7 +72,7 @@ def test_the_frontend_fixture_has_the_fields_the_runs_return() -> None:
                 {"link": "tool_tip", "point_mm": [0, -40, 0]},
             ],
             object_mass_kg=0.5,
-            grip_force_n=20,
+            grasp_force_n=20,
             friction_mu=0.6,
             object_radius_mm=30,
             tactile=True,

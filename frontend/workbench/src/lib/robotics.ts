@@ -507,7 +507,7 @@ export interface RobotMpc {
   scope: string;
 }
 
-/** One contact of a grip (robotics.robot_grip_check). Forces in N, positions in mm. */
+/** One contact of a grip (robotics.robot_grasp_check). Forces in N, positions in mm. */
 export interface RobotGripContact {
   link: string;
   point_mm: number[];
@@ -548,7 +548,7 @@ export type RobotGripTactile =
     };
 
 export interface RobotGrip {
-  schema: "formamech.robot-grip-check-v1";
+  schema: "formamech.robot-grasp-check-v1";
   robot: string;
   model_sha256: string;
   receipt_sha256: string;
@@ -561,7 +561,7 @@ export interface RobotGrip {
     radius_mm: number;
     load_n: number[];
   };
-  grip_force_n: number;
+  grasp_force_n: number;
   friction_mu: number;
   contacts: RobotGripContact[];
   worst_contact: number;
@@ -569,9 +569,9 @@ export interface RobotGrip {
   friction_margin: number | null;
   holds: boolean;
   squeeze_imbalance_n: number;
-  min_grip_force_n: number | null;
+  min_grasp_force_n: number | null;
   safety_factor: number;
-  recommended_grip_force_n: number | null;
+  recommended_grasp_force_n: number | null;
   joint_torques: {
     includes_gravity: boolean;
     gravity_unavailable_reason?: string;
@@ -599,7 +599,7 @@ export const isRobotPose = (r: unknown): r is RobotPose => hasSchema(r, "formame
 export const isRobotMount = (r: unknown): r is RobotMount => hasSchema(r, "formamech.robot-mounted-part-v1");
 export const isRobotReach = (r: unknown): r is RobotReach => hasSchema(r, "formamech.robot-reach-run-v1");
 export const isRobotMpc = (r: unknown): r is RobotMpc => hasSchema(r, "formamech.robot-mpc-run-v1");
-export const isRobotGrip = (r: unknown): r is RobotGrip => hasSchema(r, "formamech.robot-grip-check-v1");
+export const isRobotGrip = (r: unknown): r is RobotGrip => hasSchema(r, "formamech.robot-grasp-check-v1");
 
 /** The robot's joint segments projected onto one plane: pairs of 2D points per segment. */
 export function projectSegments(drawing: RobotDrawing, a: number, b: number): [number, number][][] {
