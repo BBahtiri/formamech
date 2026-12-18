@@ -44,6 +44,7 @@ const OTHER_TITLES: Record<string, string> = {
   "control.tactile_slip_sweep": "Tactile slip sweep",
   "design.adopt_candidate_3d": "Adopt a design candidate",
   "design.rank_candidates_3d": "Rank design candidates",
+  "export.c99_edge_runtime": "Put the surrogate on a controller (C99)",
   "export.fmu": "Export the surrogate as FMU",
   "export.mujoco_compliance": "Export for MuJoCo",
   "export.robot_model": "Export your robot to URDF, MJCF and USD",
