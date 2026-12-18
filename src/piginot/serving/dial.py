@@ -186,6 +186,8 @@ class PrecisionDialEngine:
                 u_surr,
                 youngs_modulus_mpa=youngs_modulus_mpa,
                 poisson_ratio=poisson_ratio,
+                traction_bcs=request.traction_bcs,
+                dirichlet_bcs=request.dirichlet_bcs,
             )
             return PrecisionDialResult(
                 dial_requested=dial,
@@ -225,6 +227,8 @@ class PrecisionDialEngine:
             fem_res.nodal_displacement,
             youngs_modulus_mpa=youngs_modulus_mpa,
             poisson_ratio=poisson_ratio,
+            traction_bcs=request.traction_bcs,
+            dirichlet_bcs=request.dirichlet_bcs,
         )
 
         shadow_sha: str | None = None

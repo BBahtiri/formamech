@@ -71,3 +71,32 @@ bound = fm.certify_hypercircle(
 assert bound.admissibility.passed
 print(bound.qoi_lower_ball, bound.qoi_upper_ball, bound.relative_half_width)
 ```
+
+## 3D tetrahedral meshes (`certify_3d_elasticity_cre`)
+
+`piginot.certify.hypercircle_3d_bridge.certify_3d_elasticity_cre` runs the elasticity certificate on a nodal
+displacement field of a `TET4` or `TET10` mesh. It is what `certify.check_part_3d`, `verify_cad_physics` over MCP
+and the Precision Dial call.
+
+- **The primal side reads the whole element.** Strain and stress are evaluated with the element's own shape
+  functions (quadratic on `TET10`, with the isoparametric Jacobian) at a degree-2, 4-point rule. That rule
+  integrates the energy of a straight-sided `TET10` field exactly, so the primal energy is the energy of the field
+  the solver returned. The energy sum is enclosed in ball arithmetic like the rest of the bound.
+- **The upper side is checked, not assumed.** The bound holds only for a statically admissible stress. The bridge
+  takes the loads and supports (`traction_bcs`, `dirichlet_bcs`) and measures, for the stress it uses (linear in each
+  cell): the divergence in every cell (no body force is assumed), the traction jump across every interior face, and
+  the mismatch with the applied traction on every boundary face (loaded faces carry their traction, free faces
+  zero, supported components are skipped). The residuals are divided by the largest stress (the divergence is first
+  multiplied by the cell size) and passed to the admissibility audit with a relative tolerance of `1e-6`.
+- **With no equilibrated stress, the interval is an estimate.** Without `equilibrated_stress_voigt` the bridge uses
+  a volume-weighted nodal average of the cells' stresses. That stress is continuous but not in equilibrium, so the
+  audit fails (`SPECIFICATION_CHECK_FAILED`), `passed_tolerance` is false, and the interval must be read as an
+  error estimate. A caller can supply an equilibrated stress, constant `(E, 6)` or linear per cell `(E, 4, 6)`; it
+  passes only if the measurement agrees.
+
+!!! warning "Before this check"
+    Until December 2026 the 3D bridge read only the corner nodes of `TET10` cells and passed zero for the
+    equilibrium residuals without measuring them. On `TET10` meshes its interval could miss the solve entirely (a
+    cantilever solved at 12.77 mJ was given [30.0, 60.7] mJ), and on every mesh the label `HYPERCIRCLE_CERTIFIED`
+    rested on an unchecked assumption. Reports made before then that read `HYPERCIRCLE_CERTIFIED` for a 3D part
+    check should be read as `DISCRETE_FEM_VERIFIED` with an energy estimate.

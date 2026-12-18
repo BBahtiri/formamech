@@ -419,16 +419,25 @@ def _hypercircle_qoi_enclosure(
     eta_dual: BallScalar,
     cross_mismatch_ball: BallScalar,
     use_flint: bool = False,
+    qoi_primal_bounds: tuple[float, float] | None = None,
 ) -> tuple[BallScalar, float, float]:
     """Compute exact Prager-Synge two-sided QoI enclosure ``[J^-, J^+]`` in ball arithmetic.
 
     Uses the verified hypercircle parallelogram identity:
         ``J_center = J(u_hat) + R(u_hat; z_hat) + 0.5 * <d_p, d_d>_{E^-1}``
         ``|J(u) - J_center| <= 0.5 * eta_PS * eta_PS^*``
+
+    ``qoi_primal_bounds``, when given, encloses ``J(u_hat)`` including the rounding of
+    the sum that produced it; otherwise ``qoi_primal_value`` is taken as exact.
     """
     half = BallArray.exact(0.5)
-    c_ball = (
+    primal = (
         BallArray.exact(float(qoi_primal_value))
+        if qoi_primal_bounds is None
+        else BallArray.from_bounds(*qoi_primal_bounds)
+    )
+    c_ball = (
+        primal
         + BallArray.exact(float(dwr_residual_correction))
         + half
         * BallArray.from_bounds(cross_mismatch_ball.lower, cross_mismatch_ball.upper)
@@ -619,6 +628,7 @@ class PragerSyngeCertifier:
         qoi_primal_value: float,
         qoi_name: str = "compliance",
         qoi_unit: str = "N*mm",
+        qoi_primal_bounds: tuple[float, float] | None = None,
         dual_primal_stress_voigt: FloatArray | None = None,
         dual_equilibrated_stress_voigt: FloatArray | None = None,
         dwr_residual_correction: float = 0.0,
@@ -639,6 +649,8 @@ class PragerSyngeCertifier:
         (``sigma_hat``) have shape ``(N_q, m)`` (``m = 3`` in 2D plane stress/strain;
         ``m = 6`` in 3D). ``compliance_matrix_voigt`` ``C^{-1}`` has shape ``(m, m)``
         or ``(N_q, m, m)`` and must be symmetric positive definite.
+        ``qoi_primal_bounds`` optionally encloses ``qoi_primal_value`` with the
+        rounding of the sum that produced it.
         """
         t0 = time.perf_counter()
         w = np.asarray(quad_weights, dtype=np.float64).reshape(-1)
@@ -722,6 +734,7 @@ class PragerSyngeCertifier:
             eta_dual=eta_d,
             cross_mismatch_ball=cross_ball,
             use_flint=use_flint,
+            qoi_primal_bounds=qoi_primal_bounds,
         )
         denom = max(abs(center_ball.midpoint), 1.0e-12)
         rel_hw = 0.5 * (j_hi - j_lo) / denom

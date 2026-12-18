@@ -320,6 +320,26 @@ describe("PartCheckResult", () => {
     expect(verdictTone("REFUSED", "x")).toBe("refused");
   });
 
+  it("calls an unbalanced energy interval an estimate, not a bound", () => {
+    wrap(
+      <PartCheckResult
+        doc={DOC({
+          tier1_25: {
+            passed_tolerance: false,
+            bound: { relative_half_width: 0.016, reason: "SPECIFICATION_CHECK_FAILED: neumann_violation=4e-01 > tol=1e-06" },
+            static_admissibility: { admissible: false, relative_neumann_violation: 0.4, relative_equilibrium_violation: 1.1 },
+          },
+          claim: { verification_tier: "DISCRETE_FEM_VERIFIED", experimental_validation_tier: "UNVALIDATED", scope: "Not an experimental validation." },
+        })}
+      />,
+    );
+    const row = screen.getByText("Energy interval, not a bound").closest("li");
+    expect(row).toHaveTextContent("estimate");
+    expect(row).toHaveTextContent("not in equilibrium");
+    expect(row).not.toHaveTextContent("certified");
+    expect(screen.queryByText("not reached")).toBeNull();
+  });
+
   it("verifies the passport through the existing capability", async () => {
     const fetchMock = vi.fn(async () => json(envelope({ verified: true, errors: [] })));
     vi.stubGlobal("fetch", fetchMock);
