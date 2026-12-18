@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import os
-import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from piginot._filelock import open_lock_file, try_lock, unlock
 from piginot.compiler.planning import (
     ExecutionPlan,
     PlanError,
@@ -29,34 +29,13 @@ def run_lock(
     path = output / lock_name
     if path.is_symlink():
         raise PlanError("output", "run lock cannot be a symlink")
-    with path.open("a+b") as handle:
-        if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
-        handle.seek(0)
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            raise PlanError("locked", f"another process owns {resource}") from error
+    with open_lock_file(path) as handle:
+        if not try_lock(handle):
+            raise PlanError("locked", f"another process owns {resource}")
         try:
             yield
         finally:
-            handle.seek(0)
-            if sys.platform == "win32":
-                import msvcrt
-
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            unlock(handle)
 
 
 def atomic_write(path: Path, payload: bytes) -> None:

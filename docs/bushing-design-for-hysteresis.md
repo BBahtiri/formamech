@@ -12,7 +12,8 @@ Two capabilities, both on the **Elastomer bushing** page (step 3, *Or the other 
 `formamech agent invoke` and over MCP:
 
 1. `design.bushing_for_hysteresis` searches and verifies the candidates and writes
-   `bushing_design/design.json` and `candidates.csv`.
+   `bushing_design/runs/<receipt>.json` (this search, kept), `bushing_design/design.json` (a copy
+   of the latest) and `candidates.csv`.
 2. `design.adopt_bushing_design` makes one verified candidate the project's part.
 
 > **What this is and is not.** A *numerical design*: every number about a candidate is a 3D
@@ -111,8 +112,9 @@ and:
   exports like a calibrated card. The export says it is a designed part: a material card only, no
   component twin.
 
-It refuses a design file whose receipt does not match, a candidate that was not verified, and
-replacing a project part that is not a bushing.
+It refuses a design file whose receipt does not match, a design file that holds another search than
+the one named by `design_receipt_sha256` (the Workbench always names it), a candidate that was not
+verified, and replacing a project part that is not a bushing.
 
 **The card is not the design.** A Prony series is linear viscoelastic: its loss factor rises and
 falls with frequency, while filled rubber also has a rate-independent, friction-like loss that the
@@ -120,7 +122,28 @@ search uses in full. In the example the card reproduces the stiffness to 2.7 % b
 only to 14.7 %, and the result says so (*material card only close to the targets*). The design meets
 the targets; a linear viscoelastic model of it in another solver does so only this closely.
 
-## 6. The bulk modulus
+## 6. Searches an agent ran
+
+An agent can run the search over MCP on the same project the Workbench has open:
+
+```bash
+formamech mcp serve --workspace <project folder>
+```
+
+The MCP server joins the project's session instead of starting its own, so the agent's calls land in
+the same hash-chained ledger as yours, marked with the client that made them (`mcp` and the name the
+MCP client gave in `initialize`). Step 3 of the bushing page lists every search of the project under
+*Design searches in this project*, with who ran it, what it asked for and its receipt. An agent's
+newest search opens by itself: its loops, its verified candidates, and *Make it the project's part*,
+which adopts that exact search (the request names its file and its receipt). A part the agent
+adopted is shown as taken over, and step 4 exports its card.
+
+The harness keeps the result of every successful call in `.formamech-agent/results/<sha256>.json`
+and writes that hash on the ledger entry. The Workbench shows a kept result only when its bytes
+still hash to it; an edited one is withheld and the page says so. See
+[One project, many clients](architecture_interoperability.md#5-one-project-many-clients).
+
+## 7. The bulk modulus
 
 The rubber is assumed nearly incompressible, Poisson ratio 0.495, both when the compound is inferred
 and when a part is solved. The assumption mostly cancels in stiffness (the hardness scale absorbs
@@ -141,7 +164,7 @@ window. If you know the bulk modulus of your rubber, set `poisson_ratio`. (Numbe
 mesh with the dimensions rounded as shown and the compound inferred at each ratio; the thin-walled
 part needs a scale outside the default range and is shown only for the trend.)
 
-## 7. Use it from code
+## 8. Use it from code
 
 ```python
 from piginot.harness import FormaMechAgentHarness
@@ -166,7 +189,7 @@ h.invoke("export.bushing_material", {"name": "designed"})
 Typed targets look like
 `{"targets": [{"frequency_hz": 20, "dynamic_stiffness_n_per_mm": 24000, "loss_factor": 0.1}]}`.
 
-## 8. Limits
+## 9. Limits
 
 - Nothing about the designed part is measured; it is FEM with an inferred compound.
 - The bundled compounds are inferred on an assumed geometry, because the Paderborn data give no

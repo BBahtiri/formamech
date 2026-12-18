@@ -573,6 +573,9 @@ def _register(reg: CapabilityRegistry) -> None:
 
 DESIGN_DIR: Final = "bushing_design"
 DESIGN_FILE: Final = "design.json"
+# Each search also keeps its own copy, named by its receipt, so a result shown
+# later (in the Workbench, from an agent's run) still adopts the search it shows.
+DESIGN_RUNS_DIR: Final = "runs"
 ADOPTED_FILE: Final = "bushing_design.json"
 ADOPTED_SCHEMA: Final = "formamech.bushing-design-adopted-v1"
 _DESIGN_STATE_KEY: Final = "last_bushing_design"
@@ -727,11 +730,15 @@ def _design(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     doc["receipt_sha256"] = _design_receipt(doc)
     out_dir = ws.root / DESIGN_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / DESIGN_FILE
-    out.write_text(json.dumps(doc, indent=2, default=float), encoding="utf-8")
+    text = json.dumps(doc, indent=2, default=float)
+    latest = out_dir / DESIGN_FILE
+    latest.write_text(text, encoding="utf-8")
+    out = out_dir / DESIGN_RUNS_DIR / f"{str(doc['receipt_sha256'])[:16]}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8")
     csv = out_dir / "candidates.csv"
     csv.write_text(_candidates_csv(doc), encoding="utf-8")
-    for p in (out, csv, *sorted(cache.glob("*.json"))):
+    for p in (out, latest, csv, *sorted(cache.glob("*.json"))):
         ctx.record_artifact(p)
     ctx.state_kv[_DESIGN_STATE_KEY] = ctx.relative_path(out)
     ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
@@ -805,6 +812,13 @@ def _adopt_design(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, 
     if _design_receipt(design) != design.get("receipt_sha256"):
         raise ValueError(
             "the design file was changed after it was made (its receipt does not match)"
+        )
+    expected = args.get("design_receipt_sha256")
+    if expected and str(expected) != design.get("receipt_sha256"):
+        raise ValueError(
+            f"{ctx.relative_path(path)} holds another search than the one asked for "
+            f"(receipt {str(design.get('receipt_sha256'))[:12]}, not {str(expected)[:12]}): "
+            "give the design_path of that search"
         )
     verified = list(design.get("verified") or [])
     if not verified:
@@ -1288,6 +1302,11 @@ def _register_design(reg: CapabilityRegistry) -> None:
                     "candidate_id": {
                         "title": "Candidate (empty: the best verified one)",
                         "type": "string",
+                    },
+                    "design_receipt_sha256": {
+                        "title": "Receipt of the search (refuses another one)",
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$",
                     },
                     "with_step": {
                         "title": "Write the rubber body as STEP",

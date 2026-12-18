@@ -101,6 +101,11 @@ def test_job_runs_capability_end_to_end(tmp_path: Path) -> None:
         assert final["state"] == "SUCCEEDED", final
         result = store.result(job["id"])
         assert result is not None and result["ok"] is True
+        # The job says who ran it, so the Workbench tells its own runs from an agent's.
+        ledger = (tmp_path / ".formamech-agent" / "ledger.jsonl").read_text()
+        last = json.loads(ledger.strip().splitlines()[-1])
+        assert last["client"] == {"kind": "workbench"}
+        assert last["result_sha256"]
     finally:
         store.shutdown()
 

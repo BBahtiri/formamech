@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (one project, many clients)
+
+- **An agent's bushing designs show up in the Workbench.** Step 3 of the bushing page lists every hysteresis-to-part search of the project under *Design searches in this project*: who ran it (you, an agent over MCP with the client's name, or the CLI), what it asked for and its receipt. An agent's newest search opens by itself with its loops and verified candidates, and *Make it the project's part* adopts that exact search. The latest calibration, design and adopted part on the page, and the latest solve on Deliver, now come from whichever client ran them last. When an agent or the CLI finishes a call, the Workbench refreshes its project views. See [One project, many clients](docs/architecture_interoperability.md#5-one-project-many-clients).
+- **Every successful result is kept.** The harness writes it to `.formamech-agent/results/<sha256>.json` and records that hash on the ledger entry. New Workbench API endpoints `GET /api/v1/runs` and `GET /api/v1/runs/{entry_sha256}` list runs from every client and return a result only while it still matches the ledger.
+- **Ledger entries name their client** (`workbench`, `mcp` with the name and version from the MCP `initialize` request, or `cli`; `formamech agent invoke --client`). The Workbench ledger shows calls that did not come from it.
+- **`design.bushing_for_hysteresis` keeps each search** in `bushing_design/runs/<receipt>.json` (its `design_path`), besides the latest copy in `design.json`. `design.adopt_bushing_design` takes an optional `design_receipt_sha256` and refuses a file that holds another search; the Workbench passes it, so adopting from an older search no longer takes a candidate of the newest one.
+
+### Fixed (one project, many clients)
+
+- **An MCP server on a Workbench project no longer breaks its ledger.** `formamech mcp serve --workspace <project>` started a second session in the same folder: it overwrote the session state (the last workspace, the last design) and appended entries that restarted the hash chain, so the next Workbench job refused to resume a "tampered" ledger. The server now joins the project's session (`FormaMechAgentHarness.open_project`), and every call holds a cross-process session lock and continues the chain from the ledger's last entry. A call that cannot get the lock is refused with `SESSION_BUSY` without being recorded. A budget grant (`grant_headroom`, the Workbench's start, `--extend-budget`) takes the same lock, and a running MCP server picks it up at its next call.
+
 ### Fixed (3D runtime export on PyTorch 2.16)
 
 - **The 3D runtime export works again on PyTorch 2.16**, which removed `torch.jit.trace`. When ONNX is not requested or `onnx`/`onnxruntime` are not installed, `export_surface_3d_runtime` now writes a `torch.export` program (`.pt2`, `format_kind: "torch_export"`, load with `torch.export.load(path).module()`) instead of TorchScript. It keeps a dynamic batch dimension and the same parity check. The report and its document gain `fallback_reason`, which says why ONNX was not written (not requested, wrong suffix, or the missing module), so a missing ONNX runtime is no longer silent.
