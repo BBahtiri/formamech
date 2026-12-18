@@ -74,6 +74,7 @@ export function Result({
   const unit = (name: string) => d.envelope.find((e) => e.name === name)?.unit ?? "";
   const budget = s.fem_budget ?? d.config.fem_budget;
   const carried = s.carried_counterexamples ?? 0;
+  const earlier = s.carried_probes ?? 0;
   return (
     <div className="stack" style={{ gap: 8 }}>
       <div className="row">
@@ -83,13 +84,26 @@ export function Result({
       <span className="muted">
         {s.probes_solved} of {budget} budgeted exact FEM solve{budget === 1 ? "" : "s"} compared after screening{" "}
         {d.screen.screened} designs with the surrogate alone.
-        {carried ? ` ${carried} counterexample${carried === 1 ? "" : "s"} kept from an earlier search of this surrogate.` : ""} Worst error found: {percent(s.worst_field_error)} on the displacement field and{" "}
+        {carried ? ` ${carried} counterexample${carried === 1 ? "" : "s"} kept from an earlier search of this surrogate.` : ""}
+        {earlier ? ` ${earlier} earlier probe${earlier === 1 ? " was" : "s were"} kept and not solved again.` : ""} Worst error found: {percent(s.worst_field_error)} on the displacement field and{" "}
         {percent(s.worst_peak_stress_error)} on the peak stress at the Gauss points (tolerance {percent(tol.displacement_field_rel_l2)} and{" "}
         {percent(tol.peak_von_mises_rel)}).
         {s.qualification_mean_field_error != null
           ? ` Qualification measured a mean of ${percent(s.qualification_mean_field_error)} on ${s.qualification_holdout_count} random designs.`
           : ""}
       </span>
+      {s.stopped_at_time_limit ? (
+        <span className="muted" data-testid="red-team-time-limit">
+          Stopped before the per-call time limit
+          {s.seconds_per_solve != null ? (
+            <>
+              {" "}
+              (about <span className="mono">{s.seconds_per_solve.toFixed(0)} s</span> per exact solve)
+            </>
+          ) : null}
+          ; only the solves that ran were charged. Run the search again to continue where it stopped.
+        </span>
+      ) : null}
       {s.lineage ? <LineageNote l={s.lineage} /> : null}
       <ProbeChart probes={d.probes} />
       {d.counterexamples.length ? (

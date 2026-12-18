@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (long red-team searches on slower machines)
+
+- **A red-team search returns before the per-call time limit instead of being cut off with nothing.** One exact 3D solve can take 40 to 50 s on a laptop, so a `surrogate.red_team_3d` call with a budget of 12 passed the harness's 120 s limit, returned no result and was still charged all 12 solves. The search now stops when the next solve would not finish within 85 % of `max_call_wall_time_s` (the screen may use a third of that time), reports `INCOMPLETE` with `summary.stopped_at_time_limit` and the time per solve, and writes `red_team.json` with what it measured. Only the solves that ran are charged; the whole budget must still fit before the first one (`HarnessContext.require_fem_solves`). The Workbench result says when a search stopped and that running it again continues.
+- **Searching again continues where the last search stopped.** The probes of the earlier report of the same bundle are kept (marked `carried`, with `summary.carried_probes`); their designs are not solved again and their errors steer the next search. Worst errors include them; the budget and the verdict count only the new solves.
+- **The MCP `inspect_bundle` tool reads parametric 3D bundles.** It refused them with `BUNDLE_MANIFEST_INVALID` while `surrogate.inspect_bundle` accepted the same folder; both now use `inspect_bundle_dir`.
+- **The MCP `verify_receipt` tool checks a red-team report.** Given `red_team.json`, it checks the report hash, every counterexample receipt and its fence (`check_red_team_report`) and returns `kind: "red_team_report"`.
+- **The `red-team-surrogate` prompt names the right arguments** (`bundle_path` for `surrogate.inspect_bundle`, `bundle_dir` for `surrogate.red_team_3d`) and tells the agent to continue a search stopped at the time limit and to verify `red_team.json`.
+
 ### Fixed (the 3D energy certificate)
 
 - **TET10 parts get the energy of the field the solver returned.** The Tier 1.25 bridge (`piginot.certify.hypercircle_3d_bridge`) read only the corner nodes of quadratic cells, so its interval could miss the solve entirely: a TET10 cantilever solved at 12.77 mJ was given [30.0, 60.7] mJ and still labelled certified. Strain and stress now come from the element's own shape functions at a degree-2 rule, and the energy sum is enclosed in ball arithmetic. The same cantilever now reads [12.77, 13.18] mJ, and the finest TET10 solve of it reaches 13.05 mJ.

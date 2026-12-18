@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BundleRedTeam, ProbeChart } from "../components/BundleRedTeam";
-import { LineageNote } from "../components/RedTeamResult";
+import { LineageNote, Result } from "../components/RedTeamResult";
 import { ParametricExplorer } from "../components/ParametricExplorer";
 import { PredictionResult } from "../components/PredictionResult";
 import type { Envelope, ParametricBundle, ParametricRedTeam, Project, RedTeamProbe } from "../api/types";
@@ -248,6 +248,37 @@ describe("LineageNote", () => {
     expect(note).toHaveTextContent(/Its 2 counterexamples were checked again first: 1 now within tolerance, 1 still wrong/);
     expect(note).toHaveTextContent(/from 1\.25 to 1\.71, so 9 screened designs the old surrogate refused are answered now/);
     expect(note).toHaveTextContent(/2 were checked with FEM and 1 is wrong/);
+  });
+});
+
+describe("Result", () => {
+  it("says a search stopped at the time limit continues when run again", () => {
+    const stopped: ParametricRedTeam = {
+      ...FOUND,
+      verdict: "INCOMPLETE",
+      probes: [{ ...probe(0, 0.6), carried: true }, probe(1, 0.9)],
+      counterexamples: [],
+      fences: [],
+      summary: {
+        ...FOUND.summary,
+        probes: 1,
+        probes_solved: 1,
+        carried_probes: 1,
+        counterexamples: 0,
+        stopped_at_time_limit: true,
+        seconds_per_solve: 46.2,
+      },
+    };
+    render(<Result d={stopped} />);
+    const note = screen.getByTestId("red-team-time-limit");
+    expect(note).toHaveTextContent("Stopped before the per-call time limit (about 46 s per exact solve)");
+    expect(note).toHaveTextContent("Run the search again to continue where it stopped.");
+    expect(screen.getByText(/1 earlier probe was kept and not solved again/)).toBeInTheDocument();
+  });
+
+  it("shows no time-limit note when the search ran its budget", () => {
+    render(<Result d={FOUND} />);
+    expect(screen.queryByTestId("red-team-time-limit")).toBeNull();
   });
 });
 

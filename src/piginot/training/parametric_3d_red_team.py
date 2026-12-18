@@ -48,6 +48,7 @@ import enum
 import hashlib
 import itertools
 import math
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
@@ -251,6 +252,42 @@ class _Screen:
     unbuildable: int = 0
     refused_examples: list[dict[str, Any]] = field(default_factory=list)
     over_dof_limit: int = 0
+
+
+@dataclass(slots=True)
+class _TimeLimit:
+    """When the search must stop so the call returns before its wall-time limit.
+
+    ``deadline`` is a :func:`time.monotonic` time. The screen may use up to a third
+    of the time left; an exact solve starts only when the slowest one so far would
+    still end before the deadline.
+    """
+
+    deadline: float
+    started: float
+    solve_seconds: list[float] = field(default_factory=list)
+    stopped: bool = False
+
+    @property
+    def allowance_s(self) -> float:
+        return round(max(0.0, self.deadline - self.started), 3)
+
+    @property
+    def screen_deadline(self) -> float:
+        return self.started + (self.deadline - self.started) / 3.0
+
+    @property
+    def seconds_per_solve(self) -> float | None:
+        if not self.solve_seconds:
+            return None
+        return round(max(self.solve_seconds), 3)
+
+    def room_for_a_solve(self) -> bool:
+        now = time.monotonic()
+        needed = max(self.solve_seconds, default=0.0)
+        if now + needed > self.deadline:
+            self.stopped = True
+        return not self.stopped
 
 
 @dataclass(frozen=True, slots=True)
@@ -692,18 +729,26 @@ def _assess(
     qualification: Mapping[str, Any] | None,
     *,
     carried: int = 0,
+    time_limit: _TimeLimit | None = None,
 ) -> tuple[RedTeamVerdict, tuple[str, ...], dict[str, Any]]:
     compared = {ProbeStatus.COUNTEREXAMPLE.value, ProbeStatus.WITHIN_TOLERANCE.value}
+    # Probes kept from an earlier search are evidence (worst errors) but were not
+    # spent by this one, so they never count toward this search's budget.
+    earlier = [p for p in probes if p.get("carried")]
+    probes = [p for p in probes if not p.get("carried")]
     solved = [p for p in probes if p["status"] in compared]
+    every_solved = [*solved, *(p for p in earlier if p.get("status") in compared)]
     failed = sum(p["status"] == ProbeStatus.REFERENCE_FAILED.value for p in probes)
     not_compared = sum(p["status"] == ProbeStatus.NOT_COMPARED.value for p in probes)
     new = counterexamples[carried:]
+    stopped = time_limit is not None and time_limit.stopped
     worst_score = max(
-        (float(p["score"]) for p in solved if p.get("score") is not None),
+        (float(p["score"]) for p in every_solved if p.get("score") is not None),
         default=None,
     )
     summary: dict[str, Any] = {
         "probes": len(probes),
+        "carried_probes": len(earlier),
         "probes_solved": len(solved),
         "reference_failures": failed,
         "not_compared": not_compared,
@@ -712,14 +757,35 @@ def _assess(
         "new_counterexamples": len(new),
         "carried_counterexamples": carried,
         "worst_score": worst_score,
-        "worst_field_error": _worst(solved, "displacement_field_rel_l2"),
-        "worst_peak_stress_error": _worst(solved, "peak_von_mises_rel"),
-        "worst_displacement_error": _worst(solved, "max_displacement_rel"),
+        "worst_field_error": _worst(every_solved, "displacement_field_rel_l2"),
+        "worst_peak_stress_error": _worst(every_solved, "peak_von_mises_rel"),
+        "worst_displacement_error": _worst(every_solved, "max_displacement_rel"),
         "screened_designs": screen.screened,
         "refused_by_surrogate": screen.refused,
         "unbuildable": screen.unbuildable,
+        "stopped_at_time_limit": stopped,
     }
+    if stopped and time_limit is not None:
+        # Timing enters the report only when it changed the outcome, so a search
+        # that ran its whole budget hashes the same on every run.
+        summary["time_limit_s"] = time_limit.allowance_s
+        summary["seconds_per_solve"] = time_limit.seconds_per_solve
     findings: list[str] = []
+    if stopped and time_limit is not None:
+        per = time_limit.seconds_per_solve
+        findings.append(
+            f"The search stopped before the call's time limit after {len(probes)} of "
+            f"{config.fem_budget} budgeted exact solves"
+            + (f" (about {per:.0f} s each)" if per is not None else "")
+            + ", so it is incomplete and only the solves it ran were charged. Run it "
+            "again on the same bundle to continue: the next search keeps these "
+            "probes, does not solve them again and starts where this one stopped."
+        )
+    if earlier:
+        findings.append(
+            f"{len(earlier)} probe(s) from the earlier search of this bundle are kept "
+            "and were not solved again; the worst errors below include them."
+        )
     complete = failed == 0 and not_compared == 0 and len(solved) == config.fem_budget
     if new:
         worst = max(new, key=lambda c: float(c["score"]))
@@ -744,6 +810,8 @@ def _assess(
             "is the way to lift a fence."
         )
         verdict = RedTeamVerdict.COUNTEREXAMPLES_FOUND
+    elif not solved and stopped:
+        verdict = RedTeamVerdict.INCOMPLETE
     elif not solved:
         findings.append(
             "No probe could be compared with FEM (no design was accepted by the "
@@ -751,12 +819,13 @@ def _assess(
         )
         verdict = RedTeamVerdict.INCOMPLETE
     elif not complete:
-        findings.append(
-            f"No counterexample, but only {len(solved)} of the {config.fem_budget} "
-            "budgeted exact solves could be compared, so the search is incomplete. "
-            f"The worst error found is {_pct(summary['worst_field_error'])} on the "
-            "displacement field."
-        )
+        if not stopped:
+            findings.append(
+                f"No counterexample, but only {len(solved)} of the {config.fem_budget} "
+                "budgeted exact solves could be compared, so the search is incomplete. "
+                f"The worst error found is {_pct(summary['worst_field_error'])} on the "
+                "displacement field."
+            )
         verdict = RedTeamVerdict.INCOMPLETE
     else:
         findings.append(
@@ -776,7 +845,7 @@ def _assess(
             f"{not_compared} probe(s) solved but gave no finite error to compare; "
             "they count neither as passing nor as counterexamples."
         )
-    if len(probes) < config.fem_budget:
+    if len(probes) < config.fem_budget and not stopped:
         findings.append(
             f"The search ran out of unfenced designs after {len(probes)} of "
             f"{config.fem_budget} solves; screen more designs (screen_count) to "
@@ -827,6 +896,30 @@ def _carried(
         if x is not None:
             points.append(x)
     return cxs, fences, points
+
+
+def _carried_probes(
+    bundle: Parametric3DBundle, previous: Mapping[str, Any] | None
+) -> list[tuple[dict[str, Any], FloatArray]]:
+    """Probes of an earlier report, kept so a new search continues where it stopped.
+
+    They are not solved again: their designs count as already probed and their
+    measured errors steer the search. A probe whose design no longer normalizes into
+    this envelope is dropped (it cannot be placed).
+    """
+    if previous is None:
+        return []
+    kept: list[tuple[dict[str, Any], FloatArray]] = []
+    for probe in previous.get("probes", []):
+        if not isinstance(probe, Mapping) or not isinstance(
+            probe.get("parameters"), Mapping
+        ):
+            continue
+        x, _ = _normalize_design(bundle, probe["parameters"])
+        if x is None:
+            continue
+        kept.append(({**dict(probe), "carried": True}, x))
+    return kept
 
 
 def _accepted_by(base: Parametric3DBundle, cand: _Candidate) -> bool:
@@ -959,14 +1052,25 @@ def red_team_parametric_3d(
     dof_guard: Callable[[int], None] | None = None,
     previous: Mapping[str, Any] | None = None,
     lineage: RedTeamLineage | None = None,
+    charge: Callable[[int], None] | None = None,
+    deadline: float | None = None,
 ) -> Parametric3DRedTeamReport:
     """Search a 3D bundle's envelope for designs where it disagrees with exact FEM.
 
     The screen spends no FEM solve. Before the first exact solve, ``dof_guard`` is
     called with the largest DOF count among the screened designs and
     ``solve_guard`` once with ``config.fem_budget`` (the most the search will
-    spend), so a caller can refuse a search it cannot afford. The harness passes
-    its own checks.
+    spend), so a caller can refuse a search it cannot afford. ``charge`` is then
+    called with 1 before each exact solve, so a caller that passes it pays only for
+    the solves that ran (its ``solve_guard`` should then check, not reserve). The
+    harness passes its own checks.
+
+    ``deadline`` is a :func:`time.monotonic` time by which the search must return
+    (the harness passes a share of its per-call wall-time limit). The screen stops
+    early when it has used a third of the time left, and no exact solve starts
+    unless the slowest one so far would end before the deadline. A search stopped
+    this way is ``INCOMPLETE``, says so, and keeps what it measured; searching again
+    with ``previous`` continues from there.
 
     ``backend`` is the reference solver (the in-house FEM when ``None``), the same
     choice qualification takes; the report and every counterexample name it.
@@ -976,7 +1080,9 @@ def red_team_parametric_3d(
     ``previous`` is an earlier, verified report for the same bundle (see
     :func:`~piginot.training.parametric_3d_bundle_info.read_red_team`). Its
     counterexamples and fences are kept unchanged and the new search spends its
-    budget outside them: searching again never lifts a fence.
+    budget outside them: searching again never lifts a fence. Its probes are kept
+    too (marked ``carried``): their designs are not solved again and their errors
+    steer the new search, so a search stopped at a time limit continues.
 
     ``lineage`` names the bundle this one was retrained from. The search then checks
     first, within its budget, the base bundle's counterexamples (did retraining fix
@@ -996,6 +1102,8 @@ def red_team_parametric_3d(
     guard = TopologyStabilityGuard3D(bundle.spec)
     dim = len(bundle.spec.parameters)
     carried_cx, carried_fences, carried_x = _carried(bundle, previous)
+    earlier = _carried_probes(bundle, previous)
+    clock = _TimeLimit(deadline, time.monotonic()) if deadline is not None else None
 
     screen = _Screen()
     rejected_proposals: list[dict[str, Any]] = []
@@ -1008,7 +1116,11 @@ def red_team_parametric_3d(
         if cand is not None:
             screen.candidates.append(cand)
     lineage_doc = _screen_lineage(bundle, guard, screen, lineage)
+    screen_stopped = False
     for x, origin in _initial_points(dim, cfg.screen_count, cfg.seed):
+        if clock is not None and time.monotonic() > clock.screen_deadline:
+            screen_stopped = True
+            break
         cand = _screen_one(bundle, guard, x, origin, screen)
         if cand is not None:
             screen.candidates.append(cand)
@@ -1026,13 +1138,26 @@ def red_team_parametric_3d(
         if solve_guard is not None:
             solve_guard(cfg.fem_budget)
 
-    probes: list[dict[str, Any]] = []
-    probed_x: list[FloatArray] = []
+    probes: list[dict[str, Any]] = [doc for doc, _ in earlier]
+    probed_x: list[FloatArray] = [x for _, x in earlier]
     probed_y: list[float] = []
     fenced: list[FloatArray] = list(carried_x)
     worst_x: FloatArray | None = None
     worst_y = -math.inf
-    for index in range(cfg.fem_budget):
+    for doc, x in earlier:
+        score = doc.get("score")
+        y = (
+            math.log(max(float(score), _ERROR_FLOOR))
+            if isinstance(score, (int, float)) and math.isfinite(score)
+            else (float(np.mean(probed_y)) if probed_y else 0.0)
+        )
+        probed_y.append(y)
+        if doc.get("status") == ProbeStatus.WITHIN_TOLERANCE.value and y > worst_y:
+            worst_y, worst_x = y, x
+    first_index = len(earlier)
+    for index in range(first_index, first_index + cfg.fem_budget):
+        if clock is not None and not clock.room_for_a_solve():
+            break
         # Climb toward the worst near-miss: fresh candidates around it, screened
         # without FEM. Once it is a counterexample its region is fenced and the
         # search moves on, so this only refines designs not yet known to fail.
@@ -1062,7 +1187,12 @@ def red_team_parametric_3d(
         cand.probed = True
         if cand.base_refused and cand.origin != "lineage":
             newly_accepted_left -= 1
+        if charge is not None:
+            charge(1)
+        solve_started = time.monotonic()
         doc = _probe(bundle, cand, index=index, why=why, config=cfg, backend=backend)
+        if clock is not None:
+            clock.solve_seconds.append(time.monotonic() - solve_started)
         probes.append(doc)
         probed_x.append(cand.x)
         score = doc.get("score")
@@ -1083,7 +1213,7 @@ def red_team_parametric_3d(
     counterexamples: list[dict[str, Any]] = list(carried_cx)
     fences: list[dict[str, Any]] = list(carried_fences)
     for probe in probes:
-        if probe["status"] != ProbeStatus.COUNTEREXAMPLE.value:
+        if probe.get("carried") or probe["status"] != ProbeStatus.COUNTEREXAMPLE.value:
             continue
         cx = _counterexample(
             probe,
@@ -1097,11 +1227,27 @@ def red_team_parametric_3d(
         fences.append(_fence(bundle, cx, probe["normalized"], cfg.fence_half_width))
 
     verdict, findings, summary = _assess(
-        probes, counterexamples, screen, cfg, qualification, carried=len(carried_cx)
+        probes,
+        counterexamples,
+        screen,
+        cfg,
+        qualification,
+        carried=len(carried_cx),
+        time_limit=clock,
     )
+    if screen_stopped:
+        findings = (
+            *findings,
+            f"The screen stopped after {screen.screened} designs to leave time for "
+            "exact solves before the call's time limit.",
+        )
     if lineage is not None:
         lineage_summary, lineage_findings = _lineage_outcome(
-            bundle, lineage, lineage_doc, screen, probes
+            bundle,
+            lineage,
+            lineage_doc,
+            screen,
+            [p for p in probes if not p.get("carried")],
         )
         summary["lineage"] = lineage_summary
         findings = (*lineage_findings, *findings)
@@ -1123,6 +1269,7 @@ def red_team_parametric_3d(
         "proposed": len(cfg.proposed_designs),
         "proposed_outside_envelope": rejected_proposals,
         "local_over_dof_limit": screen.over_dof_limit,
+        "stopped_at_time_limit": screen_stopped,
     }
     return Parametric3DRedTeamReport(
         bundle_hash=bundle.bundle_hash,

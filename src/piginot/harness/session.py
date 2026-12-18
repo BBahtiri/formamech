@@ -293,7 +293,12 @@ class HarnessContext:
     def resolved_arguments(self) -> dict[str, Any]:
         return dict(self._resolved_arguments)
 
-    def consume_fem_solves(self, count: int) -> None:
+    def require_fem_solves(self, count: int) -> None:
+        """Refuse, without spending anything, when ``count`` solves no longer fit.
+
+        For a capability that charges each solve as it runs (``consume_fem_solves``
+        with 1) but must refuse up front a call whose most it may spend does not fit.
+        """
         if count < 0:
             raise ValueError("FEM solve count must be nonnegative")
         used = self._harness.fem_solves_used
@@ -306,6 +311,9 @@ class HarnessContext:
             raise ResourceLimitError(
                 f"FEM solve budget exhausted: requested {count}, used {used}/{cap}"
             )
+
+    def consume_fem_solves(self, count: int) -> None:
+        self.require_fem_solves(count)
         self._harness.fem_solves_used += count
 
     def consume_training_epochs(self, epochs: int) -> None:
