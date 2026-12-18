@@ -261,3 +261,54 @@ def test_collision_meshes_uploaded_with_the_robot_are_read_and_the_mpc_keeps_it_
         "control.robot_mpc_track", {**args, "self_collision": False, "steps": 5}
     )
     assert not off.ok and "floor_z_mm" in (off.error_message or "")
+
+
+def test_a_grip_is_checked_on_the_saved_robot_and_the_pad_spends_fem_solves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import piginot.robotics.grip as grip
+
+    h = _harness(tmp_path)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    assert page_for("robotics.robot_grip_check") == "robotics"
+    args: dict[str, Any] = {
+        "robot": "robots/formamech_demo_arm.robot.json",
+        "joint_positions": [0, 45, -100, 0, -35],
+        "contacts": [
+            {"link": "tool_tip", "point_mm": [0, 40, 0]},
+            {"link": "tool_tip", "point_mm": [0, -40, 0]},
+        ],
+        "object_mass_kg": 0.5,
+        "grip_force_n": 20,
+        "locked_joints": {"wrist_3": 0},
+    }
+    doc = _ok(h.invoke("robotics.robot_grip_check", args))
+    assert doc["holds"] and doc["robot_file"] == "robots/formamech_demo_arm.robot.json"
+    assert [j["joint"] for j in doc["locked_joints"]] == ["wrist_3"]
+    assert h.fem_solves_used == 0
+
+    dry = h.invoke("robotics.robot_grip_check", {**args, "tactile": True}, dry_run=True)
+    assert dry.ok and dry.document()["result"]["estimated_fem_solves"] == 11
+
+    def fake_pad(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "available": True,
+            "fem_solves": 7,
+            "youngs": kwargs["youngs_modulus_mpa"],
+        }
+
+    monkeypatch.setattr(grip, "pad_slip_check", fake_pad)
+    h2 = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=20))
+    pad = _ok(h2.invoke("robotics.robot_grip_check", {**args, "tactile": True}))
+    assert pad["tactile"]["material_source"] == "arguments" and h2.fem_solves_used == 7
+
+    # The pad material from the design brief: refused with the way forward when there is none.
+    env = h2.invoke(
+        "robotics.robot_grip_check",
+        {**args, "tactile": True, "pad_from_design_brief": True},
+    )
+    assert not env.ok and "design brief" in str(env.document().get("error_message"))
+
+    small = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=4))
+    refused = small.invoke("robotics.robot_grip_check", {**args, "tactile": True})
+    assert not refused.ok and refused.error_code is not None

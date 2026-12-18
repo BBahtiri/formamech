@@ -507,6 +507,90 @@ export interface RobotMpc {
   scope: string;
 }
 
+/** One contact of a grip (robotics.robot_grip_check). Forces in N, positions in mm. */
+export interface RobotGripContact {
+  link: string;
+  point_mm: number[];
+  position_mm: number[];
+  inward_normal: number[];
+  force_on_object_n: number[];
+  normal_force_n: number;
+  tangential_force_n: number;
+  /** |Ft| / (mu Fn); null when the contact lets go (pulls instead of pushes). */
+  friction_ratio: number | null;
+  lets_go: boolean;
+}
+
+/** The tactile pad pressed to the worst contact's normal force and sheared until half of it slips. */
+export type RobotGripTactile =
+  | { available: false; reason: string; fem_solves: number; material_source?: string }
+  | {
+      available: true;
+      material_source?: string;
+      pad: { youngs_modulus_mpa: number; poisson_ratio: number; friction_mu: number; thickness_z_mm: number };
+      object_radius_mm: number;
+      target_normal_force_n: number;
+      depth_mm: number;
+      pressed_normal_force_n: number;
+      press_force_error: number;
+      shear_mm: number[];
+      tangential_force_n: number[];
+      normal_force_n: number[];
+      slipping_share: number[];
+      half_slips_within_sweep: boolean;
+      half_slip_tangential_force_n: number | null;
+      required_tangential_force_n: number;
+      slipping_share_at_required: number | null;
+      pad_margin: number | null;
+      pad_holds: boolean | null;
+      fem_solves: number;
+      scope: string;
+    };
+
+export interface RobotGrip {
+  schema: "formamech.robot-grip-check-v1";
+  robot: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  joint_positions: number[] | null;
+  object: {
+    mass_kg: number;
+    acceleration_m_s2: number[];
+    center_mm: number[];
+    center_given: boolean;
+    radius_mm: number;
+    load_n: number[];
+  };
+  grip_force_n: number;
+  friction_mu: number;
+  contacts: RobotGripContact[];
+  worst_contact: number;
+  worst_friction_ratio: number | null;
+  friction_margin: number | null;
+  holds: boolean;
+  squeeze_imbalance_n: number;
+  min_grip_force_n: number | null;
+  safety_factor: number;
+  recommended_grip_force_n: number | null;
+  joint_torques: {
+    includes_gravity: boolean;
+    gravity_unavailable_reason?: string;
+    joints: string[];
+    torques: number[];
+    contact_torques: number[];
+    torque_units: string[];
+    effort_limits: (number | null)[];
+    utilisation: (number | null)[];
+    worst_utilisation: number | null;
+    busiest_joint: string | null;
+    within_effort_limits: boolean | null;
+  };
+  drawing: RobotDrawing;
+  tactile?: RobotGripTactile;
+  locked_joints?: { joint: string; position: number; unit: string }[];
+  scope: string;
+}
+
 const hasSchema = (r: unknown, schema: string): boolean =>
   typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === schema;
 
@@ -515,6 +599,7 @@ export const isRobotPose = (r: unknown): r is RobotPose => hasSchema(r, "formame
 export const isRobotMount = (r: unknown): r is RobotMount => hasSchema(r, "formamech.robot-mounted-part-v1");
 export const isRobotReach = (r: unknown): r is RobotReach => hasSchema(r, "formamech.robot-reach-run-v1");
 export const isRobotMpc = (r: unknown): r is RobotMpc => hasSchema(r, "formamech.robot-mpc-run-v1");
+export const isRobotGrip = (r: unknown): r is RobotGrip => hasSchema(r, "formamech.robot-grip-check-v1");
 
 /** The robot's joint segments projected onto one plane: pairs of 2D points per segment. */
 export function projectSegments(drawing: RobotDrawing, a: number, b: number): [number, number][][] {

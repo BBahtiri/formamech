@@ -2,6 +2,7 @@ import { Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge } from ".
 import { formatNumber } from "../lib/run";
 import {
   type RobotDrawing,
+  type RobotGrip,
   type RobotImport,
   type RobotLoop,
   type RobotMount,
@@ -677,6 +678,206 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
         <EpistemicBanner>
           {run.scope}
           {run.mujoco_replay ? ` ${run.mujoco_replay.scope}` : ""}
+        </EpistemicBanner>
+      </div>
+    </Card>
+  );
+}
+
+const pct = (v: number | null | undefined) => (v == null ? "n/a" : `${Math.round(v * 100)}%`);
+
+/** The pad sheared at the worst contact: tangential force and the share of the contact slipping. */
+function GripPadView({ grip }: { grip: RobotGrip }) {
+  const pad = grip.tactile;
+  if (!pad) return null;
+  if (!pad.available) {
+    return (
+      <Card>
+        <Stat label="Soft pad check" value="not run" hint={pad.reason} />
+      </Card>
+    );
+  }
+  const refs = [
+    { y: pad.required_tangential_force_n, label: "needed by the grip", color: "var(--warning)" },
+    ...(pad.half_slip_tangential_force_n !== null
+      ? [{ y: pad.half_slip_tangential_force_n, label: "half the pad slips", color: "var(--danger)" }]
+      : []),
+  ];
+  return (
+    <div className="stack">
+      <h4 style={{ margin: 0 }}>Soft pad at {grip.contacts[grip.worst_contact]?.link ?? "the worst contact"}</h4>
+      <div className="grid grid-3">
+        <Stat
+          label="Half the pad slips at"
+          value={pad.half_slip_tangential_force_n === null ? "not within the sweep" : `${formatNumber(pad.half_slip_tangential_force_n)} N`}
+          hint={`grip needs ${formatNumber(pad.required_tangential_force_n)} N; margin ${pct(pad.pad_margin)}`}
+        />
+        <Stat
+          label="Contact already slipping at that load"
+          value={pct(pad.slipping_share_at_required)}
+          hint="share of the pad's normal force at the friction limit"
+        />
+        <Stat
+          label="Pad pressed"
+          value={`${formatNumber(pad.depth_mm)} mm`}
+          hint={`${formatNumber(pad.pressed_normal_force_n)} N for ${formatNumber(pad.target_normal_force_n)} N; E ${formatNumber(pad.pad.youngs_modulus_mpa)} MPa from the ${pad.material_source ?? "arguments"}; ${pad.fem_solves} FEM solves`}
+        />
+      </div>
+      <MultiLineChart
+        x={pad.shear_mm}
+        series={[{ label: "Tangential force", y: pad.tangential_force_n, color: "var(--chart-1)" }]}
+        refs={refs}
+        xLabel="Shear of the pad (mm)"
+        yLabel="Tangential force (N)"
+        ariaLabel="Tangential force on the pad as it is sheared, with the force the grip needs"
+      />
+      <MultiLineChart
+        x={pad.shear_mm}
+        series={[{ label: "Slipping share", y: pad.slipping_share.map((v) => v * 100), color: "var(--chart-2)" }]}
+        xLabel="Shear of the pad (mm)"
+        yLabel="Contact slipping (%)"
+        ariaLabel="Share of the pad's contact at the friction limit as it is sheared"
+      />
+      <div className="row">
+        <Button
+          variant="tertiary"
+          onClick={() =>
+            downloadText(
+              "grip_pad_shear.csv",
+              toCsv([
+                { header: "shear_mm", values: pad.shear_mm },
+                { header: "tangential_force_n", values: pad.tangential_force_n },
+                { header: "normal_force_n", values: pad.normal_force_n },
+                { header: "slipping_share", values: pad.slipping_share },
+              ]),
+            )
+          }
+        >
+          Download as CSV
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Will the robot hold the object: friction at every contact, the squeeze needed, joint torques. */
+export function RobotGripView({ grip }: { grip: RobotGrip }) {
+  const jt = grip.joint_torques;
+  const worst = grip.contacts[grip.worst_contact];
+  const ranked = jt.joints
+    .map((name, k) => ({ name, k, u: jt.utilisation[k] ?? null, contact: jt.contact_torques[k] ?? 0 }))
+    .filter((row) => Math.abs(row.contact) > 1e-9)
+    .sort((a, b) => (b.u ?? -1) - (a.u ?? -1))
+    .slice(0, 8);
+  const loadN = Math.hypot(...grip.object.load_n);
+  return (
+    <Card featured>
+      <div className="stack">
+        <div className="row">
+          <h3 style={{ margin: 0 }}>Grip check on {grip.robot}</h3>
+          <StatusBadge tone={grip.holds ? "ok" : "refused"}>{grip.holds ? "holds by friction" : "slips"}</StatusBadge>
+          {jt.within_effort_limits !== null ? (
+            <StatusBadge tone={jt.within_effort_limits ? "ok" : "refused"}>
+              {jt.within_effort_limits ? "joints within their limits" : "a joint is over its effort limit"}
+            </StatusBadge>
+          ) : null}
+          {grip.tactile?.available && grip.tactile.pad_holds !== null ? (
+            <StatusBadge tone={grip.tactile.pad_holds ? "ok" : "refused"}>
+              {grip.tactile.pad_holds ? "pad holds" : "pad slips"}
+            </StatusBadge>
+          ) : null}
+        </div>
+        <div className="grid grid-3">
+          <Stat
+            label="Closest contact to slipping"
+            value={grip.worst_friction_ratio === null ? "lets go" : `${pct(grip.worst_friction_ratio)} of its friction limit`}
+            hint={worst ? `${worst.link}: ${formatNumber(worst.tangential_force_n)} N along, ${formatNumber(worst.normal_force_n)} N pressing; mu ${formatNumber(grip.friction_mu)}` : undefined}
+          />
+          <Stat
+            label="Smallest grip force that holds"
+            value={grip.min_grip_force_n === null ? "none: the contacts do not oppose" : `${formatNumber(grip.min_grip_force_n)} N per contact`}
+            hint={
+              grip.recommended_grip_force_n === null
+                ? undefined
+                : `recommended ${formatNumber(grip.recommended_grip_force_n)} N with safety factor ${formatNumber(grip.safety_factor)}; now ${formatNumber(grip.grip_force_n)} N`
+            }
+          />
+          <Stat
+            label="Most loaded joint"
+            value={jt.worst_utilisation === null ? "no limits given" : `${pct(jt.worst_utilisation)} of its limit`}
+            hint={`${jt.busiest_joint ?? ""}${jt.includes_gravity ? ", gravity included" : ", contact forces only (no masses in the file)"}`}
+          />
+          <Stat
+            label="Object load"
+            value={`${formatNumber(loadN)} N`}
+            hint={`${formatNumber(grip.object.mass_kg)} kg, acceleration ${mm3(grip.object.acceleration_m_s2)} m/s²`}
+          />
+          {grip.squeeze_imbalance_n > 1e-6 ? (
+            <Stat
+              label="Squeeze that does not cancel"
+              value={`${formatNumber(grip.squeeze_imbalance_n)} N`}
+              hint="the contacts do not face each other exactly; the rest pushes the object"
+            />
+          ) : null}
+        </div>
+        <RobotFigure
+          layers={[{ drawing: grip.drawing, style: "pose" }]}
+          sphere={{ center_mm: grip.object.center_mm, radius_mm: grip.object.radius_mm }}
+          label="the robot and the object it holds"
+        />
+        <table className="table" aria-label="Forces at each contact">
+          <thead>
+            <tr>
+              <th>Contact</th>
+              <th>Pressing</th>
+              <th>Along the surface</th>
+              <th>Share of the friction limit</th>
+            </tr>
+          </thead>
+          <tbody>
+            {grip.contacts.map((c, k) => (
+              <tr key={`${c.link}-${k}`}>
+                <td className="mono">{c.link}</td>
+                <td className="mono">{formatNumber(c.normal_force_n)} N</td>
+                <td className="mono">{formatNumber(c.tangential_force_n)} N</td>
+                <td className="mono">{c.lets_go ? "lets go" : pct(c.friction_ratio)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {ranked.length ? (
+          <table className="table" aria-label="Joint torques for this grip">
+            <thead>
+              <tr>
+                <th>Joint</th>
+                <th>Torque</th>
+                <th>From the grip</th>
+                <th>Share of limit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ranked.map((row) => (
+                <tr key={row.name}>
+                  <td className="mono">{row.name}</td>
+                  <td className="mono">
+                    {formatNumber(jt.torques[row.k] ?? 0)} {jt.torque_units[row.k]}
+                  </td>
+                  <td className="mono">
+                    {formatNumber(row.contact)} {jt.torque_units[row.k]}
+                  </td>
+                  <td className="mono">{row.u === null ? "no limit" : pct(row.u)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+        <GripPadView grip={grip} />
+        <div className="row">
+          <ReceiptChip sha={grip.receipt_sha256} />
+        </div>
+        <EpistemicBanner>
+          {grip.scope} {grip.tactile?.available ? grip.tactile.scope : ""} Masses and limits come from the robot file, which
+          FormaMech has not checked against the real robot.
         </EpistemicBanner>
       </div>
     </Card>
