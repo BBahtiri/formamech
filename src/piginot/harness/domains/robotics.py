@@ -555,11 +555,15 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
         register_bridge_capabilities,
         register_controller_capabilities,
     )
+    from piginot.harness.domains.robotics_exports import (
+        register_robot_export_capabilities,
+    )
     from piginot.harness.domains.robotics_robots import register_robot_capabilities
 
     register_controller_capabilities(reg)
     register_bridge_capabilities(reg)
     register_robot_capabilities(reg)
+    register_robot_export_capabilities(reg)
 
 
 __all__ = ("register_capabilities",)

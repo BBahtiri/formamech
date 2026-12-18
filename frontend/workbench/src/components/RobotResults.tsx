@@ -330,11 +330,24 @@ export function RobotMountView({ result }: { result: RobotMount }) {
           Centre of mass in the part&apos;s own frame: <span className="mono">{mm3(result.com_in_part_mm)} mm</span>. The pose check and the
           controllers below now carry the part.
         </p>
+        {result.compliance ? (
+          <p className="muted">
+            <StatusBadge tone="ok">elastic mount</StatusBadge> Six springs at the elastic centre, softest{" "}
+            <span className="mono">{formatNumber(Math.min(...result.compliance.translation_stiffness_n_per_m))} N/m</span> and{" "}
+            <span className="mono">{formatNumber(Math.min(...result.compliance.rotation_stiffness_nm_per_rad))} N·m/rad</span>. The
+            exports below carry them; the pose check and the controllers still treat the part as rigid.
+          </p>
+        ) : null}
         <div className="row">
           <ReceiptChip sha={result.receipt_sha256} />
           <span className="chip mono" title={result.mesh_sha256}>
             mesh {result.mesh_sha256.slice(0, 12)}
           </span>
+          {result.compliance ? (
+            <span className="chip mono" title={result.compliance.stiffness_sha256}>
+              stiffness {result.compliance.stiffness_sha256.slice(0, 12)}
+            </span>
+          ) : null}
         </div>
         <EpistemicBanner>{result.scope}</EpistemicBanner>
       </div>
