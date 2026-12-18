@@ -183,6 +183,8 @@ def build_oracle_tool_specs(server: FormaMechMcpServer) -> tuple[McpToolSpec, ..
             res.nodal_displacement,
             youngs_modulus_mpa=e_mpa,
             poisson_ratio=nu,
+            traction_bcs=traction_bcs,
+            dirichlet_bcs=dirichlet_bcs,
             qoi_name="total_strain_energy",
             qoi_unit="mJ",
         )

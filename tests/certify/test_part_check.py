@@ -211,7 +211,7 @@ def test_a_pass_without_held_out_loads_says_so() -> None:
 # ---- the check on a real mesh -----------------------------------------------
 
 
-def test_pass_runs_three_solves_and_certifies(brick) -> None:  # type: ignore[no-untyped-def]
+def test_pass_runs_three_solves_and_reports_the_energy_estimate(brick) -> None:  # type: ignore[no-untyped-def]
     spent: list[int] = []
     report = _check(brick, 1000.0, charge=spent.append)
     doc = report.document
@@ -229,8 +229,21 @@ def test_pass_runs_three_solves_and_certifies(brick) -> None:  # type: ignore[no
     assert overload["safety_factor"] == pytest.approx(
         nominal["safety_factor"] / 1.1, rel=0.03
     )
-    assert doc["tier1_25"]["passed_tolerance"] is True
-    assert doc["claim"]["verification_tier"] == "HYPERCIRCLE_CERTIFIED"
+    # The recovered stress behind the upper side of the energy interval is not in
+    # equilibrium with the load, so the interval is an estimate, the certificate does
+    # not pass, and the report says why instead of claiming a bound.
+    tier = doc["tier1_25"]
+    assert tier["passed_tolerance"] is False
+    assert tier["bound"]["reason"].startswith("SPECIFICATION_CHECK_FAILED")
+    adm = tier["static_admissibility"]
+    assert adm["admissible"] is False
+    assert adm["relative_neumann_violation"] > adm["relative_tolerance"]
+    # The interval starts at the energy of the field the solver returned.
+    assert tier["bound"]["qoi_lower_ball"] == pytest.approx(
+        nominal["total_strain_energy_mj"], rel=0.01
+    )
+    assert any("estimate, not a bound" in w for w in doc["warnings"])
+    assert doc["claim"]["verification_tier"] == "DISCRETE_FEM_VERIFIED"
     assert doc["claim"]["experimental_validation_tier"] == "UNVALIDATED"
     assert doc["sensitivities"] is None, (
         "a passing part is not given face sensitivities"
