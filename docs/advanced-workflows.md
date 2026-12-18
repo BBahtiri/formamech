@@ -234,8 +234,17 @@ formamech cad parametric-3d red-team runs/p3d --propose '[{"lx": 16, "ly": 10, "
   report and checks its hash) and in the Workbench. Designs you suspect, or that an
   agent proposes, are checked first against the same budget. The report is written as
   `red_team.json` beside the bundle, bound to it by hash, and the capability is
-  `surrogate.red_team_3d`. The search reserves its whole budget, and its dry run says
-  so (`estimated_fem_solves` equals `fem_budget`). To close the loop, retrain like for
+  `surrogate.red_team_3d`. The whole budget must fit before the first solve, and its dry
+  run says so (`estimated_fem_solves` equals `fem_budget`), but only the solves that run
+  are charged. Through the harness (MCP, `formamech agent invoke`, the Workbench) a
+  search returns before the per-call time limit (85 % of `max_call_wall_time_s`, 120 s
+  by default): when the next exact solve would not fit, it stops as `INCOMPLETE` with
+  `summary.stopped_at_time_limit` and the time per solve. Run it again on the same
+  bundle to continue: the earlier probes are kept in the report (marked `carried`),
+  are not solved again and steer the new search. The MCP `verify_receipt` tool checks a
+  `red_team.json` (its report hash, every counterexample receipt and its fence), and the
+  MCP `inspect_bundle` tool reads parametric 3D bundles like
+  `surrogate.inspect_bundle`. To close the loop, retrain like for
   like with the counterexamples added: pass the search's `retrain_arguments`
   (`base_bundle_dir` and `extra_designs`) to `surrogate.train_parametric_3d` with a new
   `output_dir`, or press **Retrain with the counterexamples** on the Surrogate page. The

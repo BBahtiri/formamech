@@ -610,7 +610,13 @@ def test_searching_again_keeps_every_fence_and_spends_its_budget_elsewhere(
     assert any("kept with their fences" in f for f in doc["findings"])
     stored, _ = read_red_team(ws / "bundle", bundle_hash=trained[1].bundle_hash)
     assert stored is not None and len(stored["fences"]) == len(old)
+    # The earlier probes are kept (marked carried); every new one is outside the fences.
+    assert sum(1 for p in doc["probes"] if p.get("carried")) == len(
+        first.result["probes"]
+    )
     for probe in doc["probes"]:
+        if probe.get("carried"):
+            continue
         assert (
             fence_containing({"fences": first.result["fences"]}, probe["parameters"])
             is None
@@ -832,3 +838,172 @@ def test_mcp_offers_a_red_team_prompt_that_names_the_loop(tmp_path: Path) -> Non
         "never loosen a tolerance",
     ):
         assert needle in text
+
+
+# --- time limit, charging per solve and continuing -----------------------------------------
+
+
+class _FakeClock:
+    """A monotonic clock that only moves when an exact solve 'runs'."""
+
+    def __init__(self, solve_seconds: float) -> None:
+        self.now = 1000.0
+        self.solve_seconds = solve_seconds
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+def _slow_exact(clock: _FakeClock, field: float) -> Any:
+    fast = _fake_exact({"field": field})
+
+    def predict(*args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("mode") == "exact":
+            clock.now += clock.solve_seconds
+        return fast(*args, **kwargs)
+
+    return predict
+
+
+_LOOSE: dict[str, Any] = {
+    "max_field_error": 10.0,
+    "max_peak_stress_error": 10.0,
+    "max_displacement_error": 10.0,
+}
+
+
+def test_a_search_stops_before_its_deadline_and_charges_only_the_solves_run(
+    trained: tuple[Path, Parametric3DBundle], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import piginot.training.parametric_3d_red_team as rt
+
+    clock = _FakeClock(solve_seconds=50.0)
+    monkeypatch.setattr(rt, "time", SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(rt, "predict_parametric_3d", _slow_exact(clock, 0.01))
+    charged: list[int] = []
+    checked: list[int] = []
+    rep = red_team_parametric_3d(
+        trained[1],
+        config=RedTeamConfig(fem_budget=6, screen_count=8, **_LOOSE),
+        solve_guard=checked.append,
+        charge=charged.append,
+        # Room for two 50 s solves, not a third.
+        deadline=clock.now + 110.0,
+    )
+    doc = rep.document()
+    assert checked == [6]
+    assert charged == [1, 1]
+    assert len(doc["probes"]) == 2
+    assert rep.verdict is RedTeamVerdict.INCOMPLETE
+    assert doc["summary"]["stopped_at_time_limit"] is True
+    assert doc["summary"]["seconds_per_solve"] == pytest.approx(50.0)
+    assert "stopped before the call's time limit after 2 of 6" in doc["findings"][0]
+    assert not any("ran out of unfenced designs" in f for f in doc["findings"])
+
+
+def test_a_search_that_finishes_in_time_records_no_timing(
+    trained: tuple[Path, Parametric3DBundle], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import piginot.training.parametric_3d_red_team as rt
+
+    monkeypatch.setattr(rt, "predict_parametric_3d", _fake_exact({"field": 0.01}))
+    cfg = RedTeamConfig(**_SMALL, **_LOOSE)
+    timed = red_team_parametric_3d(trained[1], config=cfg, deadline=1e18)
+    untimed = red_team_parametric_3d(trained[1], config=cfg)
+    assert timed.verdict is RedTeamVerdict.NONE_FOUND
+    assert timed.summary["stopped_at_time_limit"] is False
+    assert "seconds_per_solve" not in timed.summary
+    # The report of a search that ran its whole budget does not depend on the clock.
+    assert timed.report_hash == untimed.report_hash
+
+
+def test_searching_again_continues_without_solving_a_design_twice(
+    trained: tuple[Path, Parametric3DBundle], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import piginot.training.parametric_3d_red_team as rt
+
+    clock = _FakeClock(solve_seconds=50.0)
+    monkeypatch.setattr(rt, "time", SimpleNamespace(monotonic=clock.monotonic))
+    monkeypatch.setattr(rt, "predict_parametric_3d", _slow_exact(clock, 0.01))
+    cfg = RedTeamConfig(fem_budget=4, screen_count=8, **_LOOSE)
+    first = red_team_parametric_3d(
+        trained[1], config=cfg, deadline=clock.now + 110.0
+    ).document()
+    first["report_sha256"] = "unused here"
+    second = red_team_parametric_3d(
+        trained[1], config=cfg, previous=first, deadline=clock.now + 110.0
+    ).document()
+    earlier = [p for p in second["probes"] if p.get("carried")]
+    fresh = [p for p in second["probes"] if not p.get("carried")]
+    assert len(earlier) == 2 and len(fresh) == 2
+    assert [p["index"] for p in second["probes"]] == [0, 1, 2, 3]
+    designs = [tuple(sorted(p["parameters"].items())) for p in second["probes"]]
+    assert len(set(designs)) == len(designs)
+    assert second["summary"]["carried_probes"] == 2
+    assert second["summary"]["probes"] == 2
+    assert any(
+        "earlier search of this bundle are kept" in f for f in second["findings"]
+    )
+
+
+def test_harness_charges_only_the_solves_a_timed_out_search_ran(
+    trained: tuple[Path, Parametric3DBundle],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import piginot.harness.domains.bundle_3d as b3d
+    import piginot.training.parametric_3d_red_team as rt
+
+    clock = _FakeClock(solve_seconds=50.0)
+    fake_time = SimpleNamespace(monotonic=clock.monotonic)
+    monkeypatch.setattr(rt, "time", fake_time)
+    monkeypatch.setattr(b3d, "time", fake_time)
+    monkeypatch.setattr(rt, "predict_parametric_3d", _slow_exact(clock, 0.01))
+    ws = _workspace(trained, tmp_path)
+    # 0.85 x 130 s leaves room for two 50 s solves.
+    h = FormaMechAgentHarness(
+        ws, budget=HarnessBudget(max_fem_solves=16, max_call_wall_time_s=130.0)
+    )
+    args = {"bundle_dir": "bundle", "fem_budget": 12, "screen_count": 8, **_LOOSE}
+    first = h.invoke("surrogate.red_team_3d", args)
+    assert first.ok, first.error_code
+    assert first.result["verdict"] == RedTeamVerdict.INCOMPLETE.value
+    assert first.result["summary"]["stopped_at_time_limit"] is True
+    assert h.fem_solves_used == 2
+    # Calling again continues from the stored report.
+    again = h.invoke("surrogate.red_team_3d", {**args, "fem_budget": 2})
+    assert again.ok, again.error_code
+    assert again.result["summary"]["carried_probes"] == 2
+    assert h.fem_solves_used == 4
+    # The most it may spend must still fit up front: 4 used + 13 > 16.
+    refused = h.invoke("surrogate.red_team_3d", {**args, "fem_budget": 13})
+    assert refused.error_code == "BUDGET_OR_RESOURCE_LIMIT"
+    assert h.fem_solves_used == 4
+
+
+def test_mcp_inspects_a_3d_bundle_and_verifies_its_red_team_report(
+    trained: tuple[Path, Parametric3DBundle], tmp_path: Path
+) -> None:
+    ws = _workspace(trained, tmp_path)
+    h = FormaMechAgentHarness(ws, budget=HarnessBudget(max_fem_solves=16))
+    env = h.invoke("surrogate.red_team_3d", {"bundle_dir": "bundle", **_SMALL})
+    assert env.ok, env.error_code
+    server = FormaMechMcpServer(ws)
+    direct = server.call_tool("inspect_bundle", {"bundle_path": "bundle"})
+    via_capability = h.invoke("surrogate.inspect_bundle", {"bundle_path": "bundle"})
+    assert via_capability.ok
+    assert direct == dict(via_capability.result)
+
+    checked = server.call_tool(
+        "verify_receipt", {"receipt_path": f"bundle/{RED_TEAM_NAME}"}
+    )
+    assert checked["verified"] is True, checked["errors"]
+    assert checked["kind"] == "red_team_report"
+    assert checked["receipt_sha256"] == env.result["report_hash"]
+    assert checked["counterexamples"] == len(env.result["counterexamples"])
+
+    doc = json.loads((ws / "bundle" / RED_TEAM_NAME).read_text(encoding="utf-8"))
+    doc["counterexamples"][0]["score"] = 0.0
+    tampered = server.call_tool("verify_receipt", {"receipt": doc})
+    assert tampered["verified"] is False
+    assert tampered["errors"]
