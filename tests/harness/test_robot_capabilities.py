@@ -334,3 +334,49 @@ def test_a_grip_is_checked_on_the_saved_robot_and_the_pad_spends_fem_solves(
     small = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=4))
     refused = small.invoke("robotics.robot_grip_check", {**args, "tactile": True})
     assert not refused.ok and refused.error_code is not None
+
+
+def test_a_humanoid_stands_through_a_push_on_its_own_feet(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+    imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_biped_12dof"}))
+    assert "control.humanoid_stand" in imported["next_steps"]
+    assert page_for("control.humanoid_stand") == "robotics"
+    doc = _ok(
+        h.invoke(
+            "control.humanoid_stand",
+            {
+                "duration_s": 0.3,
+                "push": {"force_n": [80, 0, 0], "start_s": 0.1, "duration_s": 0.05},
+                "compare_stiff_hold": False,
+            },
+        )
+    )
+    assert doc["schema"] == "formamech.humanoid-stand-v1"
+    assert doc["robot_file"] == "robots/formamech_demo_biped.robot.json"
+    assert doc["balance"]["stood"] is True
+    assert doc["push"]["link"] == "pelvis"
+    assert doc["feet"] == ["left_ankle_roll_link", "right_ankle_roll_link"]
+    assert "locked_joints" not in doc  # every joint of the biped is a leg joint
+    assert h.fem_solves_used == 0
+
+    # Holding a joint makes it part of the receipt, against the saved robot's hash.
+    held = _ok(
+        h.invoke(
+            "control.humanoid_stand",
+            {
+                "duration_s": 0.1,
+                "locked_joints": {"left_hip_yaw_joint": 0, "right_hip_yaw_joint": 0},
+                "compare_stiff_hold": False,
+            },
+        )
+    )
+    assert [j["joint"] for j in held["locked_joints"]] == [
+        "left_hip_yaw_joint",
+        "right_hip_yaw_joint",
+    ]
+    assert len(held["joint_names"]) == 10
+    assert held["robot_file_model_sha256"] == imported["model_sha256"]
+
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    arm = h.invoke("control.humanoid_stand", {"duration_s": 0.1})
+    assert not arm.ok and "feet" in (arm.error_message or "")

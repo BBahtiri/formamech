@@ -21,7 +21,8 @@ import {
   RobotReachView,
 } from "../components/RobotResults";
 import { SafetyExplorer } from "../components/SafetyExplorer";
-import { isRobotGrip, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
+import { HumanoidStandView } from "../components/HumanoidStandView";
+import { isHumanoidStand, isRobotGrip, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
@@ -217,7 +218,8 @@ function YourRobotSteps() {
         title="1. Import the robot"
         intro={
           <>
-            Upload a URDF or MuJoCo MJCF file with the file picker, or keep the built-in six-joint demo arm. The robot is
+            Upload a URDF or MuJoCo MJCF file with the file picker, or keep the built-in six-joint demo arm (or pick the
+            demo biped to try step 8). The robot is
             saved in the project with a hash, and every step below works on that saved robot. Its meshes are saved for the
             3D view, where you can pick a hand or fingertip for the grip check or a joint to hold still. Anything FormaMech cannot
             model faithfully (a floating base, ball joints, included files) is refused with the reason, and what it leaves
@@ -357,8 +359,33 @@ function YourRobotSteps() {
         view={(r) => (isRobotGrip(r) ? <RobotGripView grip={r} /> : null)}
       />
       <CapabilityTool
+        capability="control.humanoid_stand"
+        {...(holds ? { patch: holds } : {})}
+        title="8. Stand a humanoid on its own feet"
+        intro={
+          <>
+            For a humanoid: import the built-in demo biped in step 1, or a G1 or H1 with fix floating base on. Its pelvis
+            gets its six degrees of freedom back and its feet stand on a floor with friction, at their collision spheres or
+            boxes. A whole-body balance controller keeps the centre of mass over the feet within the joints&apos; effort
+            limits while a push of 100 N for 0.1 s hits the pelvis; the same robot with every joint held stiff runs
+            alongside, so you see what the controller buys. Only the legs move unless you hold or free joints. Switch on
+            the MuJoCo check to run the controller on MuJoCo&apos;s floor too. It runs as a background job of 20 to 60
+            seconds.
+          </>
+        }
+        initial={{
+          duration_s: 2,
+          push: { force_n: [100, 0, 0], start_s: 0.5, duration_s: 0.1 },
+          friction_mu: 0.8,
+          compare_stiff_hold: true,
+          mujoco_check: false,
+        }}
+        runLabel="Stand it up"
+        view={(r) => (isHumanoidStand(r) ? <HumanoidStandView stand={r} /> : null)}
+      />
+      <CapabilityTool
         capability="export.robot_model"
-        title="8. Export the robot to MuJoCo, Isaac and ROS"
+        title="9. Export the robot to MuJoCo, Isaac and ROS"
         intro={
           <>
             Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
@@ -373,7 +400,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="export.ros2_robot_safety_package"
-        title="9. Generate a ROS 2 safety node"
+        title="10. Generate a ROS 2 safety node"
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside

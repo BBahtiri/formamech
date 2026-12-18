@@ -55,6 +55,7 @@ _DOCTYPE = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
 _BUILTIN_DIR: Final = Path(__file__).resolve().parent / "data"
 BUILTIN_ROBOTS: Final[Mapping[str, str]] = {
     "demo_arm_6dof": "demo_arm_6dof.urdf",
+    "demo_biped_12dof": "demo_biped_12dof.urdf",
 }
 
 

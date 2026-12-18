@@ -649,6 +649,79 @@ export interface RobotGrip {
   scope: string;
 }
 
+/** One controller run of control.humanoid_stand, on the native floor or MuJoCo's. */
+export interface HumanoidStandRun {
+  controller: "balance" | "stiff_hold";
+  plant: "native" | "mujoco";
+  stood: boolean;
+  fell: { time_s: number; reason: string } | null;
+  duration_s: number;
+  steps_run: number;
+  dt_s: number;
+  mass_kg: number;
+  base_height_start_m: number;
+  final_base_position_m: number[];
+  final_tilt_deg: number;
+  /** Lowest signed distance of the CoM inside the feet's support polygon (m); null when no foot touched. */
+  min_support_margin_m: number | null;
+  peak_slip_m: number;
+  peak_foot_tilt_deg: number;
+  peak_torque_utilisation: number;
+  qp: { mean_solve_ms: number; max_solve_ms: number; not_converged_steps: number; steps: number } | null;
+  wall_time_s: number;
+  series: {
+    time_s: number[];
+    base_position_m: number[][];
+    tilt_deg: number[];
+    com_m: number[][];
+    support_margin_m: (number | null)[];
+    foot_normal_force_n: number[][];
+    slip_m: number[];
+    foot_tilt_deg: number[];
+    torque_utilisation: (number | null)[];
+    pushing: boolean[];
+  };
+  final_drawing: RobotDrawing;
+  final_joint_positions: number[];
+  plant_info?: { mujoco_version: string; integrator: string; cone: string; contact_sphere_radius_mm: number; mjcf_sha256: string };
+  comparison?: {
+    same_verdict: boolean;
+    max_base_gap_mm: number;
+    final_base_gap_mm: number;
+    max_tilt_gap_deg: number;
+    compared_samples: number;
+  };
+}
+
+/** control.humanoid_stand: the humanoid on its own feet, balanced by the whole-body QP. */
+export interface HumanoidStand {
+  schema: "formamech.humanoid-stand-v1";
+  robot_file?: string;
+  robot_file_model_sha256?: string;
+  robot: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  feet: string[];
+  contact_points: { link: string; point_mm: number[] }[];
+  joint_names: string[];
+  joint_units: string[];
+  effort_limits: number[];
+  start_joint_positions: number[];
+  duration_s: number;
+  dt_s: number;
+  push: { link: string; force_n: number[]; point_mm: number[]; start_s: number; duration_s: number; impulse_n_s: number } | null;
+  floor: { stiffness_n_per_m: number; damping_n_s_per_m: number; friction_mu: number; smoothing_m_per_s: number };
+  fall_limits: { min_height_fraction: number; max_tilt_deg: number; max_slip_mm: number; max_foot_tilt_deg: number };
+  initial_drawing: RobotDrawing;
+  balance: HumanoidStandRun;
+  stiff_hold?: HumanoidStandRun;
+  stiff_hold_gains?: { kp_n_m_per_rad: number; kd_n_m_s_per_rad: number };
+  mujoco?: HumanoidStandRun;
+  locked_joints?: { joint: string; position: number; unit: string }[];
+  wall_time_s: number;
+  scope: string;
+}
+
 const hasSchema = (r: unknown, schema: string): boolean =>
   typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === schema;
 
@@ -658,6 +731,7 @@ export const isRobotMount = (r: unknown): r is RobotMount => hasSchema(r, "forma
 export const isRobotReach = (r: unknown): r is RobotReach => hasSchema(r, "formamech.robot-reach-run-v1");
 export const isRobotMpc = (r: unknown): r is RobotMpc => hasSchema(r, "formamech.robot-mpc-run-v1");
 export const isRobotGrip = (r: unknown): r is RobotGrip => hasSchema(r, "formamech.robot-grip-check-v1");
+export const isHumanoidStand = (r: unknown): r is HumanoidStand => hasSchema(r, "formamech.humanoid-stand-v1");
 
 /** The robot's joint segments projected onto one plane: pairs of 2D points per segment. */
 export function projectSegments(drawing: RobotDrawing, a: number, b: number): [number, number][][] {
