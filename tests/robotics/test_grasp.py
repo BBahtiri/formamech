@@ -7,12 +7,12 @@ import math
 import numpy as np
 import pytest
 
-from piginot.robotics.grip import (
+from piginot.robotics.grasp import (
     contact_forces,
     friction_ratios,
-    grip_check,
+    grasp_check,
     pad_slip_check,
-    smallest_holding_grip,
+    smallest_holding_grasp,
 )
 from piginot.robotics.rigid_body import STANDARD_GRAVITY_M_S2, KinematicTree
 from piginot.robotics.robot_import import load_builtin_robot
@@ -42,22 +42,22 @@ def test_two_opposing_fingers_share_the_weight_as_friction() -> None:
     assert np.allclose(fn, 20.0) and np.allclose(ft, G / 2)
     assert np.allclose(ratio, (G / 2) / (0.5 * 20.0))
     # mu * Fn = m g / 2 at the smallest holding squeeze
-    assert smallest_holding_grip(normals, load, 0.5) == pytest.approx(G, rel=1e-6)
+    assert smallest_holding_grasp(normals, load, 0.5) == pytest.approx(G, rel=1e-6)
 
 
 def test_contacts_that_do_not_oppose_cannot_hold_by_squeezing() -> None:
     normals = np.array([[1.0, 0.0, 0.0], [math.sqrt(0.5), math.sqrt(0.5), 0.0]])
-    assert smallest_holding_grip(normals, np.array([0.0, 0.0, G]), 0.5) is None
+    assert smallest_holding_grasp(normals, np.array([0.0, 0.0, G]), 0.5) is None
 
 
 def test_the_gripper_on_the_demo_arm_holds_and_needs_the_payload_torques() -> None:
     model, q = _arm()
-    doc = grip_check(
+    doc = grasp_check(
         model,
         q,
         contacts=GRIPPER,
         object_mass_kg=0.5,
-        grip_force_n=20.0,
+        grasp_force_n=20.0,
         friction_mu=0.6,
     )
     assert doc["holds"] and doc["squeeze_imbalance_n"] == pytest.approx(0.0, abs=1e-9)
@@ -69,9 +69,9 @@ def test_the_gripper_on_the_demo_arm_holds_and_needs_the_payload_torques() -> No
             *np.subtract(c["force_on_object_n"], np.multiply(20.0, c["inward_normal"]))
         ) == pytest.approx(weight / 2)
     assert doc["worst_friction_ratio"] == pytest.approx((weight / 2) / (0.6 * 20.0))
-    assert doc["min_grip_force_n"] == pytest.approx(weight / 2 / 0.6, rel=1e-6)
-    assert doc["recommended_grip_force_n"] == pytest.approx(
-        1.5 * doc["min_grip_force_n"]
+    assert doc["min_grasp_force_n"] == pytest.approx(weight / 2 / 0.6, rel=1e-6)
+    assert doc["recommended_grasp_force_n"] == pytest.approx(
+        1.5 * doc["min_grasp_force_n"]
     )
 
     # The squeeze is internal to the hand, so the joints carry exactly the object's weight at its
@@ -89,37 +89,37 @@ def test_the_gripper_on_the_demo_arm_holds_and_needs_the_payload_torques() -> No
 
 def test_an_object_shaken_upwards_needs_a_harder_grip() -> None:
     model, q = _arm()
-    still = grip_check(
+    still = grasp_check(
         model,
         q,
         contacts=GRIPPER,
         object_mass_kg=0.5,
-        grip_force_n=5.0,
+        grasp_force_n=5.0,
         friction_mu=0.6,
     )
-    shaken = grip_check(
+    shaken = grasp_check(
         model,
         q,
         contacts=GRIPPER,
         object_mass_kg=0.5,
-        grip_force_n=5.0,
+        grasp_force_n=5.0,
         friction_mu=0.6,
         object_acceleration_m_s2=(0.0, 0.0, 2.0 * G),
     )
     assert still["holds"] and not shaken["holds"]
-    assert shaken["min_grip_force_n"] == pytest.approx(
-        3.0 * still["min_grip_force_n"], rel=1e-6
+    assert shaken["min_grasp_force_n"] == pytest.approx(
+        3.0 * still["min_grasp_force_n"], rel=1e-6
     )
 
 
 def test_a_grip_that_already_slips_skips_the_pad_and_says_why() -> None:
     model, q = _arm()
-    doc = grip_check(
+    doc = grasp_check(
         model,
         q,
         contacts=GRIPPER,
         object_mass_kg=5.0,
-        grip_force_n=1.0,
+        grasp_force_n=1.0,
         friction_mu=0.6,
         tactile=True,
     )
@@ -148,12 +148,12 @@ def test_bad_grips_are_refused_with_the_reason(
     model, q = _arm()
     args: dict[str, object] = {
         "object_mass_kg": 0.5,
-        "grip_force_n": 10.0,
+        "grasp_force_n": 10.0,
         "friction_mu": 0.6,
     }
     args.update(kwargs)
     with pytest.raises((ValueError, KeyError), match=message):
-        grip_check(model, q, contacts=contacts, **args)  # type: ignore[arg-type]
+        grasp_check(model, q, contacts=contacts, **args)  # type: ignore[arg-type]
 
 
 def test_the_soft_pad_is_pressed_to_the_contact_force_and_sheared_until_half_of_it_slips() -> (
