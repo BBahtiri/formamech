@@ -234,9 +234,19 @@ formamech cad parametric-3d red-team runs/p3d --propose '[{"lx": 16, "ly": 10, "
   report and checks its hash) and in the Workbench. Designs you suspect, or that an
   agent proposes, are checked first against the same budget. The report is written as
   `red_team.json` beside the bundle, bound to it by hash, and the capability is
-  `surrogate.red_team_3d`. To close the loop, retrain with the counterexamples added
-  (`surrogate.train_parametric_3d` with `extra_designs`, or **Retrain with the
-  counterexamples** on the Surrogate page), qualify, and search the new bundle. The
+  `surrogate.red_team_3d`. The search reserves its whole budget, and its dry run says
+  so (`estimated_fem_solves` equals `fem_budget`). To close the loop, retrain like for
+  like with the counterexamples added: pass the search's `retrain_arguments`
+  (`base_bundle_dir` and `extra_designs`) to `surrogate.train_parametric_3d` with a new
+  `output_dir`, or press **Retrain with the counterexamples** on the Surrogate page. The
+  retrain repeats the base bundle's material, mesh, load, network, precision, sampled
+  designs and training settings, keeps the designs it was already given, and records
+  `retrained_from` in its manifest; a FEM-supervised retrain costs one solve per
+  training design, which its dry run and the Workbench show before it starts. Then
+  qualify and search the new bundle: its search first re-checks the base bundle's
+  counterexamples (did retraining fix them?), then spends up to a third of its budget
+  on designs the base refused and the new bundle answers, because retraining can widen
+  the out-of-distribution limit, and reports both under `summary.lineage`. The
   verdict is `COUNTEREXAMPLES_FOUND`, `NONE_FOUND` (only when every budgeted solve
   was compared) or `INCOMPLETE`; the command exits with 0 only for `NONE_FOUND`.
   Searching the same bundle again keeps the earlier counterexamples and fences: only

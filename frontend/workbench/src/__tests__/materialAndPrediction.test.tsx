@@ -128,6 +128,38 @@ describe("PredictionResult", () => {
     expect(screen.getByRole("img", { name: /Distance 1.69 against limit 1.25/ })).toBeInTheDocument();
   });
 
+  it("never shows the bundle's claim on a refused prediction", () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PredictionResult env={{ ...base, result: refused as unknown as Record<string, unknown> }} claim="HOLDOUT_VERIFIED" />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("claim: not verified")).toBeInTheDocument();
+    expect(screen.queryByText(/holdout verified/)).not.toBeInTheDocument();
+  });
+
+  it("names both peak stresses, Gauss points first", () => {
+    const answered = {
+      ...refused,
+      accepted: true,
+      serving_path: "operator",
+      reason: "accepted",
+      ood_report: { ...refused.ood_report, accepted: true, mahalanobis_distance: 0.9 },
+      max_displacement_mm: 0.4,
+      peak_von_mises_mpa: 0.7648,
+      quadrature_peak_von_mises_mpa: 0.784,
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PredictionResult env={{ ...base, result: answered as unknown as Record<string, unknown> }} claim="HOLDOUT_VERIFIED" />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("claim: holdout verified")).toBeInTheDocument();
+    const labels = screen.getAllByText(/^Peak von Mises/).map((e) => e.textContent);
+    expect(labels).toEqual(["Peak von Mises, Gauss points (MPa)", "Peak von Mises, nodes (MPa)"]);
+    expect(screen.getByText(/compared with FEM by qualification and the red team/)).toBeInTheDocument();
+  });
+
   it("OodGauge handles a distance of zero", () => {
     render(<OodGauge distance={0} threshold={0} />);
     expect(screen.getByRole("img")).toBeInTheDocument();

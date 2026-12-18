@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
@@ -18,6 +20,117 @@ from piginot.harness.domains.reference_solver import resolve_for_call
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 from piginot.reference_solvers import REFERENCE_SOLVER_IDS
+
+# Arguments that set what a bundle is (its geometry, mesh, material and load). With
+# base_bundle_dir they come from the base bundle, so giving them too is refused.
+_BASE_FIXED_ARGUMENTS: tuple[str, ...] = (
+    "mesh_size_mm",
+    "material_artifact",
+    "use_active_material",
+    "youngs_modulus_mpa",
+    "poisson_ratio",
+    "traction_x_mpa",
+)
+_MAX_EXTRA_DESIGNS = 16
+
+
+@dataclass(frozen=True, slots=True)
+class _TrainPlan:
+    """What a surrogate.train_parametric_3d call will train and spend."""
+
+    base_dir: Path | None
+    base_training: Mapping[str, Any]
+    train_count: int
+    epochs: int
+    use_fem: bool
+    seed: int
+    extra_designs: tuple[Mapping[str, float], ...]
+
+    @property
+    def fem_solves(self) -> int:
+        """One exact FEM solve per training design when supervised, else none."""
+        return self.train_count + len(self.extra_designs) if self.use_fem else 0
+
+
+def _same_design(a: Mapping[str, float], b: Mapping[str, float]) -> bool:
+    return set(a) == set(b) and all(abs(float(a[k]) - float(b[k])) <= 1e-9 for k in a)
+
+
+def _train_plan(ctx: HarnessContext, args: Mapping[str, Any]) -> _TrainPlan:
+    """Resolve the training a call asks for, reading only the base bundle's manifest.
+
+    Without ``base_bundle_dir`` the call's own arguments and the capability's
+    defaults apply. With it, the retrain repeats the base bundle: the same sampled
+    designs (its training count less the designs it was given on purpose), its
+    training mode, epochs and seed unless overridden, and every design it was
+    already given plus the new ones.
+    """
+    new_extra = [dict(d) for d in args.get("extra_designs", ()) or ()]
+    raw_base = args.get("base_bundle_dir")
+    if not (isinstance(raw_base, str) and raw_base.strip()):
+        return _TrainPlan(
+            base_dir=None,
+            base_training={},
+            train_count=int(args.get("train_count", 3)),
+            epochs=int(args.get("epochs", 10)),
+            use_fem=bool(args.get("use_fem_supervision", False)),
+            seed=int(args.get("seed", 0)),
+            extra_designs=tuple(new_extra),
+        )
+    fixed = [k for k in _BASE_FIXED_ARGUMENTS if k in args]
+    if fixed:
+        raise ValueError(
+            f"{', '.join(fixed)} come from base_bundle_dir; leave them out to retrain "
+            "like the base bundle, or train without base_bundle_dir"
+        )
+    base_dir = ctx.resolve_path(raw_base)
+    manifest_path = base_dir / "bundle.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"no parametric 3D bundle at {raw_base!r}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    training = manifest.get("training")
+    training = dict(training) if isinstance(training, Mapping) else {}
+    earlier = [dict(d) for d in manifest.get("extra_designs", ()) or ()]
+    combined = list(earlier)
+    for d in new_extra:
+        if not any(_same_design(d, e) for e in combined):
+            combined.append(d)
+    if len(combined) > _MAX_EXTRA_DESIGNS:
+        raise ValueError(
+            f"the base bundle was given {len(earlier)} designs and "
+            f"{len(combined) - len(earlier)} new ones are added: at most "
+            f"{_MAX_EXTRA_DESIGNS} in total; pass the worst ones only"
+        )
+    # Bundles saved before their training settings were recorded: the epochs are
+    # the length of the loss history, the mode says whether FEM supervised it.
+    history = manifest.get("loss_history") or ()
+    epochs = int(
+        args.get("epochs", training.get("epochs", min(max(len(history), 1), 200)))
+    )
+    use_fem = bool(
+        args.get(
+            "use_fem_supervision",
+            training.get(
+                "use_fem_supervision",
+                manifest.get("training_mode") == "multi-fidelity-label-efficient",
+            ),
+        )
+    )
+    sampled = int(manifest.get("train_count", 0)) - len(earlier)
+    return _TrainPlan(
+        base_dir=base_dir,
+        base_training=training,
+        train_count=int(args.get("train_count", max(sampled, 2))),
+        epochs=epochs,
+        use_fem=use_fem,
+        seed=int(args.get("seed", training.get("seed", 0))),
+        extra_designs=tuple(combined),
+    )
+
+
+def _train_solves(ctx: Any, args: Mapping[str, Any]) -> int:
+    """FEM solves a training call spends: one per design when FEM supervises it."""
+    return _train_plan(ctx, args).fem_solves
 
 
 def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) -> None:
@@ -155,15 +268,27 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         from piginot.training.parametric_3d_engine import (
             Parametric3DPhysicsConfig,
             Parametric3DTrainingConfig,
+            load_parametric_3d_bundle,
             save_parametric_3d_bundle,
             train_parametric_3d_operator,
         )
 
-        epochs = int(args.get("epochs", 10))
-        count = int(args.get("train_count", 3))
-        use_fem = bool(args.get("use_fem_supervision", False))
-        spec = default_holed_block_3d_spec(
-            mesh_size_mm=float(args.get("mesh_size_mm", 8.5))
+        plan = _train_plan(ctx, args)
+        out_dir = ctx.resolve_path(str(args.get("output_dir", "parametric_3d_bundle")))
+        if plan.base_dir is not None and out_dir == plan.base_dir:
+            raise ValueError(
+                "output_dir is the base bundle's folder; retrain into a new folder so "
+                "the base bundle and its reports stay as they are"
+            )
+        base = (
+            None if plan.base_dir is None else load_parametric_3d_bundle(plan.base_dir)
+        )
+        spec = (
+            default_holed_block_3d_spec(
+                mesh_size_mm=float(args.get("mesh_size_mm", 8.5))
+            )
+            if base is None
+            else base.spec
         )
         # Designs added on purpose (for example the counterexamples of a red-team
         # search), built and topology-checked before any budget is spent so a bad
@@ -171,7 +296,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         extra_instances = []
         extra_params: list[dict[str, float]] = []
         guard = TopologyStabilityGuard3D(spec)
-        for i, design in enumerate(args.get("extra_designs", ()) or ()):
+        for i, design in enumerate(plan.extra_designs):
             params = {str(k): float(v) for k, v in dict(design).items()}
             names = {p.name for p in spec.parameters}
             if set(params) != names:
@@ -189,59 +314,97 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 guard.build_and_verify(params, instance_id=f"{spec.name}-x{i:03d}")
             )
             extra_params.append(params)
-        ctx.consume_training_epochs(epochs)
-        if use_fem:
-            ctx.consume_fem_solves(count + len(extra_instances))
-        doe = sample_parametric_cad_3d_doe(spec, count=count, seed_offset=1)
+        ctx.consume_training_epochs(plan.epochs)
+        if plan.use_fem:
+            ctx.consume_fem_solves(plan.train_count + len(extra_instances))
+        doe = sample_parametric_cad_3d_doe(spec, count=plan.train_count, seed_offset=1)
 
-        traction_vec = (float(args.get("traction_x_mpa", 0.35)), 0.0, 0.0)
-        mat_art_raw = args.get("material_artifact")
-        use_active_mat = bool(args.get("use_active_material", True))
-        if (
-            not (isinstance(mat_art_raw, str) and mat_art_raw.strip())
-            and use_active_mat
-        ):
-            active_art = ctx.state_kv.get("active_material_artifact")
-            if isinstance(active_art, str) and active_art.strip():
-                mat_art_raw = active_art
-
-        if isinstance(mat_art_raw, str) and mat_art_raw.strip():
-            mat_spec, _ = load_material_artifact(ctx.resolve_path(mat_art_raw))
-            physics = Parametric3DPhysicsConfig.from_material_spec(
-                mat_spec,
-                traction_mpa=traction_vec,
-                load_steps=1,
-            )
+        if base is not None:
+            # Like for like: the base bundle's geometry, mesh, material, load,
+            # network and precision, and its training settings unless overridden.
+            physics = base.physics
+            operator_config = base.operator.config
+            dtype = next(base.operator.parameters()).dtype
         else:
-            physics = Parametric3DPhysicsConfig(
-                youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 15.0)),
-                poisson_ratio=float(args.get("poisson_ratio", 0.35)),
-                traction_mpa=traction_vec,
-                load_steps=1,
-            )
-        bundle = train_parametric_3d_operator(
-            spec,
-            physics,
-            [*doe.instances, *extra_instances],
-            operator_config=Surface3DConfig(
+            traction_vec = (float(args.get("traction_x_mpa", 0.35)), 0.0, 0.0)
+            mat_art_raw = args.get("material_artifact")
+            use_active_mat = bool(args.get("use_active_material", True))
+            if (
+                not (isinstance(mat_art_raw, str) and mat_art_raw.strip())
+                and use_active_mat
+            ):
+                active_art = ctx.state_kv.get("active_material_artifact")
+                if isinstance(active_art, str) and active_art.strip():
+                    mat_art_raw = active_art
+
+            if isinstance(mat_art_raw, str) and mat_art_raw.strip():
+                mat_spec, _ = load_material_artifact(ctx.resolve_path(mat_art_raw))
+                physics = Parametric3DPhysicsConfig.from_material_spec(
+                    mat_spec,
+                    traction_mpa=traction_vec,
+                    load_steps=1,
+                )
+            else:
+                physics = Parametric3DPhysicsConfig(
+                    youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 15.0)),
+                    poisson_ratio=float(args.get("poisson_ratio", 0.35)),
+                    traction_mpa=traction_vec,
+                    load_steps=1,
+                )
+            operator_config = Surface3DConfig(
                 parameter_dim=len(spec.parameters),
                 surface_feature_dim=SURFACE_3D_GALE_FEATURE_DIM,
                 hidden_dim=24,
                 slice_count=4,
                 num_blocks=1,
                 num_heads=2,
+            )
+            dtype = torch.float32
+        defaults = Parametric3DTrainingConfig()
+        settings = plan.base_training
+        training = Parametric3DTrainingConfig(
+            epochs=plan.epochs,
+            learning_rate=float(settings.get("learning_rate", defaults.learning_rate)),
+            barrier_weight=float(
+                settings.get("barrier_weight", defaults.barrier_weight)
             ),
-            training_config=Parametric3DTrainingConfig(
-                epochs=epochs,
-                quadrature_subsample=32,
-                use_fem_supervision=use_fem,
-                seed=int(args.get("seed", 0)),
+            barrier_threshold=float(
+                settings.get("barrier_threshold", defaults.barrier_threshold)
             ),
-            dtype=torch.float32,
+            supervision_weight=float(
+                settings.get("supervision_weight", defaults.supervision_weight)
+            ),
+            quadrature_subsample=(
+                32
+                if base is None
+                else int(
+                    settings.get("quadrature_subsample", defaults.quadrature_subsample)
+                )
+            ),
+            use_fem_supervision=plan.use_fem,
+            seed=plan.seed,
         )
-        out_dir = ctx.resolve_path(str(args.get("output_dir", "parametric_3d_bundle")))
+        bundle = train_parametric_3d_operator(
+            spec,
+            physics,
+            [*doe.instances, *extra_instances],
+            operator_config=operator_config,
+            training_config=training,
+            dtype=dtype,
+        )
         manifest = save_parametric_3d_bundle(
-            bundle, out_dir, extra_designs=extra_params
+            bundle,
+            out_dir,
+            extra_designs=extra_params,
+            training=training,
+            retrained_from=(
+                None
+                if base is None or plan.base_dir is None
+                else {
+                    "bundle_dir": ctx.relative_path(plan.base_dir),
+                    "bundle_hash": base.bundle_hash,
+                }
+            ),
         )
         ctx.record_artifact(out_dir / "bundle.json")
         ctx.record_artifact(out_dir / "weights.safetensors")
@@ -257,6 +420,11 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             "embedded_neural_material": "neural_material_file" in manifest,
             "train_count": bundle.train_count,
             "extra_designs": len(extra_instances),
+            "training_mode": bundle.training_mode,
+            "dtype": str(dtype).removeprefix("torch."),
+            "epochs": plan.epochs,
+            "retrained_from": manifest.get("retrained_from"),
+            "fem_solves": plan.fem_solves,
             "final_loss": bundle.loss_history[-1] if bundle.loss_history else None,
             "claim_level": bundle.claim_level,
         }
@@ -270,7 +438,9 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 "Trains a 16-channel GALE 3D operator + GeometryOODDetector3D across a 3D DOE, "
                 "automatically inheriting and embedding any active admitted PANN material. "
                 "extra_designs adds chosen designs to the sampled ones, for example the "
-                "counterexamples a red-team search found."
+                "counterexamples a red-team search found; base_bundle_dir retrains like "
+                "an existing bundle, so the retrained one can be compared with it. "
+                "With use_fem_supervision each training design costs one FEM solve."
             ),
             input_schema={
                 "type": "object",
@@ -294,6 +464,17 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                     },
                     "traction_x_mpa": {"type": "number"},
                     "seed": {"type": "integer", "minimum": 0},
+                    "base_bundle_dir": {
+                        "type": "string",
+                        "description": (
+                            "Retrain like this bundle: its template, mesh, material, "
+                            "load, network and precision, its sampled designs, the "
+                            "designs it was already given, and its training mode, "
+                            "epochs and seed unless set here. Leave out mesh_size_mm "
+                            "and the material and load arguments. Use it with "
+                            "extra_designs to retrain on red-team counterexamples."
+                        ),
+                    },
                     "extra_designs": {
                         "type": "array",
                         "maxItems": 16,
@@ -311,6 +492,8 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 "additionalProperties": False,
             },
             cost_class=CostClass.TRAINING_JOB,
+            # One FEM solve per training design when FEM supervises it.
+            fem_solve_estimate=_train_solves,
             tags=("surrogate", "3d", "parametric", "train", "pann"),
         ),
         _train_p3d,
@@ -372,6 +555,10 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             # The fences are unknown, so no design of this bundle may carry a claim.
             earned, fence = NOT_VERIFIED, None
             red_team_note = f"{exc}; every prediction of this bundle is NOT_VERIFIED"
+        if not rep.accepted:
+            # A refused prediction carries no answer, so it carries no claim either,
+            # whatever qualification earned for the designs the bundle does answer.
+            earned = NOT_VERIFIED
         return {
             **rep.document(),
             "material_model": bundle.physics.material_model,
@@ -420,6 +607,10 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 "additionalProperties": False,
             },
             cost_class=CostClass.SURROGATE,
+            # A certified or exact prediction runs one FEM solve; fast runs none.
+            fem_solve_estimate=lambda _ctx, a: (
+                1 if a.get("mode") in ("certified", "exact") else 0
+            ),
             tags=("surrogate", "3d", "parametric", "ood", "snap"),
         ),
         _predict_p3d,

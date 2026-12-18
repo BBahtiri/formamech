@@ -221,6 +221,26 @@ class _Candidate:
     fast_max_displacement_mm: float | None
     fast_peak_von_mises_mpa: float | None
     probed: bool = False
+    # Why a lineage design is checked (a base counterexample, a design the base
+    # refused); None for designs of this search's own screen.
+    note: str | None = None
+    # The bundle this one was retrained from refused this design; retraining moved
+    # the out-of-distribution limit, so it is now answered for the first time.
+    base_refused: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RedTeamLineage:
+    """The bundle a retrained bundle came from, for the search to re-check first.
+
+    ``base`` is the base bundle when it is still there and unchanged, ``base_report``
+    its own red-team report if it had one. ``note`` says why either is missing.
+    """
+
+    base_bundle_hash: str
+    base: Parametric3DBundle | None = None
+    base_report: Mapping[str, Any] | None = None
+    note: str | None = None
 
 
 @dataclass(slots=True)
@@ -456,6 +476,7 @@ def _pick_next(
     probed_y: Sequence[float],
     fenced: Sequence[FloatArray],
     half_width: float,
+    newly_accepted_left: int = 0,
 ) -> tuple[_Candidate, str] | None:
     open_ = [
         c
@@ -465,12 +486,24 @@ def _pick_next(
     proposed = [c for c in open_ if c.origin == "proposed"]
     if proposed:
         return proposed[0], "proposed design"
+    # After retraining, the base bundle's counterexamples are checked first: they
+    # show whether retraining fixed what it was trained on.
+    lineage = [c for c in open_ if c.origin == "lineage"]
+    if lineage:
+        return lineage[0], lineage[0].note or "re-checked from the base bundle"
     # A region already fenced is NOT_VERIFIED; another probe there maps nothing new,
     # so the rest of the budget goes to regions not yet known to fail.
     unfenced = [c for c in open_ if not _inside_any(c.x, fenced, half_width)]
     open_ = unfenced
     if not open_:
         return None
+    # Then designs the base refused and this bundle now answers (retraining can widen
+    # the out-of-distribution limit), farthest from the training data first.
+    newly = [c for c in open_ if c.base_refused]
+    if newly and newly_accepted_left > 0:
+        return max(newly, key=lambda c: c.ood_distance), (
+            "refused by the base bundle, answered after retraining"
+        )
     if not probed_x:
         # Farthest from the training data first.
         return max(open_, key=lambda c: (c.ood_distance, -float(np.sum(c.x)))), (
@@ -511,6 +544,7 @@ def _probe(
         "why": why,
         "parameters": {k: float(v) for k, v in sorted(cand.parameters.items())},
         "normalized": [float(v) for v in cand.x],
+        **({"base_refused": True} if cand.base_refused else {}),
         "surrogate": {
             "max_displacement_mm": cand.fast_max_displacement_mm,
             "peak_von_mises_mpa": cand.fast_peak_von_mises_mpa,
@@ -695,7 +729,7 @@ def _assess(
             f"{worst['id']} at {_fmt_params(worst['parameters'])}, misses FEM by "
             f"{_pct(worst['errors'].get('displacement_field_rel_l2'))} on the "
             f"displacement field and {_pct(worst['errors'].get('peak_von_mises_rel'))} "
-            "on the peak von Mises stress."
+            "on the peak von Mises stress at the Gauss points."
         )
     if carried:
         findings.append(
@@ -795,6 +829,126 @@ def _carried(
     return cxs, fences, points
 
 
+def _accepted_by(base: Parametric3DBundle, cand: _Candidate) -> bool:
+    """Whether the base bundle answers a design (its out-of-distribution check)."""
+    try:
+        rep = predict_parametric_3d(
+            base,
+            cand.parameters,
+            mode="fast",
+            instance=cand.instance,
+            emit_receipt=False,
+        )
+    except (ValueError, RuntimeError):
+        return False
+    return bool(rep.accepted)
+
+
+def _screen_lineage(
+    bundle: Parametric3DBundle,
+    guard: TopologyStabilityGuard3D,
+    screen: _Screen,
+    lineage: RedTeamLineage | None,
+) -> dict[str, Any]:
+    """Screen the base bundle's counterexamples, to be checked before anything else."""
+    out: dict[str, Any] = {"base_counterexamples": [], "not_answered": []}
+    if lineage is None or lineage.base_report is None:
+        return out
+    for cx in lineage.base_report.get("counterexamples", []):
+        params = dict(cx.get("parameters", {}))
+        cx_id = str(cx.get("id", "?"))
+        x, why_not = _normalize_design(bundle, params)
+        if x is None:
+            out["not_answered"].append({"id": cx_id, "reason": why_not})
+            continue
+        cand = _screen_one(bundle, guard, x, "lineage", screen)
+        if cand is None:
+            out["not_answered"].append(
+                {"id": cx_id, "reason": "refused or unbuildable after retraining"}
+            )
+            continue
+        cand.note = f"counterexample {cx_id} of the base bundle, re-checked"
+        screen.candidates.append(cand)
+        out["base_counterexamples"].append({"id": cx_id, "x": cand.x})
+    return out
+
+
+def _lineage_outcome(
+    bundle: Parametric3DBundle,
+    lineage: RedTeamLineage,
+    lineage_doc: Mapping[str, Any],
+    screen: _Screen,
+    probes: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], list[str]]:
+    """What the search found about the base bundle's problems, and the OOD change."""
+    by_x = {tuple(np.round(p["normalized"], 12)): p for p in probes}
+    rechecked: list[dict[str, Any]] = []
+    for item in lineage_doc.get("base_counterexamples", []):
+        probe = by_x.get(tuple(np.round(item["x"], 12)))
+        rechecked.append(
+            {
+                "base_counterexample_id": item["id"],
+                "status": "NOT_PROBED" if probe is None else probe["status"],
+                "score": None if probe is None else probe.get("score"),
+                "probe_index": None if probe is None else probe["index"],
+            }
+        )
+    base_threshold = (
+        None if lineage.base is None else float(lineage.base.ood_detector.threshold)
+    )
+    threshold = float(bundle.ood_detector.threshold)
+    newly = [c for c in screen.candidates if c.base_refused]
+    newly_probed = [p for p in probes if p.get("base_refused")]
+    newly_wrong = [
+        p for p in newly_probed if p["status"] == ProbeStatus.COUNTEREXAMPLE.value
+    ]
+    summary: dict[str, Any] = {
+        "base_bundle_hash": lineage.base_bundle_hash,
+        "base_available": lineage.base is not None,
+        "base_report_available": lineage.base_report is not None,
+        "note": lineage.note,
+        "base_ood_threshold": base_threshold,
+        "ood_threshold": threshold,
+        "base_counterexamples_rechecked": rechecked,
+        "base_counterexamples_not_answered": list(lineage_doc.get("not_answered", [])),
+        "newly_answered_screened": len(newly) if lineage.base is not None else None,
+        "newly_answered_probed": len(newly_probed),
+        "newly_answered_wrong": len(newly_wrong),
+    }
+    findings: list[str] = []
+    if lineage.note:
+        findings.append(
+            f"Retrained from bundle {lineage.base_bundle_hash[:12]}: {lineage.note}."
+        )
+    if rechecked:
+        fixed = sum(
+            r["status"] == ProbeStatus.WITHIN_TOLERANCE.value for r in rechecked
+        )
+        still = sum(r["status"] == ProbeStatus.COUNTEREXAMPLE.value for r in rechecked)
+        findings.append(
+            f"Of the {len(rechecked)} counterexamples of the base bundle checked "
+            f"again, {fixed} are now within tolerance and {still} are still wrong"
+            + (
+                f"; {len(rechecked) - fixed - still} could not be compared."
+                if len(rechecked) - fixed - still
+                else "."
+            )
+        )
+    if base_threshold is not None and threshold > base_threshold * (1.0 + 1e-9):
+        findings.append(
+            "Retraining widened the out-of-distribution limit from "
+            f"{base_threshold:.2f} to {threshold:.2f}: {len(newly)} screened designs "
+            "the base refused are now answered. "
+            + (
+                f"{len(newly_probed)} of them were checked with FEM and "
+                f"{len(newly_wrong)} are wrong."
+                if newly_probed
+                else "None of them was checked with FEM in this search."
+            )
+        )
+    return summary, findings
+
+
 def red_team_parametric_3d(
     bundle: Parametric3DBundle,
     *,
@@ -804,6 +958,7 @@ def red_team_parametric_3d(
     solve_guard: Callable[[int], None] | None = None,
     dof_guard: Callable[[int], None] | None = None,
     previous: Mapping[str, Any] | None = None,
+    lineage: RedTeamLineage | None = None,
 ) -> Parametric3DRedTeamReport:
     """Search a 3D bundle's envelope for designs where it disagrees with exact FEM.
 
@@ -822,6 +977,12 @@ def red_team_parametric_3d(
     :func:`~piginot.training.parametric_3d_bundle_info.read_red_team`). Its
     counterexamples and fences are kept unchanged and the new search spends its
     budget outside them: searching again never lifts a fence.
+
+    ``lineage`` names the bundle this one was retrained from. The search then checks
+    first, within its budget, the base bundle's counterexamples (did retraining fix
+    them?), then up to a third of the budget on designs the base refused and this
+    bundle answers (retraining can widen the out-of-distribution limit), and reports
+    both, with the change of the limit, under ``summary["lineage"]``.
     """
     from piginot.reference_solvers import in_house_reference_document
 
@@ -846,10 +1007,17 @@ def red_team_parametric_3d(
         cand = _screen_one(bundle, guard, x_prop, "proposed", screen)
         if cand is not None:
             screen.candidates.append(cand)
+    lineage_doc = _screen_lineage(bundle, guard, screen, lineage)
     for x, origin in _initial_points(dim, cfg.screen_count, cfg.seed):
         cand = _screen_one(bundle, guard, x, origin, screen)
         if cand is not None:
             screen.candidates.append(cand)
+    base_ok = lineage is not None and lineage.base is not None
+    if base_ok and lineage is not None and lineage.base is not None:
+        for cand in screen.candidates:
+            if cand.origin in ("screen", "corner"):
+                cand.base_refused = not _accepted_by(lineage.base, cand)
+    newly_accepted_left = max(1, cfg.fem_budget // 3) if base_ok else 0
 
     max_dofs = max((_dofs(c) for c in screen.candidates), default=0)
     if screen.candidates:
@@ -881,12 +1049,19 @@ def red_team_parametric_3d(
                 elif cand is not None:
                     screen.over_dof_limit += 1
         picked = _pick_next(
-            screen.candidates, probed_x, probed_y, fenced, cfg.fence_half_width
+            screen.candidates,
+            probed_x,
+            probed_y,
+            fenced,
+            cfg.fence_half_width,
+            newly_accepted_left,
         )
         if picked is None:
             break
         cand, why = picked
         cand.probed = True
+        if cand.base_refused and cand.origin != "lineage":
+            newly_accepted_left -= 1
         doc = _probe(bundle, cand, index=index, why=why, config=cfg, backend=backend)
         probes.append(doc)
         probed_x.append(cand.x)
@@ -924,6 +1099,12 @@ def red_team_parametric_3d(
     verdict, findings, summary = _assess(
         probes, counterexamples, screen, cfg, qualification, carried=len(carried_cx)
     )
+    if lineage is not None:
+        lineage_summary, lineage_findings = _lineage_outcome(
+            bundle, lineage, lineage_doc, screen, probes
+        )
+        summary["lineage"] = lineage_summary
+        findings = (*lineage_findings, *findings)
     envelope = tuple(
         {
             "name": p.name,
@@ -966,6 +1147,7 @@ __all__ = (
     "Parametric3DRedTeamReport",
     "ProbeStatus",
     "RedTeamConfig",
+    "RedTeamLineage",
     "RedTeamVerdict",
     "fence_containing",
     "red_team_parametric_3d",

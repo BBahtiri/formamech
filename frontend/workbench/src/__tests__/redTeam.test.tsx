@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BundleRedTeam, ProbeChart } from "../components/BundleRedTeam";
+import { LineageNote } from "../components/RedTeamResult";
 import { ParametricExplorer } from "../components/ParametricExplorer";
 import { PredictionResult } from "../components/PredictionResult";
 import type { Envelope, ParametricBundle, ParametricRedTeam, Project, RedTeamProbe } from "../api/types";
@@ -11,9 +12,9 @@ import {
   claimAtDesign,
   fenceContaining,
   retrainArgs,
-  retrainBlocker,
   retrainDesigns,
   retrainDir,
+  retrainSolves,
 } from "../lib/redTeam";
 import { readiness } from "../lib/readiness";
 
@@ -192,40 +193,61 @@ describe("retraining", () => {
     expect(retrainDir("bundle-r2", ["bundle-r3", "bundle-r4"])).toBe("bundle-r5");
   });
 
-  it("keeps the worst counterexamples and the earlier added designs, up to 16", () => {
+  it("keeps every earlier added design, then the worst counterexamples, up to 16", () => {
     const cxs = Array.from({ length: 18 }, (_, i) => ({ parameters: { lx: 16 + i * 0.1 }, score: 1 + i }));
     const plan = retrainDesigns(cxs, [{ lx: 99 }]);
     expect(plan.designs).toHaveLength(16);
-    expect(plan.designs[0]).toEqual({ lx: 16 + 17 * 0.1 });
-    expect(plan.dropped).toBe(3);
+    expect(plan.designs[0]).toEqual({ lx: 99 });
+    expect(plan.designs[1]).toEqual({ lx: 16 + 17 * 0.1 });
+    expect(plan).toMatchObject({ added: 15, dropped: 3 });
     const small = retrainDesigns([{ parameters: { lx: 17 }, score: 2 }], [{ lx: 17 }, { lx: 18 }]);
-    expect(small).toEqual({ designs: [{ lx: 17 }, { lx: 18 }], dropped: 0 });
+    expect(small).toEqual({ designs: [{ lx: 17 }, { lx: 18 }], added: 0, dropped: 0 });
   });
 
-  it("samples as many designs as before and never takes the session's material", () => {
-    const again = { ...MANIFEST, train_count: 14, extra_designs: [{ lx: 18 }, { lx: 19 }] } as ParametricBundle;
-    expect(retrainArgs("bundle", again, [{ lx: 17 }])).toMatchObject({ train_count: 12, use_active_material: false });
-  });
-
-  it("refuses to retrain a material it cannot reproduce", () => {
-    expect(retrainBlocker(MANIFEST as never)).toBeNull();
-    const neural = { ...MANIFEST, physics: { ...MANIFEST.physics, material_model: "neural_pann:abc" } };
-    expect(retrainBlocker(neural as never)).toMatch(/neural_pann:abc/);
-  });
-
-  it("repeats the bundle's own settings and adds the counterexamples", () => {
-    const args = retrainArgs("bundle", MANIFEST, [{ lx: 17 }]);
-    expect(args).toMatchObject({
-      output_dir: "bundle-r2",
-      train_count: 12,
-      epochs: 150,
-      use_fem_supervision: true,
-      youngs_modulus_mpa: 15,
-      poisson_ratio: 0.35,
-      mesh_size_mm: 10,
-      traction_x_mpa: 0.35,
+  it("retrains like for like from the base bundle and adds the designs", () => {
+    expect(retrainArgs("bundle", [{ lx: 17 }], ["bundle-r2"])).toEqual({
+      output_dir: "bundle-r3",
+      base_bundle_dir: "bundle",
       extra_designs: [{ lx: 17 }],
     });
+  });
+
+  it("counts one FEM solve per training design when FEM supervises it", () => {
+    const again = { ...MANIFEST, train_count: 14, extra_designs: [{ lx: 18 }, { lx: 19 }] } as ParametricBundle;
+    expect(retrainSolves(again, [{ lx: 18 }, { lx: 19 }, { lx: 17 }])).toBe(15);
+    const labelFree = { ...MANIFEST, training_mode: "variational-energy-label-free" } as ParametricBundle;
+    expect(retrainSolves(labelFree, [{ lx: 17 }])).toBe(0);
+    const recorded = { ...labelFree, training: { epochs: 5, use_fem_supervision: true, seed: 0 } } as ParametricBundle;
+    expect(retrainSolves(recorded, [{ lx: 17 }])).toBe(13);
+  });
+});
+
+describe("LineageNote", () => {
+  it("says what retraining fixed and what it newly answers", () => {
+    render(
+      <LineageNote
+        l={{
+          base_bundle_hash: "ab".repeat(32),
+          base_available: true,
+          base_report_available: true,
+          note: null,
+          base_ood_threshold: 1.25,
+          ood_threshold: 1.71,
+          base_counterexamples_rechecked: [
+            { base_counterexample_id: "cx-01", status: "WITHIN_TOLERANCE", score: 0.4, probe_index: 0 },
+            { base_counterexample_id: "cx-02", status: "COUNTEREXAMPLE", score: 1.6, probe_index: 1 },
+          ],
+          base_counterexamples_not_answered: [],
+          newly_answered_screened: 9,
+          newly_answered_probed: 2,
+          newly_answered_wrong: 1,
+        }}
+      />,
+    );
+    const note = screen.getByTestId("red-team-lineage");
+    expect(note).toHaveTextContent(/Its 2 counterexamples were checked again first: 1 now within tolerance, 1 still wrong/);
+    expect(note).toHaveTextContent(/from 1\.25 to 1\.71, so 9 screened designs the old surrogate refused are answered now/);
+    expect(note).toHaveTextContent(/2 were checked with FEM and 1 is wrong/);
   });
 });
 
@@ -331,7 +353,7 @@ describe("BundleRedTeam", () => {
     });
   });
 
-  it("retrains with the counterexamples from the bundle's own settings", async () => {
+  it("retrains like for like from the base bundle and shows its FEM cost", async () => {
     const posted: { body?: Record<string, unknown> }[] = [];
     vi.stubGlobal("fetch", route(FOUND, posted, ["bundle", "bundle-r2"]));
     wrap(<BundleRedTeam dir="bundle" bundleHash={HASH} manifest={MANIFEST} />);
@@ -343,10 +365,12 @@ describe("BundleRedTeam", () => {
       capability: "surrogate.train_parametric_3d",
       arguments: {
         output_dir: "bundle-r3",
-        use_active_material: false,
+        base_bundle_dir: "bundle",
         extra_designs: [{ lx: 17, ly: 10, hole_radius: 3.4 }],
       },
     });
+    // The manifest says FEM supervised it: 12 sampled designs plus the one added.
+    expect(screen.getByText("13 FEM solves")).toBeInTheDocument();
     // One retrain at a time: the button waits for the job.
     expect(button).toBeDisabled();
   });
