@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.reference_solver import resolve_for_call
@@ -11,9 +12,13 @@ from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 from piginot.reference_solvers import REFERENCE_SOLVER_IDS
 
+# Share of the per-call wall-time limit a red-team search may use, leaving the rest
+# for writing its report (the same share elastomer design uses).
+_RED_TEAM_TIME_SHARE: Final = 0.85
+
 
 def _red_team_solves(_ctx: Any, args: Mapping[str, Any]) -> int:
-    """FEM solves a red-team call reserves: its whole budget."""
+    """The most FEM solves a red-team call may spend: its whole budget."""
     from piginot.training.parametric_3d_red_team import RedTeamConfig
 
     return int(args.get("fem_budget", RedTeamConfig().fem_budget))
@@ -309,6 +314,11 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
     def _red_team_p3d(
         ctx: HarnessContext, args: Mapping[str, Any]
     ) -> Mapping[str, Any]:
+        # The search returns before the per-call wall-time limit with what it has
+        # measured, instead of being cut off with nothing (as elastomer design does).
+        deadline = time.monotonic() + _RED_TEAM_TIME_SHARE * float(
+            ctx.harness.budget.max_call_wall_time_s
+        )
         from piginot.training.parametric_3d_bundle_info import (
             read_lineage,
             read_qualification,
@@ -370,8 +380,12 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
             backend=reference.backend,
             qualification=qualification,
             dof_guard=ctx.check_dofs,
-            # Reserves the whole budget before the first exact solve.
-            solve_guard=ctx.consume_fem_solves,
+            # The whole budget must fit before the first exact solve, but only the
+            # solves that run are charged (a search stopped at the time limit
+            # spends less).
+            solve_guard=ctx.require_fem_solves,
+            charge=ctx.consume_fem_solves,
+            deadline=deadline,
             previous=previous,
             # A retrained bundle re-checks its base bundle's counterexamples and the
             # designs the base refused first; the base is looked up in the workspace.
@@ -421,7 +435,10 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
                 "predictions inside a fence are NOT_VERIFIED whatever qualification "
                 "granted. Writes red_team.json beside the bundle; counterexamples of "
                 "an earlier search of the same bundle are kept, so only retraining "
-                "lifts a fence. Finding nothing raises no claim. Numerical agreement with the discrete FEM model, "
+                "lifts a fence. Each exact solve is charged as it runs; a search "
+                "that would pass the per-call time limit returns early as INCOMPLETE "
+                "with what it measured, and calling it again continues without "
+                "solving the same designs twice. Finding nothing raises no claim. Numerical agreement with the discrete FEM model, "
                 "not experimental validation."
             ),
             input_schema={
@@ -435,7 +452,10 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
                         "default": 12,
                         "description": (
                             "Most exact FEM solves the search may spend. The whole "
-                            "budget is reserved before the first solve."
+                            "budget must fit before the first solve; only the solves "
+                            "that run are charged. A search that would pass the "
+                            "per-call time limit stops early as INCOMPLETE and keeps "
+                            "its probes; calling it again continues from there."
                         ),
                     },
                     "screen_count": {
@@ -502,7 +522,7 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
                 "additionalProperties": False,
             },
             cost_class=CostClass.SOLVER_ORACLE,
-            # The whole budget is reserved before the first exact solve.
+            # The most it may spend; a search stopped at the time limit spends less.
             fem_solve_estimate=_red_team_solves,
             tags=(
                 "surrogate",
