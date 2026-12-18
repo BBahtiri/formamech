@@ -45,6 +45,8 @@ _EXACT: Final[dict[str, str]] = {
     "export.bushing_material": "bushing",
     "design.bushing_for_hysteresis": "bushing",
     "design.adopt_bushing_design": "bushing",
+    "export.robot_model": "robotics",
+    "export.ros2_robot_safety_package": "robotics",
 }
 
 _PREFIX: Final[tuple[tuple[str, str], ...]] = (

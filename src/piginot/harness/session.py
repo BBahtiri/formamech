@@ -50,6 +50,8 @@ from piginot.harness.registry import CapabilityRegistry, validate_json_schema_ar
 from piginot.mcp_server import ResourceLimitError, SandboxViolationError
 from piginot.reference_solvers import ReferenceSolverUnavailableError
 
+_GENESIS_SHA = "0" * 64
+
 
 def _utc_now() -> str:
     return datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -293,7 +295,12 @@ class HarnessContext:
     def resolved_arguments(self) -> dict[str, Any]:
         return dict(self._resolved_arguments)
 
-    def consume_fem_solves(self, count: int) -> None:
+    def require_fem_solves(self, count: int) -> None:
+        """Refuse, without spending anything, when ``count`` solves no longer fit.
+
+        For a capability that charges each solve as it runs (``consume_fem_solves``
+        with 1) but must refuse up front a call whose most it may spend does not fit.
+        """
         if count < 0:
             raise ValueError("FEM solve count must be nonnegative")
         used = self._harness.fem_solves_used
@@ -306,6 +313,9 @@ class HarnessContext:
             raise ResourceLimitError(
                 f"FEM solve budget exhausted: requested {count}, used {used}/{cap}"
             )
+
+    def consume_fem_solves(self, count: int) -> None:
+        self.require_fem_solves(count)
         self._harness.fem_solves_used += count
 
     def consume_training_epochs(self, epochs: int) -> None:
@@ -403,7 +413,7 @@ class FormaMechAgentHarness:
         self.fem_solves_used: int = 0
         self.training_epochs_used: int = 0
         self.total_wall_time_s: float = 0.0
-        self._prev_ledger_sha: str = "0" * 64
+        self._prev_ledger_sha: str = _GENESIS_SHA
         self._artifacts: list[str] = []
         self._state_kv: dict[str, Any] = {}
         self._last_receipt_sha256: str | None = None
@@ -737,11 +747,28 @@ class FormaMechAgentHarness:
         return entry_sha
 
     def verify_ledger(self) -> tuple[bool, tuple[str, ...]]:
-        """Independently verify the SHA-256 hash chain of ``ledger.jsonl``."""
+        """Independently verify the SHA-256 hash chain of ``ledger.jsonl``.
+
+        Every entry must name the hash of the entry before it. One exception keeps old
+        projects readable: before entries were linked across sessions, a new session
+        started its own chain in the same file. Such a restart (the genesis hash, at a
+        change of ``session_id``) is accepted and listed by :meth:`ledger_restarts`.
+        """
+        errors, _restarts = self._check_ledger()
+        return len(errors) == 0, errors
+
+    def ledger_restarts(self) -> tuple[int, ...]:
+        """Ledger lines where an older FormaMech started a new chain for a new session."""
+        _errors, restarts = self._check_ledger()
+        return restarts
+
+    def _check_ledger(self) -> tuple[tuple[str, ...], tuple[int, ...]]:
         if not self.ledger_file.is_file():
-            return True, ()
+            return (), ()
         errors: list[str] = []
-        prev = "0" * 64
+        restarts: list[int] = []
+        prev = _GENESIS_SHA
+        prev_session: object = None
         lines = [
             ln
             for ln in self.ledger_file.read_text(encoding="utf-8").splitlines()
@@ -754,10 +781,18 @@ class FormaMechAgentHarness:
                 errors.append(f"line {idx}: invalid JSON ({exc})")
                 continue
             recorded_sha = rec.get("entry_sha256")
-            if rec.get("prev_sha256") != prev:
-                errors.append(
-                    f"line {idx}: prev_sha256 mismatch (expected {prev[:12]}...)"
-                )
+            linked = rec.get("prev_sha256") == prev
+            if not linked:
+                if (
+                    idx > 1
+                    and rec.get("prev_sha256") == _GENESIS_SHA
+                    and rec.get("session_id") != prev_session
+                ):
+                    restarts.append(idx)
+                else:
+                    errors.append(
+                        f"line {idx}: prev_sha256 mismatch (expected {prev[:12]}...)"
+                    )
             body = {k: v for k, v in rec.items() if k != "entry_sha256"}
             expected = _sha256_doc(body)
             if recorded_sha != expected:
@@ -765,7 +800,8 @@ class FormaMechAgentHarness:
                     f"line {idx}: entry_sha256 tampered (expected {expected[:12]}...)"
                 )
             prev = str(recorded_sha or "")
-        return len(errors) == 0, tuple(errors)
+            prev_session = rec.get("session_id")
+        return tuple(errors), tuple(restarts)
 
     def read_ledger(self) -> list[dict[str, Any]]:
         if not self.ledger_file.is_file():

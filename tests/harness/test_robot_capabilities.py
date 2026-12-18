@@ -101,7 +101,8 @@ def test_the_meshed_part_is_mounted_with_its_mass_and_kept_in_the_robot_file(
     write_part_study(tmp_path, box_part_mesh(nx=11, ny=6, nz=5, spacing_mm=10.0))
     _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
     env = h.invoke("robotics.mount_part_on_robot", {})
-    assert not env.ok  # density is required by the schema
+    # No density given and no design brief to take the material from.
+    assert not env.ok and "density_kg_m3 is needed" in (env.error_message or "")
     mounted = _ok(h.invoke("robotics.mount_part_on_robot", {"density_kg_m3": 2700.0}))
     assert mounted["mass_kg"] == pytest.approx(0.54)
     assert mounted["mesh_sha256"]

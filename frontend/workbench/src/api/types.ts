@@ -553,6 +553,8 @@ export interface RedTeamProbe {
   worst_quantity?: keyof RedTeamErrors | null;
   status: "COUNTEREXAMPLE" | "WITHIN_TOLERANCE" | "REFERENCE_FAILED" | "NOT_COMPARED";
   counterexample_id?: string;
+  /** Kept from an earlier search of the same bundle; not solved again by this one. */
+  carried?: boolean;
 }
 
 export interface RedTeamCounterexample {
@@ -600,6 +602,11 @@ export interface ParametricRedTeam {
     new_counterexamples?: number;
     /** Counterexamples kept from an earlier search of the same bundle. */
     carried_counterexamples?: number;
+    /** Probes kept from an earlier search of the same bundle (not solved again). */
+    carried_probes?: number;
+    /** The search stopped before the call's time limit; running it again continues. */
+    stopped_at_time_limit?: boolean;
+    seconds_per_solve?: number | null;
     worst_field_error: number | null;
     worst_peak_stress_error: number | null;
     worst_displacement_error: number | null;
@@ -830,6 +837,8 @@ export interface LedgerPage {
 export interface LedgerVerify {
   ok: boolean;
   errors: string[];
+  /** Lines where an older FormaMech started a new chain for a new session. */
+  restarts?: number[];
 }
 
 export interface ReceiptVerification {

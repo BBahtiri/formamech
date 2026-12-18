@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 import numpy as np
@@ -36,6 +36,7 @@ from piginot.robotics.robot_model import (
     Link,
     LinkGeometry,
     MountedPart,
+    PartCompliance,
     RobotModel,
     Transform,
     _mat3,
@@ -275,11 +276,13 @@ def mount_part(
     rpy_deg: Sequence[float] = (0.0, 0.0, 0.0),
     mesh_sha256: str = "",
     workspace_dir: str = "",
+    compliance: PartCompliance | None = None,
 ) -> tuple[RobotModel, dict[str, Any]]:
     """Fix a meshed part to ``parent_link`` (default: the tool link) and add its mass properties.
 
     The part's mesh coordinates are taken as given (mm) and placed with ``offset_mm`` and
-    ``rpy_deg`` in the parent link frame. A part mounted earlier is replaced.
+    ``rpy_deg`` in the parent link frame. A part mounted earlier is replaced. ``compliance``
+    records the part's elastic mount for exports; the dynamics here keep the part rigid.
     """
     parent = parent_link or model.default_tool_link()
     model.link(parent)
@@ -313,6 +316,7 @@ def mount_part(
         volume_mm3=volume_m3 * 1.0e9,
         mass_kg=mass,
         workspace_dir=workspace_dir,
+        compliance=compliance,
     )
     new = model.with_link(
         Link(PART_LINK_NAME, inertial, (box,)),
@@ -333,10 +337,51 @@ def mount_part(
         "scope": (
             "Rigid mass properties of the meshed part at a uniform density. The part is treated "
             "as rigid on the robot; its compliance is not part of the robot dynamics."
+            + (
+                " Its elastic mount (FEM interface stiffness as six springs at the elastic "
+                "centre) is recorded for the URDF, MJCF and USD exports."
+                if compliance is not None
+                else ""
+            )
         ),
     }
     doc["receipt_sha256"] = _sha(doc)
     return new, doc
+
+
+MOUNT_LINK_NAME: Final = "mount"
+
+
+def part_only_model(name: str) -> RobotModel:
+    """A fixed, massless mount link to hang a part on, for exporting the part on its own."""
+    return RobotModel(name, MOUNT_LINK_NAME, (Link(MOUNT_LINK_NAME),), ())
+
+
+def part_compliance_from_stiffness(
+    stiffness_doc: Mapping[str, Any], *, stiffness_sha256: str
+) -> PartCompliance:
+    """Convert an interface-stiffness document (mm, N) into the SI spring record of a mount."""
+    model = stiffness_doc["spring_model"]
+    center = np.asarray(stiffness_doc["elastic_center_mm"], dtype=np.float64) / MM_PER_M
+    return PartCompliance(
+        elastic_center_m=(float(center[0]), float(center[1]), float(center[2])),
+        translation_axes=_mat3(model["translation_axes"], "translation_axes"),
+        translation_stiffness_n_per_m=_vec3_tuple(
+            [float(v) * MM_PER_M for v in model["translation_stiffness_n_per_mm"]]
+        ),
+        rotation_axes=_mat3(model["rotation_axes"], "rotation_axes"),
+        rotation_stiffness_nm_per_rad=_vec3_tuple(
+            [float(v) / MM_PER_M for v in model["rotation_stiffness_n_mm_per_rad"]]
+        ),
+        spring_model_error_rel=float(model["relative_error"]),
+        stiffness_sha256=stiffness_sha256,
+    )
+
+
+def _vec3_tuple(values: Sequence[float]) -> tuple[float, float, float]:
+    if len(values) != 3:
+        raise ValueError("expected three values")
+    return (float(values[0]), float(values[1]), float(values[2]))
 
 
 # ----------------------------------------------------------------------------------------------
@@ -948,6 +993,8 @@ __all__ = (
     "joint_units",
     "make_robot_shape_model",
     "mount_part",
+    "part_compliance_from_stiffness",
+    "part_only_model",
     "pose_report",
     "reach_target",
     "robot_drawing",
