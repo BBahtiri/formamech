@@ -17,7 +17,11 @@ appends a SHA-256 receipt to `.formamech-agent/ledger.jsonl`. The capability
 registry (`src/piginot/harness/domains/__init__.py`) holds 101 capabilities and
 imports each engine package only when one of its capabilities runs. Workbench
 background jobs run `formamech agent invoke` in a child process, one at a time
-per project, so the ledger's hash chain never forks.
+per project. Every client (the Workbench, its jobs, the MCP server, the CLI) joins
+the project's session and appends under its session lock, linking each entry to
+the ledger's last entry, so a project keeps one hash chain whatever writes to it. Projects
+written by an older FormaMech can hold a new chain for each session; the ledger
+check accepts those restarts and lists them.
 
 ### A typical job, end to end
 

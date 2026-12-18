@@ -560,8 +560,13 @@ def create_app(
 
     @app.post(f"{API_PREFIX}/ledger/verify", dependencies=[api])
     def verify_ledger() -> dict[str, Any]:
-        ok, errors = gate.get().verify_ledger()
-        return {"ok": ok, "errors": list(errors)}
+        harness = gate.get()
+        ok, errors = harness.verify_ledger()
+        return {
+            "ok": ok,
+            "errors": list(errors),
+            "restarts": list(harness.ledger_restarts()),
+        }
 
     @app.get(f"{API_PREFIX}/session", dependencies=[api])
     def session() -> dict[str, Any]:

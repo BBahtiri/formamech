@@ -824,6 +824,8 @@ export interface LedgerPage {
 export interface LedgerVerify {
   ok: boolean;
   errors: string[];
+  /** Lines where an older FormaMech started a new chain for a new session. */
+  restarts?: number[];
 }
 
 export interface ReceiptVerification {

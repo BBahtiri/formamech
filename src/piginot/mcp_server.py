@@ -1655,6 +1655,7 @@ class FormaMechMcpServer:
             "budget": self.harness.budget_status(),
             "ledger_verified": ok,
             "ledger_errors": list(errs),
+            "ledger_chain_restarts": list(self.harness.ledger_restarts()),
         }
 
     def _tool_describe_state_machines(self, _args: Mapping[str, Any]) -> dict[str, Any]:
