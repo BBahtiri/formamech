@@ -23,6 +23,8 @@ export const ENDPOINTS = {
   reuseCurves: "/api/v1/reuse/curves",
   ledger: "/api/v1/ledger",
   ledgerVerify: "/api/v1/ledger/verify",
+  runs: "/api/v1/runs",
+  run: "/api/v1/runs/{entry_sha256}",
   session: "/api/v1/session",
   doctor: "/api/v1/doctor",
   referenceSolvers: "/api/v1/reference-solvers",

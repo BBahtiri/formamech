@@ -2,7 +2,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { ApiError, api } from "../api/client";
 import { Button, Card, EmptyState, ReceiptChip, Spinner, StatusBadge } from "../kit";
+import type { RunOrigin } from "../api/types";
 import { useLedger } from "../lib/queries";
+import { originBadge, originText } from "../lib/runs";
+
+/** A ledger entry's client kind, as the runs API names its origin. */
+const ORIGIN_OF: Record<string, RunOrigin> = { mcp: "agent", cli: "cli", workbench: "workbench" };
 
 /** Hash-chain verdict for the session ledger, shared by Certify and Deliver. */
 export function useLedgerVerification() {
@@ -110,6 +115,12 @@ export function LedgerPanel() {
                   <td className="muted mono">{e.index}</td>
                   <td className="mono">
                     {e.capability}
+                    {e.client && e.client.kind !== "workbench" ? (
+                      <span className="muted" title={`Run by ${originText(ORIGIN_OF[e.client.kind] ?? "unrecorded", e.client)}`}>
+                        {" "}
+                        · {originBadge(ORIGIN_OF[e.client.kind] ?? "unrecorded", e.client)}
+                      </span>
+                    ) : null}
                     {typeof e.resolved_arguments?.reference_solver === "string" ? (
                       <span className="muted" title="The reference solver this call used">
                         {" "}

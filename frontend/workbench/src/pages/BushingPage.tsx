@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { BushingDesignResult } from "../components/BushingDesignResult";
+import { BushingDesignRuns } from "../components/BushingDesignRuns";
 import { BushingResult } from "../components/BushingResult";
 import { CapabilityTool } from "../components/CapabilityTool";
 import { Card, CostChip, EpistemicBanner, Stat, StatusBadge } from "../kit";
@@ -10,6 +11,7 @@ import {
 } from "../lib/bushing";
 import { BUSHING_ADOPT_CAPABILITY, BUSHING_DESIGN_CAPABILITY } from "../lib/bushingDesign";
 import { formatNumber } from "../lib/run";
+import { originText } from "../lib/runs";
 import { useLatestResult } from "../lib/stiffness";
 import { PageView } from "./PageView";
 
@@ -164,7 +166,10 @@ export function BushingPage() {
             />
             {twin ? (
               <details>
-                <summary className="muted">Latest calibration in this project</summary>
+                <summary className="muted">
+                  Latest calibration in this project
+                  {twin.origin === "workbench" ? "" : `, run by ${originText(twin.origin, twin.client)}`}
+                </summary>
                 <BushingResult result={twin.result} />
               </details>
             ) : null}
@@ -198,12 +203,7 @@ export function BushingPage() {
               runLabel="Search"
               view={(r) => <BushingDesignResult result={r} adoptedLatest={adopted?.result} />}
             />
-            {design ? (
-              <details>
-                <summary className="muted">Latest design search in this project</summary>
-                <BushingDesignResult result={design.result} adoptedLatest={adopted?.result} />
-              </details>
-            ) : null}
+            <BushingDesignRuns adoptedLatest={adopted?.result} fallback={design?.result} />
           </section>
 
           <section className="stack">
