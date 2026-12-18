@@ -10,6 +10,8 @@ import type {
   LedgerVerify,
   Measurements,
   ReuseCosts,
+  RunDetail,
+  RunList,
   ReuseCurves,
   PageInfo,
   Project,
@@ -109,6 +111,10 @@ export const api = {
     ),
   ledger: (limit = 200) => request<LedgerPage>("GET", `${ENDPOINTS.ledger}?limit=${limit}&tail=true`),
   verifyLedger: () => request<LedgerVerify>("POST", ENDPOINTS.ledgerVerify),
+  /** Successful runs of the project from every client, newest first. */
+  runs: (limit = 200) => request<RunList>("GET", `${ENDPOINTS.runs}?limit=${limit}`),
+  run: (entrySha256: string) =>
+    request<RunDetail>("GET", fill(ENDPOINTS.run, { entry_sha256: entrySha256 })),
   sha256: (path: string) =>
     request<{ path: string; sha256: string; bytes: number }>(
       "GET",

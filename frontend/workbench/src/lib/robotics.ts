@@ -243,3 +243,214 @@ export function downloadText(filename: string, text: string, type = "text/csv"):
   a.click();
   URL.revokeObjectURL(url);
 }
+
+/** Shapes returned by the bring-your-own-robot capabilities (robotics.import_robot and the runs on it). */
+
+export interface RobotSegment {
+  from: string;
+  to: string;
+  joint: string;
+  kind: "revolute" | "continuous" | "prismatic" | "fixed";
+  a_mm: number[];
+  b_mm: number[];
+}
+
+export interface RobotDrawing {
+  links: Record<string, number[]>;
+  segments: RobotSegment[];
+  mounted_parts: string[];
+}
+
+export interface RobotJointSummary {
+  name: string;
+  kind: string;
+  parent: string;
+  child: string;
+  /** Degrees for hinges, mm for sliders. */
+  lower: number | null;
+  upper: number | null;
+  unit: string;
+  effort_limit: number | null;
+  effort_unit: string;
+  velocity_limit: number | null;
+  damping: number;
+}
+
+export interface RobotImport {
+  schema: "formamech.robot-import-v1";
+  robot_file: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  summary: {
+    name: string;
+    format: string;
+    base_link: string;
+    tool_link: string;
+    n_links: number;
+    n_joints: number;
+    dof: number;
+    total_mass_kg: number;
+    inertia_sources: Record<string, number>;
+    joints: RobotJointSummary[];
+    warnings: string[];
+  };
+  home_drawing: RobotDrawing;
+  /** Whether torques and MPC can run: every moving joint has to carry some mass. */
+  dynamics: { ready: boolean; massless_links: string[] };
+}
+
+export interface RobotLimitRow {
+  joint: string;
+  position: number;
+  unit: string;
+  lower: number | null;
+  upper: number | null;
+  inside_limits: boolean;
+}
+
+export interface RobotPose {
+  schema: "formamech.robot-pose-v1";
+  robot: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  tool_link: string;
+  joint_positions: number[];
+  limits: RobotLimitRow[];
+  tool_position_mm: number[];
+  tool_rpy_deg: number[];
+  position_jacobian_singular_values_mm_per_unit: number[];
+  position_rank: number;
+  drawing: RobotDrawing;
+  payload_kg: number;
+  dynamics:
+    | { available: false; reason: string }
+    | {
+        available: true;
+        holding_torques: number[];
+        torque_units: string[];
+        effort_limits: (number | null)[];
+        utilisation: (number | null)[];
+        worst_utilisation: number | null;
+        within_effort_limits: boolean | null;
+        max_static_payload_kg: number | null;
+        scope: string;
+      };
+}
+
+export interface RobotMount {
+  schema: "formamech.robot-mounted-part-v1";
+  link: string;
+  parent_link: string;
+  mesh_sha256: string;
+  density_kg_m3: number;
+  volume_mm3: number;
+  mass_kg: number;
+  com_in_part_mm: number[];
+  bounding_box_mm: number[];
+  robot_total_mass_kg: number;
+  robot_file: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  scope: string;
+}
+
+export interface RobotObstacle {
+  center_mm: number[];
+  radius_mm: number;
+  body_clearance_mm: number;
+}
+
+export interface RobotReach {
+  schema: "formamech.robot-reach-run-v1";
+  robot: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  tool_link: string;
+  joint_names: string[];
+  joint_units: string[];
+  target_mm: number[];
+  target_source: "position" | "reachable_pose";
+  tip_error_mm: number[];
+  tip_mm: number[][];
+  joint_positions: number[][];
+  min_obstacle_clearance_mm: (number | null)[];
+  safety_state: string[];
+  initial_drawing: RobotDrawing;
+  final_drawing: RobotDrawing;
+  obstacle: RobotObstacle | null;
+  safety_filter_active: boolean;
+  tolerance_mm: number;
+  reached: boolean;
+  collided: boolean;
+  at_joint_limit: boolean[];
+  mean_step_ms: number;
+  scope: string;
+}
+
+export interface RobotLoop {
+  joint_positions: number[][];
+  torque_applied: number[][];
+  torque_requested: number[][];
+  tool_mm: number[][];
+  modified: boolean[];
+  rollout_margin_mm: (number | null)[];
+  safety_state: string[];
+  clearance_mm: number[] | null;
+  violated: boolean;
+  min_clearance_mm: number | null;
+  final_joint_error: number[];
+  max_joint_error_final: number;
+  max_solve_ms: number;
+  max_filter_ms: number | null;
+  control_period_ms: number;
+  within_control_period: boolean;
+  filter_modified_fraction: number;
+  max_joint_speed: number[];
+  left_joint_limits: boolean[];
+  velocity_limit_exceeded: boolean[];
+  final_drawing: RobotDrawing;
+}
+
+export interface RobotMpc {
+  schema: "formamech.robot-mpc-run-v1";
+  robot: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  joint_names: string[];
+  joint_units: string[];
+  torque_units: string[];
+  effort_limits: number[];
+  dt_s: number;
+  target_joint_positions: number[];
+  start_joint_positions: number[];
+  payload_range_kg: number[];
+  true_payload_kg: number;
+  true_payload_inside_range: boolean;
+  assumed_payload_kg: number;
+  floor_z_mm: number | null;
+  keep_out: { center_mm: number[]; radius_mm: number } | null;
+  monitored_links: string[];
+  safety_margin_mm: number;
+  initial_drawing: RobotDrawing;
+  closed_loop: RobotLoop;
+  unfiltered?: RobotLoop;
+  wall_time_s: number;
+  scope: string;
+}
+
+const hasSchema = (r: unknown, schema: string): boolean =>
+  typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === schema;
+
+export const isRobotImport = (r: unknown): r is RobotImport => hasSchema(r, "formamech.robot-import-v1");
+export const isRobotPose = (r: unknown): r is RobotPose => hasSchema(r, "formamech.robot-pose-v1");
+export const isRobotMount = (r: unknown): r is RobotMount => hasSchema(r, "formamech.robot-mounted-part-v1");
+export const isRobotReach = (r: unknown): r is RobotReach => hasSchema(r, "formamech.robot-reach-run-v1");
+export const isRobotMpc = (r: unknown): r is RobotMpc => hasSchema(r, "formamech.robot-mpc-run-v1");
+
+/** The robot's joint segments projected onto one plane: pairs of 2D points per segment. */
+export function projectSegments(drawing: RobotDrawing, a: number, b: number): [number, number][][] {
+  return drawing.segments.map((s) => [
+    [s.a_mm[a] ?? 0, s.a_mm[b] ?? 0],
+    [s.b_mm[a] ?? 0, s.b_mm[b] ?? 0],
+  ]);
+}

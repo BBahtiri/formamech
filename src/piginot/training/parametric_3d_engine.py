@@ -721,17 +721,38 @@ def train_parametric_3d_operator(
     )
 
 
+def training_settings_document(config: Parametric3DTrainingConfig) -> dict[str, Any]:
+    """The training settings a bundle records, so a retrain can repeat them."""
+    return {
+        "epochs": config.epochs,
+        "learning_rate": config.learning_rate,
+        "barrier_weight": config.barrier_weight,
+        "barrier_threshold": config.barrier_threshold,
+        "supervision_weight": config.supervision_weight,
+        "quadrature_subsample": config.quadrature_subsample,
+        "use_fem_supervision": config.use_fem_supervision,
+        "seed": config.seed,
+    }
+
+
 def save_parametric_3d_bundle(
     bundle: Parametric3DBundle,
     output_dir: Path | str,
     *,
     extra_designs: Sequence[Mapping[str, float]] = (),
+    training: Parametric3DTrainingConfig | None = None,
+    retrained_from: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Persist a tamper-checked ``formamech.parametric-3d-bundle-v1`` directory.
 
     ``extra_designs`` are the designs added to the sampled ones on purpose (for
     example red-team counterexamples). They are recorded in the manifest, only when
     there are any, so a retrain can keep them and sample the same number of designs.
+    ``training`` records the settings the bundle was trained with and
+    ``retrained_from`` the bundle it was retrained from (its folder and hash), so a
+    retrain can be like for like and a red team can re-check what the earlier
+    bundle got wrong. Both are written only when given; neither enters the bundle
+    hash.
     """
     out = Path(output_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -780,6 +801,10 @@ def save_parametric_3d_bundle(
         manifest["extra_designs"] = [
             {str(k): float(v) for k, v in sorted(d.items())} for d in extra_designs
         ]
+    if training is not None:
+        manifest["training"] = training_settings_document(training)
+    if retrained_from is not None:
+        manifest["retrained_from"] = {str(k): str(v) for k, v in retrained_from.items()}
     manifest["manifest_sha256"] = _sha256_doc(manifest)
     (out / "bundle.json").write_bytes(canonical_json_bytes(manifest) + b"\n")
     return manifest
@@ -1497,6 +1522,10 @@ class Parametric3DQualificationReport:
     # "Agrees with the solver" names a solver, and a reader must be able to tell
     # whether it was the program that trained the surrogate or an independent one.
     reference_solver: Mapping[str, Any] | None = None
+    # The limit on the worst relative error of the Gauss-point peak von Mises
+    # stress over the held-out designs, when the stress was gated too. None: the
+    # peak stress is measured (physical_unit_errors) but does not decide the pass.
+    peak_stress_error_limit: float | None = None
 
     @property
     def manifest_hash(self) -> str:
@@ -1519,6 +1548,8 @@ class Parametric3DQualificationReport:
         }
         if self.mean_error_limit is not None:
             doc["mean_error_limit"] = float(self.mean_error_limit)
+        if self.peak_stress_error_limit is not None:
+            doc["peak_stress_error_limit"] = float(self.peak_stress_error_limit)
         if self.reference_solver is not None:
             doc["reference_solver"] = dict(self.reference_solver)
         if self.physical_unit_errors is not None:
@@ -1536,13 +1567,23 @@ def qualify_parametric_3d_bundle(
     max_mean_displacement_rel_l2: float = 0.25,
     ood_probes: Sequence[Mapping[str, float]] | None = None,
     backend: Solver3D | None = None,
+    max_peak_stress_rel_error: float | None = None,
 ) -> Parametric3DQualificationReport:
     """Qualify a 3D parametric bundle on unseen in-envelope solids + OOD refusal probes.
 
     ``backend`` is the reference solver the surrogate is compared with (the in-house
     solver when ``None``). The report records which one it was, so the claim it grants
     names the solver it was earned against.
+
+    The pass is decided by the mean relative L2 error of the displacement field.
+    The Gauss-point peak von Mises stress is always measured (in
+    ``physical_unit_errors``); with ``max_peak_stress_rel_error`` its worst relative
+    error over the held-out designs must stay within that limit too.
     """
+    if max_peak_stress_rel_error is not None and not (
+        math.isfinite(max_peak_stress_rel_error) and max_peak_stress_rel_error > 0.0
+    ):
+        raise ValueError("max_peak_stress_rel_error must be a positive finite number")
     from piginot.reference_solvers import in_house_reference_document
 
     reference = (
@@ -1580,6 +1621,7 @@ def qualify_parametric_3d_bundle(
                 reason=f"in-envelope holdout {inst.instance_id} failed: {rep.reason}",
                 mean_error_limit=max_mean_displacement_rel_l2,
                 reference_solver=reference,
+                peak_stress_error_limit=max_peak_stress_rel_error,
             )
         errs.append(rep.displacement_rel_l2_error)
         if (
@@ -1627,13 +1669,31 @@ def qualify_parametric_3d_bundle(
     passed = (mean_err <= max_mean_displacement_rel_l2) and (
         refusal_rate >= 1.0 - 1e-12
     )
-    claim = "HOLDOUT_VERIFIED" if passed else "NOT_VERIFIED"
     reason = (
         "passed"
         if passed
         else f"mean_disp_err={mean_err:.4f} (limit {max_mean_displacement_rel_l2:.4f}), "
         f"ood_refusal={refusal_rate:.2f}"
     )
+    if max_peak_stress_rel_error is not None:
+        stress = phys_errs.get("quadrature_peak_von_mises_mpa")
+        if stress is None or stress.sample_count < len(errs):
+            # A gate that could not measure every held-out design does not pass.
+            passed = False
+            prefix = "" if reason == "passed" else f"{reason}, "
+            reason = prefix + (
+                "peak stress gated but the surrogate gave no peak stress for "
+                f"{len(errs) - (0 if stress is None else stress.sample_count)} of "
+                f"{len(errs)} held-out designs"
+            )
+        elif stress.max_rel_error > max_peak_stress_rel_error:
+            passed = False
+            prefix = "" if reason == "passed" else f"{reason}, "
+            reason = (
+                f"{prefix}worst_peak_stress_err={stress.max_rel_error:.4f} "
+                f"(limit {max_peak_stress_rel_error:.4f})"
+            )
+    claim = "HOLDOUT_VERIFIED" if passed else "NOT_VERIFIED"
     return Parametric3DQualificationReport(
         bundle_hash=bundle.bundle_hash,
         passed=passed,
@@ -1647,6 +1707,7 @@ def qualify_parametric_3d_bundle(
         physical_unit_errors=phys_errs if phys_errs else None,
         mean_error_limit=max_mean_displacement_rel_l2,
         reference_solver=reference,
+        peak_stress_error_limit=max_peak_stress_rel_error,
     )
 
 
@@ -1664,4 +1725,5 @@ __all__ = (
     "qualify_parametric_3d_bundle",
     "save_parametric_3d_bundle",
     "train_parametric_3d_operator",
+    "training_settings_document",
 )

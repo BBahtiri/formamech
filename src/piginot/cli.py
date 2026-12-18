@@ -1857,8 +1857,21 @@ def _agent(args: argparse.Namespace) -> int:
             if not isinstance(raw_args, Mapping):
                 raise ValueError("capability arguments must be a JSON object")
             sfile = ws / ".formamech-agent" / "session.json"
+            # Who runs the call, recorded on its ledger entry.
+            client = {"kind": str(getattr(args, "client", "cli"))}
             if sfile.is_file():
-                harness = FormaMechAgentHarness.resume(ws)
+                harness = FormaMechAgentHarness.resume(ws, client=client)
+                if getattr(args, "extend_budget", False):
+                    # Only on request: Workbench jobs pass --max-fem-solves on every
+                    # call, and each must not grant the session more.
+                    harness.grant_headroom(
+                        HarnessBudget(
+                            max_fem_solves=int(args.max_fem_solves),
+                            max_dofs=int(args.max_dofs),
+                        ),
+                        reason="agent invoke --extend-budget --max-fem-solves "
+                        f"{int(args.max_fem_solves)}",
+                    )
             else:
                 harness = FormaMechAgentHarness(
                     ws,
@@ -1866,6 +1879,7 @@ def _agent(args: argparse.Namespace) -> int:
                         max_fem_solves=int(args.max_fem_solves),
                         max_dofs=int(args.max_dofs),
                     ),
+                    client=client,
                 )
             with redirect_native_stdout_to_stderr():
                 env = harness.invoke(
@@ -2412,7 +2426,20 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     )
     p3d_qual.add_argument("bundle", type=Path)
     p3d_qual.add_argument("--count", type=int, default=3)
-    p3d_qual.add_argument("--max-disp-error", type=float, default=0.35)
+    p3d_qual.add_argument(
+        "--max-disp-error",
+        type=float,
+        default=0.25,
+        help="limit on the mean relative L2 error of the displacement field "
+        "(default 0.25, the same as the harness and the Workbench)",
+    )
+    p3d_qual.add_argument(
+        "--max-peak-stress-error",
+        type=float,
+        default=None,
+        help="also gate the worst relative error of the Gauss-point peak von Mises "
+        "stress over the held-out designs; default: measured and reported, not gated",
+    )
     p3d_qual.add_argument(
         "--reference-solver",
         choices=_reference_solver_choices(),
@@ -2957,9 +2984,27 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
         help="optional path to a JSON file containing capability arguments",
     )
     ag_inv.add_argument("--dry-run", action="store_true")
-    ag_inv.add_argument("--max-fem-solves", type=int, default=32)
+    ag_inv.add_argument(
+        "--max-fem-solves",
+        type=int,
+        default=32,
+        help="FEM solve budget of a new session (a saved session keeps its own "
+        "unless --extend-budget is given)",
+    )
+    ag_inv.add_argument(
+        "--extend-budget",
+        action="store_true",
+        help="when resuming a saved session, grant --max-fem-solves more FEM solves "
+        "on top of what it spent (recorded in the ledger)",
+    )
     ag_inv.add_argument("--max-dofs", type=int, default=150_000)
     ag_inv.add_argument("--output", type=Path, default=None)
+    ag_inv.add_argument(
+        "--client",
+        choices=("cli", "workbench"),
+        default="cli",
+        help="who runs the call, recorded on its ledger entry (the Workbench's jobs pass workbench)",
+    )
     ag_inv.set_defaults(handler=_agent)
 
     ag_stat = agent_commands.add_parser(

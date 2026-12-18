@@ -37,8 +37,20 @@ export function servingLabel(p: Pick<ParametricPrediction, "mode" | "accepted" |
   }
 }
 
-const QOIS: { key: keyof ParametricPrediction; label: string; unit: string; percent?: boolean }[] = [
-  { key: "peak_von_mises_mpa", label: "Peak von Mises", unit: "MPa" },
+/**
+ * The peak stress comes in two definitions that differ by a few percent: at the
+ * Gauss points (what the elements compute, and what qualification and the red
+ * team compare with FEM) and at the nodes (what the contour plot shows). Both are
+ * named, so the number here can be matched with the one in a red-team report.
+ */
+const QOIS: { key: keyof ParametricPrediction; label: string; unit: string; percent?: boolean; hint?: string }[] = [
+  {
+    key: "quadrature_peak_von_mises_mpa",
+    label: "Peak von Mises, Gauss points",
+    unit: "MPa",
+    hint: "compared with FEM by qualification and the red team",
+  },
+  { key: "peak_von_mises_mpa", label: "Peak von Mises, nodes", unit: "MPa", hint: "as in the contour plot" },
   { key: "max_displacement_mm", label: "Max displacement", unit: "mm" },
   { key: "compliance_n_mm", label: "Compliance", unit: "N·mm" },
   { key: "volume_mm3", label: "Volume", unit: "mm³" },
@@ -80,9 +92,10 @@ export function PredictionResult({ env, claim }: { env: Envelope; claim?: string
   const p = env.result as unknown as ParametricPrediction;
   if (!p.serving_path) return null;
   const tone = servingTone(p);
-  // A red-team fence lowers whatever the bundle earned, for this design only.
+  // A red-team fence lowers whatever the bundle earned, for this design only, and a
+  // refused prediction has no answer to carry a claim at all.
   const fence = p.red_team_fence ?? null;
-  const shownClaim = fence ? "NOT_VERIFIED" : (claim ?? p.claim_level);
+  const shownClaim = !p.accepted || fence ? "NOT_VERIFIED" : (claim ?? p.earned_claim_level ?? p.claim_level);
   const shown = QOIS.filter((q) => typeof p[q.key] === "number");
   return (
     <Card featured>
@@ -92,7 +105,15 @@ export function PredictionResult({ env, claim }: { env: Envelope; claim?: string
             <StatusBadge tone={tone}>{servingLabel(p)}</StatusBadge>
             <span
               className="muted"
-              title={fence ? "Inside a red-team fence" : claim ? "From this surrogate's qualification report" : undefined}
+              title={
+                !p.accepted
+                  ? "A refused prediction carries no claim"
+                  : fence
+                    ? "Inside a red-team fence"
+                    : claim
+                      ? "From this surrogate's qualification report"
+                      : undefined
+              }
             >
               claim: {shownClaim.toLowerCase().replace(/_/g, " ")}
             </span>
@@ -134,7 +155,11 @@ export function PredictionResult({ env, claim }: { env: Envelope; claim?: string
           <div className="grid grid-3">
             {shown.map((q) => (
               <Card key={q.key}>
-                <Stat label={`${q.label}${q.unit ? ` (${q.unit})` : ""}`} value={q.percent ? formatNumber((p[q.key] as number) * 100) : formatNumber(p[q.key] as number)} />
+                <Stat
+                  label={`${q.label}${q.unit ? ` (${q.unit})` : ""}`}
+                  value={q.percent ? formatNumber((p[q.key] as number) * 100) : formatNumber(p[q.key] as number)}
+                  hint={q.hint}
+                />
               </Card>
             ))}
           </div>

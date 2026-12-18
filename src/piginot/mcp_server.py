@@ -306,6 +306,8 @@ class FormaMechMcpServer:
             )
         )
         self._harness: Any = None
+        # The MCP client's name and version from ``initialize``, for the ledger.
+        self._client_info: dict[str, str] = {}
         if profile == "oracle":
             from piginot.mcp.oracle_profile import build_oracle_tool_specs
 
@@ -324,12 +326,19 @@ class FormaMechMcpServer:
         if self._harness is None:
             from piginot.harness import FormaMechAgentHarness, HarnessBudget
 
-            self._harness = FormaMechAgentHarness(
+            # Join the project's session rather than starting a second one: a
+            # Workbench open on the same folder then shows what the agent ran, and
+            # both append to one hash chain.
+            client = {"kind": "mcp"}
+            if self._client_info:
+                client.update(self._client_info)
+            self._harness = FormaMechAgentHarness.open_project(
                 self.workspace_root,
                 budget=HarnessBudget(
                     max_fem_solves=self.max_fem_solves,
                     max_dofs=self.max_dof_limit,
                 ),
+                client=client,
             )
         return self._harness
 
@@ -459,6 +468,13 @@ class FormaMechMcpServer:
             return self._result(req_id, {})
 
         if method == "initialize":
+            info = params.get("clientInfo") if isinstance(params, Mapping) else None
+            if isinstance(info, Mapping):
+                self._client_info = {
+                    key: str(info[key])[:80]
+                    for key in ("name", "version")
+                    if isinstance(info.get(key), str) and info[key]
+                }
             if self._session_state in (
                 McpSessionState.UNINITIALIZED,
                 McpSessionState.INITIALIZING,
@@ -1913,8 +1929,10 @@ class FormaMechMcpServer:
                 "4) report the verdict, each counterexample (id, design, field and peak-stress error, receipt sha256) "
                 "and whether your designs or the automatic search found them; "
                 "5) if counterexamples were found and the person agrees, surrogate.train_parametric_3d with "
-                "extra_designs set to retrain_designs, then surrogate.qualify_parametric_3d and surrogate.red_team_3d "
-                "again on the new bundle, and compare the worst errors before and after. "
+                "the search's retrain_arguments (base_bundle_dir and extra_designs, so it trains like for like) "
+                "and a new output_dir, using dry_run first to see its FEM cost; then surrogate.qualify_parametric_3d "
+                "and surrogate.red_team_3d again on the new bundle, which re-checks the old counterexamples first, "
+                "and compare the worst errors before and after. "
                 "Never call a search that found nothing a proof of correctness, never loosen a tolerance to make "
                 "a counterexample go away, and never describe any of this as experimental validation.",
             ),

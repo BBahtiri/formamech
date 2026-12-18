@@ -71,6 +71,20 @@ def test_choice_survives_a_job_finishing(workbench_apptest):
     assert at.session_state[REMEMBERED] == "compile-0"
 
 
+def test_rebuilt_picker_opens_on_the_chosen_job_without_a_pushed_value(
+    workbench_apptest,
+):
+    at = _open_with_old_job_chosen(workbench_apptest)
+    at.session_state["finished"] = True
+    at.run()
+    picker = _picker(at).proto
+    # The browser mounts the rebuilt picker from its default. A value pushed by
+    # the server races the 1 s polling reruns, and a slow browser can drop it,
+    # which left the picker blank while the detail still showed compile-0.
+    assert picker.options[picker.default].startswith("compile-0 ")
+    assert not picker.set_value
+
+
 def test_rebuilt_picker_reporting_no_choice_does_not_reset_to_newest_job(
     workbench_apptest,
 ):

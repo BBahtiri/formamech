@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final
@@ -99,7 +99,13 @@ HARNESS_SESSION_MACHINE: Final[StateMachineSpec[HarnessSessionState]] = (
                     HarnessSessionState.BUDGET_EXHAUSTED,
                     HarnessSessionState.BUDGET_EXHAUSTED,
                     "invoke_free",
-                    "Allow ZERO_SOLVE inspection/governance calls after compute budget exhaustion.",
+                    "Allow ZERO_SOLVE and SURROGATE calls (no FEM solve, no training) after compute budget exhaustion.",
+                ),
+                TransitionSpec(
+                    HarnessSessionState.BUDGET_EXHAUSTED,
+                    HarnessSessionState.ACTIVE,
+                    "extend_budget",
+                    "Continue after a person grants more budget (recorded in the ledger); limits are only ever raised.",
                 ),
                 TransitionSpec(
                     HarnessSessionState.ACTIVE,
@@ -258,6 +264,13 @@ class CapabilitySpec:
     )
     tags: tuple[str, ...] = ()
     version: str = "1.0"
+    # How many FEM solves a call with these arguments will spend, for capabilities
+    # whose cost depends on them (a red-team budget, supervised training). Called
+    # with the harness context and the validated arguments; a dry run reports it
+    # instead of ``default_fem_solves``. Not part of the descriptors.
+    fem_solve_estimate: Callable[[Any, Mapping[str, Any]], int] | None = field(
+        default=None, compare=False, repr=False
+    )
 
     def compact_descriptor(self) -> dict[str, Any]:
         """Minimal token-efficient listing entry for progressive discovery."""
@@ -281,6 +294,7 @@ class CapabilitySpec:
             "description": self.description,
             "cost_class": self.cost_class.value,
             "default_fem_solves": self.default_fem_solves,
+            "fem_solves_depend_on_arguments": self.fem_solve_estimate is not None,
             "idempotent": self.idempotent,
             "epistemic_scope": self.epistemic_scope,
             "tags": list(self.tags),

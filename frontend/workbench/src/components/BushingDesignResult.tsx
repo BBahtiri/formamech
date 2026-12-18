@@ -195,12 +195,15 @@ function CandidateRow({
   c,
   rank,
   designPath,
+  receipt,
   onAdopted,
   adopted,
 }: {
   c: DesignCandidate;
   rank: number;
   designPath: string | null;
+  /** The search's receipt: the server refuses to take a candidate from a design file that holds another search. */
+  receipt: string | null;
   onAdopted: (id: string, result: unknown) => void;
   adopted: unknown;
 }) {
@@ -214,7 +217,11 @@ function CandidateRow({
     try {
       const env = await api.invoke(
         BUSHING_ADOPT_CAPABILITY,
-        { candidate_id: c.id, ...(designPath ? { design_path: designPath } : {}) },
+        {
+          candidate_id: c.id,
+          ...(designPath ? { design_path: designPath } : {}),
+          ...(receipt && /^[0-9a-f]{64}$/.test(receipt) ? { design_receipt_sha256: receipt } : {}),
+        },
         false,
       );
       if (!env.ok || !env.result) {
@@ -338,6 +345,8 @@ export function BushingDesignResult({ result, adoptedLatest }: { result: unknown
   if (!r) return null;
   const best = r.best;
   const latest = parseAdopted(adoptedLatest);
+  // Candidate ids repeat between searches: the part taken over belongs to this search only if its receipt says so.
+  const sameSearch = !latest?.designReceipt || !r.receipt || latest.designReceipt === r.receipt;
   return (
     <Card featured>
       <div className="stack">
@@ -400,7 +409,8 @@ export function BushingDesignResult({ result, adoptedLatest }: { result: unknown
                   c={c}
                   rank={i + 1}
                   designPath={r.designPath}
-                  adopted={adopted[c.id] ?? (latest && latest.candidateId === c.id ? adoptedLatest : undefined)}
+                  receipt={r.receipt}
+                  adopted={adopted[c.id] ?? (latest && latest.candidateId === c.id && sameSearch ? adoptedLatest : undefined)}
                   onAdopted={(id, res) => setAdopted((a) => ({ ...a, [id]: res }))}
                 />
               ))}

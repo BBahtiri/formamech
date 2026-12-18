@@ -12,12 +12,21 @@ import {
   isSlipSweep,
   isWrenchTrace,
 } from "../components/ControllerResults";
+import {
+  RobotImportView,
+  RobotMountView,
+  RobotMpcView,
+  RobotPoseView,
+  RobotReachView,
+} from "../components/RobotResults";
 import { SafetyExplorer } from "../components/SafetyExplorer";
+import { isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { Tabs } from "../kit";
 import { PageView } from "./PageView";
 
 const CONTROLLERS = [
+  { id: "robot", label: "Your robot", detail: "Import a URDF or MJCF robot and run the same controllers on it." },
   { id: "mpc", label: "Track a target (MPC)", detail: "A real-time planner behind the safety filter." },
   { id: "arm", label: "Steer a tendon arm", detail: "Closed-loop shape control around an obstacle." },
   { id: "slip", label: "Tactile slip", detail: "How far a gripper pad can be sheared before it slips." },
@@ -30,7 +39,7 @@ type ControllerId = (typeof CONTROLLERS)[number]["id"];
 function Controllers() {
   const [params, setParams] = useSearchParams();
   const requested = params.get("controller");
-  const id: ControllerId = CONTROLLERS.some((c) => c.id === requested) ? (requested as ControllerId) : "mpc";
+  const id: ControllerId = CONTROLLERS.some((c) => c.id === requested) ? (requested as ControllerId) : "robot";
   const current = CONTROLLERS.find((c) => c.id === id) ?? CONTROLLERS[0];
   return (
     <section className="stack">
@@ -42,6 +51,8 @@ function Controllers() {
         onChange={(next) => setParams({ controller: next }, { replace: true })}
       >
       <p className="muted">{current.detail}</p>
+
+      {id === "robot" ? <YourRobot /> : null}
 
       {id === "mpc" ? (
         <CapabilityTool
@@ -179,6 +190,104 @@ function Controllers() {
       ) : null}
       </Tabs>
     </section>
+  );
+}
+
+/** The same planner, filters and IK as the built-in plants, on a robot the user brings. */
+function YourRobot() {
+  return (
+    <div className="stack">
+      <CapabilityTool
+        capability="robotics.import_robot"
+        title="1. Import the robot"
+        intro={
+          <>
+            Upload a URDF or MuJoCo MJCF file with the file picker, or keep the built-in six-joint demo arm. The robot is
+            saved in the project with a hash, and every step below works on that saved robot. Anything FormaMech cannot
+            model faithfully (a floating base, ball joints, included files) is refused with the reason, and what it leaves
+            out (mimic joints, transmissions, tendons) is listed after the import.
+          </>
+        }
+        initial={{ builtin: "demo_arm_6dof" }}
+        runLabel="Import the robot"
+        view={(r) => (isRobotImport(r) ? <RobotImportView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.robot_pose"
+        title="2. Check a pose and a payload"
+        intro={
+          <>
+            Joint positions in degrees (mm for sliders), in joint order. It shows where the tool is, whether each joint is
+            in range, how close the pose is to a singularity, the torque each joint needs to hold the arm and payload still,
+            and the heaviest payload the arm can hold at this pose.
+          </>
+        }
+        initial={{ joint_positions: [0, 45, -100, 0, -35, 0], payload_kg: 2 }}
+        runLabel="Check the pose"
+        view={(r) => (isRobotPose(r) ? <RobotPoseView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.mount_part_on_robot"
+        title="3. Mount your part on the robot"
+        intro={
+          <>
+            Uses the 3D mesh of this project from the Geometry page: its exact volume, mass, centre of mass and inertia at
+            the density you give (steel about 7850, aluminium 2700, PLA 1240 kg/m³), fixed to the tool link unless you name
+            another. The pose check and the controllers then carry the part as a rigid payload.
+          </>
+        }
+        initial={{ density_kg_m3: 2700, offset_mm: [0, 0, 0], rpy_deg: [0, 0, 0] }}
+        runLabel="Mount the part"
+        view={(r) => (isRobotMount(r) ? <RobotMountView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="control.robot_reach_clik"
+        title="4. Reach a target around an obstacle"
+        intro={
+          <>
+            The closed-loop IK controller of the tendon arm, on this robot&apos;s exact Jacobian and inside its joint limits.
+            The sphere below sits where the demo arm would swing through on its way to the target: switch the safety
+            filter off to watch it pass through the sphere, and on to watch it go around. Kinematic only.
+          </>
+        }
+        initial={{
+          start_joint_positions: [0, 30, -60, 0, 30, 0],
+          target_mm: [400, 300, 300],
+          obstacle_center_mm: [475, 215, 308],
+          obstacle_radius_mm: 60,
+          safety_filter: true,
+          safety_margin_mm: 5,
+        }}
+        runLabel="Reach the target"
+        view={(r) => (isRobotReach(r) ? <RobotReachView run={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="control.robot_mpc_track"
+        title="5. Drive it with MPC behind the safety filter"
+        intro={
+          <>
+            Torque MPC on the robot&apos;s rigid-body dynamics, within the joints&apos; effort limits. In the example the
+            controller thinks the tool carries nothing while it carries 4 kg, so the arm sags as it swings over a table at
+            150 mm. The filter only knows the payload is between 0 and 4 kg, and keeps the arm off the table; the run
+            without the filter is shown alongside. It rolls the robot forward for every candidate torque, so it runs as a
+            background job of about 20 seconds.
+          </>
+        }
+        initial={{
+          start_joint_positions: [-60, 45, -100, 0, -35, 0],
+          target_joint_positions: [60, 45, -100, 0, -35, 0],
+          payload_range_kg: [0, 4],
+          true_payload_kg: 4,
+          assumed_payload_kg: 0,
+          floor_z_mm: 150,
+          safety_filter: true,
+          safety_margin_mm: 5,
+          steps: 100,
+        }}
+        runLabel="Run the controller"
+        view={(r) => (isRobotMpc(r) ? <RobotMpcView run={r} /> : null)}
+      />
+    </div>
   );
 }
 
