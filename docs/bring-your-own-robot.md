@@ -46,6 +46,7 @@ N m (N for sliders), masses in kg.
 | Damping, armature | `<dynamics damping>` | `damping`, `armature`, through `<default>` classes and `childclass` |
 | Imported with a warning | mimic joints (as independent joints), `<transmission>`, joint friction (not applied) | tendons, equality constraints, mesh-only bodies (no mass) |
 | Refused, with the reason | floating and planar joints, several root links | free and ball joints, `<include>`, `<frame>` |
+| Pinned with `fix_floating_base` | a floating joint on the root link | a free joint on a body directly under `<worldbody>` |
 
 DOCTYPE and entity declarations are refused in both, and files above 5 MB are refused. Mesh
 geometry is referenced, not loaded: the pose figures draw the joint tree, not the link shapes.
@@ -53,6 +54,52 @@ geometry is referenced, not loaded: the pose figures draw the joint tree, not th
 Fixed links stay in the model as frames (a tool tip, a camera mount) and their mass is lumped onto the
 moving body that carries them. A robot whose moving links carry no mass still gets kinematics, reach
 and pose checks; torques, payload and MPC report that dynamics are unavailable and name the links.
+
+## A humanoid on a stand
+
+Published humanoids such as Unitree's G1 and H1 (in [unitree_ros](https://github.com/unitreerobotics/unitree_ros)
+and [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie)) have a free pelvis.
+FormaMech's dynamics assume a fixed base, so the import refuses that joint unless you pin it:
+`fix_floating_base: true` holds the pelvis where the file puts it, as if the robot were mounted on a
+stand, and the import warns that the robot cannot fall or walk. Fixed joints are read without their
+axis, so a fixed joint with a zero axis (the H1's `logo_joint`) no longer stops the import.
+
+On a stand you usually want one arm to move and the rest to hold still. `robotics.robot_pose`,
+`control.robot_reach_clik` and `control.robot_mpc_track` take two arguments for that:
+
+- `locked_joints`: joints held for this run, by name, at a position in degrees (mm for sliders);
+- `free_joints`: only these joints move; every other joint is held at its value in `locked_joints`,
+  or at home.
+
+A held joint becomes a fixed joint with its motion folded into its origin, so the links behind it
+sit exactly where they would and their mass is lumped onto the body that carries them. Joint
+position lists then cover only the joints that still move, in the order the result gives as
+`joint_names`. The result lists the held joints with their positions (`locked_joints`) and the hash
+of the saved robot file (`robot_file_model_sha256`) beside the hash of the model it ran on. The
+robot file itself is not changed.
+
+```bash
+formamech agent invoke robotics.import_robot --workspace ./study \
+  --args-json '{"robot_path": "uploads/g1.xml", "fix_floating_base": true}'
+formamech agent invoke control.robot_mpc_track --workspace ./study --args-json '{
+  "free_joints": ["left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint",
+                  "left_elbow_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint", "left_wrist_yaw_joint"],
+  "tool_link": "left_rubber_hand", "start_joint_positions": [0, 30, 0, 60, 0, 0, 0],
+  "target_joint_positions": [-60, 30, 0, 30, 0, 0, 0], "payload_range_kg": [0, 2],
+  "true_payload_kg": 2, "assumed_payload_kg": 0, "floor_z_mm": -450}'
+```
+
+The filter's fallback holds the joints with a stiff spring and damper whose gains are capped by
+each joint's own inertia. On a robot whose joints push on each other, such as a humanoid's arm
+hanging from its torso, those caps are not enough, so the gains are scaled down together until the
+held robot settles at the start and target poses; the result reports the factor as
+`backup_gain_scale` (1 on the demo arm, 0.64 on the full G1). A filter rollout that diverges counts
+as unsafe.
+
+With only one arm free, the G1 costs about what the six-axis demo arm costs: 20 MPC steps with
+the safety filter and the unfiltered comparison took 6.2 s on the G1's left arm and 5.2 s on the
+demo arm on the same machine (CPU). All 29 joints free, a forward-dynamics call is about five times
+slower than on the demo arm.
 
 ## How it is computed
 

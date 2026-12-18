@@ -141,3 +141,70 @@ def test_mpc_runs_through_the_harness_with_the_filter_and_the_comparison(
     assert len(run["closed_loop"]["joint_positions"]) == 10
     assert len(run["unfiltered"]["joint_positions"]) == 10
     assert run["receipt_sha256"]
+
+
+def test_a_humanoid_with_a_floating_pelvis_is_imported_on_a_stand_and_runs_one_arm(
+    tmp_path: Path,
+) -> None:
+    from tests.robotics.test_humanoid_on_a_stand import FREE_MJCF
+
+    h = _harness(tmp_path)
+    (tmp_path / "uploads").mkdir()
+    (tmp_path / "uploads" / "biped.xml").write_bytes(FREE_MJCF)
+    refused = h.invoke("robotics.import_robot", {"robot_path": "uploads/biped.xml"})
+    assert not refused.ok and "fix_floating_base" in (refused.error_message or "")
+    imported = _ok(
+        h.invoke(
+            "robotics.import_robot",
+            {"robot_path": "uploads/biped.xml", "fix_floating_base": True},
+        )
+    )
+    assert any("pinned" in w for w in imported["summary"]["warnings"])
+
+
+def test_pose_reach_and_mpc_hold_locked_joints_and_say_which(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+    saved = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    free = ["shoulder_pan", "shoulder_lift", "elbow"]
+    lock = {"wrist_1": -90.0}
+    pose = _ok(
+        h.invoke(
+            "robotics.robot_pose",
+            {
+                "locked_joints": lock,
+                "free_joints": free,
+                "joint_positions": [0, 45, -100],
+            },
+        )
+    )
+    assert pose["joint_names"] == free
+    held = {r["joint"]: r["position"] for r in pose["locked_joints"]}
+    assert held == {"wrist_1": -90.0, "wrist_2": 0.0, "wrist_3": 0.0}
+    assert pose["robot_file_model_sha256"] == saved["model_sha256"]
+    assert pose["model_sha256"] != saved["model_sha256"]
+    reach = _ok(
+        h.invoke(
+            "control.robot_reach_clik",
+            {
+                "free_joints": free,
+                "reach_joint_positions": [20, 30, -80],
+                "iterations": 20,
+            },
+        )
+    )
+    assert reach["joint_names"] == free and reach["locked_joints"]
+    run = _ok(
+        h.invoke(
+            "control.robot_mpc_track",
+            {
+                "free_joints": free,
+                "target_joint_positions": [60, 45, -100],
+                "start_joint_positions": [-60, 45, -100],
+                "floor_z_mm": 150,
+                "steps": 5,
+            },
+        )
+    )
+    assert len(run["closed_loop"]["joint_positions"][0]) == 3
+    wrong = h.invoke("robotics.robot_pose", {"free_joints": ["no_such_joint"]})
+    assert not wrong.ok and "no_such_joint" in (wrong.error_message or "")

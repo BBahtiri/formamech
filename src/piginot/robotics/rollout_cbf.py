@@ -212,6 +212,9 @@ class RolloutCbfSafetyFilter:
         h = np.asarray(self.failure_fn(states), dtype=np.float64)
         if h.shape[0] != u_rep.shape[0]:
             raise ValueError("failure_fn must return one row per rollout")
+        # A rollout that diverged (NaN or inf state or margin) proves nothing about safety, so
+        # it counts as a failure, never as a margin.
+        h = np.where(np.isfinite(h), h, -np.inf)
         worst = h.reshape(h.shape[0], -1).min(axis=1)
         return np.asarray(worst.reshape(n_ctrl, n_dist).min(axis=1), dtype=np.float64)
 
@@ -239,15 +242,28 @@ class RolloutCbfSafetyFilter:
                 "nominal control keeps worst-case rollout margin above threshold",
             )
 
-        lam, slack = solve_interpolation_qp(
-            cands,
-            vals,
+        # Only candidates with a finite margin can enter the interpolation program; a diverged
+        # rollout (margin -inf) has no gradient to offer, and it is unsafe anyway.
+        finite = np.isfinite(vals)
+        if not finite.any():
+            backup_value = float(self.barrier_values(x, self.backup[None, :])[0])
+            return self._result(
+                ControlSafetyState.SAFE_HOLD_OOD,
+                u_nom,
+                self.backup,
+                backup_value,
+                t0,
+                "every candidate rollout diverged; fail-closed to backup action",
+            )
+        lam_f, slack = solve_interpolation_qp(
+            cands[finite],
+            vals[finite],
             u_nom,
             margin=margin,
             slack_penalty=self.spec.slack_penalty,
             iterations=self.spec.qp_iterations,
         )
-        u_interp = np.clip(cands.T @ lam, self.u_min, self.u_max)
+        u_interp = np.clip(cands[finite].T @ lam_f, self.u_min, self.u_max)
         verified = float(self.barrier_values(x, u_interp[None, :])[0])
         if verified >= margin:
             return self._result(

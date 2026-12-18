@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (a humanoid on a stand)
+
+- **Import a humanoid with a free pelvis.** `robotics.import_robot` takes `fix_floating_base`, which pins a floating (URDF) or free (MJCF) joint on the robot's base where the file puts it, with a warning that the robot cannot fall or walk. Unitree's G1 and H1 from MuJoCo Menagerie now import; a free or floating joint inside the robot is still refused.
+- **Hold joints still for a run.** `robotics.robot_pose`, `control.robot_reach_clik` and `control.robot_mpc_track` take `locked_joints` (name to position) and `free_joints` (only these move). Held joints become fixed joints in the run's model (`RobotModel.with_locked_joints`), so kinematics, mass matrix and gravity of the joints that move are unchanged (tested to 1e-12). Results list `joint_names`, `locked_joints` and the saved robot's `robot_file_model_sha256`. One G1 arm with legs and waist held runs MPC with the safety filter at about the cost of the demo arm. See [A humanoid on a stand](docs/bring-your-own-robot.md#a-humanoid-on-a-stand).
+
+### Fixed (a humanoid on a stand)
+
+- **Fixed joints are read without their axis**, so a URDF fixed joint with a zero axis (Unitree H1's `logo_joint`) no longer stops the import. A moving joint with a zero axis is still refused.
+- **The MPC safety filter no longer crashes on a robot with many coupled joints.** On the 29-joint G1, `control.robot_mpc_track` stopped with `index -1 is out of bounds`: the hold the filter falls back on capped each joint's gains on its own, but the arm's joints push on each other, so the held robot rang up inside the filter's rollouts until they returned NaN. The hold gains are now scaled down together until one step of the held system has a spectral radius below 1 at the start and target poses (`backup_gain_scale` in the result, 1 on the demo arm, whose runs are unchanged; 0.64 on the G1, where the filtered arm now stays 1.9 mm above a floor the unfiltered one goes 50 mm through). The Workbench says when the hold was softened.
+- **A diverged filter rollout counts as unsafe.** `RolloutCbfSafetyFilter` treats a non-finite rollout margin as a failure, keeps such candidates out of its interpolation, and falls back to the backup when every candidate diverged, instead of raising.
+
 ### Added (hand your robot and part on: URDF, MJCF, USD, ROS 2)
 
 - **The part's stiffness at its mount.** New capability `robotics.part_interface_stiffness` (module `piginot.fem.interface_stiffness_3d`) computes the 6x6 interface stiffness of the meshed part from linear FEM: the brief's held faces fixed, its loaded faces moved as one rigid interface in six directions, one sparse factorisation. It reports the elastic centre, the six springs there (principal directions of the translational and rotational compliance), how much of the matrix they leave out, and the symmetry error, and saves `robots/part_stiffness.json`. Tested against EA/L (exact), Timoshenko and Saint-Venant. The bushing stiffness solver now shares its elastic operators.

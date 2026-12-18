@@ -509,6 +509,15 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
               <Stat label="Filter changed the torque" value={`${Math.round(loop.filter_modified_fraction * 100)}% of the steps`} />
             </Card>
           ) : null}
+          {run.backup_gain_scale !== undefined && run.backup_gain_scale < 1 ? (
+            <Card>
+              <Stat
+                label="Filter's hold softened"
+                value={`${Math.round(run.backup_gain_scale * 100)}% of the gains`}
+                hint="the robot's joints push on each other, so the hold the filter falls back on was softened until it settles instead of ringing up"
+              />
+            </Card>
+          ) : null}
         </div>
         <RobotFigure
           layers={[

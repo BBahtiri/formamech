@@ -97,6 +97,60 @@ def to_display(model: RobotModel, q: FloatArray) -> list[float]:
     return [float(v) for v in np.asarray(q, dtype=np.float64).reshape(-1) * scale]
 
 
+def lock_joints_for_run(
+    model: RobotModel,
+    locked_joints: Mapping[str, float] | None = None,
+    free_joints: Sequence[str] | None = None,
+) -> tuple[RobotModel, list[dict[str, Any]]]:
+    """Hold some joints still for one run; returns the reduced model and what was held.
+
+    ``locked_joints`` maps joint names to positions in degrees (mm for sliders). With
+    ``free_joints``, every other moving joint is held too: at its value in ``locked_joints`` when
+    given, otherwise at its home position. The joint positions of the run then refer to the
+    joints that still move, in joint order.
+    """
+    locked = dict(locked_joints or {})
+    moving = {j.name: j for j in model.moving_joints}
+    if free_joints is not None:
+        unknown = [n for n in free_joints if n not in moving]
+        if unknown:
+            raise ValueError(
+                f"free_joints names joints the robot does not move: {unknown[:5]}"
+            )
+        clash = sorted(set(free_joints) & set(locked))
+        if clash:
+            raise ValueError(f"joints both free and locked: {clash[:5]}")
+        home = dict(
+            zip(
+                moving,
+                to_display(model, model.home_configuration()),
+                strict=True,
+            )
+        )
+        for name in moving:
+            if name not in free_joints and name not in locked:
+                locked[name] = home[name]
+    if not locked:
+        return model, []
+    values: dict[str, float] = {}
+    report: list[dict[str, Any]] = []
+    order = {name: k for k, name in enumerate(moving)}
+    for name, shown in sorted(locked.items(), key=lambda kv: order.get(kv[0], -1)):
+        joint = moving.get(name)
+        if joint is None:
+            raise ValueError(
+                f"cannot lock {name!r}: it is not a moving joint of the robot"
+            )
+        unit = "mm" if joint.kind == "prismatic" else "deg"
+        scale = 1.0 / MM_PER_M if unit == "mm" else math.pi / 180.0
+        values[name] = float(shown) * scale
+        report.append({"joint": name, "position": float(shown), "unit": unit})
+    reduced = model.with_locked_joints(values)
+    if reduced.dof == 0:
+        raise ValueError("every joint is locked: leave at least one joint free")
+    return reduced, report
+
+
 def control_limits(model: RobotModel) -> tuple[FloatArray, FloatArray]:
     """Finite position limits for a controller (continuous joints get one turn either way)."""
     lo, hi = model.joint_limits()
@@ -615,6 +669,57 @@ def reach_target(
 # ----------------------------------------------------------------------------------------------
 
 
+# Below 1 the hold settles. Very soft gains only approach 1 (a slow joint barely moves), so the
+# bound is a hair under 1 rather than a margin that soft gains could never reach.
+_HOLD_SPECTRAL_RADIUS: Final = 0.999
+
+
+def _hold_spectral_radius(
+    tree: KinematicTree,
+    q: FloatArray,
+    payload_kg: float,
+    kp: FloatArray,
+    kd: FloatArray,
+    dt_s: float,
+) -> float:
+    """Spectral radius of one step of the PD hold, linearised about ``q`` at rest.
+
+    The step is the simulator's: semi-implicit Euler with the joint damping implicit,
+    ``v+ = (M + dt D)^-1 (M v - dt (Kp dq + Kd v))`` and ``dq+ = dq + dt v+``. Below one, a held
+    joint settles; above one, it rings up.
+    """
+    n = q.shape[0]
+    m_mat = tree.mass_matrix(q, payload_kg=payload_kg)[0].numpy()
+    w = np.linalg.inv(m_mat + dt_s * np.diag(tree.damping.numpy()))
+    a_q = -dt_s * w @ np.diag(kp)
+    a_v = w @ (m_mat - dt_s * np.diag(kd))
+    step = np.block([[np.eye(n) + dt_s * a_q, dt_s * a_v], [a_q, a_v]])
+    return float(np.max(np.abs(np.linalg.eigvals(step))))
+
+
+def _stable_hold_gain_scale(
+    tree: KinematicTree,
+    configurations: Sequence[FloatArray],
+    payload_kg: float,
+    kp: FloatArray,
+    kd: FloatArray,
+    dt_s: float,
+) -> float:
+    """The largest factor (at most 1) on both hold gains that keeps the hold stable."""
+    scale = 1.0
+    for _ in range(60):
+        worst = max(
+            _hold_spectral_radius(tree, q, payload_kg, scale * kp, scale * kd, dt_s)
+            for q in configurations
+        )
+        if worst <= _HOLD_SPECTRAL_RADIUS:
+            return scale
+        scale *= 0.8
+    raise ValueError(
+        "the safety filter's hold cannot be made stable at this time step; reduce dt_s"
+    )
+
+
 def track_with_mpc(
     model: RobotModel,
     *,
@@ -753,6 +858,13 @@ def track_with_mpc(
     )
     kp = np.minimum(lim / 0.1, 1.0 * m_eff / dt_s**2)
     brake = np.minimum(2.0 * np.sqrt(kp * m_eff), 0.5 * m_eff / dt_s)
+    # The caps above treat each joint alone. On a robot with many coupled joints (a humanoid's
+    # arm hanging from its torso) the joints push on each other, and the held system can still
+    # ring up and diverge within the filter's rollouts. Scale both gains down together until the
+    # discrete held system is stable at the start and the target, at the lightest payload.
+    backup_gain_scale = _stable_hold_gain_scale(tree, (q0, q_ref), low, kp, brake, dt_s)
+    kp = kp * backup_gain_scale
+    brake = brake * backup_gain_scale
     hold = {"q": q0.copy()}
 
     def backup_torque(x: FloatArray) -> FloatArray:
@@ -970,6 +1082,9 @@ def track_with_mpc(
         },
         "monitored_links": list(monitored),
         "safety_margin_mm": float(safety_margin_mm),
+        # 1 when each joint's own cap already keeps the filter's hold stable (the demo arm);
+        # below 1 when coupled joints needed softer hold gains (a humanoid's arm).
+        "backup_gain_scale": float(backup_gain_scale),
         "initial_drawing": robot_drawing(model, tree, q0),
         "closed_loop": run(filtered=safety_filter),
     }

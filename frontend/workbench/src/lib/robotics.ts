@@ -443,6 +443,8 @@ export interface RobotMpc {
   keep_out: { center_mm: number[]; radius_mm: number } | null;
   monitored_links: string[];
   safety_margin_mm: number;
+  /** 1 unless coupled joints needed softer hold gains for the filter's backup to stay stable. */
+  backup_gain_scale?: number;
   initial_drawing: RobotDrawing;
   closed_loop: RobotLoop;
   unfiltered?: RobotLoop;
