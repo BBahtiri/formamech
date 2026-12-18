@@ -74,7 +74,7 @@ const OTHER_TITLES: Record<string, string> = {
   "robotics.import_wrench_trace": "Import a simulator log",
   "robotics.mount_part_on_robot": "Mount your part on the robot",
   "robotics.part_interface_stiffness": "Measure your part's stiffness",
-  "robotics.robot_grip_check": "Check a grip with your robot",
+  "robotics.robot_grasp_check": "Check a grip with your robot",
   "control.humanoid_stand": "Stand your humanoid on its feet",
   "robotics.robot_pose": "Check a robot pose and payload",
   "robotics.rollout_newton": "Co-simulate with Newton",

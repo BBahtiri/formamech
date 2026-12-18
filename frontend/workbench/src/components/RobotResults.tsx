@@ -801,11 +801,11 @@ export function RobotGripView({ grip }: { grip: RobotGrip }) {
           />
           <Stat
             label="Smallest grip force that holds"
-            value={grip.min_grip_force_n === null ? "none: the contacts do not oppose" : `${formatNumber(grip.min_grip_force_n)} N per contact`}
+            value={grip.min_grasp_force_n === null ? "none: the contacts do not oppose" : `${formatNumber(grip.min_grasp_force_n)} N per contact`}
             hint={
-              grip.recommended_grip_force_n === null
+              grip.recommended_grasp_force_n === null
                 ? undefined
-                : `recommended ${formatNumber(grip.recommended_grip_force_n)} N with safety factor ${formatNumber(grip.safety_factor)}; now ${formatNumber(grip.grip_force_n)} N`
+                : `recommended ${formatNumber(grip.recommended_grasp_force_n)} N with safety factor ${formatNumber(grip.safety_factor)}; now ${formatNumber(grip.grasp_force_n)} N`
             }
           />
           <Stat

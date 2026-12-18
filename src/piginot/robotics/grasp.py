@@ -1,20 +1,20 @@
-"""Will the robot hold this object? A grip check for fingertips or a two-handed hold.
+"""Will the robot hold this object? A grasp check for fingertips or a two-handed hold.
 
 The robot touches an object at two or more points, each on one of its links. Every contact pushes
-along its inward normal (from the contact point towards the object centre) with the grip force,
+along its inward normal (from the contact point towards the object centre) with the grasp force,
 and the contacts share the rest of the load equally: the object's weight, its acceleration and
 whatever part of the squeeze does not cancel out. That gives each contact a normal and a tangential
-force. The grip holds by friction while every contact stays inside its Coulomb cone,
+force. The grasp holds by friction while every contact stays inside its Coulomb cone,
 ``|Ft| <= mu * Fn``, and the check reports how close the worst contact is to the edge, the
-smallest squeeze that would hold, and the joint torques the robot needs for that grip at this
+smallest squeeze that would hold, and the joint torques the robot needs for that grasp at this
 pose against its effort limits.
 
-Gross slip is only the last stage of losing a grip. A soft pad starts to slip at its edge well
+Gross slip is only the last stage of losing a grasp. A soft pad starts to slip at its edge well
 before the whole contact slides. With ``tactile=True`` the worst contact is solved with the
 finite-strain contact FEM of the tactile pad (``piginot.robotics.tactile``): the pad is pressed
 to the contact's normal force, then sheared until half of it slips. The check reports the
 tangential force at which that happens and how much of the contact is already slipping at the tangential force
-the grip needs, which is what a grasp controller watches to tighten its grip in time.
+the grasp needs, which is what a grasp controller watches to tighten its grasp in time.
 
 The load split is the equal-share model, not the solution of a statically indeterminate grasp:
 a real hand can redistribute load between fingers. The pad is the built-in tactile pad with the
@@ -42,11 +42,11 @@ from piginot.robotics.robot_model import RobotModel
 
 FloatArray = NDArray[np.float64]
 
-GRIP_SCHEMA: Final = "formamech.robot-grip-check-v1"
+GRASP_SCHEMA: Final = "formamech.robot-grasp-check-v1"
 MM_PER_M: Final = 1000.0
 MAX_CONTACTS: Final = 10
-# The largest squeeze the search for the smallest holding grip force looks at, per contact.
-_MAX_SEARCH_GRIP_N: Final = 1.0e5
+# The largest squeeze the search for the smallest holding grasp force looks at, per contact.
+_MAX_SEARCH_GRASP_N: Final = 1.0e5
 # The pad is solved up to this fraction of its thickness; deeper than that the brick mesh of the
 # tactile model is no longer a fair stand-in for a fingertip.
 _MAX_DEPTH_FRACTION: Final = 0.5
@@ -59,7 +59,7 @@ _PRESS_SHEAR_MM: Final = 0.002
 # A taxel counts as slipping at this fraction of its Coulomb limit (the contact solver enforces
 # the limit with a penalty, so taxels that slide sit just below or above one).
 _AT_LIMIT: Final = 0.95
-# The grip is reported as lost on the pad once this share of its normal force is at the limit.
+# The grasp is reported as lost on the pad once this share of its normal force is at the limit.
 _SLIDING_SHARE: Final = 0.5
 # Shear steps added, each twice as long as the one before, while the pad still sticks.
 _EXTRA_SHEAR_STEPS: Final = 2
@@ -76,15 +76,15 @@ def _unit(v: FloatArray) -> FloatArray:
 
 
 def contact_forces(
-    normals: FloatArray, grip_force_n: float, load_n: FloatArray
+    normals: FloatArray, grasp_force_n: float, load_n: FloatArray
 ) -> FloatArray:
     """Force each contact puts on the object (N, world frame), rows in contact order.
 
-    Each contact squeezes with ``grip_force_n`` along its inward normal and the contacts share
+    Each contact squeezes with ``grasp_force_n`` along its inward normal and the contacts share
     the remaining load equally, so the forces always balance ``load_n`` exactly.
     """
     n = normals.shape[0]
-    squeeze = grip_force_n * normals
+    squeeze = grasp_force_n * normals
     rest = (load_n - squeeze.sum(axis=0)) / n
     return np.asarray(squeeze + rest[None, :], dtype=np.float64)
 
@@ -101,10 +101,10 @@ def friction_ratios(
     return fn, ft, ratio
 
 
-def smallest_holding_grip(
+def smallest_holding_grasp(
     normals: FloatArray, load_n: FloatArray, friction_mu: float
 ) -> float | None:
-    """Smallest grip force per contact (N) that keeps every contact in its friction cone.
+    """Smallest grasp force per contact (N) that keeps every contact in its friction cone.
 
     ``None`` when no squeeze up to the search limit holds the object, for example when the
     contacts do not oppose each other.
@@ -119,9 +119,9 @@ def smallest_holding_grip(
 
     if worst(0.0) <= 1.0:
         return 0.0
-    if worst(_MAX_SEARCH_GRIP_N) > 1.0:
+    if worst(_MAX_SEARCH_GRASP_N) > 1.0:
         return None
-    lo, hi = 0.0, _MAX_SEARCH_GRIP_N
+    lo, hi = 0.0, _MAX_SEARCH_GRASP_N
     for _ in range(80):
         mid = 0.5 * (lo + hi)
         if worst(mid) <= 1.0:
@@ -139,7 +139,7 @@ def _pad_spec(
     from piginot.robotics.tactile import TactileSensorSpec
 
     return TactileSensorSpec(
-        name="grip-pad",
+        name="grasp-pad",
         youngs_modulus_mpa=float(youngs_modulus_mpa),
         poisson_ratio=float(poisson_ratio),
         friction_mu=float(friction_mu),
@@ -194,7 +194,7 @@ def pad_slip_check(
     sideways is stiffer than a frictionless one), so the depth is found for that state. The shear
     sweep then reports, per step, the tangential force and the share of the contact at the
     friction limit, the tangential force at which half the contact slips, and how much of the
-    contact is already slipping at the tangential force the grip needs.
+    contact is already slipping at the tangential force the grasp needs.
     """
     if shear_steps < 3:
         raise ValueError("shear_steps must be at least 3")
@@ -210,7 +210,7 @@ def pad_slip_check(
     history: list[tuple[float, float]] = []
     while True:
         sample = _probe(
-            spec, depth, object_radius_mm, _PRESS_SHEAR_MM, f"grip-press-{solves}"
+            spec, depth, object_radius_mm, _PRESS_SHEAR_MM, f"grasp-press-{solves}"
         )
         solves += 1
         force = abs(float(sample.wrench_6d[2]))
@@ -238,7 +238,7 @@ def pad_slip_check(
                 f"the pad could not be pressed to {normal_force_n:.3g} N: at {depth:.3g} mm "
                 f"(the limit is {_MAX_DEPTH_FRACTION:.0%} of its {spec.thickness_z_mm:.3g} mm "
                 f"thickness) it carries {force:.3g} N. Use a stiffer pad material or a smaller "
-                "grip force"
+                "grasp force"
             ),
             "fem_solves": solves,
         }
@@ -246,7 +246,7 @@ def pad_slip_check(
     # the depth). The pad softens as its edge starts to slip, so the sweep ends at three times the
     # shear that would slide it at that first stiffness, and is extended while it still sticks.
     first = max(0.2 * friction_mu * depth, 0.01)
-    probe1 = _probe(spec, depth, object_radius_mm, first, "grip-shear-1")
+    probe1 = _probe(spec, depth, object_radius_mm, first, "grasp-shear-1")
     solves += 1
     k_t = math.hypot(*probe1.wrench_6d[:2]) / first
     end = max(
@@ -255,7 +255,7 @@ def pad_slip_check(
     shears = [0.0] + [float(v) for v in np.linspace(first, end, int(shear_steps) - 1)]
     samples = [sample, probe1]
     for i, s in enumerate(shears[2:], start=2):
-        samples.append(_probe(spec, depth, object_radius_mm, s, f"grip-shear-{i}"))
+        samples.append(_probe(spec, depth, object_radius_mm, s, f"grasp-shear-{i}"))
         solves += 1
     step = shears[-1] - shears[-2]
     for _ in range(_EXTRA_SHEAR_STEPS):
@@ -269,7 +269,7 @@ def pad_slip_check(
                 depth,
                 object_radius_mm,
                 shears[-1],
-                f"grip-shear-{len(shears) - 1}",
+                f"grasp-shear-{len(shears) - 1}",
             )
         )
         solves += 1
@@ -322,7 +322,7 @@ def pad_slip_check(
             "Finite-strain contact FEM of the built-in tactile pad (18 x 24 x 4 mm brick, "
             "neo-Hookean) pressed by a rigid sphere of the object's radius at fixed depth and "
             "sheared along one axis. At fixed depth the normal force falls as the pad is "
-            "sheared, so the pad slides below mu times the grip force: a cautious number for a "
+            "sheared, so the pad slides below mu times the grasp force: a cautious number for a "
             "hand that keeps its squeeze. The slipping share is the part of the normal force carried "
             f"by taxels at {_AT_LIMIT:.0%} or more of the Coulomb limit; the pad margin is against "
             "the tangential force at which half the contact slips. Not the robot's own "
@@ -331,13 +331,13 @@ def pad_slip_check(
     }
 
 
-def grip_check(
+def grasp_check(
     model: RobotModel,
     q: FloatArray,
     *,
     contacts: Sequence[Mapping[str, Any]],
     object_mass_kg: float,
-    grip_force_n: float,
+    grasp_force_n: float,
     friction_mu: float,
     object_acceleration_m_s2: Sequence[float] = (0.0, 0.0, 0.0),
     object_center_mm: Sequence[float] | None = None,
@@ -350,10 +350,10 @@ def grip_check(
 ) -> dict[str, Any]:
     """Check whether the robot at joint positions ``q`` (internal units) holds the object."""
     if not 2 <= len(contacts) <= MAX_CONTACTS:
-        raise ValueError(f"a grip needs between 2 and {MAX_CONTACTS} contacts")
+        raise ValueError(f"a grasp needs between 2 and {MAX_CONTACTS} contacts")
     for name, value in (
         ("object_mass_kg", object_mass_kg),
-        ("grip_force_n", grip_force_n),
+        ("grasp_force_n", grasp_force_n),
     ):
         if not math.isfinite(value) or value < 0.0:
             raise ValueError(f"{name} must be finite and non-negative")
@@ -408,12 +408,12 @@ def grip_check(
     gravity = np.asarray(STANDARD_GRAVITY_M_S2, dtype=np.float64)
     load = object_mass_kg * (accel - gravity)
 
-    forces = contact_forces(normals, grip_force_n, load)
+    forces = contact_forces(normals, grasp_force_n, load)
     fn, ft, ratio = friction_ratios(normals, forces, friction_mu)
     worst = int(np.argmax(ratio))
     holds = bool(np.all(ratio <= 1.0))
-    min_grip = smallest_holding_grip(normals, load, friction_mu)
-    imbalance = float(np.linalg.norm(grip_force_n * normals.sum(axis=0)))
+    min_grasp = smallest_holding_grasp(normals, load, friction_mu)
+    imbalance = float(np.linalg.norm(grasp_force_n * normals.sum(axis=0)))
 
     contact_rows = []
     for i in range(len(names)):
@@ -433,7 +433,7 @@ def grip_check(
             }
         )
 
-    # Torque at each joint for this grip: hold the arm against gravity and push on the object.
+    # Torque at each joint for this grasp: hold the arm against gravity and push on the object.
     # The object pushes each contact back with -f, so the joints supply J^T f on top of gravity.
     tau_contact = np.zeros(model.dof, dtype=np.float64)
     for jac, f in zip(jacobians, forces, strict=True):
@@ -479,7 +479,7 @@ def grip_check(
     )
 
     doc: dict[str, Any] = {
-        "schema": GRIP_SCHEMA,
+        "schema": GRASP_SCHEMA,
         "robot": model.name,
         "model_sha256": model.model_sha256,
         "joint_positions": joint_values,
@@ -491,7 +491,7 @@ def grip_check(
             "radius_mm": float(object_radius_mm),
             "load_n": [float(v) for v in load],
         },
-        "grip_force_n": float(grip_force_n),
+        "grasp_force_n": float(grasp_force_n),
         "friction_mu": float(friction_mu),
         "contacts": contact_rows,
         "worst_contact": worst,
@@ -503,11 +503,11 @@ def grip_check(
         else float(1.0 - ratio[worst]),
         "holds": holds,
         "squeeze_imbalance_n": imbalance,
-        "min_grip_force_n": min_grip,
+        "min_grasp_force_n": min_grasp,
         "safety_factor": float(safety_factor),
-        "recommended_grip_force_n": None
-        if min_grip is None
-        else float(min_grip * safety_factor),
+        "recommended_grasp_force_n": None
+        if min_grasp is None
+        else float(min_grasp * safety_factor),
         "joint_torques": torques,
         "drawing": robot_drawing(model, tree, q),
     }
@@ -516,8 +516,8 @@ def grip_check(
             doc["tactile"] = {
                 "available": False,
                 "reason": (
-                    "the grip already slips as a whole at this force, so partial slip on the pad "
-                    "is not checked: raise grip_force_n to at least the smallest holding force"
+                    "the grasp already slips as a whole at this force, so partial slip on the pad "
+                    "is not checked: raise grasp_force_n to at least the smallest holding force"
                 ),
                 "fem_solves": 0,
             }
@@ -531,7 +531,7 @@ def grip_check(
                 friction_mu=float(friction_mu),
             )
     doc["scope"] = (
-        "Static grip at one pose: each contact squeezes along its inward normal and the contacts "
+        "Static grasp at one pose: each contact squeezes along its inward normal and the contacts "
         "share the rest of the load equally (not a statically indeterminate grasp solution). "
         "Gross slip from the Coulomb cone; joint torques from the contact Jacobians plus gravity, "
         "against the effort limits in the robot file."
@@ -546,11 +546,11 @@ def grip_check(
 
 
 __all__ = (
-    "GRIP_SCHEMA",
+    "GRASP_SCHEMA",
     "PAD_CHECK_MAX_SOLVES",
     "contact_forces",
     "friction_ratios",
-    "grip_check",
+    "grasp_check",
     "pad_slip_check",
-    "smallest_holding_grip",
+    "smallest_holding_grasp",
 )

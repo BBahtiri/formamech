@@ -12,8 +12,8 @@ step works on the same model and can prove it by its hash:
   tendon arm, around an optional obstacle.
 * ``control.robot_mpc_track`` drives the robot with torque MPC behind the rollout safety filter,
   with an uncertain payload, and compares with the unfiltered controller.
-* ``robotics.robot_grip_check`` checks whether two or more contacts on the robot's links (two
-  fingertips, both hands) hold an object by friction, with the joint torques for that grip and an
+* ``robotics.robot_grasp_check`` checks whether two or more contacts on the robot's links (two
+  fingertips, both hands) hold an object by friction, with the joint torques for that grasp and an
   optional tactile-pad FEM check of partial slip.
 """
 
@@ -136,9 +136,9 @@ def part_density_kg_m3(args: Mapping[str, Any], ws: Any) -> float:
     return float(loaded[0].material.density_g_per_cm3) * 1000.0
 
 
-# Most FEM solves the pad check of robotics.robot_grip_check spends (grip.PAD_CHECK_MAX_SOLVES,
+# Most FEM solves the pad check of robotics.robot_grasp_check spends (grasp.PAD_CHECK_MAX_SOLVES,
 # kept as a literal so that registering the capability does not import the robotics stack).
-_GRIP_TACTILE_SOLVES = 11
+_GRASP_TACTILE_SOLVES = 11
 
 
 def _brief_material(
@@ -294,7 +294,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "robotics.mount_part_on_robot",
                 "control.robot_reach_clik",
                 "control.robot_mpc_track",
-                "robotics.robot_grip_check",
+                "robotics.robot_grasp_check",
                 "control.humanoid_stand",
             ],
         }
@@ -691,8 +691,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
         _mpc,
     )
 
-    def _grip(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-        from piginot.robotics.grip import grip_check
+    def _grasp(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.robotics.grasp import grasp_check
         from piginot.robotics.robot_runs import to_display, to_internal
 
         saved, path = _load_model(ctx, args)
@@ -705,14 +705,14 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             youngs, poisson = _brief_material(ctx, args)
             pad_source = "design brief"
         if tactile:
-            ctx.require_fem_solves(_GRIP_TACTILE_SOLVES)
+            ctx.require_fem_solves(_GRASP_TACTILE_SOLVES)
         q = to_internal(model, args.get("joint_positions"))
-        doc = grip_check(
+        doc = grasp_check(
             model,
             q,
             contacts=list(args.get("contacts", ())),
             object_mass_kg=float(args.get("object_mass_kg", 0.5)),
-            grip_force_n=float(args.get("grip_force_n", 20.0)),
+            grasp_force_n=float(args.get("grasp_force_n", 20.0)),
             friction_mu=float(args.get("friction_mu", 0.6)),
             object_acceleration_m_s2=tuple(
                 args.get("object_acceleration_m_s2", (0.0, 0.0, 0.0))
@@ -738,16 +738,16 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
 
     reg.register(
         CapabilitySpec(
-            name="robotics.robot_grip_check",
+            name="robotics.robot_grasp_check",
             domain=CapabilityDomain.SURROGATE,
-            summary="Check a grip: will your robot hold this object with its hands or fingertips?",
+            summary="Check a grasp: will your robot hold this object with its hands or fingertips?",
             description=(
                 "The imported robot touches an object at two or more points on its links (two "
                 "fingertips, or both hands around a box). Each contact squeezes towards the "
-                "object centre with the grip force and the contacts share the object's weight "
+                "object centre with the grasp force and the contacts share the object's weight "
                 "and acceleration. Reports per contact the normal and tangential force and how "
-                "close it is to slipping (|Ft| / mu Fn), the smallest grip force that holds and a "
-                "recommended one with the safety factor, and the joint torques for that grip at "
+                "close it is to slipping (|Ft| / mu Fn), the smallest grasp force that holds and a "
+                "recommended one with the safety factor, and the joint torques for that grasp at "
                 "the pose against the effort limits. With tactile on, the worst contact is also "
                 "solved with the finite-strain tactile pad FEM (up to 11 solves): pressed to its "
                 "normal force and sheared until half of it slips, giving the share of the contact "
@@ -808,7 +808,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                         "maximum": 2000.0,
                         "description": "Curvature radius of the object at the contacts (pad check).",
                     },
-                    "grip_force_n": {
+                    "grasp_force_n": {
                         "type": "number",
                         "minimum": 0.0,
                         "maximum": 100000.0,
@@ -843,19 +843,19 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=0,
             fem_solve_estimate=lambda _ctx, a: (
-                _GRIP_TACTILE_SOLVES if a.get("tactile") else 0
+                _GRASP_TACTILE_SOLVES if a.get("tactile") else 0
             ),
             tags=(
                 "robotics",
                 "grasp",
-                "grip",
+                "grasp",
                 "friction",
                 "tactile",
                 "humanoid",
                 "hand",
             ),
         ),
-        _grip,
+        _grasp,
     )
 
 

@@ -325,7 +325,7 @@ function YourRobotSteps() {
         view={(r) => (isRobotMpc(r) ? <RobotMpcView run={r} /> : null)}
       />
       <CapabilityTool
-        capability="robotics.robot_grip_check"
+        capability="robotics.robot_grasp_check"
         {...(grip ? { patch: grip } : {})}
         title="7. Check a grip"
         intro={
@@ -347,7 +347,7 @@ function YourRobotSteps() {
             { link: "tool_tip", point_mm: [0, -40, 0] },
           ],
           object_mass_kg: 0.5,
-          grip_force_n: 20,
+          grasp_force_n: 20,
           friction_mu: 0.6,
           object_radius_mm: 30,
           safety_factor: 1.5,
