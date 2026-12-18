@@ -103,6 +103,29 @@ describe("BundleQualification", () => {
     expect(screen.getByText(/not experimental validation/i)).toBeInTheDocument();
   });
 
+  it("shows the peak stress error and says whether it decided the pass", async () => {
+    const stress = {
+      qoi_name: "quadrature_peak_von_mises_mpa",
+      unit: "MPa",
+      sample_count: 3,
+      mean_abs_error: 0.05,
+      p90_abs_error: 0.08,
+      max_abs_error: 0.0912,
+      mean_rel_error: 0.071,
+      max_rel_error: 0.118,
+    };
+    const measured = { ...QUALIFIED, physical_unit_errors: { quadrature_peak_von_mises_mpa: stress } };
+    vi.stubGlobal("fetch", route(measured));
+    const { unmount } = wrap(<BundleQualification dir="bundle" bundleHash={HASH} />);
+    const line = await screen.findByTestId("peak-stress-error");
+    expect(line).toHaveTextContent(/mean error 7\.1%, worst 11\.8% \(0\.0912 MPa\) on 3 designs/);
+    expect(line).toHaveTextContent(/Measured only/);
+    unmount();
+    vi.stubGlobal("fetch", route({ ...measured, peak_stress_error_limit: 0.25 }));
+    wrap(<BundleQualification dir="bundle" bundleHash={HASH} />);
+    expect(await screen.findByTestId("peak-stress-error")).toHaveTextContent(/Gated: the worst error must stay within 25\.0%/);
+  });
+
   it("does not lend a claim to a bundle the report does not name", async () => {
     vi.stubGlobal("fetch", route({ ...QUALIFIED, bundle_hash: "cd".repeat(32) }));
     wrap(<BundleQualification dir="bundle" bundleHash={HASH} />);
@@ -129,11 +152,17 @@ describe("BundleQualification", () => {
     await userEvent.clear(holdout);
     await userEvent.type(holdout, "5");
     await userEvent.selectOptions(screen.getByLabelText("Error limit"), "0.5");
+    await userEvent.selectOptions(screen.getByLabelText("Peak stress limit"), "0.25");
     await userEvent.click(screen.getByRole("button", { name: "Start qualification" }));
     await waitFor(() =>
       expect(jobs.body).toEqual({
         capability: "surrogate.qualify_parametric_3d",
-        arguments: { bundle_dir: "bundle", holdout_count: 5, max_mean_displacement_rel_l2: 0.5 },
+        arguments: {
+          bundle_dir: "bundle",
+          holdout_count: 5,
+          max_mean_displacement_rel_l2: 0.5,
+          max_peak_stress_rel_error: 0.25,
+        },
         dry_run: false,
       }),
     );

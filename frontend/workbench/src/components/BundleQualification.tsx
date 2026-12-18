@@ -56,6 +56,7 @@ function Result({ q }: { q: ParametricQualification }) {
           {q.mean_error_limit != null ? `, limit ${percent(q.mean_error_limit)}` : ""}.
         </span>
       </div>
+      <PeakStressLine q={q} />
       <span className="muted">
         Out-of-range designs refused: {percent(q.ood_refusal_rate)} of {q.ood_probe_count} probes.
         {q.passed ? "" : ` ${q.reason}`}
@@ -70,6 +71,27 @@ function Result({ q }: { q: ParametricQualification }) {
         validation.
       </span>
     </div>
+  );
+}
+
+/**
+ * The peak stress error on the same held-out designs. Qualification always
+ * measures it; it decides the pass only when a limit was set, and the line says
+ * which, so a pass on the displacement field is not read as a pass on stress.
+ */
+function PeakStressLine({ q }: { q: ParametricQualification }) {
+  const e = q.physical_unit_errors?.quadrature_peak_von_mises_mpa;
+  if (!e) return null;
+  const limit = q.peak_stress_error_limit;
+  return (
+    <span className="muted" data-testid="peak-stress-error">
+      Peak von Mises stress (Gauss points): mean error <span className="mono">{percent(e.mean_rel_error)}</span>, worst{" "}
+      <span className="mono">{percent(e.max_rel_error)}</span> (<span className="mono">{e.max_abs_error.toPrecision(3)} {e.unit}</span>)
+      on {e.sample_count} designs.{" "}
+      {limit != null
+        ? `Gated: the worst error must stay within ${percent(limit)}.`
+        : "Measured only: the claim rests on the displacement field, not on stress."}
+    </span>
   );
 }
 
@@ -90,6 +112,8 @@ export function BundleQualification({
   // Typed freely, clamped to what the capability accepts (1 to 8) when used.
   const holdout = Math.min(8, Math.max(1, Math.round(Number(holdoutText)) || 1));
   const [limit, setLimit] = useState(0.25);
+  // 0: the peak stress is measured and reported but does not decide the pass.
+  const [stressLimit, setStressLimit] = useState(0);
   const [jobId, setJobId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -98,7 +122,12 @@ export function BundleQualification({
     try {
       const job = await api.submitJob(
         "surrogate.qualify_parametric_3d",
-        { bundle_dir: dir, holdout_count: holdout, max_mean_displacement_rel_l2: limit },
+        {
+          bundle_dir: dir,
+          holdout_count: holdout,
+          max_mean_displacement_rel_l2: limit,
+          ...(stressLimit > 0 ? { max_peak_stress_rel_error: stressLimit } : {}),
+        },
         false,
       );
       void qc.invalidateQueries({ queryKey: ["jobs"] });
@@ -146,6 +175,19 @@ export function BundleQualification({
                   <option value={0.1}>10%</option>
                   <option value={0.25}>25% (default)</option>
                   <option value={0.5}>50% (relaxed)</option>
+                </select>
+              </label>
+              <label className="stack" style={{ gap: 4 }}>
+                <span className="muted">Worst peak-stress error</span>
+                <select
+                  aria-label="Peak stress limit"
+                  value={stressLimit}
+                  onChange={(e) => setStressLimit(Number(e.target.value))}
+                >
+                  <option value={0}>Report only (default)</option>
+                  <option value={0.1}>Gate at 10%</option>
+                  <option value={0.25}>Gate at 25%</option>
+                  <option value={0.5}>Gate at 50%</option>
                 </select>
               </label>
             </div>
