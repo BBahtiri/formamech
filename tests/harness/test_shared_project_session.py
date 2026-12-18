@@ -37,7 +37,8 @@ def test_two_clients_interleave_on_one_chain_and_share_state(tmp_path: Path) -> 
     # It joins the project's session instead of starting a second one.
     assert agent.session_id == wb.session_id
     assert agent._state_kv["last_3d_workspace"] == "study_bushing"
-    assert agent.budget.max_fem_solves == 200
+    # A joined session keeps its own budget: only grant_headroom raises it.
+    assert agent.budget.max_fem_solves == wb.budget.max_fem_solves
 
     assert agent.invoke(CHEAP, {"domain": "fem"}).ok
     agent._state_kv["last_bushing_design"] = "study_bushing/bushing_design/runs/x.json"
@@ -177,37 +178,57 @@ def test_mcp_server_joins_the_project_and_records_its_client(tmp_path: Path) -> 
     assert FormaMechAgentHarness.resume(tmp_path).verify_ledger()[0]
 
 
-def test_cli_joins_the_project_with_its_own_cap(tmp_path: Path) -> None:
+def test_cli_joins_the_project_and_records_its_client(tmp_path: Path) -> None:
     from piginot.cli import main
 
     agent = FormaMechAgentHarness.open_project(
-        tmp_path,
-        budget=HarnessBudget(max_fem_solves=200),
-        client={"kind": "mcp", "name": "claude-code"},
+        tmp_path, client={"kind": "mcp", "name": "claude-code"}
     )
     assert agent.invoke(CHEAP, {}).ok
     out = tmp_path / "env.json"
-    argv = ["agent", "invoke", CHEAP, "--workspace", str(tmp_path)]
-    assert (
-        main(
-            [
-                *argv,
-                "--client",
-                "workbench",
-                "--max-fem-solves",
-                "7",
-                "--output",
-                str(out),
-            ]
-        )
-        == 0
-    )
-    env = json.loads(out.read_text(encoding="utf-8"))
-    assert env["session_id"] == agent.session_id
-    assert env["budget"]["max_fem_solves"] == 7
-    # Without a cap on the command line the project's stored cap applies.
-    assert main([*argv, "--output", str(out)]) == 0
-    assert json.loads(out.read_text(encoding="utf-8"))["budget"]["max_fem_solves"] == 7
+    argv = [
+        "agent",
+        "invoke",
+        CHEAP,
+        "--workspace",
+        str(tmp_path),
+        "--output",
+        str(out),
+    ]
+    assert main([*argv, "--client", "workbench"]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["session_id"] == agent.session_id
+    assert main(argv) == 0
     clients = [e["client"]["kind"] for e in _ledger(tmp_path)]
     assert clients == ["mcp", "workbench", "cli"]
     assert FormaMechAgentHarness.resume(tmp_path).verify_ledger()[0]
+
+
+def test_a_budget_grant_by_one_client_reaches_the_others(tmp_path: Path) -> None:
+    wb = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=4))
+    assert wb.invoke(CHEAP, {}).ok
+    agent = FormaMechAgentHarness.open_project(tmp_path, client={"kind": "mcp"})
+    assert agent.budget.max_fem_solves == 4
+    # The Workbench grants more (as on a restart) while the agent's server keeps running.
+    assert wb.grant_headroom(HarnessBudget(max_fem_solves=10), reason="test")
+    assert agent.invoke(CHEAP, {}).ok
+    assert agent.budget.max_fem_solves == 10
+    entries = _ledger(tmp_path)
+    assert [e["capability"] for e in entries] == [CHEAP, "harness.extend_budget", CHEAP]
+    assert FormaMechAgentHarness.resume(tmp_path).verify_ledger()[0]
+
+
+def test_a_grant_waits_for_the_lock_and_gives_up_without_recording(
+    tmp_path: Path,
+) -> None:
+    from piginot._filelock import LockTimeoutError
+
+    h = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=4))
+    h.session_lock_timeout_s = 0.0
+    with open_lock_file(h.lock_file) as other:
+        assert try_lock(other)
+        try:
+            with pytest.raises(LockTimeoutError):
+                h.grant_headroom(HarnessBudget(max_fem_solves=10), reason="test")
+        finally:
+            unlock(other)
+    assert h.read_ledger() == [] and h.budget.max_fem_solves == 4

@@ -23,7 +23,8 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from piginot import __version__
-from piginot.harness import FormaMechAgentHarness, HarnessBudget
+from piginot._filelock import LockTimeoutError
+from piginot.harness import FormaMechAgentHarness, HarnessBudget, HarnessSessionState
 from piginot.workbench_api import doctor as doctor_mod
 from piginot.workbench_api.jobs import TERMINAL, JobStore
 from piginot.workbench_api.measurements import measure_costs
@@ -115,8 +116,6 @@ class HarnessGate:
                     self._harness = FormaMechAgentHarness.resume(
                         self.root, client=client
                     )
-                    # The Workbench's own cap, whatever another client last stored.
-                    self._harness.set_budget(self.budget)
                 else:
                     self._harness = FormaMechAgentHarness(
                         self.root, budget=self.budget, client=client
@@ -126,6 +125,45 @@ class HarnessGate:
                 self._harness.session_lock_timeout_s = SYNC_LOCK_TIMEOUT_S
                 self._generation = self.jobs.generation
             return self._harness
+
+    def grant_startup_budget(self) -> bool:
+        """Give a resumed session this Workbench's own budget, once per start.
+
+        A project can hold a session that another client (an MCP agent, the CLI)
+        spent. The person who starts the Workbench with ``--max-fem-solves N`` means
+        N solves for this Workbench, so a resumed session gets at least that much
+        left on top of what it spent (never less than it had), and the grant is
+        written to the ledger. Jobs resume the same session, so they see it too.
+        """
+        session = self.root / ".formamech-agent" / "session.json"
+        if not session.is_file():
+            return False
+        with self.lock:
+            try:
+                harness = self.get()
+            except ValueError:
+                # A session that cannot be resumed (a tampered ledger) grants nothing;
+                # the same error reaches the person on the first harness call.
+                return False
+            left = harness.budget.max_fem_solves - harness.fem_solves_used
+            if (
+                harness.state is not HarnessSessionState.BUDGET_EXHAUSTED
+                and left >= self.budget.max_fem_solves
+            ):
+                # Enough left already; a start records nothing.
+                return False
+            try:
+                return harness.grant_headroom(
+                    self.budget,
+                    reason=(
+                        "Workbench started with --max-fem-solves "
+                        f"{self.budget.max_fem_solves} on a resumed session"
+                    ),
+                )
+            except LockTimeoutError:
+                # Another client (an agent over MCP, a job) is running a call. The
+                # Workbench starts anyway; a refused call's hint says how to grant more.
+                return False
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -153,6 +191,7 @@ def create_app(
         autostart=start_jobs,
     )
     gate = HarnessGate(root, harness_budget, jobs)
+    gate.grant_startup_budget()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:

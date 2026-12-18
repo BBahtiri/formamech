@@ -1929,8 +1929,10 @@ class FormaMechMcpServer:
                 "4) report the verdict, each counterexample (id, design, field and peak-stress error, receipt sha256) "
                 "and whether your designs or the automatic search found them; "
                 "5) if counterexamples were found and the person agrees, surrogate.train_parametric_3d with "
-                "extra_designs set to retrain_designs, then surrogate.qualify_parametric_3d and surrogate.red_team_3d "
-                "again on the new bundle, and compare the worst errors before and after. "
+                "the search's retrain_arguments (base_bundle_dir and extra_designs, so it trains like for like) "
+                "and a new output_dir, using dry_run first to see its FEM cost; then surrogate.qualify_parametric_3d "
+                "and surrogate.red_team_3d again on the new bundle, which re-checks the old counterexamples first, "
+                "and compare the worst errors before and after. "
                 "Never call a search that found nothing a proof of correctness, never loosen a tolerance to make "
                 "a counterexample go away, and never describe any of this as experimental validation.",
             ),

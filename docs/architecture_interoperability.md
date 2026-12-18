@@ -80,7 +80,10 @@ its background jobs), an agent over MCP (`formamech mcp serve --workspace <proje
   A call that cannot get the lock in time is refused with `SESSION_BUSY` and nothing is recorded
   (the Workbench's own page calls wait 5 s; jobs and agents wait up to one call's wall time).
 - **One state.** The last 3D workspace, the last design, the adopted material and the FEM solves
-  spent are the project's, not a client's. Each client keeps its own budget cap.
+  spent are the project's, not a client's. So is the budget: a client that joins keeps
+  it, and only a recorded grant raises it (the Workbench's start with `--max-fem-solves`, or
+  `formamech agent invoke --extend-budget`). A grant made by one client counts for the others at
+  their next call.
 - **Who ran what.** Each ledger entry records its client (`workbench`, `mcp` with the MCP client's
   name and version, or `cli`). The Workbench ledger names calls that did not come from it.
 - **Every result.** The result of each successful call is kept in

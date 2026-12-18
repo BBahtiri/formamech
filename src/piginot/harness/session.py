@@ -9,7 +9,9 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -178,7 +180,12 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
     if isinstance(exc, ResourceLimitError):
         return (
             "BUDGET_OR_RESOURCE_LIMIT",
-            "Reduce mesh DOF count, lower solve/epoch budget, or inspect session status.",
+            "The session budget (FEM solves, training epochs or wall time) or the mesh "
+            "DOF limit is reached. Fast surrogate predictions and inspection still work. "
+            "For more FEM solves, restart the Workbench with a larger --max-fem-solves "
+            "(it grants that many on top of what the session spent), or run `formamech "
+            "agent invoke --extend-budget --max-fem-solves N`; for DOFs, use a coarser "
+            "mesh.",
             ("discover.capabilities", "governance.verify_session_ledger"),
         )
     red_team_info = sys.modules.get("piginot.training.parametric_3d_bundle_info")
@@ -474,23 +481,34 @@ class FormaMechAgentHarness:
 
         Every client of one project (the Workbench and its jobs, an agent over MCP,
         the CLI) should open it this way: they then append to one hash chain and
-        see the same state (the last 3D workspace, the last design, the budget
-        spent), instead of a second session overwriting the first. ``budget``, when
-        given, is the cap this client works under; the solves spent are shared.
+        see the same state (the last 3D workspace, the last design, the budget and
+        what it spent), instead of a second session overwriting the first.
+        ``budget`` applies only when the project has no session yet; a joined
+        session keeps its own, which only :meth:`grant_headroom` raises.
         """
         root = Path(workspace_root).resolve()
         if (root / ".formamech-agent" / "session.json").is_file():
-            harness = cls.resume(root, registry=registry, client=client)
-            if budget is not None:
-                harness.set_budget(budget)
-            return harness
+            return cls.resume(root, registry=registry, client=client)
         return cls(root, registry=registry, budget=budget, client=client)
 
-    def set_budget(self, budget: HarnessBudget) -> None:
-        """Work under another cap from now on. The solves already spent still count."""
-        self.budget = budget
-        self.circuit_breaker = AgentResourceCircuitBreaker(budget)
-        self.session_lock_timeout_s = float(budget.max_call_wall_time_s)
+    @contextmanager
+    def _session_locked(self) -> Iterator[None]:
+        """Hold the project's session lock and take over what others appended.
+
+        Re-entrant within this harness. Raises :class:`LockTimeoutError` when
+        another process holds the lock past :attr:`session_lock_timeout_s`.
+        """
+        with self._thread_lock:
+            if self._lock_depth:
+                yield
+                return
+            with exclusive_lock(self.lock_file, timeout_s=self.session_lock_timeout_s):
+                self._lock_depth += 1
+                try:
+                    self._sync_from_disk()
+                    yield
+                finally:
+                    self._lock_depth -= 1
 
     def resolve_path(self, raw_path: str | Path) -> Path:
         if not isinstance(raw_path, (str, Path)) or not str(raw_path).strip():
@@ -530,7 +548,11 @@ class FormaMechAgentHarness:
         hints = {
             HarnessSessionState.INITIALIZED: "Call discover.capabilities or invoke any capability to begin.",
             HarnessSessionState.ACTIVE: "Session active; invoke capabilities or call suspend/complete.",
-            HarnessSessionState.BUDGET_EXHAUSTED: "Compute budget exhausted; only ZERO_SOLVE inspection/governance calls remain.",
+            HarnessSessionState.BUDGET_EXHAUSTED: (
+                "Compute budget exhausted; inspection, governance and surrogate calls "
+                "that need no FEM solve remain. Restart the Workbench with a larger "
+                "--max-fem-solves to grant more."
+            ),
             HarnessSessionState.SUSPENDED: "Session suspended; call FormaMechAgentHarness.resume() to continue.",
             HarnessSessionState.COMPLETED: "Session completed cleanly.",
             HarnessSessionState.ABORTED: "Session aborted.",
@@ -560,6 +582,64 @@ class FormaMechAgentHarness:
                 **self.budget_status(),
             },
         )
+
+    def grant_headroom(self, allowance: HarnessBudget, *, reason: str) -> bool:
+        """Raise the limits so at least ``allowance`` is left from what is spent now.
+
+        The FEM solve, training epoch and wall-time limits become at least what the
+        session has used plus the allowance; no limit is ever lowered, and the
+        per-call and mesh limits stay as they are. A session that was out of budget
+        becomes active again. The grant is written to the ledger with its reason.
+        Returns False when nothing had to change. Holds the session lock, like a
+        call, and raises :class:`LockTimeoutError` when another client keeps it.
+        """
+        with self._session_locked():
+            return self._grant_headroom_locked(allowance, reason=reason)
+
+    def _grant_headroom_locked(self, allowance: HarnessBudget, *, reason: str) -> bool:
+        new = replace(
+            self.budget,
+            max_fem_solves=max(
+                self.budget.max_fem_solves,
+                self.fem_solves_used + allowance.max_fem_solves,
+            ),
+            max_training_epochs=max(
+                self.budget.max_training_epochs,
+                self.training_epochs_used + allowance.max_training_epochs,
+            ),
+            max_wall_time_s=max(
+                self.budget.max_wall_time_s,
+                self.total_wall_time_s + allowance.max_wall_time_s,
+            ),
+        )
+        if new == self.budget:
+            return False
+        before = self.budget.document()
+        self.budget = new
+        if self.state is HarnessSessionState.BUDGET_EXHAUSTED:
+            self.state = HARNESS_SESSION_MACHINE.require_transition(
+                self.state,
+                HarnessSessionState.ACTIVE,
+                trigger="extend_budget",
+                reason=reason,
+            ).to_state
+        self.invocation_count += 1
+        self._append_ledger(
+            capability="harness.extend_budget",
+            arguments={
+                "reason": reason,
+                "before": before,
+                "after": new.document(),
+            },
+            dry_run=False,
+            ok=True,
+            error_code=None,
+            receipt_sha256=None,
+            artifact_paths=(),
+            wall_time_s=0.0,
+        )
+        self._persist_session()
+        return True
 
     def _mark_budget_exhausted(self, reason: str) -> None:
         if self.state is HarnessSessionState.ACTIVE:
@@ -709,23 +789,11 @@ class FormaMechAgentHarness:
         other processes of the project appended meanwhile, so several clients can
         share one session without forking its ledger.
         """
-        with self._thread_lock:
-            if self._lock_depth:
+        try:
+            with self._session_locked():
                 return self._invoke_locked(capability, arguments, dry_run=dry_run)
-            try:
-                with exclusive_lock(
-                    self.lock_file, timeout_s=self.session_lock_timeout_s
-                ):
-                    self._lock_depth += 1
-                    try:
-                        self._sync_from_disk()
-                        return self._invoke_locked(
-                            capability, arguments, dry_run=dry_run
-                        )
-                    finally:
-                        self._lock_depth -= 1
-            except LockTimeoutError as exc:
-                return self._busy_envelope(capability, dry_run=dry_run, reason=str(exc))
+        except LockTimeoutError as exc:
+            return self._busy_envelope(capability, dry_run=dry_run, reason=str(exc))
 
     def _busy_envelope(
         self, capability: str, *, dry_run: bool, reason: str
@@ -801,6 +869,9 @@ class FormaMechAgentHarness:
                 self.fem_solves_used = int(raw["fem_solves_used"])
                 self.training_epochs_used = int(raw["training_epochs_used"])
                 self.total_wall_time_s = float(raw["total_wall_time_s"])
+                # The budget is the session's: a grant another client made counts here.
+                self.budget = HarnessBudget.from_document(raw["budget"])
+                self.circuit_breaker = AgentResourceCircuitBreaker(self.budget)
                 self._artifacts = [str(p) for p in raw.get("artifacts", ())]
                 self._state_kv = dict(raw.get("state_kv", {}))
                 self._last_receipt_sha256 = raw.get("last_receipt_sha256")
@@ -854,17 +925,19 @@ class FormaMechAgentHarness:
                 HARNESS_SESSION_MACHINE.require_transition(
                     self.state, HarnessSessionState.ACTIVE, trigger="invoke"
                 )
-            if (
-                self.state is HarnessSessionState.BUDGET_EXHAUSTED
-                and spec.cost_class is not CostClass.ZERO_SOLVE
-            ):
+            # Inspection and surrogate calls spend no solve and no epoch, so they stay
+            # open when the budget is spent. A surrogate call that needs FEM (a
+            # certified or exact prediction) is still refused when it asks for it.
+            spends_budget = spec.cost_class not in (
+                CostClass.ZERO_SOLVE,
+                CostClass.SURROGATE,
+            )
+            if self.state is HarnessSessionState.BUDGET_EXHAUSTED and spends_budget:
                 raise ResourceLimitError(
                     f"session compute budget is exhausted; {capability!r} requires "
                     f"{spec.cost_class.value}"
                 )
-            if self.total_wall_time_s > self.budget.max_wall_time_s and (
-                spec.cost_class is not CostClass.ZERO_SOLVE
-            ):
+            if self.total_wall_time_s > self.budget.max_wall_time_s and spends_budget:
                 self._mark_budget_exhausted("wall-time ceiling exceeded")
                 raise ResourceLimitError(
                     f"session wall time {self.total_wall_time_s:.1f}s exceeded "
@@ -896,14 +969,25 @@ class FormaMechAgentHarness:
                 ).to_state
 
             if dry_run:
+                estimate, basis = spec.default_fem_solves, "default"
+                if spec.fem_solve_estimate is not None:
+                    # The cost of these arguments, not a typical call: a dry run
+                    # that says 0 for a search that will spend 22 solves misleads
+                    # whoever plans a budget on it.
+                    estimate, basis = (
+                        int(spec.fem_solve_estimate(ctx, args)),
+                        "arguments",
+                    )
                 plan_doc: dict[str, Any] = {
                     "planned": True,
                     "capability": spec.full_descriptor(),
                     "validated_arguments": args,
-                    "estimated_fem_solves": spec.default_fem_solves,
+                    "estimated_fem_solves": estimate,
+                    "estimate_basis": basis,
+                    "fem_solves_left": self.budget.max_fem_solves
+                    - self.fem_solves_used,
                     "budget_ok": (
-                        self.fem_solves_used + spec.default_fem_solves
-                        <= self.budget.max_fem_solves
+                        self.fem_solves_used + estimate <= self.budget.max_fem_solves
                     ),
                 }
                 dt = time.perf_counter() - t0

@@ -13,7 +13,6 @@ taking the remaining arguments and returning an exit code.
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import importlib
 import json
 import math
@@ -1800,6 +1799,7 @@ def _agent(args: argparse.Namespace) -> int:
     """AI-ready Universal Agent Harness CLI commands (V4-0)."""
     from piginot.harness import (
         FormaMechAgentHarness,
+        HarnessBudget,
         build_default_registry,
         export_tool_schemas,
     )
@@ -1856,23 +1856,30 @@ def _agent(args: argparse.Namespace) -> int:
                 raw_args = json.loads(args.args_json) if args.args_json else {}
             if not isinstance(raw_args, Mapping):
                 raise ValueError("capability arguments must be a JSON object")
-            # Join the project's session (or start it). A cap given on the command
-            # line applies to this call; otherwise the project's stored cap does.
-            harness = FormaMechAgentHarness.open_project(
-                ws, client={"kind": str(getattr(args, "client", "cli"))}
-            )
-            if args.max_fem_solves is not None or args.max_dofs is not None:
-                current = harness.budget
-                harness.set_budget(
-                    dataclasses.replace(
-                        current,
-                        max_fem_solves=current.max_fem_solves
-                        if args.max_fem_solves is None
-                        else int(args.max_fem_solves),
-                        max_dofs=current.max_dofs
-                        if args.max_dofs is None
-                        else int(args.max_dofs),
+            sfile = ws / ".formamech-agent" / "session.json"
+            # Who runs the call, recorded on its ledger entry.
+            client = {"kind": str(getattr(args, "client", "cli"))}
+            if sfile.is_file():
+                harness = FormaMechAgentHarness.resume(ws, client=client)
+                if getattr(args, "extend_budget", False):
+                    # Only on request: Workbench jobs pass --max-fem-solves on every
+                    # call, and each must not grant the session more.
+                    harness.grant_headroom(
+                        HarnessBudget(
+                            max_fem_solves=int(args.max_fem_solves),
+                            max_dofs=int(args.max_dofs),
+                        ),
+                        reason="agent invoke --extend-budget --max-fem-solves "
+                        f"{int(args.max_fem_solves)}",
                     )
+            else:
+                harness = FormaMechAgentHarness(
+                    ws,
+                    budget=HarnessBudget(
+                        max_fem_solves=int(args.max_fem_solves),
+                        max_dofs=int(args.max_dofs),
+                    ),
+                    client=client,
                 )
             with redirect_native_stdout_to_stderr():
                 env = harness.invoke(
@@ -2419,7 +2426,20 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     )
     p3d_qual.add_argument("bundle", type=Path)
     p3d_qual.add_argument("--count", type=int, default=3)
-    p3d_qual.add_argument("--max-disp-error", type=float, default=0.35)
+    p3d_qual.add_argument(
+        "--max-disp-error",
+        type=float,
+        default=0.25,
+        help="limit on the mean relative L2 error of the displacement field "
+        "(default 0.25, the same as the harness and the Workbench)",
+    )
+    p3d_qual.add_argument(
+        "--max-peak-stress-error",
+        type=float,
+        default=None,
+        help="also gate the worst relative error of the Gauss-point peak von Mises "
+        "stress over the held-out designs; default: measured and reported, not gated",
+    )
     p3d_qual.add_argument(
         "--reference-solver",
         choices=_reference_solver_choices(),
@@ -2967,15 +2987,17 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     ag_inv.add_argument(
         "--max-fem-solves",
         type=int,
-        default=None,
-        help="FEM solve cap for this call (default: the project's, 32 for a new one)",
+        default=32,
+        help="FEM solve budget of a new session (a saved session keeps its own "
+        "unless --extend-budget is given)",
     )
     ag_inv.add_argument(
-        "--max-dofs",
-        type=int,
-        default=None,
-        help="DOF cap for this call (default: the project's, 150000 for a new one)",
+        "--extend-budget",
+        action="store_true",
+        help="when resuming a saved session, grant --max-fem-solves more FEM solves "
+        "on top of what it spent (recorded in the ledger)",
     )
+    ag_inv.add_argument("--max-dofs", type=int, default=150_000)
     ag_inv.add_argument("--output", type=Path, default=None)
     ag_inv.add_argument(
         "--client",
