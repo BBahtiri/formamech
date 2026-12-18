@@ -136,7 +136,10 @@ def test_check_passes_and_spends_what_it_said(checked) -> None:  # type: ignore[
     h, env = checked
     doc = env.result
     assert doc["verdict"] == "PASS"
-    assert doc["claim"]["verification_tier"] == "HYPERCIRCLE_CERTIFIED"
+    # The recovered stress is not in equilibrium, so the energy interval is an
+    # estimate and the claim stays at discrete FEM verification.
+    assert doc["claim"]["verification_tier"] == "DISCRETE_FEM_VERIFIED"
+    assert doc["tier1_25"]["static_admissibility"]["admissible"] is False
     assert doc["claim"]["experimental_validation_tier"] == "UNVALIDATED"
     assert h.fem_solves_used == 3
     assert env.receipt_sha256 == doc["receipt_sha256"]

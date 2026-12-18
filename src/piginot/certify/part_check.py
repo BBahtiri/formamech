@@ -8,7 +8,10 @@ elsewhere?* It runs, in order:
 1. a pre-assembly mesh health gate and the Tier 0 admissibility checks (converged,
    ``det F > 0``, exact clamp, no TET4 incompressibility locking),
 2. the exact nonlinear 3D FEM solve under the nominal load,
-3. the Tier 1.25 Prager-Synge certificate on the nominal field,
+3. the Tier 1.25 Prager-Synge certificate on the nominal field. It passes only when
+   the stress behind its upper side is measured to be in equilibrium with the loads;
+   otherwise its energy interval is reported as an estimate and the claim stays at
+   discrete FEM verification,
 4. two held-out solves: the load scaled by an overload factor, and the load vectors
    turned by a fixed angle about one deterministic axis,
 5. optionally, ranked face-normal sensitivities when the part does not pass.
@@ -55,8 +58,8 @@ SensitivityMode = Literal["auto", "always", "never"]
 
 SCOPE_STATEMENT: Final = (
     "Numerical agreement with the discrete FEM model of this part under the stated "
-    "brief. The Tier 1.25 certificate encloses the strain energy of that model; the "
-    "safety factor rests on the peak stress of the FEM solution on this mesh, which is "
+    "brief. A passed Tier 1.25 certificate encloses the linear-elastic strain energy; "
+    "one that did not pass gives an estimate, not a bound. The safety factor rests on the peak stress of the FEM solution on this mesh, which is "
     "a local value the certificate does not bound. It is not an experimental "
     "validation, not a regulatory certificate and not a fatigue or buckling assessment."
 )
@@ -614,6 +617,7 @@ def run_part_check(
     cre_doc: dict[str, Any] | None = None
     cre_passed = False
     cre_evidence: Any = None
+    cre_admissibility: dict[str, Any] | None = None
     hotspot: dict[str, Any] | None = None
     sens_doc: dict[str, Any] | None = None
     warnings: list[str] = []
@@ -668,12 +672,15 @@ def run_part_check(
             nominal.nodal_displacement,
             youngs_modulus_mpa=float(youngs_modulus_mpa),
             poisson_ratio=float(poisson_ratio),
+            traction_bcs=traction_bcs,
+            dirichlet_bcs=dirichlet_bcs,
             qoi_name="total_strain_energy",
             qoi_unit="mJ",
         )
         cre_passed = bool(cre.bound.passed_tolerance)
         cre_doc = cre.bound.document()
         cre_evidence = cre.to_cre_evidence()
+        cre_admissibility = cre.static_admissibility.document()
 
         hot_tag, hot_node, hot_xyz = _locate_hotspot_face(
             mesh, nominal.nodal_von_mises_mpa, face_map
@@ -699,7 +706,16 @@ def run_part_check(
                 "traction over a face makes stress at its edge depend on the mesh; "
                 "check it with a smaller mesh size."
             )
-        if not cre_passed:
+        if not cre_passed and not cre.bound.admissibility.passed:
+            warnings.append(
+                "The Tier 1.25 energy interval is an estimate, not a bound: the "
+                "recovered stress behind its upper side is not in equilibrium with the "
+                "loads (its traction on the faces is off by up to "
+                f"{100.0 * cre.static_admissibility.relative_neumann_violation:.0f}% "
+                "of the peak stress), so the claim stays at discrete FEM verification. "
+                "A finer mesh does not change this."
+            )
+        elif not cre_passed:
             warnings.append(
                 "The Tier 1.25 certificate did not reach its tolerance on this mesh, so "
                 "the claim stays at discrete FEM verification."
@@ -892,7 +908,11 @@ def run_part_check(
         "tier0": tier0,
         "tier1_25": None
         if cre_doc is None
-        else {"passed_tolerance": cre_passed, "bound": cre_doc},
+        else {
+            "passed_tolerance": cre_passed,
+            "bound": cre_doc,
+            "static_admissibility": cre_admissibility,
+        },
         "scenarios": [o.document() for o in outcomes],
         "hotspot": hotspot,
         "sensitivities": sens_doc,
