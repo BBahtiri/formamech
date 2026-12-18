@@ -198,13 +198,15 @@ def test_parity_and_latency_are_measured_with_a_compiler(tmp_path: Path) -> None
     parity, lat = m["parity"], m["latency"]
     assert isinstance(parity, dict) and isinstance(lat, dict)
     assert parity["passed"] is True
-    assert parity["native_compiler_used"] in ("gcc", "clang")
+    # The compiler is named as found on the path: "gcc.EXE" on Windows.
+    assert Path(str(parity["native_compiler_used"])).stem.lower() in ("gcc", "clang")
     assert parity["max_abs_error"] <= 1e-8
     assert lat["measured"] is True
     for key in ("eval", "eval_and_filter"):
         t = lat[key]
         assert 0.0 < t["min_us"] <= t["median_us"] <= t["p99_us"] < 1.0e4
     assert lat["flags"] == ["-std=c99", "-O2", "-Wall", "-Wextra"]
+    assert lat["compiler"].lower() in ("gcc", "clang")
     # The benchmark executable is removed; its source stays so the user can time the target.
     out = tmp_path / "out" / "c99"
     assert (out / "bench.c").is_file()

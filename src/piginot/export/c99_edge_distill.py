@@ -387,7 +387,7 @@ def measure_c99_latency(
         "eval_and_filter": _stats(samples["filter"]),
         "batches": batches,
         "calls_per_batch": repeats,
-        "compiler": Path(cc).name,
+        "compiler": Path(cc).stem,
         "compiler_version": first_line[0] if first_line else "",
         "flags": flags,
         "machine": machine,
