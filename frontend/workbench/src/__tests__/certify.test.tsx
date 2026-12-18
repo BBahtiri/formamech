@@ -21,7 +21,7 @@ const entry = (index: number, capability: string, ok = true, extra: Record<strin
   timestamp_utc: "2026-12-08T10:00:00Z",
   wall_time_s: 1.25,
   receipt_sha256: ok ? "ab".repeat(32) : null,
-  entry_sha256: "cd".repeat(32),
+  entry_sha256: String(index).padStart(64, "c"),
   arguments: {},
   artifact_paths: [],
   ...extra,
@@ -172,6 +172,21 @@ describe("LedgerPanel and ReadinessCard", () => {
     wrap(<LedgerPanel />);
     expect(await screen.findByText("hash chain broken")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("entry 2 hash mismatch");
+  });
+
+  it("lists chain restarts from older sessions without calling them broken", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/ledger/verify")) return json({ ok: true, errors: [], restarts: [3] });
+        if (url.includes("/ledger")) return json({ total: entries.length, offset: 0, entries });
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+    wrap(<LedgerPanel />);
+    expect(await screen.findByText(/hash chain intact, 3 entries/)).toBeInTheDocument();
+    expect(screen.getByText(/started a new chain when another session opened this project \(at entry 3\)/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("readiness is not ready without a sign-off and links to certify", async () => {

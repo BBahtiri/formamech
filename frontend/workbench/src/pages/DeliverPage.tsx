@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { BushingLink } from "../components/BushingLink";
 import { CapabilityTool } from "../components/CapabilityTool";
 import { ExportCard } from "../components/ExportCard";
@@ -44,6 +45,14 @@ export function DeliverPage() {
           </section>
           <section className="stack">
             <h2>Hand a compliant link to a robot simulator</h2>
+            <div className="banner" role="note">
+              <span className="eyebrow">Whole robot</span>
+              <span>
+                To hand over your robot with the part on it, measure the part&apos;s six-axis stiffness, export the robot to
+                URDF, MJCF and USD with a read-back check, and generate a ROS 2 safety node as a package you can build.{" "}
+                <Link to="/p/robotics?controller=robot">Open Your robot on Robotics</Link>
+              </span>
+            </div>
             <CapabilityTool
               key={k ? `k-${solve?.jobId}` : "placeholder"}
               capability="export.mujoco_compliance"
@@ -86,7 +95,8 @@ export function DeliverPage() {
                 <>
                   Writes the interface contract of a safety node: which topics it listens to and publishes, the message
                   types, the control rate and what it does when it cannot vouch for a command. It is a specification to
-                  implement against, not generated code.
+                  implement against, not generated code. For a node you can build and run, with your robot&apos;s joint
+                  limits, use step 8 under Your robot on <Link to="/p/robotics?controller=robot">Robotics</Link>.
                 </>
               }
               initial={{ node_name: "grip_guard", control_rate_hz: 200, output_dir: "exports/ros2" }}

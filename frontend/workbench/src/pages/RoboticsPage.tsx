@@ -21,7 +21,9 @@ import {
 } from "../components/RobotResults";
 import { SafetyExplorer } from "../components/SafetyExplorer";
 import { isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
+import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { SoftRobotCards } from "../components/SoftRobotCards";
+import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
 import { Tabs } from "../kit";
 import { PageView } from "./PageView";
 
@@ -227,22 +229,38 @@ function YourRobot() {
         view={(r) => (isRobotPose(r) ? <RobotPoseView result={r} /> : null)}
       />
       <CapabilityTool
+        capability="robotics.part_interface_stiffness"
+        title="3. Measure how stiff your part is (optional)"
+        intro={
+          <>
+            A linear FEM of the part from the Geometry page: the faces its design brief clamps hold it, and the loaded faces
+            move as one rigid interface in each of six directions. You get the 6x6 stiffness and six springs at the
+            part&apos;s elastic centre, which the mount and the exports below can carry into MuJoCo and Isaac. Material from
+            the brief unless you give one.
+          </>
+        }
+        initial={{}}
+        runLabel="Measure the stiffness"
+        view={(r) => (isPartStiffness(r) ? <PartStiffnessView result={r} /> : null)}
+      />
+      <CapabilityTool
         capability="robotics.mount_part_on_robot"
-        title="3. Mount your part on the robot"
+        title="4. Mount your part on the robot"
         intro={
           <>
             Uses the 3D mesh of this project from the Geometry page: its exact volume, mass, centre of mass and inertia at
-            the density you give (steel about 7850, aluminium 2700, PLA 1240 kg/m³), fixed to the tool link unless you name
-            another. The pose check and the controllers then carry the part as a rigid payload.
+            the density of the design brief&apos;s material, or the density you give here (steel about 7850, aluminium 2700,
+            PLA 1240 kg/m³), fixed to the tool link unless you name another. The pose check and the controllers then carry the part as a rigid payload. Switch on compliant to
+            record the springs from step 3 for the exports.
           </>
         }
-        initial={{ density_kg_m3: 2700, offset_mm: [0, 0, 0], rpy_deg: [0, 0, 0] }}
+        initial={{ offset_mm: [0, 0, 0], rpy_deg: [0, 0, 0], compliant: false }}
         runLabel="Mount the part"
         view={(r) => (isRobotMount(r) ? <RobotMountView result={r} /> : null)}
       />
       <CapabilityTool
         capability="control.robot_reach_clik"
-        title="4. Reach a target around an obstacle"
+        title="5. Reach a target around an obstacle"
         intro={
           <>
             The closed-loop IK controller of the tendon arm, on this robot&apos;s exact Jacobian and inside its joint limits.
@@ -263,7 +281,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="control.robot_mpc_track"
-        title="5. Drive it with MPC behind the safety filter"
+        title="6. Drive it with MPC behind the safety filter"
         intro={
           <>
             Torque MPC on the robot&apos;s rigid-body dynamics, within the joints&apos; effort limits. In the example the
@@ -286,6 +304,35 @@ function YourRobot() {
         }}
         runLabel="Run the controller"
         view={(r) => (isRobotMpc(r) ? <RobotMpcView run={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="export.robot_model"
+        title="7. Export the robot to MuJoCo, Isaac and ROS"
+        intro={
+          <>
+            Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
+            effort limits and the part&apos;s surface mesh. A part mounted as compliant hangs on its six springs in MJCF and
+            USD. The URDF and MJCF files are read back and their dynamics compared with the robot here. Switch on part only
+            to export just the part, held by a fixed mount, for your own scene.
+          </>
+        }
+        initial={{ formats: ["urdf", "mjcf", "usd"], part_only: false, damping_ratio: 0.05 }}
+        runLabel="Export"
+        view={(r) => (isRobotExport(r) ? <RobotExportView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="export.ros2_robot_safety_package"
+        title="8. Generate a ROS 2 safety node"
+        intro={
+          <>
+            A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside
+            the limits above, less a margin, and within each joint&apos;s speed limit, and holds the last safe target when
+            commands or joint states stop. Kinematic limits only; it is not a certified safety function.
+          </>
+        }
+        initial={{ control_rate_hz: 250, margin_fraction: 0.02 }}
+        runLabel="Generate the package"
+        view={(r) => (isRos2Package(r) ? <Ros2PackageView result={r} /> : null)}
       />
     </div>
   );
