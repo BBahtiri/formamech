@@ -618,6 +618,7 @@ def run_part_check(
     cre_passed = False
     cre_evidence: Any = None
     cre_admissibility: dict[str, Any] | None = None
+    cre_dual: dict[str, Any] | None = None
     hotspot: dict[str, Any] | None = None
     sens_doc: dict[str, Any] | None = None
     warnings: list[str] = []
@@ -706,14 +707,22 @@ def run_part_check(
                 "traction over a face makes stress at its edge depend on the mesh; "
                 "check it with a smaller mesh size."
             )
-        if not cre_passed and not cre.bound.admissibility.passed:
+        cre_dual = cre.dual_stress_document()
+        if not cre_passed and cre.dual_stress_method == "recovered":
+            why = cre.dual_stress_note or "no balanced stress was built"
             warnings.append(
-                "The Tier 1.25 energy interval is an estimate, not a bound: the "
-                "recovered stress behind its upper side is not in equilibrium with the "
-                "loads (its traction on the faces is off by up to "
+                "The Tier 1.25 energy interval is an estimate, not a bound: a stress "
+                f"in exact balance with the loads could not be built here ({why}), so "
+                "its upper side uses a recovered stress whose traction on the faces is "
+                "off by up to "
                 f"{100.0 * cre.static_admissibility.relative_neumann_violation:.0f}% "
-                "of the peak stress), so the claim stays at discrete FEM verification. "
-                "A finer mesh does not change this."
+                "of the peak stress. The claim stays at discrete FEM verification."
+            )
+        elif not cre_passed and not cre.bound.admissibility.passed:
+            warnings.append(
+                "The Tier 1.25 energy interval is an estimate, not a bound: the stress "
+                "behind its upper side failed the balance check, so the claim stays at "
+                "discrete FEM verification."
             )
         elif not cre_passed:
             warnings.append(
@@ -912,6 +921,7 @@ def run_part_check(
             "passed_tolerance": cre_passed,
             "bound": cre_doc,
             "static_admissibility": cre_admissibility,
+            "dual_stress": cre_dual,
         },
         "scenarios": [o.document() for o in outcomes],
         "hotspot": hotspot,

@@ -165,6 +165,14 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "piginot.certify.hypercircle_3d_bridge",
         "certify_3d_elasticity_cre",
     ),
+    "EquilibratedStress3D": (
+        "piginot.certify.equilibrated_stress_3d",
+        "EquilibratedStress3D",
+    ),
+    "equilibrate_stress_3d": (
+        "piginot.certify.equilibrated_stress_3d",
+        "equilibrate_stress_3d",
+    ),
     "compute_bc_layout_descriptor_3d": (
         "piginot.certify.regime_guards",
         "compute_bc_layout_descriptor_3d",
@@ -277,9 +285,11 @@ __all__ = (
     "TrustReceipt",
     "TrustStatus",
     "VerificationTier",
+    "EquilibratedStress3D",
     "build_cad_trust_report",
     "certify",
     "certify_3d_elasticity_cre",
+    "equilibrate_stress_3d",
     "certify_hypercircle",
     "certify_with_correction",
     "check_newton_kantorovich_contraction",

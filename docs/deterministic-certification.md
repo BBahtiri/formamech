@@ -88,11 +88,53 @@ and the Precision Dial call.
   the mismatch with the applied traction on every boundary face (loaded faces carry their traction, free faces
   zero, supported components are skipped). The residuals are divided by the largest stress (the divergence is first
   multiplied by the cell size) and passed to the admissibility audit with a relative tolerance of `1e-6`.
-- **With no equilibrated stress, the interval is an estimate.** Without `equilibrated_stress_voigt` the bridge uses
-  a volume-weighted nodal average of the cells' stresses. That stress is continuous but not in equilibrium, so the
-  audit fails (`SPECIFICATION_CHECK_FAILED`), `passed_tolerance` is false, and the interval must be read as an
-  error estimate. A caller can supply an equilibrated stress, constant `(E, 6)` or linear per cell `(E, 4, 6)`; it
-  passes only if the measurement agrees.
+- **The lower side holds for any admissible field.** It is the potential energy bound `l(v) - a(v, v)/2` of
+  the field `v` it was given, with its held components set exactly to their prescribed values (the largest change
+  is reported as `held_components_shift_mm`). It holds whether `v` is a Galerkin solution, a finite-strain solve
+  or a surrogate's prediction; a poorer `v` only lowers it.
+- **The upper side uses a stress built in exact balance with the loads.** By default the bridge builds one
+  (`piginot.certify.equilibrated_stress_3d.equilibrate_stress_3d`) and the interval is
+  `[l(v) - a(v, v)/2, 1/2 |sigma*|^2]`, the potential and complementary energy bounds of the linear-elastic strain
+  energy. The construction:
+
+    1. A linear-elastic Galerkin solve on the same mesh (one sparse factorisation).
+    2. Element-equilibrated tractions on every face (Ladeveze's node-by-node patch systems), so that each cell is
+       loaded by a balanced set of polynomial tractions of the element's degree (1 on `TET4`, 2 on `TET10`).
+    3. In each cell, a composite equilibrium element: the cell is split at its centroid into four tetrahedra
+       (Alfeld split), and a piecewise polynomial stress of that degree with zero divergence, continuous traction
+       between the four pieces and exactly those face tractions is taken (double contravariant Piola map, so the
+       reference element is computed once).
+    4. The complementary energy is then lowered by conjugate gradients over balanced traction patterns around
+       each edge, so every iterate stays in balance. Lowering it only tightens the upper side.
+
+  The measured residuals of the result are rounding level (about `1e-14` of the peak stress), so the audit
+  passes and the claim can read `HYPERCIRCLE_CERTIFIED`. On a cantilever (24 x 10 x 8 mm, `E = 70 GPa`,
+  `nu = 0.3`, clamped at one end and loaded with 5 MPa across the other) the intervals from successive meshes
+  are nested:
+
+    | Mesh | Cells | Interval (mJ) | Half width | Build time |
+    |---|---:|---|---:|---:|
+    | `TET4` | 768 | [9.70, 13.18] | 15.2 % | 1 s |
+    | `TET4` | 6 144 | [11.93, 13.13] | 4.8 % | 12 s |
+    | `TET4` | 49 152 | [12.74, 13.10] | 1.4 % | 115 s |
+    | `TET10` | 96 | [12.77, 13.14] | 1.5 % | 0.5 s |
+    | `TET10` | 768 | [12.98, 13.11] | 0.46 % | 5 s |
+    | `TET10` | 6 144 | [13.05, 13.09] | 0.17 % | 46 s |
+
+  Times are one CPU core. A coarse `TET10` mesh gives a tighter interval for less work than a fine `TET4` mesh.
+- **Where no balanced stress is built, the interval is an estimate and the report says why.** The construction
+  covers straight-sided `TET4` and `TET10` cells, supports that hold components at zero, and no body force.
+  FormaMech's STEP import meshes `TET10` with straight edges, so parts with curved CAD faces are covered. A `TET10`
+  mesh with curved cells (mid-edge nodes moved onto a curved surface, as other meshers do), a support that prescribes a
+  non-zero displacement, other cell types or a mesh over `MAX_EQUILIBRATION_CELLS` (60 000) cells fall back to a
+  volume-weighted nodal average of the cells' stresses. That stress is not in equilibrium, so the audit fails
+  (`SPECIFICATION_CHECK_FAILED`), `passed_tolerance` is false, and the reason is in `dual_stress_note`
+  (`tier1_25.dual_stress.note` in a part check report). `equilibrate=False` asks for the fallback. A caller can
+  also supply a stress, constant `(E, 6)` or linear per cell `(E, 4, 6)`; it passes only if the measurement
+  agrees.
+- **What it certifies.** The interval encloses the strain energy of the linear-elastic model of the part. The
+  part check solves a compressible Neo-Hookean model equal to it at small strain, so at small strain the two
+  energies agree; the certificate says nothing about large-strain effects or about the peak stress.
 
 !!! warning "Before this check"
     Until December 2026 the 3D bridge read only the corner nodes of `TET10` cells and passed zero for the

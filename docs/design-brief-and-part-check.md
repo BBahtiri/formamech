@@ -227,7 +227,7 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
 !!! warning "Numerical verification, not experimental validation"
     A PASS means: *the discrete FEM model of this part, under this brief, meets the margin.* The claim reads
     `HYPERCIRCLE_CERTIFIED` only when the Tier 1.25 certificate passed, which needs a stress measured to be in
-    equilibrium with the loads; with the recovered stress it is an estimate and the claim is `DISCRETE_FEM_VERIFIED`. The claim stays at `UNVALIDATED` on the experimental side (ASME
+    equilibrium with the loads. The check builds such a stress on straight-sided `TET4` and `TET10` meshes; where it cannot (curved `TET10` cells, a support that moves, a mesh over 60 000 cells) the interval is an estimate, the report gives the reason in `tier1_25.dual_stress.note`, and the claim is `DISCRETE_FEM_VERIFIED`. The claim stays at `UNVALIDATED` on the experimental side (ASME
     V&V 10). Specifically:
 
     - **The Tier 1.25 certificate bounds the strain energy, not the peak stress.** The safety factor rests on the
