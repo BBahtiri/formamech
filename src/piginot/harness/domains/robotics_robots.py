@@ -524,6 +524,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             horizon=int(args.get("horizon", 12)),
             filter_horizon=int(args.get("filter_horizon", 15)),
             effort_limits=args.get("effort_limits"),
+            mujoco_check=bool(args.get("mujoco_check", False)),
         )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
@@ -542,7 +543,9 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "link origins above floor_z_mm and outside the keep-out sphere and, with "
                 "self_collision, the robot's links apart (capsules around the collision shapes of "
                 "the robot file, such as an arm and the torso); the unfiltered run "
-                "is returned alongside for comparison. Robots whose file gives no effort limits "
+                "is returned alongside for comparison. mujoco_check replays both runs in "
+                "MuJoCo (optional extra sim-mujoco) as an independent check of the dynamics. "
+                "Robots whose file gives no effort limits "
                 "need effort_limits. Runs about 10 to 60 s with the filter."
             ),
             input_schema={
@@ -566,6 +569,15 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "floor_z_mm": {"type": "number"},
                     "keep_out_center_mm": _VEC3,
                     "keep_out_radius_mm": {"type": "number", "exclusiveMinimum": 0.0},
+                    "mujoco_check": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "Replay both runs' torques in MuJoCo from the same start and say "
+                            "how far the joint and tool paths drift apart: an independent check "
+                            "of the dynamics. Needs pip install 'formamech[sim-mujoco]'."
+                        ),
+                    },
                     "self_collision": {
                         "type": "boolean",
                         "default": True,

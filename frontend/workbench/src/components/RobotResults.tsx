@@ -524,6 +524,11 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
               <StatusBadge tone={loop.violated ? "refused" : "ok"}>{loop.violated ? "crossed the safe limit" : "stayed clear"}</StatusBadge>
             ) : null}
             {selfChecked && loop.self_collided ? <StatusBadge tone="refused">touched itself</StatusBadge> : null}
+            {run.mujoco_replay ? (
+              <StatusBadge tone={run.mujoco_replay.agrees ? "ok" : "fallback"}>
+                {run.mujoco_replay.agrees ? "MuJoCo agrees" : "MuJoCo differs"}
+              </StatusBadge>
+            ) : null}
             {exceeded ? <StatusBadge tone="fallback">faster than a joint&apos;s speed limit</StatusBadge> : null}
             {leftLimits ? <StatusBadge tone="fallback">left a joint&apos;s range</StatusBadge> : null}
           </div>
@@ -559,6 +564,15 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
                 label="Closest between its own links"
                 value={`${formatNumber(loop.min_self_clearance_mm ?? 0)} mm`}
                 hint={`${bare?.min_self_clearance_mm != null ? `${formatNumber(bare.min_self_clearance_mm)} mm without the filter; ` : ""}${run.self_collision.pairs_checked} link pairs checked as capsules`}
+              />
+            </Card>
+          ) : null}
+          {run.mujoco_replay ? (
+            <Card>
+              <Stat
+                label="Replayed in MuJoCo"
+                value={<span className="mono">{`${formatNumber(run.mujoco_replay.max_tool_difference_mm)} mm`}</span>}
+                hint={`largest gap between the two tool paths, same torques open loop; MuJoCo ${run.mujoco_replay.runs.closed_loop?.mujoco_version ?? ""}, ${run.mujoco_replay.runs.closed_loop?.steps ?? 0} steps; agreement means within ${formatNumber(run.mujoco_replay.agreement_tolerance_mm)} mm`}
               />
             </Card>
           ) : null}
@@ -660,7 +674,10 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
           </Button>
           <ReceiptChip sha={run.receipt_sha256} />
         </div>
-        <EpistemicBanner>{run.scope}</EpistemicBanner>
+        <EpistemicBanner>
+          {run.scope}
+          {run.mujoco_replay ? ` ${run.mujoco_replay.scope}` : ""}
+        </EpistemicBanner>
       </div>
     </Card>
   );
