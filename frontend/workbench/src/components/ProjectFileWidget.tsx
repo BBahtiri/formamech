@@ -15,6 +15,10 @@ const HINTS: Record<string, { suffixes: string[]; bundle?: boolean }> = {
   dataset_path: { suffixes: [".json"] },
   input_path: { suffixes: [".json"] },
   robot_path: { suffixes: [".urdf", ".xml"] },
+  log_path: { suffixes: [".csv"] },
+  validation_log_path: { suffixes: [".csv"] },
+  drives_path: { suffixes: [".json"] },
+  excitation_path: { suffixes: [".json"] },
   bundle_path: { suffixes: [], bundle: true },
   bundle_dir: { suffixes: [], bundle: true },
 };

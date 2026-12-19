@@ -101,7 +101,7 @@ export function DeliverPage() {
                   Writes the interface contract of a safety node: which topics it listens to and publishes, the message
                   types, the control rate and what it does when it cannot vouch for a command. It is a specification to
                   implement against, not generated code. For a node you can build and run, with your robot&apos;s joint
-                  limits, use step 8 under Your robot on <Link to="/p/robotics?controller=robot">Robotics</Link>.
+                  limits, use step 11 under Your robot on <Link to="/p/robotics?controller=robot">Robotics</Link>.
                 </>
               }
               initial={{ node_name: "grip_guard", control_rate_hz: 200, output_dir: "exports/ros2" }}

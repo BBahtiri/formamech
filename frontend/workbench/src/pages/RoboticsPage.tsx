@@ -24,6 +24,8 @@ import { SelfCheckView } from "../components/SelfCheckResults";
 import { isSelfCheck } from "../lib/selfCheck";
 import { isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
+import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "../components/JointDriveResults";
+import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
 import { Tabs } from "../kit";
@@ -265,8 +267,54 @@ function YourRobot() {
         view={(r) => (isRobotPose(r) ? <RobotPoseView result={r} /> : null)}
       />
       <CapabilityTool
+        capability="robotics.design_joint_excitation"
+        title="3. Plan a run that reveals the drives"
+        intro={
+          <>
+            A robot file holds rigid joints at best; real drives add friction that changes with speed, the inertia of the
+            motor behind its gearbox, and a gearbox that winds up under torque. This plans a run of each joint, inside its
+            limits, that tells those apart, and writes it as a CSV for the robot&apos;s own position controller. Name the
+            joints whose gearbox stiffness you want under unload: they are centred where gravity hardly loads them, so
+            their torque crosses zero, where free play and the softest stiffness show.
+          </>
+        }
+        initial={{ unload_joints: ["shoulder_lift"], period_s: 8, periods: 2 }}
+        runLabel="Plan the run"
+        view={(r) => (isJointExcitation(r) ? <JointExcitationView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.simulate_joint_log"
+        title="4. Try it in simulation first (optional)"
+        intro={
+          <>
+            Runs the planned trajectory on this robot with drives whose values are known (made-up example drives, with a
+            harmonic drive on the joints named, or a drives file) and writes the log a real run would give, sensor noise
+            included. Fitting that log in the next step shows how close the fit comes before you spend time on the robot.
+            It steps every drive through the whole run, so it runs as a background job of about 40 seconds.
+          </>
+        }
+        initial={{ harmonic_drive_joints: ["shoulder_lift"] }}
+        runLabel="Simulate the log"
+        view={(r) => (isSimulatedJointLog(r) ? <SimulatedJointLogView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.identify_joint_drives"
+        title="5. Fit the drives from a log"
+        intro={
+          <>
+            Upload the log of the planned run (a CSV with time_s, q_ and tau_ columns per joint, and motor_ columns where
+            a motor encoder is logged), or keep the simulated one. Each joint gets its rotor inertia and friction, and its
+            gearbox stiffness where the motor side is logged, with a spread, and a verdict that says whether the log fixes
+            them. Identified joints are written into the robot, so the pose check, MPC and the exports below use them.
+          </>
+        }
+        initial={{ apply_to_robot: true }}
+        runLabel="Fit the drives"
+        view={(r) => (isJointDrivesFit(r) ? <JointDrivesFitView result={r} /> : null)}
+      />
+      <CapabilityTool
         capability="robotics.part_interface_stiffness"
-        title="3. Measure how stiff your part is (optional)"
+        title="6. Measure how stiff your part is (optional)"
         intro={
           <>
             A linear FEM of the part from the Geometry page: the faces its design brief clamps hold it, and the loaded faces
@@ -281,13 +329,13 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="robotics.mount_part_on_robot"
-        title="4. Mount your part on the robot"
+        title="7. Mount your part on the robot"
         intro={
           <>
             Uses the 3D mesh of this project from the Geometry page: its exact volume, mass, centre of mass and inertia at
             the density of the design brief&apos;s material, or the density you give here (steel about 7850, aluminium 2700,
             PLA 1240 kg/m³), fixed to the tool link unless you name another. The pose check and the controllers then carry the part as a rigid payload. Switch on compliant to
-            record the springs from step 3 for the exports.
+            record the springs from step 6 for the exports.
           </>
         }
         initial={{ offset_mm: [0, 0, 0], rpy_deg: [0, 0, 0], compliant: false }}
@@ -296,7 +344,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="control.robot_reach_clik"
-        title="5. Reach a target around an obstacle"
+        title="8. Reach a target around an obstacle"
         intro={
           <>
             The closed-loop IK controller of the tendon arm, on this robot&apos;s exact Jacobian and inside its joint limits.
@@ -317,7 +365,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="control.robot_mpc_track"
-        title="6. Drive it with MPC behind the safety filter"
+        title="9. Drive it with MPC behind the safety filter"
         intro={
           <>
             Torque MPC on the robot&apos;s rigid-body dynamics, within the joints&apos; effort limits. In the example the
@@ -343,7 +391,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="export.robot_model"
-        title="7. Export the robot to MuJoCo, Isaac and ROS"
+        title="10. Export the robot to MuJoCo, Isaac and ROS"
         intro={
           <>
             Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
@@ -358,7 +406,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="export.ros2_robot_safety_package"
-        title="8. Generate a ROS 2 safety node"
+        title="11. Generate a ROS 2 safety node"
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside

@@ -3,7 +3,7 @@
 Once your robot is in the project and your part is mounted on it
 ([Bring your own robot](bring-your-own-robot.md)), FormaMech can hand both on to the tools you
 simulate and run them in: MuJoCo, Isaac Sim or Newton, and ROS 2. Three capabilities do it, on the
-Robotics page (**Controllers → Your robot**, steps 3, 7 and 8), the CLI, the MCP server and the SDK.
+Robotics page (**Controllers → Your robot**, steps 6, 10 and 11), the CLI, the MCP server and the SDK.
 
 | Capability | What it does |
 |---|---|

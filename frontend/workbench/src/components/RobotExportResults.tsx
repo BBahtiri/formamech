@@ -92,7 +92,7 @@ export function PartStiffnessView({ result }: { result: PartStiffness }) {
           </table>
           <p className="muted">Translations in mm and rotations in rad; forces in N and moments in N mm. Hover a value for its unit.</p>
         </details>
-        <p className="muted">Next: mount the part with “compliant” on in step 4, then export the robot or the part alone in step 7.</p>
+        <p className="muted">Next: mount the part with “compliant” on in step 7, then export the robot or the part alone in step 10.</p>
         <div className="row">
           <ReceiptChip sha={result.receipt_sha256} />
           <span className="chip mono" title={result.mesh_sha256}>
