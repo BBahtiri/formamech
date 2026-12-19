@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import {
   RobotFigure,
+  RobotGripView,
   RobotImportView,
   RobotMountView,
   RobotMpcView,
@@ -13,18 +14,20 @@ import {
 import { hintFor } from "../components/ProjectFileWidget";
 import { capabilityLabel } from "../lib/labels";
 import {
+  type RobotGrip,
   type RobotImport,
   type RobotMount,
   type RobotMpc,
   type RobotPose,
   type RobotReach,
+  isRobotGrip,
   isRobotImport,
   isRobotMpc,
   isRobotPose,
   isRobotReach,
   projectSegments,
 } from "../lib/robotics";
-import { runsAsJob } from "../lib/run";
+import { formatNumber, runsAsJob } from "../lib/run";
 // Real outputs of the Python runs on the demo arm (tests/robotics/test_robot_fixture.py keeps them current).
 import fixture from "./robotResults.fixture.json";
 
@@ -32,6 +35,7 @@ const imp = fixture.imp as unknown as RobotImport;
 const pose = fixture.pose as unknown as RobotPose;
 const reach = fixture.reach as unknown as RobotReach;
 const mpc = fixture.mpc as unknown as RobotMpc;
+const grip = fixture.grip as unknown as RobotGrip;
 
 const wrap = (node: React.ReactNode) =>
   render(
@@ -101,6 +105,114 @@ describe("bring your own robot", () => {
     expect(container.querySelectorAll("rect[fill='var(--danger-tint)']")).toHaveLength(1);
   });
 
+  it("says when the filter's hold had to be softened, and stays quiet when it did not", () => {
+    wrap(<RobotMpcView run={mpc} />);
+    expect(screen.queryByText("Filter's hold softened")).not.toBeInTheDocument();
+    wrap(<RobotMpcView run={{ ...mpc, backup_gain_scale: 0.64 }} />);
+    expect(screen.getByText("Filter's hold softened")).toBeInTheDocument();
+    expect(screen.getByText("64% of the gains")).toBeInTheDocument();
+  });
+
+  it("shows self-collision only for robots whose file has collision shapes", () => {
+    // The demo arm has none, so nothing is claimed about it.
+    wrap(<RobotPoseView result={pose} />);
+    expect(screen.queryByText("Closest between its own links")).not.toBeInTheDocument();
+    expect(screen.queryByText("touches itself")).not.toBeInTheDocument();
+    const touching = {
+      pairs_checked: 329,
+      pairs_touching_at_home: ["left_shoulder_roll_link / torso_link"],
+      pairs_touching_at_start: [],
+      shape_sources: { collision: 31, unread_mesh: 0 },
+      min_clearance_mm: -12.5,
+      closest_links: ["torso_link", "left_elbow_link"],
+      at_step: 4,
+      first_contact_step: 3,
+      in_collision: true,
+    };
+    wrap(<RobotPoseView result={{ ...pose, self_collision: touching }} />);
+    expect(screen.getByText("touches itself")).toBeInTheDocument();
+    expect(screen.getByText("-12.5 mm")).toBeInTheDocument();
+    expect(screen.getByText(/torso_link and left_elbow_link; 329 link pairs checked as capsules, 1 touching by design left out/)).toBeInTheDocument();
+    wrap(<RobotReachView run={{ ...reach, self_collision: touching }} />);
+    expect(screen.getByText("touches itself at update 3")).toBeInTheDocument();
+  });
+
+  it("charts the clearance between the robot's own links when the MPC filter keeps them apart", () => {
+    const checks = { pairs_checked: 329, pairs_touching_at_home: [], pairs_touching_at_start: [], shape_sources: { collision: 31, unread_mesh: 0 } };
+    const run: RobotMpc = {
+      ...mpc,
+      self_collision: { checked: true, ...checks },
+      closed_loop: { ...mpc.closed_loop, self_clearance_mm: [40, 10, 0.8], min_self_clearance_mm: 0.8, self_collided: false },
+      unfiltered: mpc.unfiltered && { ...mpc.unfiltered, self_clearance_mm: [40, 5, -8.5], min_self_clearance_mm: -8.5, self_collided: true },
+    };
+    wrap(<RobotMpcView run={mpc} />);
+    expect(screen.queryByRole("img", { name: /Clearance between the robot's own links over time/ })).not.toBeInTheDocument();
+    wrap(<RobotMpcView run={run} />);
+    expect(screen.getByText("0.8 mm")).toBeInTheDocument();
+    expect(screen.getByText(/-8.5 mm without the filter; 329 link pairs checked as capsules/)).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Clearance between the robot's own links over time/ })).toBeInTheDocument();
+  });
+
+  it("says whether the grip holds, the squeeze it needs and how much of the soft pad slips", () => {
+    expect(isRobotGrip(grip)).toBe(true);
+    expect(isRobotGrip(mpc)).toBe(false);
+    wrap(<RobotGripView grip={grip} />);
+    expect(screen.getByText("holds by friction")).toBeInTheDocument();
+    expect(screen.getByText("pad holds")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Forces at each contact" })).toBeInTheDocument();
+    expect(screen.getByText("Smallest grip force that holds")).toBeInTheDocument();
+    expect(screen.getByText(`${formatNumber(grip.min_grasp_force_n ?? 0)} N per contact`)).toBeInTheDocument();
+    expect(screen.getByText("Half the pad slips at")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Tangential force on the pad as it is sheared/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download as CSV" })).toBeInTheDocument();
+    expect(screen.getByText(/equal-share|share the rest of the load equally/)).toBeInTheDocument();
+  });
+
+  it("says why the pad was not checked when the grip already slips", () => {
+    const slipping: RobotGrip = {
+      ...grip,
+      holds: false,
+      tactile: { available: false, reason: "the grip already slips as a whole at this force", fem_solves: 0 },
+    };
+    wrap(<RobotGripView grip={slipping} />);
+    expect(screen.getByText("slips")).toBeInTheDocument();
+    expect(screen.getByText("not run")).toBeInTheDocument();
+    expect(screen.getByText(/already slips as a whole/)).toBeInTheDocument();
+  });
+
+  it("says how closely MuJoCo reproduced the run when it was replayed there", () => {
+    wrap(<RobotMpcView run={mpc} />);
+    expect(screen.queryByText("Replayed in MuJoCo")).not.toBeInTheDocument();
+    const replayRun = {
+      steps: 25,
+      max_joint_difference: [1e-10, 0, 0, 0, 0, 0],
+      worst_joint: "shoulder_pan",
+      max_joint_difference_any: 1e-10,
+      tool_difference_mm: [0, 3.5e-10],
+      max_tool_difference_mm: 3.5e-10,
+      mujoco_joint_positions: [],
+      mjcf_sha256: "ab".repeat(32),
+      mujoco_version: "4.2.0",
+    };
+    const run: RobotMpc = {
+      ...mpc,
+      mujoco_replay: {
+        schema: "formamech.robot-mujoco-replay-v1",
+        runs: { closed_loop: replayRun },
+        max_tool_difference_mm: 3.5e-10,
+        agrees: true,
+        agreement_tolerance_mm: 1,
+        joint_units: ["deg"],
+        scope: "Replayed open loop in MuJoCo.",
+      },
+    };
+    wrap(<RobotMpcView run={run} />);
+    expect(screen.getByText("Replayed in MuJoCo")).toBeInTheDocument();
+    expect(screen.getByText("MuJoCo agrees")).toBeInTheDocument();
+    expect(screen.getByText("3.50e-10 mm")).toBeInTheDocument();
+    expect(screen.getByText(/MuJoCo 4.2.0, 25 steps/)).toBeInTheDocument();
+  });
+
   it("shows the mounted part's mass", () => {
     const mount: RobotMount = {
       schema: "formamech.robot-mounted-part-v1",
@@ -138,5 +250,7 @@ describe("bring your own robot", () => {
     expect(runsAsJob({ name: "control.robot_mpc_track", cost_class: "ZERO_SOLVE" })).toBe(true);
     expect(runsAsJob({ name: "control.robot_reach_clik", cost_class: "ZERO_SOLVE" })).toBe(false);
     expect(capabilityLabel("robotics.import_robot")).toBe("Import your robot (URDF, MJCF)");
+    expect(capabilityLabel("robotics.robot_grasp_check")).toBe("Check a grip with your robot");
+    expect(runsAsJob({ name: "robotics.robot_grasp_check", cost_class: "SOLVER_ORACLE" })).toBe(true);
   });
 });

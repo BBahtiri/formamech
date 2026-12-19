@@ -12,6 +12,9 @@ step works on the same model and can prove it by its hash:
   tendon arm, around an optional obstacle.
 * ``control.robot_mpc_track`` drives the robot with torque MPC behind the rollout safety filter,
   with an uncertain payload, and compares with the unfiltered controller.
+* ``robotics.robot_grasp_check`` checks whether two or more contacts on the robot's links (two
+  fingertips, both hands) hold an object by friction, with the joint torques for that grasp and an
+  optional tactile-pad FEM check of partial slip.
 """
 
 from __future__ import annotations
@@ -47,7 +50,61 @@ _TOOL_LINK = {
     "maxLength": 128,
     "description": "Link whose origin is the tool point. Default: the end of the longest chain.",
 }
+_LOCKED = {
+    "type": "object",
+    "additionalProperties": {"type": "number"},
+    "maxProperties": 64,
+    "description": (
+        "Joints held still for this run, by name, at a position in degrees (mm for sliders). "
+        "They become fixed joints, so joint position lists then cover only the joints that "
+        "still move, in joint order (the result lists them as joint_names)."
+    ),
+}
+_FREE = {
+    "type": "array",
+    "items": {"type": "string", "maxLength": 128},
+    "maxItems": 64,
+    "description": (
+        "Only these joints move; every other joint is held at its value in locked_joints, or "
+        "at home when it has none. For a humanoid on a stand: the joints of one arm."
+    ),
+}
 ROBOTS_DIR = "robots"
+
+
+def _apply_locks(
+    model: Any, args: Mapping[str, Any]
+) -> tuple[Any, list[dict[str, Any]]]:
+    from piginot.robotics.robot_runs import lock_joints_for_run
+
+    free = args.get("free_joints")
+    return lock_joints_for_run(
+        model,
+        locked_joints=args.get("locked_joints"),
+        free_joints=None if free is None else [str(n) for n in free],
+    )
+
+
+def _finish(
+    ctx: HarnessContext,
+    doc: dict[str, Any],
+    path: Path,
+    model: Any,
+    base_sha: str,
+    locked: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Name the saved robot and the joints held, then seal the receipt over all of it."""
+    from piginot.contracts.canonical import canonical_json_bytes
+
+    doc["robot_file"] = ctx.relative_path(path)
+    if locked:
+        doc.pop("receipt_sha256", None)
+        doc.setdefault("joint_names", [j.name for j in model.moving_joints])
+        doc["locked_joints"] = locked
+        doc["robot_file_model_sha256"] = base_sha
+        doc["receipt_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+    ctx.set_receipt(str(doc["receipt_sha256"]))
+    return doc
 
 
 def _robot_path(ctx: HarnessContext, args: Mapping[str, Any]) -> Path:
@@ -77,6 +134,33 @@ def part_density_kg_m3(args: Mapping[str, Any], ws: Any) -> float:
             "a material on the Geometry page"
         )
     return float(loaded[0].material.density_g_per_cm3) * 1000.0
+
+
+# Most FEM solves the pad check of robotics.robot_grasp_check spends (grasp.PAD_CHECK_MAX_SOLVES,
+# kept as a literal so that registering the capability does not import the robotics stack).
+_GRASP_TACTILE_SOLVES = 11
+
+
+def _brief_material(
+    ctx: HarnessContext, args: Mapping[str, Any]
+) -> tuple[float, float]:
+    """Young's modulus (MPa) and Poisson's ratio of the design brief's material."""
+    from piginot.ui.workbench_3d.brief_3d import load_design_brief
+    from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
+
+    ws_path = ctx.resolve_path(
+        str(
+            args.get("workspace_dir", ctx.state_kv.get("last_3d_workspace", "study_3d"))
+        )
+    )
+    loaded = load_design_brief(Workbench3DWorkspace(ws_path))
+    if loaded is None:
+        raise ValueError(
+            "pad_from_design_brief needs a design brief with a material on the Geometry page; "
+            "state one there or give pad_youngs_modulus_mpa and pad_poisson_ratio"
+        )
+    material = loaded[0].material
+    return float(material.youngs_modulus_mpa), float(material.poisson_ratio)
 
 
 def _load_model(ctx: HarnessContext, args: Mapping[str, Any]) -> tuple[Any, Path]:
@@ -112,6 +196,7 @@ def _safe_name(value: Any) -> str:
 
 def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     def _import(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.robotics.collision import SelfCollision
         from piginot.robotics.rigid_body import KinematicTree
         from piginot.robotics.robot_import import (
             load_builtin_robot,
@@ -133,7 +218,12 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 raise FileNotFoundError(
                     f"robot file {raw_path!r} not found in the project; upload it first"
                 )
-            model = load_robot_file(src, source_path=ctx.relative_path(src))
+            model = load_robot_file(
+                src,
+                source_path=ctx.relative_path(src),
+                fix_floating_base=bool(args.get("fix_floating_base", False)),
+                mesh_root=ctx.workspace_root,
+            )
         else:
             model = load_builtin_robot(str(builtin))
         name = _safe_name(args.get("name") or model.name)
@@ -145,6 +235,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             "schema": "formamech.robot-import-v1",
             **saved,
             "summary": summary_document(model),
+            "self_collision": SelfCollision(model, tree).summary(),
             "dynamics": {
                 "ready": not tree.massless_bodies(),
                 "massless_links": list(tree.massless_bodies()),
@@ -174,9 +265,13 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "robots/<name>.robot.json with a hash, for the pose check, part mounting and the "
                 "controllers. Fixed links are kept as frames and their mass is lumped onto the "
                 "moving body. Floating bases, ball joints, includes and entity declarations are "
-                "refused with a reason; mimic joints, transmissions, tendons and equality "
-                "constraints are imported with a warning that says what is left out. Mesh "
-                "geometry is referenced, not loaded. builtin 'demo_arm_6dof' is a 6-joint arm "
+                "refused with a reason, except that fix_floating_base pins a floating or free "
+                "root joint where the file puts it (a humanoid on a stand); mimic joints, "
+                "transmissions, tendons and equality constraints are imported with a warning "
+                "that says what is left out. Drawing meshes are referenced, not loaded; "
+                "collision meshes (STL or OBJ, found next to the robot file in the project) "
+                "are read and covered by capsules for the self-collision check, and the result "
+                "says how many link pairs are checked. builtin 'demo_arm_6dof' is a 6-joint arm "
                 "that ships with FormaMech; robot_path wins when both are given."
             ),
             input_schema={
@@ -188,6 +283,15 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     },
                     "builtin": {"type": "string", "enum": ["demo_arm_6dof"]},
                     "name": {"type": "string", "pattern": _NAME_PATTERN},
+                    "fix_floating_base": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "Pin a floating (URDF) or free (MJCF) joint on the robot's base "
+                            "where the file puts it, as if the robot were mounted on a stand. "
+                            "The robot then cannot fall or walk; a warning says so."
+                        ),
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -200,7 +304,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     def _pose(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.robotics.robot_runs import pose_report
 
-        model, path = _load_model(ctx, args)
+        saved, path = _load_model(ctx, args)
+        model, locked = _apply_locks(saved, args)
         doc = pose_report(
             model,
             joint_positions=args.get("joint_positions"),
@@ -208,9 +313,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             payload_kg=float(args.get("payload_kg", 0.0)),
             payload_offset_mm=tuple(args.get("payload_offset_mm", (0.0, 0.0, 0.0))),
         )
-        doc["robot_file"] = ctx.relative_path(path)
-        ctx.set_receipt(str(doc["receipt_sha256"]))
-        return doc
+        return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
         CapabilitySpec(
@@ -232,6 +335,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "robot": _ROBOT_ARG,
                     "joint_positions": _JOINTS,
                     "tool_link": _TOOL_LINK,
+                    "locked_joints": _LOCKED,
+                    "free_joints": _FREE,
                     "payload_kg": {
                         "type": "number",
                         "minimum": 0.0,
@@ -346,7 +451,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     def _reach(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.robotics.robot_runs import reach_target
 
-        model, path = _load_model(ctx, args)
+        saved, path = _load_model(ctx, args)
+        model, locked = _apply_locks(saved, args)
         doc = reach_target(
             model,
             target_mm=args.get("target_mm"),
@@ -363,9 +469,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 args.get("max_clearance_loss_per_step", 0.5)
             ),
         )
-        doc["robot_file"] = ctx.relative_path(path)
-        ctx.set_receipt(str(doc["receipt_sha256"]))
-        return doc
+        return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
         CapabilitySpec(
@@ -389,6 +493,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "reach_joint_positions": _JOINTS,
                     "start_joint_positions": _JOINTS,
                     "tool_link": _TOOL_LINK,
+                    "locked_joints": _LOCKED,
+                    "free_joints": _FREE,
                     "iterations": {"type": "integer", "minimum": 1, "maximum": 200},
                     "tolerance_mm": {"type": "number", "minimum": 0.01},
                     "obstacle_center_mm": _VEC3,
@@ -413,7 +519,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     def _mpc(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.robotics.robot_runs import track_with_mpc
 
-        model, path = _load_model(ctx, args)
+        saved, path = _load_model(ctx, args)
+        model, locked = _apply_locks(saved, args)
         prange = [float(v) for v in args.get("payload_range_kg", [0.0, 2.0])]
         if len(prange) != 2:
             raise ValueError("payload_range_kg must be [low, high]")
@@ -439,6 +546,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             else float(args["floor_z_mm"]),
             keep_out_center_mm=args.get("keep_out_center_mm"),
             keep_out_radius_mm=float(args.get("keep_out_radius_mm", 100.0)),
+            self_collision=bool(args.get("self_collision", True)),
             safety_filter=bool(args.get("safety_filter", True)),
             safety_margin_mm=float(args.get("safety_margin_mm", 5.0)),
             steps=int(args.get("steps", 100)),
@@ -446,10 +554,9 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             horizon=int(args.get("horizon", 12)),
             filter_horizon=int(args.get("filter_horizon", 15)),
             effort_limits=args.get("effort_limits"),
+            mujoco_check=bool(args.get("mujoco_check", False)),
         )
-        doc["robot_file"] = ctx.relative_path(path)
-        ctx.set_receipt(str(doc["receipt_sha256"]))
-        return doc
+        return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
         CapabilitySpec(
@@ -463,8 +570,12 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "safety_filter on, each torque passes the rollout safety filter of "
                 "control.mpc_track, which rolls the robot forward under the lowest, middle and "
                 "highest payload of payload_range_kg with a braking backup and keeps the moving "
-                "link origins above floor_z_mm and outside the keep-out sphere; the unfiltered run "
-                "is returned alongside for comparison. Robots whose file gives no effort limits "
+                "link origins above floor_z_mm and outside the keep-out sphere and, with "
+                "self_collision, the robot's links apart (capsules around the collision shapes of "
+                "the robot file, such as an arm and the torso); the unfiltered run "
+                "is returned alongside for comparison. mujoco_check replays both runs in "
+                "MuJoCo (optional extra sim-mujoco) as an independent check of the dynamics. "
+                "Robots whose file gives no effort limits "
                 "need effort_limits. Runs about 10 to 60 s with the filter."
             ),
             input_schema={
@@ -474,6 +585,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "target_joint_positions": _JOINTS,
                     "start_joint_positions": _JOINTS,
                     "tool_link": _TOOL_LINK,
+                    "locked_joints": _LOCKED,
+                    "free_joints": _FREE,
                     "payload_range_kg": {
                         "type": "array",
                         "items": {"type": "number", "minimum": 0.0},
@@ -486,6 +599,24 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "floor_z_mm": {"type": "number"},
                     "keep_out_center_mm": _VEC3,
                     "keep_out_radius_mm": {"type": "number", "exclusiveMinimum": 0.0},
+                    "mujoco_check": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "Replay both runs' torques in MuJoCo from the same start and say "
+                            "how far the joint and tool paths drift apart: an independent check "
+                            "of the dynamics. Needs pip install 'formamech[sim-mujoco]'."
+                        ),
+                    },
+                    "self_collision": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "Keep the robot's own links apart too (capsules around the "
+                            "collision shapes in the robot file). Off: only the floor and the "
+                            "keep-out sphere."
+                        ),
+                    },
                     "safety_filter": {"type": "boolean", "default": True},
                     "safety_margin_mm": {"type": "number", "minimum": 0.0},
                     "steps": {"type": "integer", "minimum": 5, "maximum": 400},
@@ -505,6 +636,166 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             tags=("robotics", "mpc", "cbf", "safety", "payload", "dynamics"),
         ),
         _mpc,
+    )
+
+    def _grasp(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.robotics.grasp import grasp_check
+        from piginot.robotics.robot_runs import to_display, to_internal
+
+        saved, path = _load_model(ctx, args)
+        model, locked = _apply_locks(saved, args)
+        tactile = bool(args.get("tactile", False))
+        youngs = float(args.get("pad_youngs_modulus_mpa", 0.25))
+        poisson = float(args.get("pad_poisson_ratio", 0.48))
+        pad_source = "arguments"
+        if tactile and args.get("pad_from_design_brief", False):
+            youngs, poisson = _brief_material(ctx, args)
+            pad_source = "design brief"
+        if tactile:
+            ctx.require_fem_solves(_GRASP_TACTILE_SOLVES)
+        q = to_internal(model, args.get("joint_positions"))
+        doc = grasp_check(
+            model,
+            q,
+            contacts=list(args.get("contacts", ())),
+            object_mass_kg=float(args.get("object_mass_kg", 0.5)),
+            grasp_force_n=float(args.get("grasp_force_n", 20.0)),
+            friction_mu=float(args.get("friction_mu", 0.6)),
+            object_acceleration_m_s2=tuple(
+                args.get("object_acceleration_m_s2", (0.0, 0.0, 0.0))
+            ),
+            object_center_mm=args.get("object_center_mm"),
+            object_radius_mm=float(args.get("object_radius_mm", 30.0)),
+            safety_factor=float(args.get("safety_factor", 1.5)),
+            tactile=tactile,
+            pad_youngs_modulus_mpa=youngs,
+            pad_poisson_ratio=poisson,
+            joint_values=to_display(model, q),
+        )
+        if tactile:
+            ctx.consume_fem_solves(int(doc["tactile"]["fem_solves"]))
+            doc.pop("receipt_sha256", None)
+            doc["tactile"]["material_source"] = pad_source
+            from piginot.contracts.canonical import canonical_json_bytes
+
+            doc["receipt_sha256"] = hashlib.sha256(
+                canonical_json_bytes(doc)
+            ).hexdigest()
+        return _finish(ctx, doc, path, model, saved.model_sha256, locked)
+
+    reg.register(
+        CapabilitySpec(
+            name="robotics.robot_grasp_check",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Check a grasp: will your robot hold this object with its hands or fingertips?",
+            description=(
+                "The imported robot touches an object at two or more points on its links (two "
+                "fingertips, or both hands around a box). Each contact squeezes towards the "
+                "object centre with the grasp force and the contacts share the object's weight "
+                "and acceleration. Reports per contact the normal and tangential force and how "
+                "close it is to slipping (|Ft| / mu Fn), the smallest grasp force that holds and a "
+                "recommended one with the safety factor, and the joint torques for that grasp at "
+                "the pose against the effort limits. With tactile on, the worst contact is also "
+                "solved with the finite-strain tactile pad FEM (up to 11 solves): pressed to its "
+                "normal force and sheared until half of it slips, giving the share of the contact "
+                "already slipping at the load. The pad material can come from the design brief "
+                "on the Geometry page."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "robot": _ROBOT_ARG,
+                    "joint_positions": _JOINTS,
+                    "locked_joints": _LOCKED,
+                    "free_joints": _FREE,
+                    "contacts": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 10,
+                        "description": (
+                            "Where the robot touches the object: a link and a point in that "
+                            "link's frame (mm). Two fingertips, or the left and right hand."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "link": {"type": "string", "maxLength": 128},
+                                "point_mm": _VEC3,
+                            },
+                            "required": ["link"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "object_mass_kg": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1000.0,
+                    },
+                    "object_acceleration_m_s2": {
+                        **_VEC3,
+                        "description": (
+                            "Acceleration of the object in the robot base frame, m/s2. "
+                            "Gravity acts along -z of that frame."
+                        ),
+                    },
+                    "object_center_mm": {
+                        **_VEC3,
+                        "description": "Default: the mean of the contact points.",
+                    },
+                    "object_radius_mm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 2000.0,
+                        "description": "Curvature radius of the object at the contacts (pad check).",
+                    },
+                    "grasp_force_n": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 100000.0,
+                    },
+                    "friction_mu": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 5.0,
+                    },
+                    "safety_factor": {
+                        "type": "number",
+                        "minimum": 1.0,
+                        "maximum": 10.0,
+                    },
+                    "tactile": {"type": "boolean"},
+                    "pad_youngs_modulus_mpa": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1000.0,
+                    },
+                    "pad_poisson_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.49,
+                    },
+                    "pad_from_design_brief": {"type": "boolean"},
+                    "workspace_dir": {"type": "string", "maxLength": 512},
+                },
+                "required": ["contacts"],
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=0,
+            fem_solve_estimate=lambda _ctx, a: (
+                _GRASP_TACTILE_SOLVES if a.get("tactile") else 0
+            ),
+            tags=(
+                "robotics",
+                "grasp",
+                "grasp",
+                "friction",
+                "tactile",
+                "humanoid",
+                "hand",
+            ),
+        ),
+        _grasp,
     )
 
 

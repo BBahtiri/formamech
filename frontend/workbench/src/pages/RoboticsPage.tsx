@@ -13,6 +13,7 @@ import {
   isWrenchTrace,
 } from "../components/ControllerResults";
 import {
+  RobotGripView,
   RobotImportView,
   RobotMountView,
   RobotMpcView,
@@ -20,7 +21,9 @@ import {
   RobotReachView,
 } from "../components/RobotResults";
 import { SafetyExplorer } from "../components/SafetyExplorer";
-import { isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
+import { SelfCheckView } from "../components/SelfCheckResults";
+import { isSelfCheck } from "../lib/selfCheck";
+import { isRobotGrip, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
@@ -32,6 +35,11 @@ const CONTROLLERS = [
   { id: "mpc", label: "Track a target (MPC)", detail: "A real-time planner behind the safety filter." },
   { id: "arm", label: "Steer a tendon arm", detail: "Closed-loop shape control around an obstacle." },
   { id: "slip", label: "Tactile slip", detail: "How far a gripper pad can be sheared before it slips." },
+  {
+    id: "drift",
+    label: "Material drift",
+    detail: "A soft finger notices its material changing, measures itself again and re-qualifies its safety filter.",
+  },
   { id: "cosim", label: "Co-simulate (Newton)", detail: "Press a tool into an elastic object with the reaction fed back." },
   { id: "import", label: "Import a simulator log", detail: "Bring contact forces from MuJoCo, Newton or ROS 2 into the project." },
 ] as const;
@@ -140,6 +148,35 @@ function Controllers() {
           }}
           runLabel="Sweep the shear"
           view={(r) => (isSlipSweep(r) ? <SlipView sweep={r} /> : null)}
+        />
+      ) : null}
+
+      {id === "drift" ? (
+        <CapabilityTool
+          capability="control.soft_finger_self_check"
+          title="Let a soft finger notice its own material drift"
+          intro={
+            <>
+              A soft finger grasps over and over behind the adaptive safety filter. Part way through, its material
+              changes: a jam overstretches it and leaves Mullins softening (the law the Rate-dependent response analysis
+              solves in 3D), a cut takes some of its stiffness, or it ages. The finger watches the energy balance of its own
+              model and, when it no longer adds up, lets go, measures itself with a gentle excitation that stays below the
+              deflection it has already reached, re-fits its stiffness and damping and re-qualifies the filter before it
+              grasps again. The same run without self-awareness is shown alongside. The finger is simulated, and the new
+              state is written to the project as not verified. Takes a few seconds.
+            </>
+          }
+          initial={{
+            drift: "cut",
+            severity: 0.3,
+            drift_start_s: 9,
+            duration_s: 24,
+            deflection_limit_mm: 20,
+            grasp_deflection_mm: 15,
+            compare_unaware: true,
+          }}
+          runLabel="Run the self-check"
+          view={(r) => (isSelfCheck(r) ? <SelfCheckView result={r} /> : null)}
         />
       ) : null}
 
@@ -306,8 +343,41 @@ function YourRobot() {
         view={(r) => (isRobotMpc(r) ? <RobotMpcView run={r} /> : null)}
       />
       <CapabilityTool
+        capability="robotics.robot_grasp_check"
+        title="7. Check a grip"
+        intro={
+          <>
+            Two or more points on the robot&apos;s links touch an object: two fingertips, or both hands around a box. Each
+            squeezes towards the object with the grip force (N) and they share its weight and acceleration. You get how
+            close each contact is to slipping, the smallest squeeze that holds, and the joint torques for the grip at this
+            pose. Switch on tactile to solve the worst contact as a soft pad with the contact FEM (up to 11 solves, about
+            ten seconds): it shows how much of the contact already slips before the grip lets go. The pad material can come
+            from the design brief of the part on the Geometry page. The example is a two-finger gripper on the demo
+            arm: two contacts 40 mm either side of the tool tip around a 0.5 kg ball. For a humanoid, name its left and
+            right hand links.
+          </>
+        }
+        initial={{
+          joint_positions: [0, 45, -100, 0, -35, 0],
+          contacts: [
+            { link: "tool_tip", point_mm: [0, 40, 0] },
+            { link: "tool_tip", point_mm: [0, -40, 0] },
+          ],
+          object_mass_kg: 0.5,
+          grasp_force_n: 20,
+          friction_mu: 0.6,
+          object_radius_mm: 30,
+          safety_factor: 1.5,
+          tactile: false,
+          pad_youngs_modulus_mpa: 2,
+          pad_poisson_ratio: 0.48,
+        }}
+        runLabel="Check the grip"
+        view={(r) => (isRobotGrip(r) ? <RobotGripView grip={r} /> : null)}
+      />
+      <CapabilityTool
         capability="export.robot_model"
-        title="7. Export the robot to MuJoCo, Isaac and ROS"
+        title="8. Export the robot to MuJoCo, Isaac and ROS"
         intro={
           <>
             Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
@@ -322,7 +392,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="export.ros2_robot_safety_package"
-        title="8. Generate a ROS 2 safety node"
+        title="9. Generate a ROS 2 safety node"
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside

@@ -125,3 +125,29 @@ def test_interpolation_qp_matches_simplex_and_slack_logic() -> None:
 def test_spec_validation(kw: dict[str, float]) -> None:
     with pytest.raises(ValueError):
         RolloutBarrierSpec(**kw)  # type: ignore[arg-type]
+
+
+def _diverging_step(x: np.ndarray, u: np.ndarray, d: np.ndarray) -> np.ndarray:
+    """The block of ``_step``, except that a push above 2.5 makes the simulation blow up."""
+    out = _step(x, u, d)
+    return np.where(u > 2.5, np.nan, out)
+
+
+def test_a_diverged_rollout_counts_as_unsafe_and_the_filter_still_answers() -> None:
+    filt = _make(step=_diverging_step)
+    vals = filt.barrier_values(np.array([0.2, 0.5]), np.array([[3.0], [0.0]]))
+    assert vals[0] == -np.inf
+    assert np.isfinite(vals[1])
+    res = filt.filter_action(np.array([0.2, 0.5]), np.array([3.0]))
+    assert res.state is ControlSafetyState.CBF_MODIFIED
+    assert np.isfinite(res.u_safe).all() and res.u_safe[0] <= 2.5
+
+
+def test_when_every_rollout_diverges_the_filter_fails_closed_to_backup() -> None:
+    def nan_step(x: np.ndarray, u: np.ndarray, d: np.ndarray) -> np.ndarray:
+        return np.full_like(x, np.nan)
+
+    res = _make(step=nan_step).filter_action(np.array([0.2, 0.5]), np.array([3.0]))
+    assert res.state is ControlSafetyState.SAFE_HOLD_OOD
+    assert res.u_safe[0] == pytest.approx(-3.0)
+    assert "diverged" in res.reason

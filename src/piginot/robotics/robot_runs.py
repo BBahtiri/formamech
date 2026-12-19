@@ -25,6 +25,11 @@ import torch
 from numpy.typing import NDArray
 
 from piginot.contracts.canonical import canonical_json_bytes
+from piginot.robotics.collision import (
+    SelfCollision,
+    boundary_triangles,
+    mesh_capsules,
+)
 from piginot.robotics.rigid_body import (
     DynamicsUnavailableError,
     KinematicTree,
@@ -95,6 +100,60 @@ def to_display(model: RobotModel, q: FloatArray) -> list[float]:
         ]
     )
     return [float(v) for v in np.asarray(q, dtype=np.float64).reshape(-1) * scale]
+
+
+def lock_joints_for_run(
+    model: RobotModel,
+    locked_joints: Mapping[str, float] | None = None,
+    free_joints: Sequence[str] | None = None,
+) -> tuple[RobotModel, list[dict[str, Any]]]:
+    """Hold some joints still for one run; returns the reduced model and what was held.
+
+    ``locked_joints`` maps joint names to positions in degrees (mm for sliders). With
+    ``free_joints``, every other moving joint is held too: at its value in ``locked_joints`` when
+    given, otherwise at its home position. The joint positions of the run then refer to the
+    joints that still move, in joint order.
+    """
+    locked = dict(locked_joints or {})
+    moving = {j.name: j for j in model.moving_joints}
+    if free_joints is not None:
+        unknown = [n for n in free_joints if n not in moving]
+        if unknown:
+            raise ValueError(
+                f"free_joints names joints the robot does not move: {unknown[:5]}"
+            )
+        clash = sorted(set(free_joints) & set(locked))
+        if clash:
+            raise ValueError(f"joints both free and locked: {clash[:5]}")
+        home = dict(
+            zip(
+                moving,
+                to_display(model, model.home_configuration()),
+                strict=True,
+            )
+        )
+        for name in moving:
+            if name not in free_joints and name not in locked:
+                locked[name] = home[name]
+    if not locked:
+        return model, []
+    values: dict[str, float] = {}
+    report: list[dict[str, Any]] = []
+    order = {name: k for k, name in enumerate(moving)}
+    for name, shown in sorted(locked.items(), key=lambda kv: order.get(kv[0], -1)):
+        joint = moving.get(name)
+        if joint is None:
+            raise ValueError(
+                f"cannot lock {name!r}: it is not a moving joint of the robot"
+            )
+        unit = "mm" if joint.kind == "prismatic" else "deg"
+        scale = 1.0 / MM_PER_M if unit == "mm" else math.pi / 180.0
+        values[name] = float(shown) * scale
+        report.append({"joint": name, "position": float(shown), "unit": unit})
+    reduced = model.with_locked_joints(values)
+    if reduced.dof == 0:
+        raise ValueError("every joint is locked: leave at least one joint free")
+    return reduced, report
 
 
 def control_limits(model: RobotModel) -> tuple[FloatArray, FloatArray]:
@@ -217,6 +276,7 @@ def pose_report(
         "drawing": robot_drawing(model, tree, q),
         "payload_kg": float(payload_kg),
         "payload_offset_mm": [float(v) for v in payload_offset_mm],
+        "self_collision": SelfCollision(model, tree).report(q[None, :]),
     }
     try:
         tree.check_dynamics_ready()
@@ -318,8 +378,14 @@ def mount_part(
         workspace_dir=workspace_dir,
         compliance=compliance,
     )
+    # The part is a real solid, so the capsules that hold its surface are collision shapes: a
+    # part carried by a humanoid's hand is kept off its torso like the hand itself.
+    surface = boundary_triangles(nodes_m, tets)
+    collision = mesh_capsules(
+        LinkGeometry("mesh", Transform(), (1.0, 1.0, 1.0)), surface
+    )
     new = model.with_link(
-        Link(PART_LINK_NAME, inertial, (box,)),
+        Link(PART_LINK_NAME, inertial, (box,), collision),
         Joint(f"{PART_LINK_NAME}_mount", "fixed", parent, PART_LINK_NAME, origin),
         part=record,
     )
@@ -595,6 +661,10 @@ def reach_target(
         "reached": errors[-1] <= float(tolerance_mm),
         "collided": bool(obstacles)
         and any(c is not None and c < 0.0 for c in clearance),
+        # CLIK does not steer around the robot's own links; this says whether the path hits one.
+        "self_collision": SelfCollision(
+            model, tree, start=to_internal(model, joints[0])
+        ).report(np.array([to_internal(model, jp) for jp in joints])),
         "at_joint_limit": [
             bool(abs(v - lo[k]) < 1e-9 or abs(v - hi[k]) < 1e-9)
             for k, v in enumerate(q)
@@ -602,8 +672,9 @@ def reach_target(
         "mean_step_ms": float(sum(step_ms) / len(step_ms)) if step_ms else 0.0,
         "scope": (
             "Kinematic: the joints are moved as commanded, without dynamics or joint speed "
-            "limits. Clearance is checked on the line through the link origins, not on the "
-            "link shapes."
+            "limits. Obstacle clearance is checked on the line through the link origins, not "
+            "on the link shapes. Self-collision is checked between capsules that hold the "
+            "links' collision shapes, and reported, not avoided."
         ),
     }
     doc["receipt_sha256"] = _sha(doc)
@@ -613,6 +684,57 @@ def reach_target(
 # ----------------------------------------------------------------------------------------------
 # Joint-space MPC behind the rollout safety filter
 # ----------------------------------------------------------------------------------------------
+
+
+# Below 1 the hold settles. Very soft gains only approach 1 (a slow joint barely moves), so the
+# bound is a hair under 1 rather than a margin that soft gains could never reach.
+_HOLD_SPECTRAL_RADIUS: Final = 0.999
+
+
+def _hold_spectral_radius(
+    tree: KinematicTree,
+    q: FloatArray,
+    payload_kg: float,
+    kp: FloatArray,
+    kd: FloatArray,
+    dt_s: float,
+) -> float:
+    """Spectral radius of one step of the PD hold, linearised about ``q`` at rest.
+
+    The step is the simulator's: semi-implicit Euler with the joint damping implicit,
+    ``v+ = (M + dt D)^-1 (M v - dt (Kp dq + Kd v))`` and ``dq+ = dq + dt v+``. Below one, a held
+    joint settles; above one, it rings up.
+    """
+    n = q.shape[0]
+    m_mat = tree.mass_matrix(q, payload_kg=payload_kg)[0].numpy()
+    w = np.linalg.inv(m_mat + dt_s * np.diag(tree.damping.numpy()))
+    a_q = -dt_s * w @ np.diag(kp)
+    a_v = w @ (m_mat - dt_s * np.diag(kd))
+    step = np.block([[np.eye(n) + dt_s * a_q, dt_s * a_v], [a_q, a_v]])
+    return float(np.max(np.abs(np.linalg.eigvals(step))))
+
+
+def _stable_hold_gain_scale(
+    tree: KinematicTree,
+    configurations: Sequence[FloatArray],
+    payload_kg: float,
+    kp: FloatArray,
+    kd: FloatArray,
+    dt_s: float,
+) -> float:
+    """The largest factor (at most 1) on both hold gains that keeps the hold stable."""
+    scale = 1.0
+    for _ in range(60):
+        worst = max(
+            _hold_spectral_radius(tree, q, payload_kg, scale * kp, scale * kd, dt_s)
+            for q in configurations
+        )
+        if worst <= _HOLD_SPECTRAL_RADIUS:
+            return scale
+        scale *= 0.8
+    raise ValueError(
+        "the safety filter's hold cannot be made stable at this time step; reduce dt_s"
+    )
 
 
 def track_with_mpc(
@@ -628,6 +750,7 @@ def track_with_mpc(
     floor_z_mm: float | None = None,
     keep_out_center_mm: Sequence[float] | None = None,
     keep_out_radius_mm: float = 100.0,
+    self_collision: bool = True,
     safety_filter: bool = True,
     safety_margin_mm: float = 5.0,
     steps: int = 120,
@@ -636,6 +759,7 @@ def track_with_mpc(
     filter_horizon: int = 15,
     effort_limits: Sequence[float] | None = None,
     filter_band: float = 0.15,
+    mujoco_check: bool = False,
 ) -> dict[str, Any]:
     """Drive the robot to target joint positions with torque MPC, optionally behind the filter.
 
@@ -645,6 +769,11 @@ def track_with_mpc(
     ``safety_filter`` on, each torque command passes the rollout safety filter, which rolls the
     robot forward under every payload in the range (low, middle, high) with a braking backup
     policy and keeps the monitored points above ``floor_z_mm`` and outside the keep-out sphere.
+    With ``self_collision`` it also keeps the capsules around the robot's links apart (see
+    :class:`~piginot.robotics.collision.SelfCollision`); they already hold the link shapes, so
+    they only have to stay apart, without the safety margin. With ``mujoco_check`` both runs are
+    replayed in MuJoCo (see :mod:`piginot.robotics.mujoco_replay`) and the result says how far
+    the paths drift apart.
     """
     from piginot.robotics.mpc import CondensedQpMpcConfig, CondensedQpMpcController
     from piginot.robotics.rollout_cbf import (
@@ -690,10 +819,19 @@ def track_with_mpc(
     lo, hi = control_limits(model)
     q0 = np.clip(to_internal(model, start_joint_positions), lo, hi)
     q_ref = np.clip(to_internal(model, target_joint_positions), lo, hi)
-    if floor_z_mm is None and keep_out_center_mm is None and safety_filter:
+    checker = SelfCollision(model, tree, start=q0) if self_collision else None
+    if checker is not None and checker.pair_count == 0:
+        checker = None
+    if (
+        floor_z_mm is None
+        and keep_out_center_mm is None
+        and checker is None
+        and safety_filter
+    ):
         raise ValueError(
             "the safety filter needs something to keep the robot from: give floor_z_mm or "
-            "keep_out_center_mm, or turn safety_filter off"
+            "keep_out_center_mm, or turn safety_filter off (the robot has no collision shapes "
+            "for a self-collision check)"
         )
     # Monitor the chain links whose origin can move; a link origin on the first joint axis
     # never moves, so a floor or sphere constraint on it could never be met or broken.
@@ -724,23 +862,32 @@ def track_with_mpc(
     def gravity_assumed(q: torch.Tensor) -> torch.Tensor:
         return tree.gravity_torques(q, payload_kg=assumed)
 
-    def margin_of(states: FloatArray) -> FloatArray:
-        """Smallest clearance (mm) of the monitored points per row and time: ``(B, T)``."""
-        b, t_len, _ = states.shape
-        flat = torch.tensor(
-            states.reshape(b * t_len, 2 * n)[:, :n], dtype=torch.float64
+    def environment_clearance(q_rows: FloatArray) -> FloatArray:
+        """Smallest floor and keep-out clearance (mm) of the monitored points per row."""
+        _, pos = tree.link_poses(
+            torch.as_tensor(q_rows, dtype=torch.float64), monitored
         )
-        _, pos = tree.link_poses(flat, monitored)
-        p = pos.numpy() * MM_PER_M  # (B*T, P, 3)
-        margins = []
+        p = pos.numpy() * MM_PER_M  # (N, P, 3)
+        margins = [np.full(p.shape[0], math.inf)]
         if floor_z_mm is not None:
             margins.append((p[..., 2] - float(floor_z_mm)).min(axis=1))
         if keep_c is not None:
             dist = np.linalg.norm(p - keep_c[None, None, :], axis=2)
             margins.append((dist - float(keep_out_radius_mm)).min(axis=1))
-        return np.asarray(
-            np.min(np.stack(margins), axis=0).reshape(b, t_len), dtype=np.float64
-        )
+        return np.asarray(np.min(np.stack(margins), axis=0), dtype=np.float64)
+
+    def margin_of(states: FloatArray) -> FloatArray:
+        """Smallest clearance (mm) per row and time: ``(B, T)``."""
+        b, t_len, _ = states.shape
+        q_rows = np.ascontiguousarray(states.reshape(b * t_len, 2 * n)[:, :n])
+        margin = environment_clearance(q_rows)
+        if checker is not None:
+            # The filter keeps every margin above the safety margin; the capsules already hold
+            # the links, so they only need to stay apart.
+            margin = np.minimum(
+                margin, checker.clearance_mm(q_rows) + float(safety_margin_mm)
+            )
+        return np.asarray(margin.reshape(b, t_len), dtype=np.float64)
 
     # Backup: hold the joints where they are when the filter is asked (a stiff PD on position),
     # compensating gravity for the middle of the payload range, which is what the filter knows.
@@ -753,6 +900,13 @@ def track_with_mpc(
     )
     kp = np.minimum(lim / 0.1, 1.0 * m_eff / dt_s**2)
     brake = np.minimum(2.0 * np.sqrt(kp * m_eff), 0.5 * m_eff / dt_s)
+    # The caps above treat each joint alone. On a robot with many coupled joints (a humanoid's
+    # arm hanging from its torso) the joints push on each other, and the held system can still
+    # ring up and diverge within the filter's rollouts. Scale both gains down together until the
+    # discrete held system is stable at the start and the target, at the lightest payload.
+    backup_gain_scale = _stable_hold_gain_scale(tree, (q0, q_ref), low, kp, brake, dt_s)
+    kp = kp * backup_gain_scale
+    brake = brake * backup_gain_scale
     hold = {"q": q0.copy()}
 
     def backup_torque(x: FloatArray) -> FloatArray:
@@ -894,9 +1048,12 @@ def track_with_mpc(
             [np.concatenate([to_internal(model, qd), np.zeros(n)]) for qd in traj_q]
         )
         clear = (
-            margin_of(states_arr[None, :, :])[0]
+            environment_clearance(states_arr[:, :n])
             if (floor_z_mm is not None or keep_c is not None)
             else None
+        )
+        self_clear = (
+            None if checker is None else checker.clearance_mm(states_arr[:, :n])
         )
         vel_lim = np.array(
             [
@@ -914,8 +1071,18 @@ def track_with_mpc(
             "rollout_margin_mm": margin,
             "safety_state": state,
             "clearance_mm": None if clear is None else [float(v) for v in clear],
-            "violated": bool(clear is not None and float(np.min(clear)) < 0.0),
+            "violated": bool(clear is not None and float(np.min(clear)) < 0.0)
+            or bool(self_clear is not None and float(np.min(self_clear)) < 0.0),
             "min_clearance_mm": None if clear is None else float(np.min(clear)),
+            "self_clearance_mm": None
+            if self_clear is None
+            else [float(v) for v in self_clear],
+            "min_self_clearance_mm": None
+            if self_clear is None
+            else float(np.min(self_clear)),
+            "self_collided": bool(
+                self_clear is not None and float(np.min(self_clear)) < 0.0
+            ),
             "final_joint_error": to_display(model, final_err),
             "max_joint_error_final": float(max(to_display(model, final_err), key=abs)),
             "solve_time_ms": solve_ms,
@@ -961,6 +1128,7 @@ def track_with_mpc(
         # The filter only rolls out payloads inside the range; outside it nothing is promised.
         "true_payload_inside_range": bool(low <= true_m <= high),
         "assumed_payload_kg": assumed,
+        "payload_offset_mm": [float(v) for v in payload_offset_mm],
         "floor_z_mm": None if floor_z_mm is None else float(floor_z_mm),
         "keep_out": None
         if keep_c is None
@@ -969,19 +1137,31 @@ def track_with_mpc(
             "radius_mm": float(keep_out_radius_mm),
         },
         "monitored_links": list(monitored),
+        "self_collision": {"checked": False}
+        if checker is None
+        else {"checked": True, **checker.summary()},
         "safety_margin_mm": float(safety_margin_mm),
+        # 1 when each joint's own cap already keeps the filter's hold stable (the demo arm);
+        # below 1 when coupled joints needed softer hold gains (a humanoid's arm).
+        "backup_gain_scale": float(backup_gain_scale),
         "initial_drawing": robot_drawing(model, tree, q0),
         "closed_loop": run(filtered=safety_filter),
     }
     if safety_filter:
         # The same controller without the filter, so the filter's effect is visible.
         doc["unfiltered"] = run(filtered=False)
+    if mujoco_check:
+        from piginot.robotics.mujoco_replay import replay_report
+
+        doc["mujoco_replay"] = replay_report(model, doc)
     doc["wall_time_s"] = time.perf_counter() - t0
     doc["scope"] = (
         "Rigid-body simulation of the robot with the true payload at the tool, semi-implicit "
         "Euler at dt_s, viscous joint damping, no joint friction, no contact. The filter's "
         "guarantee holds for the three payload samples it rolls out, not for every payload in "
-        "the range, and for the monitored link origins, not the link shapes."
+        "the range. Floor and keep-out clearance is checked at the monitored link origins, "
+        "not the link shapes; self-collision is checked between capsules that hold the links' "
+        "collision shapes."
     )
     doc["receipt_sha256"] = _sha(doc)
     return doc

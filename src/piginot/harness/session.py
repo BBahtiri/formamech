@@ -78,6 +78,7 @@ _INSTALL_HINTS: dict[str, str] = {
     "onnxruntime": "pip install 'formamech[export]'",
     "pyamg": "pip install 'formamech[scale]'",
     "mcp": "pip install 'formamech[mcp]'",
+    "mujoco": "pip install 'formamech[sim-mujoco]'",
 }
 _SYSTEM_LIBRARY = re.compile(
     r"\.so(\.\d+)*\b|\.dll\b|\.dylib\b|shared object", re.IGNORECASE
@@ -189,6 +190,28 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "agent invoke --extend-budget --max-fem-solves N`; for DOFs, use a coarser "
             "mesh.",
             ("discover.capabilities", "governance.verify_session_ledger"),
+        )
+    progress = sys.modules.get("piginot.training.parametric_3d_progress")
+    if progress is not None and isinstance(exc, progress.TrainingStoppedAtTimeLimit):
+        done = exc.progress
+        return (
+            "TRAINING_STOPPED_AT_TIME_LIMIT",
+            "Training stopped before the per-call time limit and kept its progress "
+            f"({done.get('anchors_done', 0)} of {done.get('anchors_total', 0)} FEM "
+            f"anchors, {done.get('epochs_done', 0)} of {done.get('epochs_total', 0)} "
+            "epochs). Only the work that ran was charged. Call the same capability "
+            "again with the same arguments: it continues where it stopped, solves no "
+            "anchor twice and gives the bundle an uninterrupted run would give.",
+            ("surrogate.train_parametric_3d", "governance.verify_session_ledger"),
+        )
+    edge = sys.modules.get("piginot.export.c99_edge_distill")
+    if edge is not None and isinstance(exc, edge.C99ParityError):
+        return (
+            "C99_PARITY_FAILED",
+            "The compiled C did not reproduce the distilled network, so no C was exported. "
+            "Retry with precision 'double', or check the C compiler named in the message "
+            "(a compiler with fast-math or non-IEEE defaults can cause this).",
+            ("discover.backends", "discover.describe"),
         )
     red_team_info = sys.modules.get("piginot.training.parametric_3d_bundle_info")
     if red_team_info is not None and isinstance(
@@ -318,7 +341,8 @@ class HarnessContext:
         self.require_fem_solves(count)
         self._harness.fem_solves_used += count
 
-    def consume_training_epochs(self, epochs: int) -> None:
+    def require_training_epochs(self, epochs: int) -> None:
+        """Refuse, without spending anything, when ``epochs`` no longer fit."""
         if epochs < 0:
             raise ValueError("training epochs must be nonnegative")
         used = self._harness.training_epochs_used
@@ -331,6 +355,9 @@ class HarnessContext:
             raise ResourceLimitError(
                 f"training epoch budget exhausted: requested {epochs}, used {used}/{cap}"
             )
+
+    def consume_training_epochs(self, epochs: int) -> None:
+        self.require_training_epochs(epochs)
         self._harness.training_epochs_used += epochs
 
     def record_artifact(self, path: Path | str) -> str:

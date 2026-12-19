@@ -141,3 +141,213 @@ def test_mpc_runs_through_the_harness_with_the_filter_and_the_comparison(
     assert len(run["closed_loop"]["joint_positions"]) == 10
     assert len(run["unfiltered"]["joint_positions"]) == 10
     assert run["receipt_sha256"]
+
+
+def test_a_humanoid_with_a_floating_pelvis_is_imported_on_a_stand_and_runs_one_arm(
+    tmp_path: Path,
+) -> None:
+    from tests.robotics.test_humanoid_on_a_stand import FREE_MJCF
+
+    h = _harness(tmp_path)
+    (tmp_path / "uploads").mkdir()
+    (tmp_path / "uploads" / "biped.xml").write_bytes(FREE_MJCF)
+    refused = h.invoke("robotics.import_robot", {"robot_path": "uploads/biped.xml"})
+    assert not refused.ok and "fix_floating_base" in (refused.error_message or "")
+    imported = _ok(
+        h.invoke(
+            "robotics.import_robot",
+            {"robot_path": "uploads/biped.xml", "fix_floating_base": True},
+        )
+    )
+    assert any("pinned" in w for w in imported["summary"]["warnings"])
+
+
+def test_pose_reach_and_mpc_hold_locked_joints_and_say_which(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+    saved = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    free = ["shoulder_pan", "shoulder_lift", "elbow"]
+    lock = {"wrist_1": -90.0}
+    pose = _ok(
+        h.invoke(
+            "robotics.robot_pose",
+            {
+                "locked_joints": lock,
+                "free_joints": free,
+                "joint_positions": [0, 45, -100],
+            },
+        )
+    )
+    assert pose["joint_names"] == free
+    held = {r["joint"]: r["position"] for r in pose["locked_joints"]}
+    assert held == {"wrist_1": -90.0, "wrist_2": 0.0, "wrist_3": 0.0}
+    assert pose["robot_file_model_sha256"] == saved["model_sha256"]
+    assert pose["model_sha256"] != saved["model_sha256"]
+    reach = _ok(
+        h.invoke(
+            "control.robot_reach_clik",
+            {
+                "free_joints": free,
+                "reach_joint_positions": [20, 30, -80],
+                "iterations": 20,
+            },
+        )
+    )
+    assert reach["joint_names"] == free and reach["locked_joints"]
+    run = _ok(
+        h.invoke(
+            "control.robot_mpc_track",
+            {
+                "free_joints": free,
+                "target_joint_positions": [60, 45, -100],
+                "start_joint_positions": [-60, 45, -100],
+                "floor_z_mm": 150,
+                "steps": 5,
+            },
+        )
+    )
+    assert len(run["closed_loop"]["joint_positions"][0]) == 3
+    wrong = h.invoke("robotics.robot_pose", {"free_joints": ["no_such_joint"]})
+    assert not wrong.ok and "no_such_joint" in (wrong.error_message or "")
+
+
+def test_collision_meshes_uploaded_with_the_robot_are_read_and_the_mpc_keeps_it_off_itself(
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+
+    from tests.robotics.test_self_collision import (
+        ARM_URDF,
+        _box_triangles,
+        _write_binary_stl,
+    )
+
+    h = _harness(tmp_path)
+    up = tmp_path / "uploads" / "toy"
+    (up / "meshes").mkdir(parents=True)
+    # The post becomes a mesh beside the robot file; the arm keeps its primitive shapes.
+    post = _box_triangles(np.array([0.17, -0.15, -0.15]), np.array([0.23, -0.09, 0.15]))
+    _write_binary_stl(up / "meshes" / "post.stl", post)
+    urdf = ARM_URDF.replace(
+        '<collision><origin xyz="0.2 -0.12 0.0"/><geometry><cylinder radius="0.03" length="0.3"/></geometry></collision>',
+        '<collision><geometry><mesh filename="meshes/post.stl"/></geometry></collision>',
+    )
+    assert "post.stl" in urdf
+    (up / "toy.urdf").write_text(urdf, encoding="utf-8")
+    imported = _ok(
+        h.invoke("robotics.import_robot", {"robot_path": "uploads/toy/toy.urdf"})
+    )
+    assert imported["self_collision"]["pairs_checked"] == 1
+    assert imported["self_collision"]["shape_sources"] == {
+        "collision": 3,
+        "unread_mesh": 0,
+    }
+    saved = json.loads((tmp_path / imported["robot_file"]).read_text(encoding="utf-8"))
+    base = next(lk for lk in saved["links"] if lk["name"] == "base")
+    assert base["collision"][0]["kind"] == "capsule"
+    assert base["collision"][0]["mesh_file"] == "meshes/post.stl"
+    pose = _ok(h.invoke("robotics.robot_pose", {"joint_positions": [0, -150]}))
+    assert pose["self_collision"]["in_collision"] is True
+    args = {
+        "target_joint_positions": [0, -165],
+        "start_joint_positions": [0, 0],
+        "payload_range_kg": [0, 0.5],
+        "steps": 60,
+    }
+    mpc = _ok(h.invoke("control.robot_mpc_track", args))
+    assert mpc["self_collision"]["checked"] is True
+    assert mpc["unfiltered"]["self_collided"] is True
+    assert mpc["closed_loop"]["self_collided"] is False
+    off = h.invoke(
+        "control.robot_mpc_track", {**args, "self_collision": False, "steps": 5}
+    )
+    assert not off.ok and "floor_z_mm" in (off.error_message or "")
+
+
+def test_a_grip_is_checked_on_the_saved_robot_and_the_pad_spends_fem_solves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import piginot.robotics.grasp as grasp
+
+    h = _harness(tmp_path)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    assert page_for("robotics.robot_grasp_check") == "robotics"
+    args: dict[str, Any] = {
+        "robot": "robots/formamech_demo_arm.robot.json",
+        "joint_positions": [0, 45, -100, 0, -35],
+        "contacts": [
+            {"link": "tool_tip", "point_mm": [0, 40, 0]},
+            {"link": "tool_tip", "point_mm": [0, -40, 0]},
+        ],
+        "object_mass_kg": 0.5,
+        "grasp_force_n": 20,
+        "locked_joints": {"wrist_3": 0},
+    }
+    doc = _ok(h.invoke("robotics.robot_grasp_check", args))
+    assert doc["holds"] and doc["robot_file"] == "robots/formamech_demo_arm.robot.json"
+    assert [j["joint"] for j in doc["locked_joints"]] == ["wrist_3"]
+    assert h.fem_solves_used == 0
+
+    dry = h.invoke(
+        "robotics.robot_grasp_check", {**args, "tactile": True}, dry_run=True
+    )
+    assert dry.ok and dry.document()["result"]["estimated_fem_solves"] == 11
+
+    def fake_pad(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "available": True,
+            "fem_solves": 7,
+            "youngs": kwargs["youngs_modulus_mpa"],
+        }
+
+    monkeypatch.setattr(grasp, "pad_slip_check", fake_pad)
+    h2 = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=20))
+    pad = _ok(h2.invoke("robotics.robot_grasp_check", {**args, "tactile": True}))
+    assert pad["tactile"]["material_source"] == "arguments" and h2.fem_solves_used == 7
+
+    # The pad material from the design brief: refused with the way forward when there is none.
+    env = h2.invoke(
+        "robotics.robot_grasp_check",
+        {**args, "tactile": True, "pad_from_design_brief": True},
+    )
+    assert not env.ok and "design brief" in str(env.document().get("error_message"))
+
+    small = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=4))
+    refused = small.invoke("robotics.robot_grasp_check", {**args, "tactile": True})
+    assert not refused.ok and refused.error_code is not None
+
+
+def test_the_soft_finger_self_check_writes_its_run_and_self_model_to_the_project(
+    tmp_path: Path,
+) -> None:
+    name = "control.soft_finger_self_check"
+    h = _harness(tmp_path)
+    assert h.invoke("discover.describe", {"name": name}).ok
+    assert page_for(name) == "robotics"
+    env = h.invoke(
+        name,
+        {
+            "drift": "cut",
+            "severity": 0.3,
+            "drift_start_s": 7,
+            "duration_s": 18,
+            "compare_unaware": False,
+        },
+    )
+    doc = _ok(env)
+    assert env.receipt_sha256 == doc["receipt_sha256"]
+    run = json.loads((tmp_path / doc["run_file"]).read_text())
+    assert run["receipt_sha256"] == doc["receipt_sha256"]
+    state = json.loads((tmp_path / doc["self_model_file"]).read_text())
+    assert state["claim_level"] == "NOT_VERIFIED"
+    assert state["requalifications"] >= 1
+    assert state["self_model"] == doc["aware"]["final_self_model"]
+    assert set(env.artifact_paths) >= {doc["run_file"], doc["self_model_file"]}
+
+
+def test_the_soft_finger_self_check_rejects_unknown_finger_fields(
+    tmp_path: Path,
+) -> None:
+    env = _harness(tmp_path).invoke(
+        "control.soft_finger_self_check", {"finger": {"youngs": 1.0}}
+    )
+    assert not env.ok

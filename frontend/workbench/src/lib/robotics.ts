@@ -295,6 +295,8 @@ export interface RobotImport {
     warnings: string[];
   };
   home_drawing: RobotDrawing;
+  /** Which link pairs the pose check, reach and MPC check for self-collision. */
+  self_collision?: RobotSelfCollisionChecks;
   /** Whether torques and MPC can run: every moving joint has to carry some mass. */
   dynamics: { ready: boolean; massless_links: string[] };
 }
@@ -306,6 +308,25 @@ export interface RobotLimitRow {
   lower: number | null;
   upper: number | null;
   inside_limits: boolean;
+}
+
+/** Which of the robot's own links were checked against each other, and what was found. */
+export interface RobotSelfCollisionChecks {
+  pairs_checked: number;
+  /** Pairs whose capsules overlap with every joint at home: touching by design, not checked. */
+  pairs_touching_at_home: string[];
+  /** Pairs whose capsules overlap where the run starts: capsule overshoot, not checked. */
+  pairs_touching_at_start: string[];
+  /** Links with collision shapes, and links with a collision mesh that was not read. */
+  shape_sources: { collision: number; unread_mesh: number };
+}
+
+export interface RobotSelfCollision extends RobotSelfCollisionChecks {
+  min_clearance_mm: number | null;
+  closest_links: string[] | null;
+  at_step?: number;
+  first_contact_step: number | null;
+  in_collision: boolean;
 }
 
 export interface RobotPose {
@@ -322,6 +343,7 @@ export interface RobotPose {
   position_rank: number;
   drawing: RobotDrawing;
   payload_kg: number;
+  self_collision?: RobotSelfCollision;
   dynamics:
     | { available: false; reason: string }
     | {
@@ -394,6 +416,8 @@ export interface RobotReach {
   tolerance_mm: number;
   reached: boolean;
   collided: boolean;
+  /** Reported along the path; reaching does not steer around the robot's own links. */
+  self_collision?: RobotSelfCollision;
   at_joint_limit: boolean[];
   mean_step_ms: number;
   scope: string;
@@ -410,6 +434,10 @@ export interface RobotLoop {
   clearance_mm: number[] | null;
   violated: boolean;
   min_clearance_mm: number | null;
+  /** Capsule clearance between the robot's own links, when they are checked. */
+  self_clearance_mm?: number[] | null;
+  min_self_clearance_mm?: number | null;
+  self_collided?: boolean;
   final_joint_error: number[];
   max_joint_error_final: number;
   max_solve_ms: number;
@@ -421,6 +449,29 @@ export interface RobotLoop {
   left_joint_limits: boolean[];
   velocity_limit_exceeded: boolean[];
   final_drawing: RobotDrawing;
+}
+
+/** One MPC run replayed open loop in MuJoCo (robotics.mujoco_replay). */
+export interface RobotMujocoRun {
+  steps: number;
+  max_joint_difference: number[];
+  worst_joint: string | null;
+  max_joint_difference_any: number;
+  tool_difference_mm: number[];
+  max_tool_difference_mm: number;
+  mujoco_joint_positions: number[][];
+  mjcf_sha256: string;
+  mujoco_version: string;
+}
+
+export interface RobotMujocoReplay {
+  schema: "formamech.robot-mujoco-replay-v1";
+  runs: { closed_loop?: RobotMujocoRun; unfiltered?: RobotMujocoRun };
+  max_tool_difference_mm: number;
+  agrees: boolean;
+  agreement_tolerance_mm: number;
+  joint_units: string[];
+  scope: string;
 }
 
 export interface RobotMpc {
@@ -439,14 +490,104 @@ export interface RobotMpc {
   true_payload_kg: number;
   true_payload_inside_range: boolean;
   assumed_payload_kg: number;
+  payload_offset_mm?: number[];
   floor_z_mm: number | null;
   keep_out: { center_mm: number[]; radius_mm: number } | null;
   monitored_links: string[];
+  self_collision?: { checked: false } | ({ checked: true } & RobotSelfCollisionChecks);
   safety_margin_mm: number;
+  /** 1 unless coupled joints needed softer hold gains for the filter's backup to stay stable. */
+  backup_gain_scale?: number;
   initial_drawing: RobotDrawing;
   closed_loop: RobotLoop;
   unfiltered?: RobotLoop;
+  /** Present when the run was asked to replay itself in MuJoCo (mujoco_check). */
+  mujoco_replay?: RobotMujocoReplay;
   wall_time_s: number;
+  scope: string;
+}
+
+/** One contact of a grip (robotics.robot_grasp_check). Forces in N, positions in mm. */
+export interface RobotGripContact {
+  link: string;
+  point_mm: number[];
+  position_mm: number[];
+  inward_normal: number[];
+  force_on_object_n: number[];
+  normal_force_n: number;
+  tangential_force_n: number;
+  /** |Ft| / (mu Fn); null when the contact lets go (pulls instead of pushes). */
+  friction_ratio: number | null;
+  lets_go: boolean;
+}
+
+/** The tactile pad pressed to the worst contact's normal force and sheared until half of it slips. */
+export type RobotGripTactile =
+  | { available: false; reason: string; fem_solves: number; material_source?: string }
+  | {
+      available: true;
+      material_source?: string;
+      pad: { youngs_modulus_mpa: number; poisson_ratio: number; friction_mu: number; thickness_z_mm: number };
+      object_radius_mm: number;
+      target_normal_force_n: number;
+      depth_mm: number;
+      pressed_normal_force_n: number;
+      press_force_error: number;
+      shear_mm: number[];
+      tangential_force_n: number[];
+      normal_force_n: number[];
+      slipping_share: number[];
+      half_slips_within_sweep: boolean;
+      half_slip_tangential_force_n: number | null;
+      required_tangential_force_n: number;
+      slipping_share_at_required: number | null;
+      pad_margin: number | null;
+      pad_holds: boolean | null;
+      fem_solves: number;
+      scope: string;
+    };
+
+export interface RobotGrip {
+  schema: "formamech.robot-grasp-check-v1";
+  robot: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  joint_positions: number[] | null;
+  object: {
+    mass_kg: number;
+    acceleration_m_s2: number[];
+    center_mm: number[];
+    center_given: boolean;
+    radius_mm: number;
+    load_n: number[];
+  };
+  grasp_force_n: number;
+  friction_mu: number;
+  contacts: RobotGripContact[];
+  worst_contact: number;
+  worst_friction_ratio: number | null;
+  friction_margin: number | null;
+  holds: boolean;
+  squeeze_imbalance_n: number;
+  min_grasp_force_n: number | null;
+  safety_factor: number;
+  recommended_grasp_force_n: number | null;
+  joint_torques: {
+    includes_gravity: boolean;
+    gravity_unavailable_reason?: string;
+    joints: string[];
+    torques: number[];
+    contact_torques: number[];
+    torque_units: string[];
+    effort_limits: (number | null)[];
+    utilisation: (number | null)[];
+    worst_utilisation: number | null;
+    busiest_joint: string | null;
+    within_effort_limits: boolean | null;
+  };
+  drawing: RobotDrawing;
+  tactile?: RobotGripTactile;
+  locked_joints?: { joint: string; position: number; unit: string }[];
   scope: string;
 }
 
@@ -458,6 +599,7 @@ export const isRobotPose = (r: unknown): r is RobotPose => hasSchema(r, "formame
 export const isRobotMount = (r: unknown): r is RobotMount => hasSchema(r, "formamech.robot-mounted-part-v1");
 export const isRobotReach = (r: unknown): r is RobotReach => hasSchema(r, "formamech.robot-reach-run-v1");
 export const isRobotMpc = (r: unknown): r is RobotMpc => hasSchema(r, "formamech.robot-mpc-run-v1");
+export const isRobotGrip = (r: unknown): r is RobotGrip => hasSchema(r, "formamech.robot-grasp-check-v1");
 
 /** The robot's joint segments projected onto one plane: pairs of 2D points per segment. */
 export function projectSegments(drawing: RobotDrawing, a: number, b: number): [number, number][][] {
