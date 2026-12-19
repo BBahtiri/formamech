@@ -30,6 +30,7 @@ import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
@@ -61,6 +62,7 @@ from piginot.robotics.humanoid_balance import (
 from piginot.robotics.rigid_body import DTYPE, STANDARD_GRAVITY_M_S2, KinematicTree
 from piginot.robotics.robot_model import RobotModel
 from piginot.robotics.soft_sole import SoleLaw
+from piginot.robotics.state_estimation import SensorSpec, sense_and_estimate
 
 FloatArray = NDArray[np.float64]
 
@@ -769,8 +771,14 @@ def simulate_walk(
     fall: FallLimits = _DEFAULT_FALL,
     record_every: int = 5,
     gains: BalanceGains = WALK_GAINS,
+    trace: list[tuple[float, FloatArray, FloatArray, FloatArray, FloatArray]]
+    | None = None,
 ) -> dict[str, Any]:
-    """Walk ``plan`` on ``plant`` from ``q0`` and return the time series and the verdict."""
+    """Walk ``plan`` on ``plant`` from ``q0`` and return the time series and the verdict.
+
+    With ``trace`` (a list), every step appends ``(t, q, qd, applied torque, contact forces)``
+    for the robot's sensors to read afterwards (:mod:`piginot.robotics.state_estimation`).
+    """
     tree, points, ground = plant.tree, plant.points, plant.ground
     n = tree.n
     q = torch.as_tensor(np.asarray(q0, dtype=np.float64), dtype=DTYPE).clone()
@@ -881,6 +889,16 @@ def simulate_walk(
         peak_util = max(peak_util, util)
         t_next = t + dt_s
         qn = q.numpy()
+        if trace is not None:
+            trace.append(
+                (
+                    t_next,
+                    qn.copy(),
+                    qd.numpy().copy(),
+                    applied.numpy().copy(),
+                    np.asarray(state.forces_n, dtype=np.float64).copy(),
+                )
+            )
         com, jcom_next, _ = com_and_jacobian(tree, q)
         com_now = (com, jcom_next)
         com_n = com.numpy()
@@ -1071,6 +1089,8 @@ def walk_run(
     gate_m: float = 0.02,
     fall: FallLimits = _DEFAULT_FALL,
     sole: Mapping[str, Any] | None = None,
+    sensors: SensorSpec | None = None,
+    ros2_bag_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Walk ``model`` (its base pinned, as imported) ``gait.steps`` steps on a flat floor.
 
@@ -1137,8 +1157,18 @@ def walk_run(
         hip_height_m=hip - drop,
     )
     t0 = time.perf_counter()
+    samples: (
+        list[tuple[float, FloatArray, FloatArray, FloatArray, FloatArray]] | None
+    ) = None if sensors is None and ros2_bag_dir is None else []
     run = simulate_walk(
-        plant, q0, plan, effort_limits=robot.effort, dt_s=dt_s, gate_m=gate_m, fall=fall
+        plant,
+        q0,
+        plan,
+        effort_limits=robot.effort,
+        dt_s=dt_s,
+        gate_m=gate_m,
+        fall=fall,
+        trace=samples,
     )
     native_info = impulse_plant_info(plant)
     free = robot.free
@@ -1217,6 +1247,20 @@ def walk_run(
         "initial_drawing": _drawing(free, tree, q0),
         "walk": _walk_report(run, free, tree),
     }
+    if samples is not None:
+        doc["state_estimate"] = sense_and_estimate(
+            tree,
+            points,
+            feet2,
+            samples,
+            q_start=q0,
+            mass_kg=robot.free.total_mass_kg,
+            imu_link=model.base_link,
+            joint_names=[j.name for j in joints],
+            spec=sensors or SensorSpec(),
+            bag_dir=ros2_bag_dir,
+            robot_name=model.name,
+        )
     if mujoco_check:
         doc["mujoco"] = _mujoco_walk(
             model,

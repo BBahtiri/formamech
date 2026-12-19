@@ -867,9 +867,78 @@ export interface HumanoidWalk {
   initial_drawing: RobotDrawing;
   walk: HumanoidWalkRun;
   mujoco?: HumanoidWalkRun;
+  /** What the robot's sensors read and how far its state estimate drifted (sensors), if asked. */
+  state_estimate?: StateEstimate;
   locked_joints?: { joint: string; position: number; unit: string }[];
   wall_time_s: number;
   scope: string;
+}
+
+/** The ROS 2 bag a walk saved its sensor readings, estimate and truth in. */
+export interface SensorBag {
+  format: string;
+  path?: string;
+  directory: string;
+  files: string[];
+  robot: string;
+  messages: number;
+  duration_s: number;
+  topics: { name: string; type: string; messages: number }[];
+  frames: { world: string; imu: string; feet: string[] };
+}
+
+/** A run's simulated IMU, encoders and ankle force/torque sensors, and the state estimate from them. */
+export interface StateEstimate {
+  scope: string;
+  sensors: {
+    gyro_noise_deg_s: number;
+    gyro_bias_deg_s: number;
+    accel_noise_m_s2: number;
+    accel_bias_m_s2: number;
+    encoder_bits: number;
+    encoder_linear_resolution_um: number;
+    velocity_filter_hz: number;
+    ft_force_noise_n: number;
+    ft_torque_noise_nm: number;
+    contact_threshold_fraction: number;
+    attitude_gain_1_s: number;
+    bias_gain_1_s2: number;
+    accel_process_noise_m_s2: number;
+    leg_odometry_noise_mm: number;
+    seed: number;
+    rate_hz: number;
+  };
+  imu_link: string;
+  ft_links: string[];
+  drawn_bias: { gyro_deg_s: number[]; accel_m_s2: number[] };
+  orientation: {
+    peak_tilt_error_deg: number;
+    rms_tilt_error_deg: number;
+    final_yaw_error_deg: number;
+    learnt_gyro_bias_deg_s: number[];
+  };
+  position: {
+    peak_error_mm: number;
+    final_error_mm: number;
+    final_error_xy_mm: number;
+    final_error_z_mm: number;
+    true_travel_mm: number;
+    estimated_travel_mm: number;
+  };
+  velocity: { rms_error_mm_s: number; peak_error_mm_s: number };
+  contact: { threshold_n: number; agreement: number; per_foot_agreement: number[] };
+  accelerometer_gated_steps: number;
+  steps: number;
+  series: {
+    time_s: number[];
+    true_base_mm: number[][];
+    estimated_base_mm: number[][];
+    tilt_error_deg: number[];
+    position_error_mm: number[];
+    foot_force_n: number[][];
+    foot_down: boolean[][];
+  };
+  ros2_bag: SensorBag | null;
 }
 
 /** The sole pad law robotics.sole_pad measured with the contact FEM, as stand and walk report it. */

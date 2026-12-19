@@ -6,7 +6,7 @@ import { api } from "../api/client";
 import { HumanoidWalkView, walkVerdict } from "../components/HumanoidWalkView";
 import { capabilityLabel } from "../lib/labels";
 import { type HumanoidWalk, type RobotDrawing, type SolePad, isHumanoidWalk } from "../lib/robotics";
-import { runsAsJob } from "../lib/run";
+import { formatNumber, runsAsJob } from "../lib/run";
 // A real control.humanoid_walk output on the demo biped (tests/robotics/test_humanoid_walk.py keeps it current).
 import fixture from "./humanoidWalk.fixture.json";
 import soleFixture from "./solePad.fixture.json";
@@ -110,5 +110,26 @@ describe("humanoid walk", () => {
     };
     wrap(<HumanoidWalkView walk={onSoles} />);
     expect(screen.getByText(/On soft soles: 8 mm of pad at 0.5 MPa, sinking 0.2812 mm at most during the walk\./)).toBeInTheDocument();
+  });
+
+  it("says how far the robot's own sensors put it off the truth, and where the ROS 2 bag is", () => {
+    const est = walk.state_estimate;
+    expect(est).toBeDefined();
+    if (!est) return;
+    wrap(<HumanoidWalkView walk={walk} />);
+    const section = screen.getByRole("region", { name: "What the robot's own sensors tell it" });
+    expect(section).toHaveTextContent(`An IMU in ${est.imu_link}, 14-bit joint encoders`);
+    expect(section).toHaveTextContent(`${formatNumber(est.orientation.peak_tilt_error_deg)} deg`);
+    expect(section).toHaveTextContent(`${formatNumber(est.position.peak_error_mm)} mm`);
+    expect(screen.getByRole("img", { name: "How far the estimated pelvis position is from the true one over time" })).toBeInTheDocument();
+    expect(section).toHaveTextContent("ros2 bag play robots/formamech_demo_biped.walk_bag");
+    expect(section).toHaveTextContent("/imu/data");
+    expect(screen.getByRole("button", { name: "Download the estimate as CSV" })).toBeInTheDocument();
+  });
+
+  it("leaves the sensor section out of a walk run without sensors", () => {
+    const { state_estimate: _dropped, ...bare } = walk;
+    wrap(<HumanoidWalkView walk={bare} />);
+    expect(screen.queryByRole("region", { name: "What the robot's own sensors tell it" })).toBeNull();
   });
 });

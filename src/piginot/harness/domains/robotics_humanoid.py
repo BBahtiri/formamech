@@ -7,7 +7,9 @@
   feet pushes back, and saves the law beside the robot for the two runs below (``soft_soles``).
 * ``control.humanoid_walk`` plans footsteps and a centre-of-mass path for the same free robot and
   walks it with the balance QP, a capture-point step gate and standing as the backup, optionally
-  carrying a payload and checked against MuJoCo.
+  carrying a payload and checked against MuJoCo. With ``sensors`` it also reads the robot's IMU,
+  encoders and ankle force/torque sensors, estimates the base state from them, reports the
+  estimate's drift and saves everything as a ROS 2 bag beside the robot.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.robotics_robots import (
@@ -31,6 +33,9 @@ from piginot.harness.domains.robotics_robots import (
 )
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
+
+if TYPE_CHECKING:
+    from piginot.robotics.state_estimation import SensorSpec
 
 _FEET = {
     "type": "array",
@@ -240,6 +245,8 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 offset_m=_mm_to_m(payload_args.get("offset_mm")),
             )
         crouch = args.get("crouch_mm")
+        spec = sensor_spec(bool(args.get("sensors")), args.get("sensor_settings"))
+        bag_rel = None if spec is None else bag_dir_for(ctx.relative_path(path))
         gait = GaitSpec(
             steps=int(args.get("steps", 4)),
             step_length_m=float(args.get("step_length_mm", 60.0)) / 1000.0,
@@ -267,7 +274,11 @@ def _register_walk(reg: CapabilityRegistry) -> None:
             mujoco_check=bool(args.get("mujoco_check", False)),
             gate_m=float(args.get("gate_mm", 20.0)) / 1000.0,
             sole=_saved_sole(ctx, path) if args.get("soft_soles") else None,
+            sensors=spec,
+            ros2_bag_dir=None if bag_rel is None else ctx.resolve_path(bag_rel),
         )
+        if bag_rel is not None:
+            _record_bag(ctx, doc, bag_rel)
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
@@ -398,6 +409,20 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                             "when it runs, keeps its own contact softness."
                         ),
                     },
+                    "sensors": {
+                        "type": "boolean",
+                        "default": False,
+                        "title": "Simulate the robot's sensors and estimate its state",
+                        "description": (
+                            "Reads an IMU in the base link, the joint encoders and a "
+                            "force/torque sensor at each ankle at every control step, estimates "
+                            "the base pose and velocity from them alone (orientation filter plus "
+                            "leg odometry) and reports how far the estimate drifts from the "
+                            "truth. Saves the readings, the estimate and the truth as a ROS 2 bag "
+                            "(<robot>.walk_bag) for ros2 bag play, Foxglove or PlotJuggler."
+                        ),
+                    },
+                    "sensor_settings": _SENSOR_SETTINGS_ARG,
                     "mujoco_check": {
                         "type": "boolean",
                         "default": False,
@@ -438,6 +463,66 @@ def _mm_to_m(values: Any) -> tuple[float, float, float]:
 
 
 __all__ = ("register_humanoid_capabilities",)
+
+
+_SENSOR_SETTINGS_ARG: dict[str, Any] = {
+    "type": "object",
+    "title": "Sensor settings",
+    "description": (
+        "Noise, bias and resolution of the sensors when sensors is on; leave a field out for "
+        "its default."
+    ),
+    "properties": {
+        "gyro_noise_deg_s": {"type": "number", "minimum": 0.0, "default": 0.1},
+        "gyro_bias_deg_s": {"type": "number", "minimum": 0.0, "default": 0.2},
+        "accel_noise_m_s2": {"type": "number", "minimum": 0.0, "default": 0.02},
+        "accel_bias_m_s2": {"type": "number", "minimum": 0.0, "default": 0.05},
+        "encoder_bits": {"type": "integer", "minimum": 8, "maximum": 24, "default": 14},
+        "ft_force_noise_n": {"type": "number", "minimum": 0.0, "default": 1.0},
+        "ft_torque_noise_nm": {"type": "number", "minimum": 0.0, "default": 0.05},
+        "contact_threshold_fraction": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "exclusiveMaximum": 1.0,
+            "default": 0.1,
+            "description": "A foot is down when its ankle sensor reads this share of the weight.",
+        },
+        "seed": {"type": "integer", "minimum": 0, "default": 0},
+    },
+    "additionalProperties": False,
+}
+
+
+def sensor_spec(enabled: bool, settings: Any) -> SensorSpec | None:
+    """The :class:`SensorSpec` a run asks for with ``sensors`` on, or None with it off."""
+    if not enabled:
+        return None
+    from piginot.robotics.state_estimation import SensorSpec
+
+    if settings is None:
+        return SensorSpec()
+    if not isinstance(settings, Mapping):
+        raise ValueError("sensor_settings must be an object")
+    spec = SensorSpec(**{str(k): v for k, v in settings.items()})
+    spec.check()
+    return spec
+
+
+def bag_dir_for(robot_file: str) -> str:
+    """Project path of the ROS 2 bag a walk saves for a robot (``<name>.walk_bag``)."""
+    return sole_file_for(robot_file)[: -len(".sole.json")] + ".walk_bag"
+
+
+def _record_bag(ctx: HarnessContext, doc: dict[str, Any], bag_rel: str) -> None:
+    """Name the bag's project path in the report, record its files, and reseal the receipt."""
+    from piginot.contracts.canonical import canonical_json_bytes
+
+    bag = doc["state_estimate"]["ros2_bag"]
+    bag["path"] = bag_rel
+    for name in bag["files"]:
+        ctx.record_artifact(ctx.resolve_path(f"{bag_rel}/{name}"))
+    doc.pop("receipt_sha256", None)
+    doc["receipt_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
 
 
 def sole_file_for(robot_file: str) -> str:
