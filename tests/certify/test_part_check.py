@@ -211,7 +211,7 @@ def test_a_pass_without_held_out_loads_says_so() -> None:
 # ---- the check on a real mesh -----------------------------------------------
 
 
-def test_pass_runs_three_solves_and_reports_the_energy_estimate(brick) -> None:  # type: ignore[no-untyped-def]
+def test_pass_runs_three_solves_and_certifies_the_energy(brick) -> None:  # type: ignore[no-untyped-def]
     spent: list[int] = []
     report = _check(brick, 1000.0, charge=spent.append)
     doc = report.document
@@ -229,21 +229,22 @@ def test_pass_runs_three_solves_and_reports_the_energy_estimate(brick) -> None: 
     assert overload["safety_factor"] == pytest.approx(
         nominal["safety_factor"] / 1.1, rel=0.03
     )
-    # The recovered stress behind the upper side of the energy interval is not in
-    # equilibrium with the load, so the interval is an estimate, the certificate does
-    # not pass, and the report says why instead of claiming a bound.
+    # The stress behind the upper side of the energy interval is built in exact
+    # balance with the load, so the interval is a bound and the certificate passes.
     tier = doc["tier1_25"]
-    assert tier["passed_tolerance"] is False
-    assert tier["bound"]["reason"].startswith("SPECIFICATION_CHECK_FAILED")
+    assert tier["passed_tolerance"] is True
     adm = tier["static_admissibility"]
-    assert adm["admissible"] is False
-    assert adm["relative_neumann_violation"] > adm["relative_tolerance"]
-    # The interval starts at the energy of the field the solver returned.
-    assert tier["bound"]["qoi_lower_ball"] == pytest.approx(
-        nominal["total_strain_energy_mj"], rel=0.01
-    )
-    assert any("estimate, not a bound" in w for w in doc["warnings"])
-    assert doc["claim"]["verification_tier"] == "DISCRETE_FEM_VERIFIED"
+    assert adm["admissible"] is True
+    assert adm["relative_neumann_violation"] < 1.0e-10
+    assert adm["relative_equilibrium_violation"] < 1.0e-10
+    assert tier["dual_stress"]["method"] == "equilibrated"
+    assert tier["dual_stress"]["note"] is None
+    lo, hi = tier["bound"]["qoi_lower_ball"], tier["bound"]["qoi_upper_ball"]
+    # The interval starts near the energy of the field the solver returned.
+    assert lo == pytest.approx(nominal["total_strain_energy_mj"], rel=0.01)
+    assert lo < hi
+    assert not any("estimate, not a bound" in w for w in doc["warnings"])
+    assert doc["claim"]["verification_tier"] == "HYPERCIRCLE_CERTIFIED"
     assert doc["claim"]["experimental_validation_tier"] == "UNVALIDATED"
     assert doc["sensitivities"] is None, (
         "a passing part is not given face sensitivities"
@@ -251,6 +252,33 @@ def test_pass_runs_three_solves_and_reports_the_energy_estimate(brick) -> None: 
     assert doc["hotspot"]["face_tag"] in set(face_areas_mm2(brick))
     assert doc["credibility_passport"]["schema"] == "formamech.credibility-passport-v1"
     assert doc["part"]["net_force_n"] == pytest.approx([0.0, 0.0, -400.0])
+
+
+def test_a_moving_support_falls_back_to_an_estimate_and_says_why(brick) -> None:  # type: ignore[no-untyped-def]
+    pushed = (
+        DirichletBC3D(
+            name="pushed clamp",
+            face_tags=("x_min",),
+            components=("x", "y", "z"),
+            values_mm=(0.0, 0.0, 1.0e-4),
+        ),
+    )
+    doc = run_part_check(
+        brick,
+        dirichlet_bcs=pushed,
+        traction_bcs=_load(),
+        youngs_modulus_mpa=70_000.0,
+        poisson_ratio=0.30,
+        requirement=PartRequirement(allowable_von_mises_mpa=1000.0),
+        held_out=False,
+    ).document
+    tier = doc["tier1_25"]
+    assert tier["passed_tolerance"] is False
+    assert tier["dual_stress"]["method"] == "recovered"
+    assert "non-zero displacement" in tier["dual_stress"]["note"]
+    warning = next(w for w in doc["warnings"] if "estimate, not a bound" in w)
+    assert "non-zero displacement" in warning
+    assert doc["claim"]["verification_tier"] == "DISCRETE_FEM_VERIFIED"
 
 
 def test_the_same_check_gives_the_same_receipt(brick) -> None:  # type: ignore[no-untyped-def]

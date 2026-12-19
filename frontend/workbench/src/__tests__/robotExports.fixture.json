@@ -159,6 +159,286 @@
   "source": "robots/formamech_demo_arm.robot.json",
   "total_mass_kg": 17.706912
  },
+ "flexible": {
+  "brief_sha256": "86bf2a5fe0d83abb53d59aa64c6240c81ad02bb57518d3d4ff1b21db07f41cac",
+  "claim_level": "numerical",
+  "clamped_modes": [
+   {
+    "frequency_hz": 53.273661382815334,
+    "full_frequency_hz": 53.2731097891888,
+    "relative_error": 1.0354072227345452e-05
+   },
+   {
+    "frequency_hz": 78.00762914431371,
+    "full_frequency_hz": 78.00635595385515,
+    "relative_error": 1.6321624603452457e-05
+   },
+   {
+    "frequency_hz": 307.4316680523572,
+    "full_frequency_hz": 307.3489891951138,
+    "relative_error": 0.00026900643942230645
+   },
+   {
+    "frequency_hz": 311.76215251242917,
+    "full_frequency_hz": 311.7095121551347,
+    "relative_error": 0.0001688763263287266
+   },
+   {
+    "frequency_hz": 415.03565412469555,
+    "full_frequency_hz": 414.87800667519,
+    "relative_error": 0.0003799850726455962
+   },
+   {
+    "frequency_hz": 612.5103679429326,
+    "full_frequency_hz": 611.8821929558658,
+    "relative_error": 0.001026627338233592
+   },
+   {
+    "frequency_hz": 779.004161153712,
+    "full_frequency_hz": 777.9061480354226,
+    "relative_error": 0.0014114981878757102
+   },
+   {
+    "frequency_hz": 942.7700108026014,
+    "full_frequency_hz": 941.2422602711144,
+    "relative_error": 0.0016231214810169137
+   },
+   {
+    "frequency_hz": 984.0596790613276,
+    "full_frequency_hz": 982.1661199499525,
+    "relative_error": 0.0019279417940741023
+   }
+  ],
+  "coordinates": [
+   "mount_ux",
+   "mount_uy",
+   "mount_uz",
+   "mount_rx",
+   "mount_ry",
+   "mount_rz",
+   "tool_ux",
+   "tool_uy",
+   "tool_uz",
+   "tool_rx",
+   "tool_ry",
+   "tool_rz",
+   "mode_1",
+   "mode_2",
+   "mode_3",
+   "mode_4",
+   "mode_5",
+   "mode_6",
+   "mode_7",
+   "mode_8",
+   "mode_9",
+   "mode_10",
+   "mode_11",
+   "mode_12",
+   "mode_13",
+   "mode_14",
+   "mode_15",
+   "mode_16"
+  ],
+  "cutoff_hz": 1000.0,
+  "files": [
+   "robots/part_flexible.json"
+  ],
+  "fixed_interface_frequencies_hz": [
+   315.8139254898975,
+   415.53998807046,
+   635.0835659078458,
+   767.0099544346888,
+   936.5245262431631,
+   1242.5803542825627,
+   1279.0811031899545,
+   1330.4412257360107,
+   1552.8513916652585,
+   1938.6406611137988,
+   1961.5804855929064,
+   2218.816949717449,
+   2454.6111685950755,
+   2619.1781471349664,
+   2646.0328983673335,
+   2926.528337804692
+  ],
+  "frame": "the part's mesh frame (the mounted part's link frame), in m",
+  "full_model_frequencies_hz": [
+   53.2731097891888,
+   78.00635595385515,
+   307.3489891951138,
+   311.7095121551347,
+   414.87800667519,
+   611.8821929558658,
+   777.9061480354226,
+   941.2422602711144,
+   982.1661199499525
+  ],
+  "interface_stiffness_si": [
+   [
+    41510.80758709228,
+    8.79201234189258,
+    8.19922950052598,
+    -9.481482265982777e-13,
+    0.24597688501192352,
+    -0.26376037025654664
+   ],
+   [
+    8.79201234189258,
+    1561.9261099689877,
+    6.273675896749221,
+    -2.3608208721270787e-12,
+    0.1882102769090502,
+    -46.857783299114146
+   ],
+   [
+    8.19922950052598,
+    6.273675896749221,
+    759.9162820276404,
+    -8.158622222254054e-12,
+    22.797488460862805,
+    -0.1882102769041139
+   ],
+   [
+    -9.481482265982777e-13,
+    -2.3608208721270787e-12,
+    -8.158622222254054e-12,
+    0.18599275908069826,
+    -0.00022186338143488272,
+    0.000847073893049032
+   ],
+   [
+    0.24597688501192352,
+    0.1882102769090502,
+    22.797488460862805,
+    -0.00022186338143488272,
+    0.9071455631920464,
+    -0.006512717745626289
+   ],
+   [
+    -0.26376037025654664,
+    -46.857783299114146,
+    -0.1882102769041139,
+    0.000847073893049032,
+    -0.006512717745626289,
+    1.904867532484018
+   ]
+  ],
+  "lumped_frequencies_hz": [
+   51.76016238632105,
+   52.769946673647645,
+   75.65803518631944,
+   76.56826687958232,
+   198.3012965964701,
+   390.0307758963579
+  ],
+  "mass_kg": 0.006912000000000002,
+  "material": {
+   "density_kg_m3": 1200.0,
+   "poisson_ratio": 0.45,
+   "youngs_modulus_mpa": 25.0
+  },
+  "mesh_sha256": "bd527a8253ea7afc03e314359b8e79c6fc9f3cb9517ef65a110d291d95ffbff0",
+  "mount_faces": [
+   "x_min"
+  ],
+  "mount_origin_m": [
+   0.0,
+   0.006,
+   0.004
+  ],
+  "n_dofs": 1575,
+  "n_modes": 16,
+  "notes": [],
+  "receipt_sha256": "320bb11116faf07ddf5e08a24ca6b33442b650833a3d65fd86237ceaf73a97ff",
+  "rigid_body_mass_error_rel": 1.0038909004495407e-15,
+  "rigid_body_strain_rel": 2.096050360790388e-16,
+  "schema": "formamech.reduced-flexible-body-v1",
+  "scope": "Craig-Bampton reduction of the small-strain linear-elastic FEM of the meshed part, with the held faces moving as one rigid mount interface and the loaded faces as one rigid tool interface. The reduced frequencies with the mount held are checked against the full mesh's up to the cutoff. Numerical verification of the discrete model only; mesh convergence is not checked here, and nothing is validated against a physical test.",
+  "size": 28,
+  "tolerance": 0.01,
+  "tool_faces": [
+   "x_max"
+  ],
+  "tool_origin_m": [
+   0.06,
+   0.006,
+   0.004
+  ],
+  "units": {
+   "mass": "SI (kg, kg m, kg m^2)",
+   "modal": "sqrt(kg) m (unit modal mass)",
+   "rotation": "rad",
+   "stiffness": "SI (N/m, N, N m/rad)",
+   "translation": "m"
+  },
+  "verdict": "REDUCED",
+  "workspace_dir": "study_3d"
+ },
+ "flexible_part": {
+  "coordinates": [
+   "mount_ux",
+   "mount_uy",
+   "mount_uz",
+   "mount_rx",
+   "mount_ry",
+   "mount_rz",
+   "tool_ux",
+   "tool_uy",
+   "tool_uz",
+   "tool_rx",
+   "tool_ry",
+   "tool_rz",
+   "mode_1",
+   "mode_2",
+   "mode_3",
+   "mode_4",
+   "mode_5",
+   "mode_6",
+   "mode_7",
+   "mode_8",
+   "mode_9",
+   "mode_10",
+   "mode_11",
+   "mode_12",
+   "mode_13",
+   "mode_14",
+   "mode_15",
+   "mode_16"
+  ],
+  "cutoff_hz": 1000.0,
+  "damping_ratio": 0.05,
+  "first_frequencies_hz": [
+   53.273661382815334,
+   78.00762914431371,
+   307.4316680523572,
+   311.76215251242917,
+   415.03565412469555,
+   612.5103679429326
+  ],
+  "flexible_body_sha256": "320bb11116faf07ddf5e08a24ca6b33442b650833a3d65fd86237ceaf73a97ff",
+  "lumped_frequencies_hz": [
+   51.76016238632105,
+   52.769946673647645,
+   75.65803518631944,
+   76.56826687958232,
+   198.3012965964701,
+   390.0307758963579
+  ],
+  "mount_link": "tool_tip",
+  "mount_origin_m": [
+   0.0,
+   0.006,
+   0.004
+  ],
+  "n_modes": 16,
+  "note": "formamech_part: URDF, MJCF and USD have no flexible bodies, so the part is carried there as a rigid body (or on its springs); its reduced flexible body (16 modes up to 1000 Hz) is in formamech_demo_arm.flexible_part.m for Simscape Multibody",
+  "part_link": "formamech_part",
+  "tool_origin_m": [
+   0.06,
+   0.006,
+   0.004
+  ]
+ },
  "mount": {
   "bounding_box_mm": [
    60.0,

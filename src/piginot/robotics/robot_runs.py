@@ -245,6 +245,58 @@ def _max_static_payload(
     return None if not math.isfinite(best) else max(0.0, best)
 
 
+def effective_mass_report(
+    model: RobotModel,
+    *,
+    joint_positions: Sequence[float] | None,
+    direction: Sequence[float],
+    tool_link: str | None = None,
+    point_offset_mm: Sequence[float] = (0.0, 0.0, 0.0),
+    payload_kg: float = 0.0,
+) -> dict[str, Any]:
+    """The robot's effective mass at a point of the tool, moving along ``direction``.
+
+    ``m_u = 1 / (u^T J M^-1 J^T u)`` with the linear Jacobian ``J`` of the point and the joint-space
+    mass matrix ``M`` at the pose: the mass a person would feel if the robot hit them there with
+    its joints free (brakes and controller stiffness are not counted). The mounted part is in the
+    model's inertia; a payload adds a point mass at the point.
+    """
+    tool = tool_link or model.default_tool_link()
+    model.link(tool)
+    u = np.asarray(direction, dtype=np.float64)
+    if u.shape != (3,) or not np.all(np.isfinite(u)) or float(np.linalg.norm(u)) <= 0.0:
+        raise ValueError("direction must be three finite numbers, not all zero")
+    u = u / float(np.linalg.norm(u))
+    if payload_kg < 0.0 or not math.isfinite(payload_kg):
+        raise ValueError("payload_kg must be finite and non-negative")
+    q = to_internal(model, joint_positions)
+    tree = _payload_tree(model, tool, point_offset_mm)
+    tree.check_dynamics_ready()
+    off = tuple(float(v) / MM_PER_M for v in point_offset_mm)
+    _, jlin, _ = tree.point_jacobian(q, tool, (off[0], off[1], off[2]))
+    m = tree.mass_matrix(q, payload_kg=payload_kg)[0].numpy()
+    j = jlin[0].numpy()
+    ju = j.T @ u
+    if float(np.linalg.norm(ju)) <= 1e-9:
+        raise ValueError(
+            "the tool cannot move along this direction at this pose (the arm is singular "
+            "there), so it has no effective mass along it"
+        )
+    inv_mass = float(ju @ np.linalg.solve(m, ju))
+    return {
+        "robot": model.name,
+        "model_sha256": model.model_sha256,
+        "tool_link": tool,
+        "joint_positions": to_display(model, q),
+        "joint_units": joint_units(model),
+        "direction": [float(v) for v in u],
+        "point_offset_mm": [float(v) for v in point_offset_mm],
+        "payload_kg": float(payload_kg),
+        "effective_mass_kg": 1.0 / inv_mass,
+        "mounted_parts": [p.link for p in model.mounted_parts],
+    }
+
+
 def pose_report(
     model: RobotModel,
     *,

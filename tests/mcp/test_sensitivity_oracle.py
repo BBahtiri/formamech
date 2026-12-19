@@ -42,6 +42,10 @@ def test_oracle_profile_exposes_exact_five_primitives_and_fixes_failing_part(
     assert v1["structural_pass"] is False
     assert v1["peak_von_mises_mpa"] > 25.0
     assert v1["hotspot_face_tag"]
+    # The energy interval rests on a stress in exact balance with the load.
+    assert v1["cre_dual_stress"]["method"] == "equilibrated"
+    assert v1["cre_static_admissibility"]["admissible"] is True
+    assert v1["cre_bound"]["passed_tolerance"] is True
     ok_pp, errs_pp = verify_credibility_passport_document(v1["credibility_passport"])
     assert ok_pp is True and errs_pp == ()
 

@@ -1,0 +1,854 @@
+{
+ "check": {
+  "body_regions": [
+   {
+    "effective_mass_kg": 0.6,
+    "layer_poisson_ratio": 0.45,
+    "layer_thickness_mm": 2.0,
+    "layer_youngs_modulus_mpa": 2.0,
+    "max_force_n": 140.0,
+    "max_pressure_n_per_cm2": 60.0,
+    "name": "hand",
+    "source": "test values, not from a standard",
+    "spring_constant_n_per_mm": 75.0,
+    "transient_factor": 1.0
+   }
+  ],
+  "brief_sha256": "bd9bf6a29c1df8cfd0aae96757501799f46b7b1a5e9216f8ba2b0d83b6141109",
+  "claim_level": "numerical",
+  "collision": {
+   "clamp_force_n": 2.0,
+   "robot_effective_mass_kg": 3.040481792722417,
+   "robot_mass_from": {
+    "direction": [
+     0.0,
+     0.0,
+     -1.0
+    ],
+    "effective_mass_kg": 3.040481792722417,
+    "from": "robot",
+    "joint_positions": [
+     0.0,
+     45.0,
+     -100.0,
+     0.0,
+     -35.0,
+     0.0
+    ],
+    "joint_units": [
+     "deg",
+     "deg",
+     "deg",
+     "deg",
+     "deg",
+     "deg"
+    ],
+    "model_sha256": "7cec7d08361ca1347fc4a56c3f5043e7b48c0a0d7bbf24aba440ba4c36f01df8",
+    "mounted_parts": [],
+    "payload_kg": 0.0,
+    "point_offset_mm": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "robot": "formamech_demo_arm",
+    "robot_file": "robots/formamech_demo_arm.robot.json",
+    "tool_link": "tool_tip"
+   },
+   "speed_mm_s": 100.0
+  },
+  "face": {
+   "in_plane_axes": [
+    "x",
+    "y"
+   ],
+   "normal": "+z",
+   "size_mm": [
+    4.0,
+    3.0
+   ],
+   "tag": "z_max"
+  },
+  "fem_solves": 2,
+  "files": [
+   "robots/contact_pressure_check.json"
+  ],
+  "mesh_sha256": "a20308dba41f60364589f06d7b8dedea57c522323a817c1e188288f7fa22f5ec",
+  "out_of_time": false,
+  "receipt_sha256": "5d671c34f25708f61e6701641dfdd498d05de68f7d7e3eb6455b7ce2225255af",
+  "regions": [
+   {
+    "curves": [
+     {
+      "contact_areas_mm2": [
+       5.467499999999999,
+       6.637499999999998,
+       6.637499999999998,
+       7.807499999999998,
+       8.977500000000001,
+       9.180000000000001
+      ],
+      "depths_mm": [
+       0.06,
+       0.14,
+       0.22,
+       0.3,
+       0.34450111670082884,
+       0.4660014889344385
+      ],
+      "failed_depth_mm": null,
+      "failure_reason": "",
+      "forces_n": [
+       0.918536812983684,
+       2.4471503770401384,
+       4.028723004718888,
+       5.809778076841153,
+       6.851411026697181,
+       10.029606067390857
+      ],
+      "label": "face",
+      "out_of_time": false,
+      "peak_pressures_n_per_cm2": [
+       14.167285671492364,
+       34.51666197010808,
+       55.50702070767728,
+       79.08684127253812,
+       92.44837763987765,
+       136.8726977709616
+      ],
+      "solves": 2,
+      "wall_time_s": 14.56522005700026
+     },
+     {
+      "contact_areas_mm2": [
+       5.467499999999999,
+       6.637499999999998,
+       6.637499999999998,
+       7.807499999999998,
+       8.977500000000001,
+       9.180000000000001
+      ],
+      "depths_mm": [
+       0.06,
+       0.14,
+       0.22,
+       0.3,
+       0.34450111670082884,
+       0.4660014889344385
+      ],
+      "failed_depth_mm": null,
+      "failure_reason": "",
+      "forces_n": [
+       0.918536812983684,
+       2.4471503770401384,
+       4.028723004718888,
+       5.809778076841153,
+       6.851411026697181,
+       10.029606067390857
+      ],
+      "label": "edges at x_min and x_max",
+      "out_of_time": false,
+      "peak_pressures_n_per_cm2": [
+       25.221853195121074,
+       52.918407824483324,
+       79.66953897401932,
+       108.61236837822015,
+       125.92653514882315,
+       184.1543033520097
+      ],
+      "solves": 2,
+      "wall_time_s": 14.56522005700026
+     },
+     {
+      "contact_areas_mm2": [
+       5.467499999999999,
+       6.637499999999998,
+       6.637499999999998,
+       7.807499999999998,
+       8.977500000000001,
+       9.180000000000001
+      ],
+      "depths_mm": [
+       0.06,
+       0.14,
+       0.22,
+       0.3,
+       0.34450111670082884,
+       0.4660014889344385
+      ],
+      "failed_depth_mm": null,
+      "failure_reason": "",
+      "forces_n": [
+       0.918536812983684,
+       2.4471503770401384,
+       4.028723004718888,
+       5.809778076841153,
+       6.851411026697181,
+       10.029606067390857
+      ],
+      "label": "edges at y_min and y_max",
+      "out_of_time": false,
+      "peak_pressures_n_per_cm2": [
+       24.421998493670646,
+       51.68540813163186,
+       77.05716490157513,
+       106.92786269680956,
+       122.72282047640972,
+       181.13704904056831
+      ],
+      "solves": 2,
+      "wall_time_s": 14.56522005700026
+     },
+     {
+      "contact_areas_mm2": [
+       5.467499999999999,
+       6.637499999999998,
+       6.637499999999998,
+       7.807499999999998,
+       8.977500000000001,
+       9.180000000000001
+      ],
+      "depths_mm": [
+       0.06,
+       0.14,
+       0.22,
+       0.3,
+       0.34450111670082884,
+       0.4660014889344385
+      ],
+      "failed_depth_mm": null,
+      "failure_reason": "",
+      "forces_n": [
+       0.918536812983684,
+       2.4471503770401384,
+       4.028723004718888,
+       5.809778076841153,
+       6.851411026697181,
+       10.029606067390857
+      ],
+      "label": "corners",
+      "out_of_time": false,
+      "peak_pressures_n_per_cm2": [
+       36.26230433132529,
+       69.05784123591876,
+       102.81153309058169,
+       138.7179621570116,
+       160.08284648144004,
+       232.24595291789836
+      ],
+      "solves": 2,
+      "wall_time_s": 14.56522005700026
+     }
+    ],
+    "fem_solves": 2,
+    "mesh_nodes": 1575,
+    "out_of_time": false,
+    "region": "hand",
+    "rows": [
+     {
+      "limited_by": "pressure",
+      "max_speed_is_lower_bound": false,
+      "max_speed_mm_s": 49.439228332210696,
+      "position": "face",
+      "quasi_static": {
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "force_n": 2.0,
+       "peak_pressure_n_per_cm2": 28.56405792523018,
+       "pressure_limit_n_per_cm2": 60.0,
+       "verdict": "pass"
+      },
+      "region": "hand",
+      "transient": {
+       "energy_mj": 2.505559949895004,
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "peak_force_n": 9.458250988270343,
+       "peak_pressure_n_per_cm2": 128.88638459056264,
+       "pressure_limit_n_per_cm2": 60.0,
+       "reduced_mass_kg": 0.5011119899790006,
+       "verdict": "fail"
+      }
+     },
+     {
+      "limited_by": "pressure",
+      "max_speed_is_lower_bound": false,
+      "max_speed_mm_s": 33.02052288282717,
+      "position": "edges at x_min and x_max",
+      "quasi_static": {
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "force_n": 2.0,
+       "peak_pressure_n_per_cm2": 44.81660555317053,
+       "pressure_limit_n_per_cm2": 60.0,
+       "verdict": "pass"
+      },
+      "region": "hand",
+      "transient": {
+       "energy_mj": 2.505559949895004,
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "peak_force_n": 9.458250988270343,
+       "peak_pressure_n_per_cm2": 173.68649672505035,
+       "pressure_limit_n_per_cm2": 60.0,
+       "reduced_mass_kg": 0.5011119899790006,
+       "verdict": "fail"
+      }
+     },
+     {
+      "limited_by": "pressure",
+      "max_speed_is_lower_bound": false,
+      "max_speed_mm_s": 34.12404909481823,
+      "position": "edges at y_min and y_max",
+      "quasi_static": {
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "force_n": 2.0,
+       "peak_pressure_n_per_cm2": 43.710309528775376,
+       "pressure_limit_n_per_cm2": 60.0,
+       "verdict": "pass"
+      },
+      "region": "hand",
+      "transient": {
+       "energy_mj": 2.505559949895004,
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "peak_force_n": 9.458250988270343,
+       "peak_pressure_n_per_cm2": 170.63572179170507,
+       "pressure_limit_n_per_cm2": 60.0,
+       "reduced_mass_kg": 0.5011119899790006,
+       "verdict": "fail"
+      }
+     },
+     {
+      "limited_by": "pressure",
+      "max_speed_is_lower_bound": false,
+      "max_speed_mm_s": 23.647645847799936,
+      "position": "corners",
+      "quasi_static": {
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "force_n": 2.0,
+       "peak_pressure_n_per_cm2": 59.4644835443857,
+       "pressure_limit_n_per_cm2": 60.0,
+       "verdict": "pass"
+      },
+      "region": "hand",
+      "transient": {
+       "energy_mj": 2.505559949895004,
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "peak_force_n": 9.458250988270343,
+       "peak_pressure_n_per_cm2": 219.2729424954211,
+       "pressure_limit_n_per_cm2": 60.0,
+       "reduced_mass_kg": 0.5011119899790006,
+       "verdict": "fail"
+      }
+     }
+    ],
+    "solve_wall_time_s": 7.28261002850013,
+    "unsolved": []
+   }
+  ],
+  "remaining_measurements": [
+   "Measure force and pressure at each contact situation on the real robot, with a measuring device that has the body region's spring constant and soft layer and a pressure-sensitive film, as ISO 10218-2 requires for power and force limiting.",
+   "Measure the robot's speed and effective mass at the contact point, including how it stops after contact; this check takes them as given.",
+   "Test the pad's and the layer's actual materials: the check uses the Young's moduli and Poisson ratios you gave, in a hyperelastic model without rate effects.",
+   "Check the tool's real edges: the check uses one edge radius for the whole contact face and takes the tool as rigid.",
+   "Use the risk assessment to list every body region and contact situation; this check covers the contact face pressed squarely, not tilted onto an edge."
+  ],
+  "rows": [
+   {
+    "limited_by": "pressure",
+    "max_speed_is_lower_bound": false,
+    "max_speed_mm_s": 49.439228332210696,
+    "position": "face",
+    "quasi_static": {
+     "extrapolated": false,
+     "force_limit_n": 140.0,
+     "force_n": 2.0,
+     "peak_pressure_n_per_cm2": 28.56405792523018,
+     "pressure_limit_n_per_cm2": 60.0,
+     "verdict": "pass"
+    },
+    "region": "hand",
+    "transient": {
+     "energy_mj": 2.505559949895004,
+     "extrapolated": false,
+     "force_limit_n": 140.0,
+     "peak_force_n": 9.458250988270343,
+     "peak_pressure_n_per_cm2": 128.88638459056264,
+     "pressure_limit_n_per_cm2": 60.0,
+     "reduced_mass_kg": 0.5011119899790006,
+     "verdict": "fail"
+    }
+   },
+   {
+    "limited_by": "pressure",
+    "max_speed_is_lower_bound": false,
+    "max_speed_mm_s": 33.02052288282717,
+    "position": "edges at x_min and x_max",
+    "quasi_static": {
+     "extrapolated": false,
+     "force_limit_n": 140.0,
+     "force_n": 2.0,
+     "peak_pressure_n_per_cm2": 44.81660555317053,
+     "pressure_limit_n_per_cm2": 60.0,
+     "verdict": "pass"
+    },
+    "region": "hand",
+    "transient": {
+     "energy_mj": 2.505559949895004,
+     "extrapolated": false,
+     "force_limit_n": 140.0,
+     "peak_force_n": 9.458250988270343,
+     "peak_pressure_n_per_cm2": 173.68649672505035,
+     "pressure_limit_n_per_cm2": 60.0,
+     "reduced_mass_kg": 0.5011119899790006,
+     "verdict": "fail"
+    }
+   },
+   {
+    "limited_by": "pressure",
+    "max_speed_is_lower_bound": false,
+    "max_speed_mm_s": 34.12404909481823,
+    "position": "edges at y_min and y_max",
+    "quasi_static": {
+     "extrapolated": false,
+     "force_limit_n": 140.0,
+     "force_n": 2.0,
+     "peak_pressure_n_per_cm2": 43.710309528775376,
+     "pressure_limit_n_per_cm2": 60.0,
+     "verdict": "pass"
+    },
+    "region": "hand",
+    "transient": {
+     "energy_mj": 2.505559949895004,
+     "extrapolated": false,
+     "force_limit_n": 140.0,
+     "peak_force_n": 9.458250988270343,
+     "peak_pressure_n_per_cm2": 170.63572179170507,
+     "pressure_limit_n_per_cm2": 60.0,
+     "reduced_mass_kg": 0.5011119899790006,
+     "verdict": "fail"
+    }
+   },
+   {
+    "limited_by": "pressure",
+    "max_speed_is_lower_bound": false,
+    "max_speed_mm_s": 23.647645847799936,
+    "position": "corners",
+    "quasi_static": {
+     "extrapolated": false,
+     "force_limit_n": 140.0,
+     "force_n": 2.0,
+     "peak_pressure_n_per_cm2": 59.4644835443857,
+     "pressure_limit_n_per_cm2": 60.0,
+     "verdict": "pass"
+    },
+    "region": "hand",
+    "transient": {
+     "energy_mj": 2.505559949895004,
+     "extrapolated": false,
+     "force_limit_n": 140.0,
+     "peak_force_n": 9.458250988270343,
+     "peak_pressure_n_per_cm2": 219.2729424954211,
+     "pressure_limit_n_per_cm2": 60.0,
+     "reduced_mass_kg": 0.5011119899790006,
+     "verdict": "fail"
+    }
+   }
+  ],
+  "schema": "formamech.contact-pressure-check-v1",
+  "scope": "A numerical pre-check of the force and pressure the tool's contact face would put on a person: contact FEM of the face, rigid with its edge radius and any pad, pressed into the body region's soft layer, and the two-body collision model of ISO/TS 15066 Annex A with the limits you entered. It is not a measurement and does not show that the cell meets ISO 10218-2: that needs force and pressure measured on the real robot. Numerical verification, not experimental validation.",
+  "summary": {
+   "hand": {
+    "failing_positions": [
+     "corners",
+     "edges at x_min and x_max",
+     "edges at y_min and y_max",
+     "face"
+    ],
+    "max_speed_is_lower_bound": false,
+    "max_speed_mm_s": 23.647645847799936,
+    "max_speed_position": "corners",
+    "verdict": "fail",
+    "worst_position": "corners",
+    "worst_pressure_ratio": 3.6545490415903514
+   }
+  },
+  "tool": {
+   "axes": [
+    "x",
+    "y"
+   ],
+   "edge_radius_mm": 0.6,
+   "pad": null,
+   "size_mm": [
+    4.0,
+    3.0
+   ]
+  },
+  "unsolved": [],
+  "verdict": "fail",
+  "workspace_dir": "study_3d",
+  "zones": {
+   "corners": "corners",
+   "edges_a": "edges at x_min and x_max",
+   "edges_b": "edges at y_min and y_max",
+   "face": "face"
+  }
+ },
+ "mass": {
+  "direction": [
+   0.0,
+   0.0,
+   -1.0
+  ],
+  "effective_mass_kg": 3.040481792722417,
+  "joint_positions": [
+   0.0,
+   45.0,
+   -100.0,
+   0.0,
+   -35.0,
+   0.0
+  ],
+  "joint_units": [
+   "deg",
+   "deg",
+   "deg",
+   "deg",
+   "deg",
+   "deg"
+  ],
+  "model_sha256": "7cec7d08361ca1347fc4a56c3f5043e7b48c0a0d7bbf24aba440ba4c36f01df8",
+  "mounted_parts": [],
+  "payload_kg": 0.0,
+  "point_offset_mm": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "receipt_sha256": "52e4ca057ecc965f47900bc049a3fbb175f8e3310f8221a46302b59f2d5c4457",
+  "robot": "formamech_demo_arm",
+  "robot_file": "robots/formamech_demo_arm.robot.json",
+  "schema": "formamech.robot-effective-mass-v1",
+  "scope": "Rigid-body model with every joint free: brakes, gear friction and controller stiffness are not counted, so the mass a person feels can differ. Measure it on the robot.",
+  "tool_link": "tool_tip"
+ },
+ "pad": {
+  "candidates_tried": [
+   {
+    "edge_radius_mm": 0.6,
+    "fem_solves": 1,
+    "out_of_time": false,
+    "pad": {
+     "poisson_ratio": 0.45,
+     "thickness_mm": 1.0,
+     "youngs_modulus_mpa": 1.0
+    },
+    "passes": true,
+    "regions_checked": [
+     "hand"
+    ],
+    "rows": [
+     {
+      "limited_by": "force",
+      "max_speed_is_lower_bound": true,
+      "max_speed_mm_s": 63.10827976791221,
+      "position": "face",
+      "quasi_static": {
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "force_n": 2,
+       "peak_pressure_n_per_cm2": 27.217960238526032,
+       "pressure_limit_n_per_cm2": 60.0,
+       "verdict": "pass"
+      },
+      "region": "hand",
+      "transient": {
+       "energy_mj": 0.626389987473751,
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "peak_force_n": 3.2656374987424517,
+       "peak_pressure_n_per_cm2": 44.24352772374864,
+       "pressure_limit_n_per_cm2": 60.0,
+       "reduced_mass_kg": 0.5011119899790006,
+       "verdict": "pass"
+      }
+     },
+     {
+      "limited_by": "force",
+      "max_speed_is_lower_bound": true,
+      "max_speed_mm_s": 63.10827976791221,
+      "position": "edges at x_min and x_max",
+      "quasi_static": {
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "force_n": 2,
+       "peak_pressure_n_per_cm2": 25.07449896533126,
+       "pressure_limit_n_per_cm2": 60.0,
+       "verdict": "pass"
+      },
+      "region": "hand",
+      "transient": {
+       "energy_mj": 0.626389987473751,
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "peak_force_n": 3.2656374987424517,
+       "peak_pressure_n_per_cm2": 41.37134385129596,
+       "pressure_limit_n_per_cm2": 60.0,
+       "reduced_mass_kg": 0.5011119899790006,
+       "verdict": "pass"
+      }
+     },
+     {
+      "limited_by": "force",
+      "max_speed_is_lower_bound": true,
+      "max_speed_mm_s": 63.10827976791221,
+      "position": "edges at y_min and y_max",
+      "quasi_static": {
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "force_n": 2,
+       "peak_pressure_n_per_cm2": 24.717651074807186,
+       "pressure_limit_n_per_cm2": 60.0,
+       "verdict": "pass"
+      },
+      "region": "hand",
+      "transient": {
+       "energy_mj": 0.626389987473751,
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "peak_force_n": 3.2656374987424517,
+       "peak_pressure_n_per_cm2": 40.661475927309574,
+       "pressure_limit_n_per_cm2": 60.0,
+       "reduced_mass_kg": 0.5011119899790006,
+       "verdict": "pass"
+      }
+     },
+     {
+      "limited_by": "force",
+      "max_speed_is_lower_bound": true,
+      "max_speed_mm_s": 63.10827976791221,
+      "position": "corners",
+      "quasi_static": {
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "force_n": 2,
+       "peak_pressure_n_per_cm2": 22.87804532008365,
+       "pressure_limit_n_per_cm2": 60.0,
+       "verdict": "pass"
+      },
+      "region": "hand",
+      "transient": {
+       "energy_mj": 0.626389987473751,
+       "extrapolated": false,
+       "force_limit_n": 140.0,
+       "peak_force_n": 3.2656374987424517,
+       "peak_pressure_n_per_cm2": 38.03467083269081,
+       "pressure_limit_n_per_cm2": 60.0,
+       "reduced_mass_kg": 0.5011119899790006,
+       "verdict": "pass"
+      }
+     }
+    ],
+    "summary": {
+     "hand": {
+      "failing_positions": [],
+      "max_speed_is_lower_bound": true,
+      "max_speed_mm_s": 63.10827976791221,
+      "max_speed_position": "face",
+      "verdict": "pass",
+      "worst_position": "face",
+      "worst_pressure_ratio": 0.7373921287291441
+     }
+    },
+    "unsolved": []
+   }
+  ],
+  "change": "pad",
+  "check_receipt_sha256": "5d671c34f25708f61e6701641dfdd498d05de68f7d7e3eb6455b7ce2225255af",
+  "claim_level": "numerical",
+  "continued_from_earlier_run": false,
+  "depth_fraction": 0.15,
+  "design": {
+   "edge_radius_mm": 0.6,
+   "fem_solves": 1,
+   "out_of_time": false,
+   "pad": {
+    "poisson_ratio": 0.45,
+    "thickness_mm": 1.0,
+    "youngs_modulus_mpa": 1.0
+   },
+   "passes": true,
+   "regions_checked": [
+    "hand"
+   ],
+   "rows": [
+    {
+     "limited_by": "force",
+     "max_speed_is_lower_bound": true,
+     "max_speed_mm_s": 63.10827976791221,
+     "position": "face",
+     "quasi_static": {
+      "extrapolated": false,
+      "force_limit_n": 140.0,
+      "force_n": 2,
+      "peak_pressure_n_per_cm2": 27.217960238526032,
+      "pressure_limit_n_per_cm2": 60.0,
+      "verdict": "pass"
+     },
+     "region": "hand",
+     "transient": {
+      "energy_mj": 0.626389987473751,
+      "extrapolated": false,
+      "force_limit_n": 140.0,
+      "peak_force_n": 3.2656374987424517,
+      "peak_pressure_n_per_cm2": 44.24352772374864,
+      "pressure_limit_n_per_cm2": 60.0,
+      "reduced_mass_kg": 0.5011119899790006,
+      "verdict": "pass"
+     }
+    },
+    {
+     "limited_by": "force",
+     "max_speed_is_lower_bound": true,
+     "max_speed_mm_s": 63.10827976791221,
+     "position": "edges at x_min and x_max",
+     "quasi_static": {
+      "extrapolated": false,
+      "force_limit_n": 140.0,
+      "force_n": 2,
+      "peak_pressure_n_per_cm2": 25.07449896533126,
+      "pressure_limit_n_per_cm2": 60.0,
+      "verdict": "pass"
+     },
+     "region": "hand",
+     "transient": {
+      "energy_mj": 0.626389987473751,
+      "extrapolated": false,
+      "force_limit_n": 140.0,
+      "peak_force_n": 3.2656374987424517,
+      "peak_pressure_n_per_cm2": 41.37134385129596,
+      "pressure_limit_n_per_cm2": 60.0,
+      "reduced_mass_kg": 0.5011119899790006,
+      "verdict": "pass"
+     }
+    },
+    {
+     "limited_by": "force",
+     "max_speed_is_lower_bound": true,
+     "max_speed_mm_s": 63.10827976791221,
+     "position": "edges at y_min and y_max",
+     "quasi_static": {
+      "extrapolated": false,
+      "force_limit_n": 140.0,
+      "force_n": 2,
+      "peak_pressure_n_per_cm2": 24.717651074807186,
+      "pressure_limit_n_per_cm2": 60.0,
+      "verdict": "pass"
+     },
+     "region": "hand",
+     "transient": {
+      "energy_mj": 0.626389987473751,
+      "extrapolated": false,
+      "force_limit_n": 140.0,
+      "peak_force_n": 3.2656374987424517,
+      "peak_pressure_n_per_cm2": 40.661475927309574,
+      "pressure_limit_n_per_cm2": 60.0,
+      "reduced_mass_kg": 0.5011119899790006,
+      "verdict": "pass"
+     }
+    },
+    {
+     "limited_by": "force",
+     "max_speed_is_lower_bound": true,
+     "max_speed_mm_s": 63.10827976791221,
+     "position": "corners",
+     "quasi_static": {
+      "extrapolated": false,
+      "force_limit_n": 140.0,
+      "force_n": 2,
+      "peak_pressure_n_per_cm2": 22.87804532008365,
+      "pressure_limit_n_per_cm2": 60.0,
+      "verdict": "pass"
+     },
+     "region": "hand",
+     "transient": {
+      "energy_mj": 0.626389987473751,
+      "extrapolated": false,
+      "force_limit_n": 140.0,
+      "peak_force_n": 3.2656374987424517,
+      "peak_pressure_n_per_cm2": 38.03467083269081,
+      "pressure_limit_n_per_cm2": 60.0,
+      "reduced_mass_kg": 0.5011119899790006,
+      "verdict": "pass"
+     }
+    }
+   ],
+   "summary": {
+    "hand": {
+     "failing_positions": [],
+     "max_speed_is_lower_bound": true,
+     "max_speed_mm_s": 63.10827976791221,
+     "max_speed_position": "face",
+     "verdict": "pass",
+     "worst_position": "face",
+     "worst_pressure_ratio": 0.7373921287291441
+    }
+   },
+   "unsolved": []
+  },
+  "face": {
+   "in_plane_axes": [
+    "x",
+    "y"
+   ],
+   "normal": "+z",
+   "size_mm": [
+    4,
+    3
+   ],
+   "tag": "z_max"
+  },
+  "fem_solves": 1,
+  "files": [
+   "robots/contact_pad_design.json",
+   "robots/contact_pad.step"
+  ],
+  "found": true,
+  "not_tried": [],
+  "out_of_time": false,
+  "receipt_sha256": "9f81e0e0beb4ab4c206d126a9b91238b962cb15cbaf35268e0ae3ea8a491a7e0",
+  "remaining_measurements": [
+   "Measure force and pressure at each contact situation on the real robot, with a measuring device that has the body region's spring constant and soft layer and a pressure-sensitive film, as ISO 10218-2 requires for power and force limiting.",
+   "Measure the robot's speed and effective mass at the contact point, including how it stops after contact; this check takes them as given.",
+   "Test the pad's and the layer's actual materials: the check uses the Young's moduli and Poisson ratios you gave, in a hyperelastic model without rate effects.",
+   "Check the tool's real edges: the check uses one edge radius for the whole contact face and takes the tool as rigid.",
+   "Use the risk assessment to list every body region and contact situation; this check covers the contact face pressed squarely, not tilted onto an edge."
+  ],
+  "schema": "formamech.contact-pad-design-v1",
+  "scope": "A numerical pre-check of the force and pressure the tool's contact face would put on a person: contact FEM of the face, rigid with its edge radius and any pad, pressed into the body region's soft layer, and the two-body collision model of ISO/TS 15066 Annex A with the limits you entered. It is not a measurement and does not show that the cell meets ISO 10218-2: that needs force and pressure measured on the real robot. Numerical verification, not experimental validation. A pad is modelled as a layer of its thickness between the tool and the body; run the check again on the tool with the change made before you measure.",
+  "speed_mm_s": 50.0,
+  "step": {
+   "edge_radius_mm": 0.75,
+   "path": "robots/contact_pad.step",
+   "volume_mm3": 10.109651137455517,
+   "written": true
+  },
+  "tool": {
+   "axes": [
+    "x",
+    "y"
+   ],
+   "edge_radius_mm": 0.6,
+   "pad": null,
+   "size_mm": [
+    4,
+    3
+   ]
+  }
+ }
+}

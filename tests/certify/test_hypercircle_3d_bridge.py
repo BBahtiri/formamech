@@ -98,6 +98,7 @@ def test_the_same_field_without_its_loads_is_not_admissible() -> None:
         youngs_modulus_mpa=E_MPA,
         poisson_ratio=NU,
         traction_bcs=(),
+        equilibrate=False,
     )
     assert res.bound.passed_tolerance is False
     assert res.bound.admissibility.passed is False
@@ -163,7 +164,12 @@ def test_tet10_reads_the_quadratic_field_not_its_corners() -> None:
         mesh, u, youngs_modulus_mpa=E_MPA, poisson_ratio=NU, traction_bcs=()
     )
     assert res.strain_energy_mj == pytest.approx(exact, rel=1.0e-12)
-    assert res.bound.qoi_lower_ball <= exact <= res.bound.qoi_upper_ball
+    # Nothing loads this part, so its energy is zero: the lower side is
+    # l(u) - a(u, u)/2 = -exact and the balanced stress is zero.
+    assert res.dual_stress_method == "equilibrated"
+    assert res.bound.qoi_lower_ball == pytest.approx(-exact, rel=1.0e-12)
+    assert res.bound.qoi_lower_ball <= 0.0 <= res.bound.qoi_upper_ball
+    assert res.bound.qoi_upper_ball == pytest.approx(0.0, abs=1.0e-9 * exact)
 
 
 def _cantilever(kind: str, n: int) -> tuple[CanonicalMesh3D, np.ndarray]:
@@ -198,13 +204,11 @@ CANTILEVER_LOAD = (
 )
 
 
-def test_tet10_cantilever_interval_holds_the_solve_and_is_not_called_a_bound() -> None:
-    """Regression: on TET10 the interval used to sit far above the solve.
+def test_tet10_cantilever_recovered_stress_is_an_estimate_not_a_bound() -> None:
+    """Regression: the nodal-average stress is not in equilibrium, so it can not pass.
 
-    On this beam the solve's strain energy was 12.77 mJ while the corner-node
-    certificate claimed [30.0, 60.7] mJ. The interval must now start at the energy of
-    the field the solver returned. The recovered stress is not in equilibrium, so the
-    certificate must not pass.
+    On this beam the old corner-node certificate claimed [30.0, 60.7] mJ while the
+    solve's strain energy was 12.77 mJ.
     """
     mesh, u = _cantilever("tet10", 1)
     res = certify_3d_elasticity_cre(
@@ -214,11 +218,13 @@ def test_tet10_cantilever_interval_holds_the_solve_and_is_not_called_a_bound() -
         poisson_ratio=NU,
         traction_bcs=CANTILEVER_LOAD,
         dirichlet_bcs=CANTILEVER_CLAMP,
+        equilibrate=False,
     )
     lo, hi = res.bound.qoi_lower_ball, res.bound.qoi_upper_ball
-    assert lo == pytest.approx(res.strain_energy_mj, rel=1.0e-9)
-    # About 12.77 mJ; the finest TET10 solve of this beam reaches about 13.05 mJ.
-    assert 12.5 < lo < 13.0 < hi < 14.0
+    assert res.dual_stress_method == "recovered"
+    # About 12.77 mJ. The upper side misses the energy of a much finer solve
+    # (about 13.08 mJ): without equilibrium it is not a bound.
+    assert 12.5 < lo < hi < 13.08
     assert res.used_external_dual_stress is False
     assert res.bound.admissibility.passed is False
     assert res.bound.passed_tolerance is False
@@ -227,6 +233,61 @@ def test_tet10_cantilever_interval_holds_the_solve_and_is_not_called_a_bound() -
     assert adm.relative_equilibrium_violation > 100 * STATIC_ADMISSIBILITY_REL_TOL
     # The recovered stress is continuous, so it has no jump between cells.
     assert adm.max_interelement_jump_mpa < 1.0e-9 * adm.stress_scale_mpa
+
+
+@pytest.mark.parametrize("kind", sorted(MAKERS))
+def test_cantilever_balanced_stress_makes_the_interval_a_bound(kind: str) -> None:
+    """The balanced stress passes the measured audit and the interval holds the
+    energy of a much finer solve of the same beam."""
+    mesh, u = _cantilever(kind, 1)
+    res = certify_3d_elasticity_cre(
+        mesh,
+        u,
+        youngs_modulus_mpa=70_000.0,
+        poisson_ratio=NU,
+        traction_bcs=CANTILEVER_LOAD,
+        dirichlet_bcs=CANTILEVER_CLAMP,
+    )
+    assert res.dual_stress_method == "equilibrated"
+    assert res.dual_stress_note is None
+    adm = res.static_admissibility
+    assert adm.document()["admissible"] is True
+    assert adm.relative_equilibrium_violation < 1.0e-11
+    assert adm.relative_neumann_violation < 1.0e-11
+    assert res.bound.admissibility.passed is True
+    assert res.bound.passed_tolerance is True
+    lo, hi = res.bound.qoi_lower_ball, res.bound.qoi_upper_ball
+    # A TET10 solve with 8x the cells per direction gives about 13.08 mJ.
+    assert lo < 13.08 < hi
+    assert res.equilibration is not None
+    assert res.equilibration["complementary_energy_mj"] <= hi
+    ok, errs = verify_deterministic_bound_document(res.bound.document())
+    assert ok is True and errs == ()
+
+
+def test_balanced_stress_is_refused_for_curved_tet10_and_says_why() -> None:
+    mesh = make_brick_tet10_mesh(lx=20.0, ly=10.0, lz=10.0, nx=2, ny=1, nz=1)
+    nodes = np.asarray(mesh.nodes, dtype=np.float64).copy()
+    mid = int(np.asarray(mesh.cells)[0, 4])
+    nodes[mid] += np.array([0.0, 0.0, 0.3])
+    curved = CanonicalMesh3D(
+        nodes=tuple(tuple(float(v) for v in row) for row in nodes),
+        cells=mesh.cells,
+        cell_type=mesh.cell_type,
+        surface_triangles=mesh.surface_triangles,
+        semantic_face_tags=mesh.semantic_face_tags,
+        metadata=mesh.metadata,
+    )
+    res = certify_3d_elasticity_cre(
+        curved,
+        _uniaxial(curved),
+        youngs_modulus_mpa=E_MPA,
+        poisson_ratio=NU,
+        traction_bcs=PULL,
+    )
+    assert res.dual_stress_method == "recovered"
+    assert res.dual_stress_note is not None
+    assert "curved" in res.dual_stress_note
 
 
 def test_an_external_stress_is_checked_not_trusted() -> None:

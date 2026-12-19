@@ -198,9 +198,13 @@ def test_the_frontend_fixture_has_the_fields_the_runs_return(tmp_path: Path) -> 
         )
     )
     current["export"] = _ok(h.invoke("export.robot_model", {}))
+    current["flexible"] = _ok(h.invoke("robotics.reduce_flexible_part", {}))
+    current["flexible_part"] = _ok(
+        h.invoke("export.robot_model", {"flexible": True, "output_dir": "exports/flex"})
+    )["flexible_part"]
     current["ros2"] = _ok(
         h.invoke("export.ros2_robot_safety_package", {"control_rate_hz": 250.0})
     )
     for name, doc in current.items():
         assert _keys(fixture[name]) == _keys(doc), name
-        assert fixture[name]["schema"] == doc["schema"]
+        assert fixture[name].get("schema") == doc.get("schema")

@@ -27,9 +27,13 @@ import { HumanoidStandView } from "../components/HumanoidStandView";
 import { HumanoidWalkView } from "../components/HumanoidWalkView";
 import { SolePadView } from "../components/SolePadView";
 import { isHumanoidStand, isHumanoidWalk, isRobotGrip, isSolePad, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
-import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
+import { FlexiblePartView, PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
+import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "../components/JointDriveResults";
+import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
 import { SoftRobotCards } from "../components/SoftRobotCards";
-import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
+import { ContactCheckView, EffectiveMassView, PadDesignView } from "../components/ContactSafetyResults";
+import { isContactCheck, isEffectiveMass, isPadDesign } from "../lib/contactSafety";
+import { isFlexiblePart, isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
 import { Tabs } from "../kit";
 import { RobotSelectionProvider, useRobotSelection } from "../lib/robotSelection";
 import { PageView } from "./PageView";
@@ -257,7 +261,7 @@ function YourRobotSteps() {
         intro={
           <>
             Upload a URDF or MuJoCo MJCF file with the file picker, or keep the built-in six-joint demo arm (or pick the
-            demo biped to try step 8). The robot is
+            demo biped to try steps 13 and 14). The robot is
             saved in the project with a hash, and every step below works on that saved robot. Its meshes are saved for the
             3D view, where you can pick a hand or fingertip for the grip check or a joint to hold still. Anything FormaMech cannot
             model faithfully (a floating base, ball joints, included files) is refused with the reason, and what it leaves
@@ -284,8 +288,54 @@ function YourRobotSteps() {
         view={(r) => (isRobotPose(r) ? <RobotPoseView result={r} /> : null)}
       />
       <CapabilityTool
+        capability="robotics.design_joint_excitation"
+        title="3. Plan a run that reveals the drives"
+        intro={
+          <>
+            A robot file holds rigid joints at best; real drives add friction that changes with speed, the inertia of the
+            motor behind its gearbox, and a gearbox that winds up under torque. This plans a run of each joint, inside its
+            limits, that tells those apart, and writes it as a CSV for the robot&apos;s own position controller. Name the
+            joints whose gearbox stiffness you want under unload: they are centred where gravity hardly loads them, so
+            their torque crosses zero, where free play and the softest stiffness show.
+          </>
+        }
+        initial={{ unload_joints: ["shoulder_lift"], period_s: 8, periods: 2 }}
+        runLabel="Plan the run"
+        view={(r) => (isJointExcitation(r) ? <JointExcitationView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.simulate_joint_log"
+        title="4. Try it in simulation first (optional)"
+        intro={
+          <>
+            Runs the planned trajectory on this robot with drives whose values are known (made-up example drives, with a
+            harmonic drive on the joints named, or a drives file) and writes the log a real run would give, sensor noise
+            included. Fitting that log in the next step shows how close the fit comes before you spend time on the robot.
+            It steps every drive through the whole run, so it runs as a background job of about 40 seconds.
+          </>
+        }
+        initial={{ harmonic_drive_joints: ["shoulder_lift"] }}
+        runLabel="Simulate the log"
+        view={(r) => (isSimulatedJointLog(r) ? <SimulatedJointLogView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.identify_joint_drives"
+        title="5. Fit the drives from a log"
+        intro={
+          <>
+            Upload the log of the planned run (a CSV with time_s, q_ and tau_ columns per joint, and motor_ columns where
+            a motor encoder is logged), or keep the simulated one. Each joint gets its rotor inertia and friction, and its
+            gearbox stiffness where the motor side is logged, with a spread, and a verdict that says whether the log fixes
+            them. Identified joints are written into the robot, so the pose check, MPC and the exports below use them.
+          </>
+        }
+        initial={{ apply_to_robot: true }}
+        runLabel="Fit the drives"
+        view={(r) => (isJointDrivesFit(r) ? <JointDrivesFitView result={r} /> : null)}
+      />
+      <CapabilityTool
         capability="robotics.part_interface_stiffness"
-        title="3. Measure how stiff your part is (optional)"
+        title="6. Measure how stiff your part is (optional)"
         intro={
           <>
             A linear FEM of the part from the Geometry page: the faces its design brief clamps hold it, and the loaded faces
@@ -299,14 +349,30 @@ function YourRobotSteps() {
         view={(r) => (isPartStiffness(r) ? <PartStiffnessView result={r} /> : null)}
       />
       <CapabilityTool
+        capability="robotics.reduce_flexible_part"
+        title="7. Make your part a flexible body (optional)"
+        intro={
+          <>
+            Six springs say how stiff the part is, not at what frequency it rings or how its mass moves when it does. This
+            reduces the same mesh to its two interfaces (the brief&apos;s held faces as the mount, the loaded faces as the
+            tool) and the normal modes below a cutoff frequency in Hz, and checks each frequency against the full mesh. Set
+            the cutoff above what your drives and contacts excite. If the modes allowed are not enough, it says so and gives
+            the full mesh&apos;s frequencies instead. The export in step 15 writes the body for Simscape Multibody.
+          </>
+        }
+        initial={{ cutoff_hz: 1000, tolerance: 0.01, max_modes: 40 }}
+        runLabel="Reduce the part"
+        view={(r) => (isFlexiblePart(r) ? <FlexiblePartView result={r} /> : null)}
+      />
+      <CapabilityTool
         capability="robotics.mount_part_on_robot"
-        title="4. Mount your part on the robot"
+        title="8. Mount your part on the robot"
         intro={
           <>
             Uses the 3D mesh of this project from the Geometry page: its exact volume, mass, centre of mass and inertia at
             the density of the design brief&apos;s material, or the density you give here (steel about 7850, aluminium 2700,
             PLA 1240 kg/m³), fixed to the tool link unless you name another. The pose check and the controllers then carry the part as a rigid payload. Switch on compliant to
-            record the springs from step 3 for the exports.
+            record the springs from step 6 for the exports.
           </>
         }
         initial={{ offset_mm: [0, 0, 0], rpy_deg: [0, 0, 0], compliant: false }}
@@ -316,7 +382,7 @@ function YourRobotSteps() {
       <CapabilityTool
         capability="control.robot_reach_clik"
         {...(holds ? { patch: holds } : {})}
-        title="5. Reach a target around an obstacle"
+        title="9. Reach a target around an obstacle"
         intro={
           <>
             The closed-loop IK controller of the tendon arm, on this robot&apos;s exact Jacobian and inside its joint limits.
@@ -338,7 +404,7 @@ function YourRobotSteps() {
       <CapabilityTool
         capability="control.robot_mpc_track"
         {...(holds ? { patch: holds } : {})}
-        title="6. Drive it with MPC behind the safety filter"
+        title="10. Drive it with MPC behind the safety filter"
         intro={
           <>
             Torque MPC on the robot&apos;s rigid-body dynamics, within the joints&apos; effort limits. In the example the
@@ -365,7 +431,7 @@ function YourRobotSteps() {
       <CapabilityTool
         capability="robotics.robot_grasp_check"
         {...(grip ? { patch: grip } : {})}
-        title="7. Check a grip"
+        title="11. Check a grip"
         intro={
           <>
             Two or more points on the robot&apos;s links touch an object: two fingertips, or both hands around a box. Each
@@ -398,13 +464,13 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.sole_pad"
-        title="8. Give the feet soft soles"
+        title="12. Give the feet soft soles"
         intro={
           <>
             Optional, for a humanoid: a pad of rubber or foam bonded under each foot. The contact FEM presses the patch of
             sole around one contact point at four depths and fits how hard it pushes back; a thin pad of nearly
             incompressible rubber is several times stiffer than its modulus alone suggests, because it cannot bulge. The law
-            is saved beside the robot, and steps 9 and 10 stand and walk on it when you switch on soft soles. The pad&apos;s
+            is saved beside the robot, and steps 13 and 14 stand and walk on it when you switch on soft soles. The pad&apos;s
             material can come from the design brief. Spends 4 FEM solves, about 15 to 30 seconds.
           </>
         }
@@ -415,7 +481,7 @@ function YourRobotSteps() {
       <CapabilityTool
         capability="control.humanoid_stand"
         {...(holds ? { patch: holds } : {})}
-        title="9. Stand a humanoid on its own feet"
+        title="13. Stand a humanoid on its own feet"
         intro={
           <>
             For a humanoid: import the built-in demo biped in step 1, or a G1 or H1 with fix floating base on. Its pelvis
@@ -440,10 +506,10 @@ function YourRobotSteps() {
       <CapabilityTool
         capability="control.humanoid_walk"
         {...(holds ? { patch: holds } : {})}
-        title="10. Walk a humanoid"
+        title="14. Walk a humanoid"
         intro={
           <>
-            The same humanoid as in step 9 takes a few steps forward on a flat floor. The legs bend a little first, then a
+            The same humanoid as in step 13 takes a few steps forward on a flat floor. The legs bend a little first, then a
             footstep plan and a centre-of-mass path from ZMP preview control drive the whole-body balance controller, which
             steers the capture point and swings each foot in turn. Before every lift-off a step gate checks that the stance
             foot alone can still steer the robot; if it cannot, the robot keeps both feet down and stands instead of
@@ -467,22 +533,23 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="export.robot_model"
-        title="11. Export the robot to MuJoCo, Isaac and ROS"
+        title="15. Export the robot to MuJoCo, Isaac and ROS"
         intro={
           <>
             Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
             effort limits and the part&apos;s surface mesh. A part mounted as compliant hangs on its six springs in MJCF and
             USD. The URDF and MJCF files are read back and their dynamics compared with the robot here. Switch on part only
-            to export just the part, held by a fixed mount, for your own scene.
+            to export just the part, held by a fixed mount, for your own scene. Switch on flexible to add the flexible body
+            from step 7 as matrices and a MATLAB script for Simscape Multibody.
           </>
         }
-        initial={{ formats: ["urdf", "mjcf", "usd"], part_only: false, damping_ratio: 0.05 }}
+        initial={{ formats: ["urdf", "mjcf", "usd"], part_only: false, flexible: false, damping_ratio: 0.05 }}
         runLabel="Export"
         view={(r) => (isRobotExport(r) ? <RobotExportView result={r} /> : null)}
       />
       <CapabilityTool
         capability="export.ros2_robot_safety_package"
-        title="12. Generate a ROS 2 safety node"
+        title="16. Generate a ROS 2 safety node"
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside
@@ -493,6 +560,62 @@ function YourRobotSteps() {
         initial={{ control_rate_hz: 250, margin_fraction: 0.02 }}
         runLabel="Generate the package"
         view={(r) => (isRos2Package(r) ? <Ros2PackageView result={r} /> : null)}
+      />
+      <h3 id="contact-with-a-person">Contact with a person (ISO 10218-2 pre-check)</h3>
+      <CapabilityTool
+        capability="robotics.robot_effective_mass"
+        title="17. The robot's effective mass at the tool"
+        intro={
+          <>
+            The mass a person would feel if the tool hit them: from the robot&apos;s rigid-body model with your part on it,
+            at the joint positions you give, along the direction the tool moves (robot base frame, down by default). A
+            payload adds to it. Joints are taken as free, so brakes and controller stiffness are not counted.
+          </>
+        }
+        initial={{ joint_positions: [0, 45, -100, 0, -35, 0], contact_direction: [0, 0, -1], payload_kg: 0 }}
+        runLabel="Compute the effective mass"
+        view={(r) => (isEffectiveMass(r) ? <EffectiveMassView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.contact_pressure_check"
+        title="18. Pre-check the force and pressure on a person"
+        intro={
+          <>
+            Takes your part&apos;s contact face (the face its design brief loads, unless you name one) as rigid, with the
+            radius of its edges and any pad, and presses it into each body region&apos;s soft layer on its spring with
+            contact FEM, the way a measuring device is pressed. For each body region it compares the collision at your
+            speed, and clamping at your clamping force, with the limits you enter, zone by zone (the face, each pair of
+            edges, the corners), and gives the highest speed that stays within them. FormaMech ships no body-region
+            values: add each region the tool may touch with its force and pressure limits, effective mass, spring
+            constant and soft layer, and where they come from (the standard you work to, your risk assessment). The
+            robot&apos;s effective mass comes from step 17 unless you type one. One solve per region, a few minutes each,
+            as a background job.
+          </>
+        }
+        initial={{
+          body_regions: [],
+          speed_mm_s: 250,
+          joint_positions: [0, 45, -100, 0, -35, 0],
+          edge_radius_mm: 0.5,
+        }}
+        runLabel="Run the pre-check"
+        view={(r) => (isContactCheck(r) ? <ContactCheckView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.contact_pad_redesign"
+        title="19. Find the least change that passes"
+        intro={
+          <>
+            Tries changes to the contact face of step 18, least change first: rounder edges, then a compliant pad over
+            the face, thin and stiff first, then softer, then thicker. Each change is solved first on the body region that
+            failed worst, and only a change that passes there is tried on the others. A pad that passes is written as a
+            STEP file to bond onto the face; rounder edges are a radius to set in your CAD. Run step 18 again on the
+            changed tool before you measure.
+          </>
+        }
+        initial={{ edge_radii_mm: [1, 2, 3, 5], moduli_mpa: [5, 2, 1], thicknesses_mm: [3, 5, 8], max_candidates: 8 }}
+        runLabel="Search a change"
+        view={(r) => (isPadDesign(r) ? <PadDesignView result={r} /> : null)}
       />
     </div>
   );

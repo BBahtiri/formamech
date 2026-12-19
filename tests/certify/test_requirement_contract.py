@@ -309,6 +309,18 @@ def test_unbalanced_recovered_stress_is_an_estimate_not_a_bound() -> None:
     assert "a finer mesh does not change this" in row["reason"]
     assert row["next_capabilities"] == ["cad.set_requirement_contract_3d"]
 
+    # When the report says why no balanced stress was built, the reason carries it.
+    rep["tier1_25"]["dual_stress"] = {
+        "method": "recovered",
+        "note": "the TET10 mesh has curved cells",
+    }
+    rep["receipt_sha256"] = part_check_receipt(rep)
+    row = _row(evaluate_contract(c, brief_doc=BRIEF, report=rep), "k")
+    assert (
+        "a balanced stress was not built: the TET10 mesh has curved cells"
+        in (row["reason"])
+    )
+
     # Reports without the static audit still refuse on the audit flag alone.
     old = _report(admissible=False)
     row = _row(evaluate_contract(c, brief_doc=BRIEF, report=old), "k")
