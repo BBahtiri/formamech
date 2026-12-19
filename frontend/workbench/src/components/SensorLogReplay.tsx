@@ -117,12 +117,14 @@ function TimeChart({
   t,
   series,
   verdicts,
+  xLabel,
   yLabel,
   ariaLabel,
 }: {
   t: number[];
   series: BandSeries[];
   verdicts: ReplayVerdict[];
+  xLabel: string;
   yLabel: string;
   ariaLabel: string;
 }) {
@@ -160,7 +162,7 @@ function TimeChart({
           </text>
         ))}
         <text x={(M.l + W - M.r) / 2} y={H - 4} textAnchor="middle" fontSize="12" fill="var(--ink-subtle)">
-          time (s)
+          {xLabel}
         </text>
         <text
           x={14}
@@ -218,7 +220,7 @@ function TimeChart({
       </figcaption>
       <ChartData
         caption={ariaLabel}
-        columns={["time (s)", "verdict", ...series.map((s) => s.label)]}
+        columns={[xLabel, "verdict", ...series.map((s) => s.label)]}
         rows={t.map((tv, i) => [tv, VERDICT_STRIP[verdicts[i] ?? "GAP"].label, ...series.map((s) => s.y[i] ?? "")])}
       />
     </figure>
@@ -252,6 +254,8 @@ const FACE_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-5)"];
 export function ReplayResult({ doc, onUsePeak }: { doc: ReplayDoc; onUsePeak?: (path: string) => void }) {
   const [error, setError] = useState<string | null>(null);
   const t = doc.frames.map((f) => f.t_s);
+  // Without a time column the twin numbers the moments by their row, so the axis says so.
+  const xLabel = doc.log.time_column ? "time (s)" : "row of the log";
   const verdicts = doc.frames.map((f) => f.verdict);
   const faces = Object.entries(doc.summary.largest_load_n)
     .sort((a, b) => b[1] - a[1])
@@ -313,7 +317,7 @@ export function ReplayResult({ doc, onUsePeak }: { doc: ReplayDoc; onUsePeak?: (
             <Stat
               label="Highest peak von Mises"
               value={`${fmt(peak.mean, 3)} MPa`}
-              hint={`at ${fmt(peak.t_s, 4)} s; 95%: ${fmt(peak.p95, 3)} MPa${peak.safety_factor === null ? "" : `; safety factor ${fmt(peak.safety_factor, 3)}`}`}
+              hint={`at ${doc.log.time_column ? `${fmt(peak.t_s, 4)} s` : `row ${peak.t_s}`}; 95%: ${fmt(peak.p95, 3)} MPa${peak.safety_factor === null ? "" : `; safety factor ${fmt(peak.safety_factor, 3)}`}`}
             />
           ) : null}
           {doc.references.map((r) =>
@@ -329,7 +333,7 @@ export function ReplayResult({ doc, onUsePeak }: { doc: ReplayDoc; onUsePeak?: (
         </div>
         <VerdictLegend doc={doc} />
         {faces.length > 0 ? (
-          <TimeChart t={t} series={loadSeries} verdicts={verdicts} yLabel="load (N)" ariaLabel="Identified load over time" />
+          <TimeChart t={t} series={loadSeries} verdicts={verdicts} xLabel={xLabel} yLabel="load (N)" ariaLabel="Identified load over time" />
         ) : null}
         <TimeChart
           t={t}
@@ -343,6 +347,7 @@ export function ReplayResult({ doc, onUsePeak }: { doc: ReplayDoc; onUsePeak?: (
             },
           ]}
           verdicts={verdicts}
+          xLabel={xLabel}
           yLabel="stress (MPa)"
           ariaLabel="Peak von Mises stress over time"
         />
@@ -372,7 +377,7 @@ export function ReplayResult({ doc, onUsePeak }: { doc: ReplayDoc; onUsePeak?: (
             <table className="table" aria-label="Moments not identified">
               <thead>
                 <tr>
-                  <th>Time (s)</th>
+                  <th>{doc.log.time_column ? "Time (s)" : "Row"}</th>
                   <th>Verdict</th>
                   <th>Reason</th>
                 </tr>

@@ -682,6 +682,13 @@ def _register(reg: CapabilityRegistry) -> None:
         out_dir.mkdir(parents=True, exist_ok=True)
         peak_path = None
         peak = summary["highest_peak_von_mises"]
+        when = (
+            ""
+            if peak is None
+            else f"row {peak['row']}"
+            if log.time_column is None
+            else f"t = {peak['t_s']:g} s (row {peak['row']})"
+        )
         if peak is not None:
             obs = frame_observation(plans, log, int(peak["row"]))
             if obs is not None:
@@ -691,7 +698,7 @@ def _register(reg: CapabilityRegistry) -> None:
                     obs.readings,
                     comment=(
                         f"Readings of {log.source.get('file', 'the log')} at "
-                        f"t = {peak['t_s']:g} s (row {peak['row']}), the moment of the "
+                        f"{when}, the moment of the "
                         "highest identified stress, from identify.replay_sensor_log_3d."
                     ),
                 )
@@ -802,7 +809,7 @@ def _register(reg: CapabilityRegistry) -> None:
             )
         if peak_path is not None:
             note += (
-                f" The highest stress was at t = {peak['t_s']:g} s. To see that moment's "
+                f" The highest stress was at {when}. To see that moment's "
                 "field and check the part against it, pass peak_readings_path as "
                 "readings_path to identify.reconstruct_from_sensors_3d."
             )
