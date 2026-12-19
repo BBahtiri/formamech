@@ -609,12 +609,15 @@ def _certified_stiffness(report: Mapping[str, Any], f_net: float) -> _Values:
         )
     static = tier.get("static_admissibility") if isinstance(tier, Mapping) else None
     if isinstance(static, Mapping) and static.get("admissible") is False:
+        dual = tier.get("dual_stress") if isinstance(tier, Mapping) else None
+        note = dual.get("note") if isinstance(dual, Mapping) else None
         return _Values(
             problem=(
                 "the energy interval is an estimate, not a bound: the recovered stress "
                 "is not in equilibrium with the loads"
                 + _violation_text(static)
                 + "; a finer mesh does not change this"
+                + (f"; a balanced stress was not built: {note}" if note else "")
             ),
             problem_status="UNPROVEN",
             next_step="Ask for FEM evidence on this window instead.",

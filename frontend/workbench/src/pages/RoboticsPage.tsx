@@ -13,6 +13,7 @@ import {
   isWrenchTrace,
 } from "../components/ControllerResults";
 import {
+  RobotGripView,
   RobotImportView,
   RobotMountView,
   RobotMpcView,
@@ -22,11 +23,13 @@ import {
 import { SafetyExplorer } from "../components/SafetyExplorer";
 import { SelfCheckView } from "../components/SelfCheckResults";
 import { isSelfCheck } from "../lib/selfCheck";
-import { isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
+import { isRobotGrip, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "../components/JointDriveResults";
 import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
 import { SoftRobotCards } from "../components/SoftRobotCards";
+import { ContactCheckView, EffectiveMassView, PadDesignView } from "../components/ContactSafetyResults";
+import { isContactCheck, isEffectiveMass, isPadDesign } from "../lib/contactSafety";
 import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
 import { Tabs } from "../kit";
 import { PageView } from "./PageView";
@@ -390,8 +393,41 @@ function YourRobot() {
         view={(r) => (isRobotMpc(r) ? <RobotMpcView run={r} /> : null)}
       />
       <CapabilityTool
+        capability="robotics.robot_grasp_check"
+        title="10. Check a grip"
+        intro={
+          <>
+            Two or more points on the robot&apos;s links touch an object: two fingertips, or both hands around a box. Each
+            squeezes towards the object with the grip force (N) and they share its weight and acceleration. You get how
+            close each contact is to slipping, the smallest squeeze that holds, and the joint torques for the grip at this
+            pose. Switch on tactile to solve the worst contact as a soft pad with the contact FEM (up to 11 solves, about
+            ten seconds): it shows how much of the contact already slips before the grip lets go. The pad material can come
+            from the design brief of the part on the Geometry page. The example is a two-finger gripper on the demo
+            arm: two contacts 40 mm either side of the tool tip around a 0.5 kg ball. For a humanoid, name its left and
+            right hand links.
+          </>
+        }
+        initial={{
+          joint_positions: [0, 45, -100, 0, -35, 0],
+          contacts: [
+            { link: "tool_tip", point_mm: [0, 40, 0] },
+            { link: "tool_tip", point_mm: [0, -40, 0] },
+          ],
+          object_mass_kg: 0.5,
+          grasp_force_n: 20,
+          friction_mu: 0.6,
+          object_radius_mm: 30,
+          safety_factor: 1.5,
+          tactile: false,
+          pad_youngs_modulus_mpa: 2,
+          pad_poisson_ratio: 0.48,
+        }}
+        runLabel="Check the grip"
+        view={(r) => (isRobotGrip(r) ? <RobotGripView grip={r} /> : null)}
+      />
+      <CapabilityTool
         capability="export.robot_model"
-        title="10. Export the robot to MuJoCo, Isaac and ROS"
+        title="11. Export the robot to MuJoCo, Isaac and ROS"
         intro={
           <>
             Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
@@ -406,7 +442,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="export.ros2_robot_safety_package"
-        title="11. Generate a ROS 2 safety node"
+        title="12. Generate a ROS 2 safety node"
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside
@@ -417,6 +453,62 @@ function YourRobot() {
         initial={{ control_rate_hz: 250, margin_fraction: 0.02 }}
         runLabel="Generate the package"
         view={(r) => (isRos2Package(r) ? <Ros2PackageView result={r} /> : null)}
+      />
+      <h3 id="contact-with-a-person">Contact with a person (ISO 10218-2 pre-check)</h3>
+      <CapabilityTool
+        capability="robotics.robot_effective_mass"
+        title="13. The robot's effective mass at the tool"
+        intro={
+          <>
+            The mass a person would feel if the tool hit them: from the robot&apos;s rigid-body model with your part on it,
+            at the joint positions you give, along the direction the tool moves (robot base frame, down by default). A
+            payload adds to it. Joints are taken as free, so brakes and controller stiffness are not counted.
+          </>
+        }
+        initial={{ joint_positions: [0, 45, -100, 0, -35, 0], contact_direction: [0, 0, -1], payload_kg: 0 }}
+        runLabel="Compute the effective mass"
+        view={(r) => (isEffectiveMass(r) ? <EffectiveMassView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.contact_pressure_check"
+        title="14. Pre-check the force and pressure on a person"
+        intro={
+          <>
+            Takes your part&apos;s contact face (the face its design brief loads, unless you name one) as rigid, with the
+            radius of its edges and any pad, and presses it into each body region&apos;s soft layer on its spring with
+            contact FEM, the way a measuring device is pressed. For each body region it compares the collision at your
+            speed, and clamping at your clamping force, with the limits you enter, zone by zone (the face, each pair of
+            edges, the corners), and gives the highest speed that stays within them. FormaMech ships no body-region
+            values: add each region the tool may touch with its force and pressure limits, effective mass, spring
+            constant and soft layer, and where they come from (the standard you work to, your risk assessment). The
+            robot&apos;s effective mass comes from step 13 unless you type one. One solve per region, a few minutes each,
+            as a background job.
+          </>
+        }
+        initial={{
+          body_regions: [],
+          speed_mm_s: 250,
+          joint_positions: [0, 45, -100, 0, -35, 0],
+          edge_radius_mm: 0.5,
+        }}
+        runLabel="Run the pre-check"
+        view={(r) => (isContactCheck(r) ? <ContactCheckView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.contact_pad_redesign"
+        title="15. Find the least change that passes"
+        intro={
+          <>
+            Tries changes to the contact face of step 14, least change first: rounder edges, then a compliant pad over
+            the face, thin and stiff first, then softer, then thicker. Each change is solved first on the body region that
+            failed worst, and only a change that passes there is tried on the others. A pad that passes is written as a
+            STEP file to bond onto the face; rounder edges are a radius to set in your CAD. Run step 14 again on the
+            changed tool before you measure.
+          </>
+        }
+        initial={{ edge_radii_mm: [1, 2, 3, 5], moduli_mpa: [5, 2, 1], thicknesses_mm: [3, 5, 8], max_candidates: 8 }}
+        runLabel="Search a change"
+        view={(r) => (isPadDesign(r) ? <PadDesignView result={r} /> : null)}
       />
     </div>
   );
