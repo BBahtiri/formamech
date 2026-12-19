@@ -251,7 +251,13 @@ formamech cad parametric-3d red-team runs/p3d --propose '[{"lx": 16, "ly": 10, "
   retrain repeats the base bundle's material, mesh, load, network, precision, sampled
   designs and training settings, keeps the designs it was already given, and records
   `retrained_from` in its manifest; a FEM-supervised retrain costs one solve per
-  training design, which its dry run and the Workbench show before it starts. Then
+  training design, which its dry run and the Workbench show before it starts. Through
+  the harness, its FEM anchors and epochs are charged as they run, and a retrain that
+  would pass the per-call time limit stops with `TRAINING_STOPPED_AT_TIME_LIMIT`,
+  keeping its anchors and an epoch checkpoint under
+  `.formamech-agent/training-progress/` (bound to a hash of the run). Calling it again
+  with the same arguments (or **Continue training** in the Workbench) solves no anchor
+  twice and gives the same bundle as an uninterrupted run. Then
   qualify and search the new bundle: its search first re-checks the base bundle's
   counterexamples (did retraining fix them?), then spends up to a third of its budget
   on designs the base refused and the new bundle answers, because retraining can widen

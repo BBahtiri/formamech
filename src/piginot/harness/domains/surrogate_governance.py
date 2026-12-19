@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Final, cast
 
 import numpy as np
 
@@ -33,6 +34,9 @@ _BASE_FIXED_ARGUMENTS: tuple[str, ...] = (
     "traction_x_mpa",
 )
 _MAX_EXTRA_DESIGNS = 16
+# Share of the per-call wall-time limit 3D training may use before it stops and
+# keeps its progress (the share the red-team search and elastomer design use).
+_TRAIN_TIME_SHARE: Final = 0.85
 
 
 @dataclass(frozen=True, slots=True)
@@ -248,6 +252,11 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
     )
 
     def _train_p3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        # Training returns before the per-call wall-time limit, keeping its progress,
+        # instead of being cut off with nothing (as the red-team search does).
+        deadline = time.monotonic() + _TRAIN_TIME_SHARE * float(
+            ctx.harness.budget.max_call_wall_time_s
+        )
         import torch
 
         from piginot.cad.parametric_3d import (
@@ -265,6 +274,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             save_parametric_3d_bundle,
             train_parametric_3d_operator,
         )
+        from piginot.training.parametric_3d_progress import TrainingControl
 
         plan = _train_plan(ctx, args)
         out_dir = ctx.resolve_path(str(args.get("output_dir", "parametric_3d_bundle")))
@@ -307,9 +317,12 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 guard.build_and_verify(params, instance_id=f"{spec.name}-x{i:03d}")
             )
             extra_params.append(params)
-        ctx.consume_training_epochs(plan.epochs)
+        # The whole plan must fit before anything runs, but each FEM anchor and each
+        # epoch is charged as it runs: a run stopped at the time limit spends less,
+        # and the call that continues it does not pay for anchors already solved.
+        ctx.require_training_epochs(plan.epochs)
         if plan.use_fem:
-            ctx.consume_fem_solves(plan.train_count + len(extra_instances))
+            ctx.require_fem_solves(plan.train_count + len(extra_instances))
         doe = sample_parametric_cad_3d_doe(spec, count=plan.train_count, seed_offset=1)
 
         if base is not None:
@@ -384,6 +397,16 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             operator_config=operator_config,
             training_config=training,
             dtype=dtype,
+            control=TrainingControl(
+                deadline=deadline,
+                charge_solve=ctx.consume_fem_solves,
+                charge_epochs=ctx.consume_training_epochs,
+                # Kept progress is bound to the run's own hash, so another run in
+                # this workspace never picks it up.
+                store_root=ctx.workspace_root
+                / ".formamech-agent"
+                / "training-progress",
+            ),
         )
         manifest = save_parametric_3d_bundle(
             bundle,
@@ -433,7 +456,11 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 "extra_designs adds chosen designs to the sampled ones, for example the "
                 "counterexamples a red-team search found; base_bundle_dir retrains like "
                 "an existing bundle, so the retrained one can be compared with it. "
-                "With use_fem_supervision each training design costs one FEM solve."
+                "With use_fem_supervision each training design costs one FEM solve. "
+                "Solves and epochs are charged as they run. A run that would pass the "
+                "per-call time limit stops with TRAINING_STOPPED_AT_TIME_LIMIT and keeps "
+                "its FEM anchors and epochs; calling again with the same arguments "
+                "continues and gives the same bundle as an uninterrupted run."
             ),
             input_schema={
                 "type": "object",
