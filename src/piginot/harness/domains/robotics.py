@@ -551,6 +551,11 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     _register_v6_robotics_capabilities(reg)
     _register_v7_robotics_capabilities(reg)
     _register_run2_robotics_capabilities(reg)
+    from piginot.harness.domains.robotics_awareness import (
+        register_awareness_capabilities,
+    )
+
+    register_awareness_capabilities(reg)
     from piginot.harness.domains.robotics_controllers import (
         register_bridge_capabilities,
         register_controller_capabilities,
