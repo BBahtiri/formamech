@@ -26,6 +26,14 @@ def _harness(tmp_path: Path) -> FormaMechAgentHarness:
     return FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=8))
 
 
+def _walk_harness(tmp_path: Path) -> FormaMechAgentHarness:
+    # One humanoid walk takes about a minute on a free machine and can pass the default
+    # 120 s per-call ceiling on a busy shared CI runner; these tests check the walk, not it.
+    return FormaMechAgentHarness(
+        tmp_path, budget=HarnessBudget(max_fem_solves=8, max_call_wall_time_s=600.0)
+    )
+
+
 def _ok(env: Any) -> dict[str, Any]:
     assert env.ok, env.document().get("error_message")
     assert env.result is not None
@@ -387,7 +395,7 @@ def test_a_humanoid_stands_through_a_push_on_its_own_feet(tmp_path: Path) -> Non
 def test_a_humanoid_walks_its_steps_and_the_gait_is_checked_first(
     tmp_path: Path,
 ) -> None:
-    h = _harness(tmp_path)
+    h = _walk_harness(tmp_path)
     imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_biped_12dof"}))
     assert "control.humanoid_walk" in imported["next_steps"]
     assert page_for("control.humanoid_walk") == "robotics"
@@ -412,7 +420,7 @@ def test_a_humanoid_walks_its_steps_and_the_gait_is_checked_first(
 def test_soft_soles_are_measured_once_and_used_by_the_stand_and_the_walk(
     tmp_path: Path,
 ) -> None:
-    h = _harness(tmp_path)
+    h = _walk_harness(tmp_path)
     imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_biped_12dof"}))
     assert "robotics.sole_pad" in imported["next_steps"]
     assert page_for("robotics.sole_pad") == "robotics"

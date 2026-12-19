@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import sqlite3
 import struct
+from contextlib import closing
 from pathlib import Path
 
 import numpy as np
@@ -243,7 +244,7 @@ def test_the_bag_holds_every_reading_and_reads_back(
     meta = (bag / "metadata.yaml").read_text(encoding="utf-8")
     assert "version: 5" in meta and "storage_identifier: sqlite3" in meta
     assert f"message_count: {info['messages']}" in meta
-    with sqlite3.connect(bag / "demo.walk_bag_0.db3") as db:
+    with closing(sqlite3.connect(bag / "demo.walk_bag_0.db3")) as db:
         topics = dict(db.execute("SELECT name, type FROM topics").fetchall())
         assert topics["/imu/data"] == "sensor_msgs/msg/Imu"
         assert topics["/odometry/ground_truth"] == "nav_msgs/msg/Odometry"
