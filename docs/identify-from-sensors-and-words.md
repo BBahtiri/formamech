@@ -153,7 +153,8 @@ What comes out, in `identification/`:
   peak von Mises stress with its 5-95% range and the safety factor. A moment with a gap is `GAP`; a moment the twin
   refuses (a gauge came loose, a load the sensors cannot see) is `REFUSED` with its reason and carries no loads. The
   summary counts the verdicts and names the moment of the highest stress; each reference column gets its RMS error and
-  how many moments fall inside the 90% band.
+  how many moments fall inside the 90% band (for a face the answer leaves unloaded, inside the most load the readings
+  still allow on it).
 - `sensor_log_replay.csv`: the same over time, one row per moment, for a spreadsheet or a dashboard.
 - `sensor_log_replay_peak_readings.csv`: the readings of the highest-stress moment as a gage table. Pass it as
   `readings_path` to `identify.reconstruct_from_sensors_3d` for that moment's full field, a proposed brief and the

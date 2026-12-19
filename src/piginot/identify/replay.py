@@ -349,6 +349,11 @@ def _frame_row(
         "reason": None,
         "selected": report.get("selected"),
         "loads": [_frame_load(ld) for ld in est.get("loads", []) or []],
+        # Candidate faces left unloaded, with the most load (90%) the readings still allow.
+        "unloaded_upper_90_n": {
+            str(u["face_tag"]): u.get("upper_90_n")
+            for u in est.get("unloaded_candidate_faces", []) or []
+        },
         "peak_von_mises_mpa": {k: peak.get(k) for k in ("mean", "p05", "p95")},
         "safety_factor": safety.get("safety_factor"),
     }
@@ -399,8 +404,13 @@ def compare_references(
             if fr["verdict"] != "IDENTIFIED" or not math.isfinite(truth):
                 continue
             if load is None:
+                # The answer leaves this face unloaded: inside when the most load the
+                # readings still allow on it covers the measured one.
                 missing += 1
-                est, band = 0.0, (0.0, 0.0)
+                upper = (fr.get("unloaded_upper_90_n") or {}).get(ref.face_tag)
+                bound = 0.0 if upper is None else float(upper)
+                low = 0.0 if ref.component == "magnitude" else -bound
+                est, band = 0.0, (low, bound)
             else:
                 est = _component(load["force_n"], ref.component)
                 band = _band(load, ref.component)
