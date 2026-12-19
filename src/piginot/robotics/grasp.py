@@ -16,6 +16,12 @@ to the contact's normal force, then sheared until half of it slips. The check re
 tangential force at which that happens and how much of the contact is already slipping at the tangential force
 the grasp needs, which is what a grasp controller watches to tighten its grasp in time.
 
+A pinch between two contacts has one more way to fail: an object whose centre of mass is off
+its centre (``object_com_offset_mm``) twists about the line through the two contacts, and point
+contacts hold no twist about that line at all. Soft fingertips do, by friction over their contact
+patch. With ``tactile=True`` the twist each pad holds comes from the same FEM press: ``mu`` times
+the pad's taxel forces at their distance from the centre of pressure.
+
 The load split is the equal-share model, not the solution of a statically indeterminate grasp:
 a real hand can redistribute load between fingers. The pad is the built-in tactile pad with the
 given material, pressed by a sphere of the object's radius, not the mesh of the robot's own
@@ -178,6 +184,40 @@ def _slipping_share(sample: Any, friction_mu: float) -> float:
     return float(fn[at_limit].sum() / total)
 
 
+def twist_capacity(sample: Any, spec: Any, friction_mu: float) -> dict[str, float]:
+    """How much twist about its normal one pressed pad holds before it spins (N mm).
+
+    Fully sliding under its pressure, each part of the contact resists with ``mu`` times its
+    normal force at its distance from the centre of pressure, so the pad holds
+    ``mu * sum(|f_n,i| r_i)``, summed over the taxels of the FEM's pressed pad. The patch radius
+    is that of a disc of the loaded taxels' area. Both are at the taxel grid's resolution.
+    """
+    f = np.asarray(sample.taxel_forces_n, dtype=np.float64)
+    fn = np.abs(f[..., 2])
+    gx, gy = fn.shape
+    dx = spec.width_x_mm / gx
+    dy = spec.length_y_mm / gy
+    xs = (np.arange(gx) + 0.5) * dx
+    ys = (np.arange(gy) + 0.5) * dy
+    cx, cy = np.meshgrid(xs, ys, indexing="ij")
+    total = float(fn.sum())
+    if total <= 0.0:
+        return {
+            "patch_radius_mm": 0.0,
+            "twist_capacity_n_mm": 0.0,
+            "pressed_force_n": 0.0,
+        }
+    x0 = float((fn * cx).sum() / total)
+    y0 = float((fn * cy).sum() / total)
+    r = np.hypot(cx - x0, cy - y0)
+    loaded = fn > 0.02 * float(fn.max())
+    return {
+        "patch_radius_mm": float(math.sqrt(float(loaded.sum()) * dx * dy / math.pi)),
+        "twist_capacity_n_mm": float(friction_mu * (fn * r).sum()),
+        "pressed_force_n": total,
+    }
+
+
 def pad_slip_check(
     *,
     normal_force_n: float,
@@ -317,6 +357,7 @@ def pad_slip_check(
         "slipping_share_at_required": share_at_need,
         "pad_margin": margin,
         "pad_holds": None if sliding_force is None else bool(need < sliding_force),
+        "twist": twist_capacity(samples[0], spec, friction_mu),
         "fem_solves": solves,
         "scope": (
             "Finite-strain contact FEM of the built-in tactile pad (18 x 24 x 4 mm brick, "
@@ -329,6 +370,81 @@ def pad_slip_check(
             "fingertip geometry."
         ),
     }
+
+
+def _twist_check(
+    positions_mm: FloatArray,
+    normal_forces_n: FloatArray,
+    offset_mm: FloatArray,
+    load_n: FloatArray,
+    tactile: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Twist about the line through two contacts: what the load needs and the pads hold."""
+    if positions_mm.shape[0] != 2:
+        return {
+            "checked": False,
+            "reason": (
+                "three or more contacts can hold a twist with their forces; the twist check is "
+                "for a two-contact pinch"
+            ),
+        }
+    span = positions_mm[1] - positions_mm[0]
+    axis = _unit(span)
+    # The object pushes on the hand with -load at its centre of mass; the fingers hold the
+    # opposite moment about the object centre.
+    moment = np.cross(offset_mm, load_n)
+    need = float(abs(moment @ axis))
+    out: dict[str, Any] = {
+        "checked": True,
+        "axis": [float(v) for v in axis],
+        "required_n_mm": need,
+        "point_contacts_hold_n_mm": 0.0,
+        "holds_with_point_contacts": bool(need <= 1.0e-9),
+    }
+    pad = None if tactile is None else tactile.get("twist")
+    if pad is None:
+        out["pads"] = None
+        out["holds"] = out["holds_with_point_contacts"]
+        if need > 1.0e-9:
+            out["note"] = (
+                "two point contacts cannot hold a twist about the line through them; "
+                + (
+                    "switch on tactile to check what the fingertip pads hold"
+                    if tactile is None
+                    else "the pad check did not run (see tactile.reason)"
+                )
+            )
+        return out
+    pressed = float(pad["pressed_force_n"])
+    # Each pad scaled from the FEM's pressed pad by its own normal force, as a Hertz contact
+    # (twist capacity ~ F a ~ F^(4/3)).
+    caps = [
+        float(pad["twist_capacity_n_mm"])
+        * (max(float(f), 0.0) / pressed) ** (4.0 / 3.0)
+        if pressed > 0.0
+        else 0.0
+        for f in normal_forces_n
+    ]
+    held = float(sum(caps))
+    out["pads"] = {
+        "capacity_n_mm": caps,
+        "holds_n_mm": held,
+        "patch_radius_mm": float(pad["patch_radius_mm"]),
+        "method": (
+            "mu times the FEM pad's taxel forces at their distance from the centre of pressure, "
+            "scaled to each contact's normal force as a Hertz contact"
+        ),
+    }
+    cap = float(pad["twist_capacity_n_mm"])
+    if pressed > 0.0 and cap > 0.0:
+        # The normal force per pad at which the two pads together hold the twist, by the same
+        # Hertz scaling: a starting point for the squeeze, not an FEM result of its own.
+        out["pads"]["normal_force_to_hold_n"] = float(
+            pressed * (need / (len(caps) * cap)) ** 0.75
+        )
+    out["holds"] = bool(need <= held)
+    out["margin"] = None if held <= 0.0 else float(1.0 - need / held)
+    return out
 
 
 def grasp_check(
@@ -347,8 +463,14 @@ def grasp_check(
     pad_youngs_modulus_mpa: float = 0.25,
     pad_poisson_ratio: float = 0.48,
     joint_values: list[float] | None = None,
+    object_com_offset_mm: Sequence[float] | None = None,
 ) -> dict[str, Any]:
-    """Check whether the robot at joint positions ``q`` (internal units) holds the object."""
+    """Check whether the robot at joint positions ``q`` (internal units) holds the object.
+
+    ``object_com_offset_mm`` puts the object's centre of mass off its centre; with two contacts
+    the twist that offset load puts about the line through them is checked against what the
+    fingertip pads hold (``tactile``), since point contacts hold none.
+    """
     if not 2 <= len(contacts) <= MAX_CONTACTS:
         raise ValueError(f"a grasp needs between 2 and {MAX_CONTACTS} contacts")
     for name, value in (
@@ -366,6 +488,14 @@ def grasp_check(
     accel = np.asarray([float(v) for v in object_acceleration_m_s2], dtype=np.float64)
     if accel.shape != (3,) or not np.all(np.isfinite(accel)):
         raise ValueError("object_acceleration_m_s2 must be three finite numbers")
+    offset = np.asarray(
+        [0.0, 0.0, 0.0]
+        if object_com_offset_mm is None
+        else [float(v) for v in object_com_offset_mm],
+        dtype=np.float64,
+    )
+    if offset.shape != (3,) or not np.all(np.isfinite(offset)):
+        raise ValueError("object_com_offset_mm must be three finite numbers")
 
     from piginot.robotics.robot_runs import robot_drawing
 
@@ -530,6 +660,8 @@ def grasp_check(
                 poisson_ratio=float(pad_poisson_ratio),
                 friction_mu=float(friction_mu),
             )
+    doc["object"]["com_offset_mm"] = [float(v) for v in offset]
+    doc["twist"] = _twist_check(p, fn, offset, load, doc.get("tactile"))
     doc["scope"] = (
         "Static grasp at one pose: each contact squeezes along its inward normal and the contacts "
         "share the rest of the load equally (not a statically indeterminate grasp solution). "
@@ -547,6 +679,7 @@ def grasp_check(
 
 __all__ = (
     "GRASP_SCHEMA",
+    "twist_capacity",
     "PAD_CHECK_MAX_SOLVES",
     "contact_forces",
     "friction_ratios",

@@ -720,6 +720,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 args.get("object_acceleration_m_s2", (0.0, 0.0, 0.0))
             ),
             object_center_mm=args.get("object_center_mm"),
+            object_com_offset_mm=args.get("object_com_offset_mm"),
             object_radius_mm=float(args.get("object_radius_mm", 30.0)),
             safety_factor=float(args.get("safety_factor", 1.5)),
             tactile=tactile,
@@ -753,8 +754,11 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "the pose against the effort limits. With tactile on, the worst contact is also "
                 "solved with the finite-strain tactile pad FEM (up to 11 solves): pressed to its "
                 "normal force and sheared until half of it slips, giving the share of the contact "
-                "already slipping at the load. The pad material can come from the design brief "
-                "on the Geometry page."
+                "already slipping at the load. With object_com_offset_mm and two contacts, the "
+                "twist the off-centre load puts about the line through them is checked: point "
+                "contacts hold none, and with tactile on the fingertip pads hold what friction "
+                "over their FEM contact patch gives. The pad material can come from the design "
+                "brief on the Geometry page."
             ),
             input_schema={
                 "type": "object",
@@ -803,6 +807,14 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "object_center_mm": {
                         **_VEC3,
                         "description": "Default: the mean of the contact points.",
+                    },
+                    "object_com_offset_mm": {
+                        **_VEC3,
+                        "description": (
+                            "Where the object's centre of mass sits from its centre, mm. With "
+                            "two contacts, the twist it puts about the line through them is "
+                            "checked against the fingertip pads (tactile)."
+                        ),
                     },
                     "object_radius_mm": {
                         "type": "number",

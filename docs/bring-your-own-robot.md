@@ -206,6 +206,19 @@ to tighten in time. The pad material is `pad_youngs_modulus_mpa` and `pad_poisso
 `pad_from_design_brief` the material of the design brief on the Geometry page, for a fingertip pad
 designed in the same project. The pad check spends up to 11 FEM solves and runs as a job.
 
+A pinch between two contacts can also fail by twisting. When the object's centre of mass sits off
+its centre (`object_com_offset_mm`), its weight and acceleration put a twist about the line through
+the two contacts, and point contacts hold no twist about that line at all: the result says so. Soft
+fingertips hold it by friction over their contact patch. With `tactile: true` the same FEM press
+gives each pad's twist capacity, `mu` times the pad's taxel forces at their distance from the
+centre of pressure (summed over the taxel grid, so at its resolution), scaled to each contact's
+normal force as a Hertz contact (capacity growing as `F^(4/3)`). The result compares the twist the
+load needs with what the two pads hold, and gives the normal force per pad that would hold it by
+the same scaling. On the demo arm's gripper with 20 N per finger and a 2 MPa pad, a 0.5 kg object
+whose centre of mass is 30 mm off the line between the fingers needs 147 N mm; the pads, each with
+a 3.7 mm patch, hold 69 N mm, so the object swivels unless each pad presses with about 35 N. With
+three or more contacts the forces themselves can hold a twist, and the check is not made.
+
 On the G1 with both arms forward around a 2 kg box (contacts on `left_rubber_hand` and
 `right_rubber_hand`, 40 N each, `mu` 0.6) each hand uses 41% of its friction limit; the smallest
 squeeze that holds is 16.3 N and 24.5 N is recommended. The busiest joint is the waist pitch at 54%

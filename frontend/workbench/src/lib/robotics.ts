@@ -599,8 +599,31 @@ export type RobotGripTactile =
       slipping_share_at_required: number | null;
       pad_margin: number | null;
       pad_holds: boolean | null;
+      /** Twist about its normal the pressed pad holds by friction over its patch (optional in older results). */
+      twist?: { patch_radius_mm: number; twist_capacity_n_mm: number; pressed_force_n: number };
       fem_solves: number;
       scope: string;
+    };
+
+/** Twist about the line through a two-contact pinch: what the load needs and the pads hold. */
+export type RobotGripTwist =
+  | { checked: false; reason: string }
+  | {
+      checked: true;
+      axis: number[];
+      required_n_mm: number;
+      point_contacts_hold_n_mm: number;
+      holds_with_point_contacts: boolean;
+      pads: {
+        capacity_n_mm: number[];
+        holds_n_mm: number;
+        patch_radius_mm: number;
+        method: string;
+        normal_force_to_hold_n?: number;
+      } | null;
+      holds: boolean;
+      margin?: number | null;
+      note?: string;
     };
 
 export interface RobotGrip {
@@ -618,6 +641,7 @@ export interface RobotGrip {
     center_given: boolean;
     radius_mm: number;
     load_n: number[];
+    com_offset_mm?: number[];
   };
   grasp_force_n: number;
   friction_mu: number;
@@ -645,6 +669,8 @@ export interface RobotGrip {
   };
   drawing: RobotDrawing;
   tactile?: RobotGripTactile;
+  /** Absent in results from before the twist check. */
+  twist?: RobotGripTwist;
   locked_joints?: { joint: string; position: number; unit: string }[];
   scope: string;
 }
