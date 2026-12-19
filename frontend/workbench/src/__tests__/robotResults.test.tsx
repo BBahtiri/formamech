@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import {
   RobotFigure,
+  RobotGripView,
   RobotImportView,
   RobotMountView,
   RobotMpcView,
@@ -13,18 +14,20 @@ import {
 import { hintFor } from "../components/ProjectFileWidget";
 import { capabilityLabel } from "../lib/labels";
 import {
+  type RobotGrip,
   type RobotImport,
   type RobotMount,
   type RobotMpc,
   type RobotPose,
   type RobotReach,
+  isRobotGrip,
   isRobotImport,
   isRobotMpc,
   isRobotPose,
   isRobotReach,
   projectSegments,
 } from "../lib/robotics";
-import { runsAsJob } from "../lib/run";
+import { formatNumber, runsAsJob } from "../lib/run";
 // Real outputs of the Python runs on the demo arm (tests/robotics/test_robot_fixture.py keeps them current).
 import fixture from "./robotResults.fixture.json";
 
@@ -32,6 +35,7 @@ const imp = fixture.imp as unknown as RobotImport;
 const pose = fixture.pose as unknown as RobotPose;
 const reach = fixture.reach as unknown as RobotReach;
 const mpc = fixture.mpc as unknown as RobotMpc;
+const grip = fixture.grip as unknown as RobotGrip;
 
 const wrap = (node: React.ReactNode) =>
   render(
@@ -149,6 +153,33 @@ describe("bring your own robot", () => {
     expect(screen.getByRole("img", { name: /Clearance between the robot's own links over time/ })).toBeInTheDocument();
   });
 
+  it("says whether the grip holds, the squeeze it needs and how much of the soft pad slips", () => {
+    expect(isRobotGrip(grip)).toBe(true);
+    expect(isRobotGrip(mpc)).toBe(false);
+    wrap(<RobotGripView grip={grip} />);
+    expect(screen.getByText("holds by friction")).toBeInTheDocument();
+    expect(screen.getByText("pad holds")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Forces at each contact" })).toBeInTheDocument();
+    expect(screen.getByText("Smallest grip force that holds")).toBeInTheDocument();
+    expect(screen.getByText(`${formatNumber(grip.min_grasp_force_n ?? 0)} N per contact`)).toBeInTheDocument();
+    expect(screen.getByText("Half the pad slips at")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Tangential force on the pad as it is sheared/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download as CSV" })).toBeInTheDocument();
+    expect(screen.getByText(/equal-share|share the rest of the load equally/)).toBeInTheDocument();
+  });
+
+  it("says why the pad was not checked when the grip already slips", () => {
+    const slipping: RobotGrip = {
+      ...grip,
+      holds: false,
+      tactile: { available: false, reason: "the grip already slips as a whole at this force", fem_solves: 0 },
+    };
+    wrap(<RobotGripView grip={slipping} />);
+    expect(screen.getByText("slips")).toBeInTheDocument();
+    expect(screen.getByText("not run")).toBeInTheDocument();
+    expect(screen.getByText(/already slips as a whole/)).toBeInTheDocument();
+  });
+
   it("says how closely MuJoCo reproduced the run when it was replayed there", () => {
     wrap(<RobotMpcView run={mpc} />);
     expect(screen.queryByText("Replayed in MuJoCo")).not.toBeInTheDocument();
@@ -219,5 +250,7 @@ describe("bring your own robot", () => {
     expect(runsAsJob({ name: "control.robot_mpc_track", cost_class: "ZERO_SOLVE" })).toBe(true);
     expect(runsAsJob({ name: "control.robot_reach_clik", cost_class: "ZERO_SOLVE" })).toBe(false);
     expect(capabilityLabel("robotics.import_robot")).toBe("Import your robot (URDF, MJCF)");
+    expect(capabilityLabel("robotics.robot_grasp_check")).toBe("Check a grip with your robot");
+    expect(runsAsJob({ name: "robotics.robot_grasp_check", cost_class: "SOLVER_ORACLE" })).toBe(true);
   });
 });

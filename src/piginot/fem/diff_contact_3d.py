@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final
@@ -23,7 +23,7 @@ import torch
 from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csr_matrix, diags  # type: ignore[import-untyped]
 
-from piginot.contracts import MaterialSpec, canonical_json_bytes
+from piginot.contracts import MaterialSpec, Quantity, Unit, canonical_json_bytes
 from piginot.fem._similitude import resolve_similitude_material
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -407,6 +407,82 @@ def assemble_sdf_contact_3d(
     )
 
 
+def _modulus(material: MaterialSpec) -> float:
+    e_prop = material.properties.get("elastic_modulus")
+    if e_prop is None or material.properties.get("poisson_ratio") is None:
+        raise ValueError(
+            f"material {material.name!r} needs elastic_modulus and poisson_ratio"
+        )
+    return float(e_prop.value)
+
+
+def _common_scale(materials: Sequence[MaterialSpec]) -> float:
+    """One similitude factor that maps every modulus into the kernel's ``[1, 10000]`` MPa."""
+    moduli = [_modulus(m) for m in materials]
+    lo, hi = min(moduli), max(moduli)
+    if hi / lo > 10_000.0:
+        raise ValueError(
+            "the materials of the body differ too much in stiffness for one solve (their "
+            "moduli may differ by at most a factor of 10000)"
+        )
+    if lo >= 1.0 and hi <= 10_000.0:
+        return 1.0
+    # Put the geometric middle of the range at the middle of the kernel's range, in decades.
+    return float(100.0 / math.sqrt(lo * hi))
+
+
+def _scaled(material: MaterialSpec, s_fac: float) -> MaterialSpec:
+    if s_fac == 1.0:
+        return material
+    return MaterialSpec(
+        name=f"{material.name}-similitude",
+        model=material.model,
+        properties={
+            "elastic_modulus": Quantity(
+                _modulus(material) * s_fac, Unit.MPA
+            ).to_canonical(),
+            "poisson_ratio": material.properties["poisson_ratio"],
+        },
+    )
+
+
+def _material_groups(
+    mesh: CanonicalMesh3D,
+    mat_eff: MaterialSpec,
+    s_fac: float,
+    extra_materials: Sequence[MaterialSpec],
+    cell_material_ids: Sequence[int] | None,
+) -> tuple[list[MaterialSpec], list[NDArray[np.int64]] | None]:
+    """The scaled material and the cells of each group, or ``None`` for one material."""
+    if cell_material_ids is None:
+        if extra_materials:
+            raise ValueError("extra_materials need cell_material_ids")
+        return [mat_eff], None
+    ids = np.asarray(cell_material_ids, dtype=np.int64)
+    if ids.shape != (len(mesh.cells),):
+        raise ValueError("cell_material_ids needs one id per cell")
+    if ids.size and (ids.min() < 0 or ids.max() > len(extra_materials)):
+        raise ValueError("cell_material_ids must index material (0) or extra_materials")
+    mats = [mat_eff]
+    for extra in extra_materials:
+        if extra.model != mat_eff.model:
+            raise ValueError("all materials of the body must use the same model")
+        nu_prop = extra.properties.get("poisson_ratio")
+        if nu_prop is None:
+            raise ValueError(f"material {extra.name!r} needs a poisson_ratio")
+        mesh.validate_incompressibility_locking(float(nu_prop.value))
+        scaled = _scaled(extra, s_fac)
+        if not 1.0 <= _modulus(scaled) <= 10_000.0:
+            raise ValueError(
+                f"material {extra.name!r} is too far from {mat_eff.name!r} in stiffness for "
+                "one solve (their moduli may differ by at most a factor of 10000)"
+            )
+        mats.append(scaled)
+    groups = [np.flatnonzero(ids == k) for k in range(len(mats))]
+    keep = [(m, g) for m, g in zip(mats, groups, strict=True) if g.size]
+    return [m for m, _ in keep], [g for _, g in keep]
+
+
 def solve_3d_sdf_contact(
     mesh: CanonicalMesh3D,
     material: MaterialSpec,
@@ -420,8 +496,25 @@ def solve_3d_sdf_contact(
     solver_tolerance: float = 1.0e-7,
     max_newton_iterations: int = 40,
     linear_solver: LinearSolverConfig | None = None,
+    on_load_step: Callable[
+        [float, tuple[float, float, float], FloatArray, FloatArray], None
+    ]
+    | None = None,
+    extra_materials: Sequence[MaterialSpec] = (),
+    cell_material_ids: Sequence[int] | None = None,
 ) -> SdfContact3DResult:
-    """Solve 3D nonlinear ``TET4``/``TET10`` FEM under general SDF indenter contact."""
+    """Solve 3D nonlinear ``TET4``/``TET10`` FEM under general SDF indenter contact.
+
+    A body of several materials: ``cell_material_ids`` gives each cell 0 for ``material`` or
+    ``k`` for ``extra_materials[k - 1]``. All are scaled by the similitude factor of
+    ``material``, so the ratio of their moduli must keep each within the kernel's range.
+
+    ``on_load_step``, if given, is called after each converged load step with the load factor,
+    the total contact force on the body (N), the force on each contact node (N, in the order
+    of ``contact_node_indices``) and the internal force at every node from the cells of
+    ``material`` alone (N, ``(n_nodes, 3)``: at an interface with another material, the force
+    that material puts on this one), so a caller can read force-depth curves from one solve.
+    """
     t0 = time.perf_counter()
     if mesh.cell_type not in (CellType3D.TET4, CellType3D.TET10):
         raise ValueError(f"requires tet4 or tet10, got {mesh.cell_type.value!r}")
@@ -434,6 +527,12 @@ def solve_3d_sdf_contact(
     sim = resolve_similitude_material(material)
     mat_eff = sim.model_material
     s_fac = sim.scale_factor
+    if cell_material_ids is not None:
+        s_fac = _common_scale((material, *extra_materials))
+        mat_eff = _scaled(material, s_fac)
+    group_mats, group_cells = _material_groups(
+        mesh, mat_eff, s_fac, extra_materials, cell_material_ids
+    )
     indenter_eff = RigidSdfIndenter3D(
         name=indenter.name,
         kind=indenter.kind,
@@ -478,10 +577,14 @@ def solve_3d_sdf_contact(
 
     def _assemble_internal(
         u_vec: FloatArray,
+        with_tangent: bool = True,
     ) -> tuple[FloatArray, csr_matrix, FloatArray, FloatArray, float, float]:
+        """Internal force, tangent (empty when ``with_tangent`` is off, for a line search that
+        only needs force and energy), stress, deformation gradient, energy and min det F."""
         u_e = u_vec.reshape(n_nodes, 3)[cells]
+        # F_ij = delta_ij + sum_n u_ni dN_n/dX_j, as one batched product per quadrature point.
         f_np = (
-            np.einsum("eni,eqnj->eqij", u_e, d_phys)
+            np.matmul(np.swapaxes(u_e, 1, 2)[:, None, :, :], d_phys)
             + np.eye(3, dtype=np.float64)[None, None, :, :]
         )
         min_det = float(np.min(np.linalg.det(f_np)))
@@ -495,16 +598,52 @@ def solve_3d_sdf_contact(
                 min_det,
             )
         with torch.no_grad():
-            f_t = torch.from_numpy(np.ascontiguousarray(f_np))
-            p_np = first_piola(f_t, mat_eff).numpy()
-            c_np = consistent_tangent(f_t, mat_eff).numpy()
-            w_np = energy_density(f_t, mat_eff).numpy()
+            if group_cells is None:
+                f_t = torch.from_numpy(np.ascontiguousarray(f_np))
+                p_np = first_piola(f_t, mat_eff).numpy()
+                c_np = (
+                    consistent_tangent(f_t, mat_eff).numpy() if with_tangent else None
+                )
+                w_np = energy_density(f_t, mat_eff).numpy()
+            else:
+                p_np = np.empty_like(f_np)
+                c_np = (
+                    np.empty(f_np.shape + (3, 3), dtype=np.float64)
+                    if with_tangent
+                    else None
+                )
+                w_np = np.empty(f_np.shape[:2], dtype=np.float64)
+                for mat_g, idx in zip(group_mats, group_cells, strict=True):
+                    f_t = torch.from_numpy(np.ascontiguousarray(f_np[idx]))
+                    p_np[idx] = first_piola(f_t, mat_g).numpy()
+                    if c_np is not None:
+                        c_np[idx] = consistent_tangent(f_t, mat_g).numpy()
+                    w_np[idx] = energy_density(f_t, mat_g).numpy()
         total_e = float(np.sum(w_np * w_vol))
-        f_elem = np.einsum("eq,eqij,eqnj->eni", w_vol, p_np, d_phys)
+        # f_e[n, i] = sum_q w_q sum_j P_ij dN_n/dX_j
+        wp = p_np * w_vol[:, :, None, None]
+        f_elem = np.matmul(d_phys, np.swapaxes(wp, 2, 3)).sum(axis=1)
         f_int = np.zeros((n_nodes, 3), dtype=np.float64)
         np.add.at(f_int, cells, f_elem)
-        tmp = np.einsum("eq,eqijkl,eqnj->eqnikl", w_vol, c_np, d_phys)
-        k_elem = np.einsum("eqnikl,eqml->enimk", tmp, d_phys)
+        if c_np is None:
+            return (
+                f_int.reshape(-1),
+                csr_matrix((n_dofs, n_dofs), dtype=np.float64),
+                p_np,
+                f_np,
+                total_e,
+                min_det,
+            )
+        # K[(n,i),(m,k)] = sum_q w_q sum_jl dN_n/dX_j C_ijkl dN_m/dX_l, as batched products.
+        e_n, q_n = c_np.shape[:2]
+        c_w = c_np * w_vol[:, :, None, None, None, None]
+        # (e,q,j,i,k,l) -> rows j, columns (i,k,l)
+        c_j = np.transpose(c_w, (0, 1, 3, 2, 4, 5)).reshape(e_n, q_n, 3, 27)
+        x = np.matmul(d_phys, c_j).reshape(e_n, q_n, n_loc * 9, 3)  # (n,i,k) x l
+        k_q = np.matmul(x, np.swapaxes(d_phys, 2, 3))  # (e,q,(n,i,k),m)
+        k_elem = (
+            k_q.sum(axis=1).reshape(e_n, n_loc, 3, 3, n_loc).transpose(0, 1, 2, 4, 3)
+        )  # (e, n, i, m, k)
         k_mat = coo_matrix(
             (k_elem.reshape(n_elem, n_edof, n_edof).reshape(-1), (rows, cols)),
             shape=(n_dofs, n_dofs),
@@ -528,12 +667,36 @@ def solve_3d_sdf_contact(
     last_slip = 0.0
     tol_eff = solver_tolerance * s_fac
 
+    def _residual_norm(
+        u_c: FloatArray, ind: RigidSdfIndenter3D, lam: FloatArray, f_e: FloatArray
+    ) -> float:
+        f_i, _, _, _, _, det_c = _assemble_internal(u_c, with_tangent=False)
+        if det_c <= 1.0e-5:
+            return float("inf")
+        f_cc = assemble_sdf_contact_3d(nodes_np, u_c, contact_nids, ind, lam)[0]
+        return float(np.linalg.norm((f_i + f_cc - f_e)[free_dofs]))
+
+    u_prev: FloatArray = u.copy()  # the converged state one load step back
     for step_idx in range(1, load_steps + 1):
         factor = float(step_idx) / float(load_steps)
         f_ext = factor * f_ext_full
+        u_conv = u.copy()
         for dof, val in target_dirichlet.items():
             u[dof] = factor * val
         step_ind = indenter_eff.at_factor(factor)
+        if step_idx > 1:
+            # Start Newton from the last two steps' trend when that is nearer equilibrium
+            # than the last step itself: the indenter moves by the same amount each step,
+            # so the body mostly does too, and Newton then settles the contact in fewer
+            # iterations. Only the starting point changes, not what Newton converges to.
+            u_pred = u + (u_conv - u_prev)
+            for dof, val in target_dirichlet.items():
+                u_pred[dof] = factor * val
+            if _residual_norm(u_pred, step_ind, lambda_n, f_ext) < _residual_norm(
+                u, step_ind, lambda_n, f_ext
+            ):
+                u = u_pred
+        u_prev = u_conv
 
         for al_it in range(1, max_al_iterations + 1):
             al_done = al_it
@@ -623,7 +786,9 @@ def solve_3d_sdf_contact(
                     _lam: FloatArray = lambda_n,
                     _f_ext: FloatArray = f_ext,
                 ) -> tuple[float, float, float]:
-                    f_ic, _, _, _, e_ic, det_ic = _assemble_internal(u_cand)
+                    f_ic, _, _, _, e_ic, det_ic = _assemble_internal(
+                        u_cand, with_tangent=False
+                    )
                     if det_ic <= 1.0e-5:
                         return float("inf"), float("inf"), det_ic
                     f_cc, _, _, _, _, _, g_cc, _, _ = assemble_sdf_contact_3d(
@@ -652,55 +817,63 @@ def solve_3d_sdf_contact(
                 # curvature term -t_n * H_phi produces an uphill/stalled direction,
                 # switch smoothly to the PSD-projected variational Hessian (guaranteed
                 # descent on total potential energy Pi(u)).
-                candidate_dirs: list[FloatArray] = []
-                if has_friction or float(np.dot(res_free, du_free)) < 0.0:
-                    candidate_dirs.append(du_free)
-                if not has_friction:
-                    _, k_c_psd, _, _, _, _, _, _, _ = assemble_sdf_contact_3d(
-                        nodes_np,
-                        u,
-                        contact_nids,
-                        step_ind,
-                        lambda_n,
-                        psd_projection=True,
-                    )
-                    k_psd_ff = (k_mat + k_c_psd).tocsr()[free_dofs][:, free_dofs]
-                    du_psd, rep_psd = solve_linear_system(
-                        k_psd_ff,
-                        -res_free,
-                        config=lin_cfg,
-                        is_symmetric=True,
-                    )
-                    if rep_psd.converged and float(np.dot(res_free, du_psd)) < 0.0:
-                        candidate_dirs.append(du_psd)
-                    elif not candidate_dirs:
-                        diag_shift = max(eps_cur, 1.0)
-                        du_lm, rep_lm = solve_linear_system(
-                            (
-                                k_psd_ff + diags(np.full(free_dofs.size, diag_shift))
-                            ).tocsr(),
+                # The projected system is solved only when the exact Newton direction is not
+                # accepted within four halvings: the same steps as solving both up front,
+                # without the second factorisation on the iterations where Newton is enough.
+                exact = (
+                    du_free
+                    if has_friction or float(np.dot(res_free, du_free)) < 0.0
+                    else None
+                )
+                queue: list[tuple[FloatArray, float, int]] = []
+                if exact is not None:
+                    queue.append((exact, 1.0, 12 if has_friction else 4))
+                need_psd = not has_friction
+                accepted = False
+                best_u: FloatArray | None = None
+                best_metric = float("inf")
+                while not accepted:
+                    if not queue:
+                        if not need_psd:
+                            break
+                        need_psd = False
+                        _, k_c_psd, _, _, _, _, _, _, _ = assemble_sdf_contact_3d(
+                            nodes_np,
+                            u,
+                            contact_nids,
+                            step_ind,
+                            lambda_n,
+                            psd_projection=True,
+                        )
+                        k_psd_ff = (k_mat + k_c_psd).tocsr()[free_dofs][:, free_dofs]
+                        du_psd, rep_psd = solve_linear_system(
+                            k_psd_ff,
                             -res_free,
                             config=lin_cfg,
                             is_symmetric=True,
                         )
-                        if rep_lm.converged:
-                            candidate_dirs.append(du_lm)
-
-                accepted = False
-                best_u: FloatArray | None = None
-                best_metric = float("inf")
-                for dir_idx, d_try in enumerate(candidate_dirs):
+                        if rep_psd.converged and float(np.dot(res_free, du_psd)) < 0.0:
+                            queue.append((du_psd, 1.0, 12))
+                        elif exact is not None:
+                            # No projected direction: Newton's own search goes on to twelve
+                            # halvings in all.
+                            queue.append((exact, 1.0 / 16.0, 8))
+                        else:
+                            diag_shift = max(eps_cur, 1.0)
+                            du_lm, rep_lm = solve_linear_system(
+                                (
+                                    k_psd_ff
+                                    + diags(np.full(free_dofs.size, diag_shift))
+                                ).tocsr(),
+                                -res_free,
+                                config=lin_cfg,
+                                is_symmetric=True,
+                            )
+                            if rep_lm.converged:
+                                queue.append((du_lm, 1.0, 12))
+                        continue
+                    d_try, alpha, max_ls = queue.pop(0)
                     slope = float(np.dot(res_free, d_try))
-                    alpha = 1.0
-                    max_ls = (
-                        4
-                        if (
-                            not has_friction
-                            and dir_idx == 0
-                            and len(candidate_dirs) > 1
-                        )
-                        else 12
-                    )
                     for _ls in range(max_ls):
                         u_cand = u.copy()
                         u_cand[free_dofs] += alpha * d_try
@@ -725,8 +898,6 @@ def solve_3d_sdf_contact(
                                 accepted = True
                                 break
                         alpha *= 0.5
-                    if accepted:
-                        break
                 if not accepted:
                     if best_u is not None:
                         u = best_u
@@ -771,6 +942,24 @@ def solve_3d_sdf_contact(
             lambda_n = np.asarray(
                 np.maximum(0.0, lambda_n - indenter_eff.penalty_mpa_per_mm * last_gaps),
                 dtype=np.float64,
+            )
+        if on_load_step is not None:
+            base_cells = np.arange(n_elem) if group_cells is None else group_cells[0]
+            if group_cells is not None and group_mats[0] is not mat_eff:
+                base_cells = np.zeros(0, dtype=np.int64)  # no cell of ``material``
+            wp0 = last_p[base_cells] * w_vol[base_cells][:, :, None, None]
+            f0_elem = np.matmul(d_phys[base_cells], np.swapaxes(wp0, 2, 3)).sum(axis=1)
+            f0 = np.zeros((n_nodes, 3), dtype=np.float64)
+            np.add.at(f0, cells[base_cells], f0_elem)
+            on_load_step(
+                factor,
+                (
+                    last_cforce[0] / s_fac,
+                    last_cforce[1] / s_fac,
+                    last_cforce[2] / s_fac,
+                ),
+                np.asarray(last_nforces, dtype=np.float64) / s_fac,
+                f0 / s_fac,
             )
 
     u_nodal = u.reshape(n_nodes, 3)

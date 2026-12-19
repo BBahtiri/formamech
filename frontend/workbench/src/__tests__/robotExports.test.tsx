@@ -104,7 +104,7 @@ describe("robot exports", () => {
     expect(screen.getByText("reduced, checked against the full mesh")).toBeInTheDocument();
     const rows = screen.getByRole("table", { name: "Natural frequencies with the mount held" }).querySelectorAll("tbody tr");
     expect(rows).toHaveLength(flexible.clamped_modes.length);
-    expect(screen.getByText(/The six-spring model of step 3/)).toBeInTheDocument();
+    expect(screen.getByText(/The six-spring model of step 6/)).toBeInTheDocument();
     expect(screen.queryByText("Escalated to the full mesh")).toBeNull();
   });
 

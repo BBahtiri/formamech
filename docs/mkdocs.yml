@@ -50,7 +50,9 @@ nav:
       - Open-source 3D PI-GINOT studies (Studies 1-4): open-source-3d-studies.md
       - Bring Your Own Robot (URDF, MJCF): bring-your-own-robot.md
       - Robot Exports (URDF, MJCF, USD, ROS 2): robot-exports.md
+      - Your robot's drives (friction, gearbox stiffness): joint-drive-identification.md
       - Put a surrogate on a controller (C99): c99-edge-runtime.md
+      - Contact with a person (ISO 10218-2 pre-check): contact-pressure-precheck.md
       - Robotics Physics AI & Real-Time Control (V6): v6-robotics.md
       - Adaptive Hysteresis, CLIK, Coupling & 1M Scaling (V7): v7-robotics.md
       - Real-Data Robotics Validation Studies (Studies R1-R10): robotics-studies.md

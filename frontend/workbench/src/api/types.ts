@@ -367,6 +367,12 @@ export interface PartCheckDoc {
     bound: { relative_half_width: number | null; reason: string };
     /** Measured equilibrium of the stress behind the upper side; absent in reports made before it was measured. */
     static_admissibility?: { admissible: boolean; relative_neumann_violation: number; relative_equilibrium_violation: number } | null;
+    /**
+     * How the stress behind the upper side was obtained: built in exact balance with the loads
+     * ("equilibrated"), a nodal recovery ("recovered") or supplied ("external"), and why a balanced one
+     * was not built. Absent in reports made before it was built.
+     */
+    dual_stress?: { method: "equilibrated" | "recovered" | "external"; note: string | null } | null;
   } | null;
   scenarios: PartCheckScenario[];
   hotspot: { face_tag: string; on_clamped_face: boolean; on_loaded_face: boolean } | null;

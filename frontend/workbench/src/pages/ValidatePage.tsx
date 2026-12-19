@@ -158,6 +158,14 @@ export function ValidatePage() {
           <HowClaimsAreEarned />
           <ReferenceSolverCard />
           <BushingLink detail="Dynamic stiffness and loss factor of a bushing over amplitude and frequency? Calibrate a twin on part of the matrix and check it on the rest." />
+          <div className="banner" role="note">
+            <span className="eyebrow">Robot joints</span>
+            <span>
+              Logged a run of your robot? Its drives&apos; friction, rotor inertia and gearbox stiffness are fitted from the
+              log, with a verdict per joint, and written back into the robot.{" "}
+              <Link to="/p/robotics?controller=robot">Open Your robot on Robotics (steps 3 to 5)</Link>
+            </span>
+          </div>
           <section className="stack">
             <h2>What do you have?</h2>
             <Tabs

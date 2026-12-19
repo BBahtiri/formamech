@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 import torch
@@ -10,6 +12,7 @@ from piginot.contracts import MaterialSpec, Quantity, Unit
 from piginot.fem.backend_3d import DirichletBC3D
 from piginot.fem.diff_contact_3d import (
     RigidSdfIndenter3D,
+    SdfContact3DResult,
     SdfPrimitiveKind,
     assemble_sdf_contact_3d,
     diffmjx_straight_through_contact_force,
@@ -129,3 +132,84 @@ def test_diffmjx_straight_through_contact_hard_forward_smooth_backward() -> None
     assert gap.grad is not None
     assert float(gap.grad[0].item()) > 1.0  # nonzero Contacts-From-Distance signal!
     assert float(gap.grad[1].item()) > 50.0
+
+
+def _block_contact(**kwargs: Any) -> tuple[SdfContact3DResult, list[float]]:
+    mesh = make_brick_tet10_mesh(6.0, 6.0, 3.0, nx=2, ny=2, nz=2)
+    material = MaterialSpec(
+        name="layer",
+        model="compressible_neo_hookean",
+        properties={
+            "elastic_modulus": Quantity(2.0, Unit.MPA).to_canonical(),
+            "poisson_ratio": Quantity(0.45, Unit.ONE).to_canonical(),
+        },
+    )
+    ind = RigidSdfIndenter3D(
+        name="punch",
+        kind=SdfPrimitiveKind.SPHERE,
+        contact_face_tags=("z_max",),
+        initial_center_mm=(3.0, 3.0, 6.05),
+        center_mm=(3.0, 3.0, 5.7),
+        radius_mm=3.0,
+        penalty_mpa_per_mm=40.0,
+    )
+    seen: list[float] = []
+    res = solve_3d_sdf_contact(
+        mesh,
+        material,
+        dirichlet_bcs=(
+            DirichletBC3D("base", ("z_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
+        ),
+        indenter=ind,
+        load_steps=2,
+        penetration_tol_mm=1.0e-3,
+        on_load_step=lambda factor, _t, _n, _l: seen.append(factor),
+        **kwargs,
+    )
+    return res, seen
+
+
+def test_a_second_material_equal_to_the_first_gives_the_same_solve() -> None:
+    """The several-materials path agrees with one material, and reports every load step."""
+    one, seen = _block_contact()
+    assert one.converged and seen == [0.5, 1.0]
+    same = MaterialSpec(
+        name="pad",
+        model="compressible_neo_hookean",
+        properties={
+            "elastic_modulus": Quantity(2.0, Unit.MPA).to_canonical(),
+            "poisson_ratio": Quantity(0.45, Unit.ONE).to_canonical(),
+        },
+    )
+    n_cells = len(make_brick_tet10_mesh(6.0, 6.0, 3.0, nx=2, ny=2, nz=2).cells)
+    two, _ = _block_contact(
+        extra_materials=(same,),
+        cell_material_ids=[k % 2 for k in range(n_cells)],
+    )
+    assert two.converged
+    assert two.total_contact_force_n[2] == pytest.approx(
+        one.total_contact_force_n[2], rel=1e-6
+    )
+
+
+def test_several_materials_refuse_what_one_solve_cannot_hold() -> None:
+    n_cells = len(make_brick_tet10_mesh(6.0, 6.0, 3.0, nx=2, ny=2, nz=2).cells)
+
+    def mat(e_mpa: float) -> MaterialSpec:
+        return MaterialSpec(
+            name=f"m{e_mpa:g}",
+            model="compressible_neo_hookean",
+            properties={
+                "elastic_modulus": Quantity(e_mpa, Unit.MPA).to_canonical(),
+                "poisson_ratio": Quantity(0.45, Unit.ONE).to_canonical(),
+            },
+        )
+
+    with pytest.raises(ValueError, match="need cell_material_ids"):
+        _block_contact(extra_materials=(mat(1.0),))
+    with pytest.raises(ValueError, match="one id per cell"):
+        _block_contact(extra_materials=(mat(1.0),), cell_material_ids=[0, 1])
+    with pytest.raises(ValueError, match="must index"):
+        _block_contact(extra_materials=(mat(1.0),), cell_material_ids=[2] * n_cells)
+    with pytest.raises(ValueError, match="factor of 10000"):
+        _block_contact(extra_materials=(mat(1.0e5),), cell_material_ids=[1] * n_cells)

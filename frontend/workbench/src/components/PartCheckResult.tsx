@@ -37,21 +37,24 @@ export function scenarioLabel(s: PartCheckScenario): string {
 
 /**
  * The Tier 1.25 row. The interval is a bound only when the stress behind its upper
- * side was measured to be in equilibrium with the loads; otherwise it is an estimate,
- * and the row says so instead of "not reached", which would suggest a finer mesh helps.
+ * side is in equilibrium with the loads; otherwise it is an estimate, and the row says
+ * why instead of "not reached", which would suggest a finer mesh helps.
  */
 function EnergyCertificateRow({ tier }: { tier: NonNullable<PartCheckDoc["tier1_25"]> }) {
   const unbalanced = !tier.passed_tolerance && tier.static_admissibility?.admissible === false;
+  const balanced = tier.dual_stress?.method === "equilibrated";
+  const why = tier.dual_stress?.note ?? null;
   const width =
     tier.bound.relative_half_width !== null ? (
       <span className="muted mono">±{formatNumber(tier.bound.relative_half_width * 100)}%</span>
     ) : null;
   if (tier.passed_tolerance) {
     return (
-      <li className="row" style={{ gap: 8 }}>
+      <li className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <StatusBadge tone="certified">certified</StatusBadge>
         <span>Prager–Synge bound on the energy</span>
         {width}
+        {balanced ? <span className="muted">from a stress in exact balance with the loads</span> : null}
       </li>
     );
   }
@@ -62,6 +65,7 @@ function EnergyCertificateRow({ tier }: { tier: NonNullable<PartCheckDoc["tier1_
         <span>Energy interval, not a bound</span>
         {width}
         <span className="muted">
+          {why ? `A stress in exact balance with the loads could not be built: ${why}. ` : null}
           The recovered stress is not in equilibrium with the loads, so the interval is not proven. A finer mesh
           does not change this.
         </span>

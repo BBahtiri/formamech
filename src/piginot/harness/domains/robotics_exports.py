@@ -403,6 +403,7 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
         formats = tuple(str(f) for f in args.get("formats", EXPORT_FORMATS))
         surface: PartSurface | None = None
         flexible: dict[str, Any] | None = None
+        robot_file: Path | None = None
         if args.get("part_only", False):
             ws = _workspace(ctx, args)
             mesh, mesh_sha = _mesh_and_sha(ctx, ws)
@@ -430,6 +431,7 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
                 flexible = load_part_flexible(ctx, mesh_sha)
         else:
             model, path = _load_model(ctx, args)
+            robot_file = path
             source = ctx.relative_path(path)
             if model.mounted_parts:
                 from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
@@ -452,6 +454,8 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
         out_dir = ctx.resolve_path(
             str(args.get("output_dir", f"exports/robots/{_safe_name(model.name)}"))
         )
+        from piginot.harness.domains.robotics_drives import drive_export_notes
+
         manifest = export_robot_files(
             model,
             Path(out_dir),
@@ -459,6 +463,7 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
             part_surface=surface,
             damping_ratio=float(args.get("damping_ratio", 0.05)),
             flexible_body=flexible,
+            extra_notes=drive_export_notes(ctx, model, robot_file),
         )
         manifest["source"] = source
         manifest["part_surface_exported"] = surface is not None

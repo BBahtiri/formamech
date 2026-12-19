@@ -964,12 +964,15 @@ def export_robot_files(
     formats: Sequence[str] = EXPORT_FORMATS,
     part_surface: PartSurface | None = None,
     damping_ratio: float = 0.05,
+    extra_notes: Sequence[str] = (),
     flexible_body: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Write the requested formats into ``output_dir`` and return the export manifest.
 
-    ``flexible_body`` (from ``robotics.reduce_flexible_part``) is written beside them for
-    multibody tools with flexible bodies; the formats themselves keep the part rigid.
+    ``extra_notes`` are added to every format's notes (what the files leave out that the
+    project knows, such as identified joint drives). ``flexible_body`` (from
+    ``robotics.reduce_flexible_part``) is written beside them for multibody tools with flexible
+    bodies; the formats themselves keep the part rigid.
     """
     from piginot.robotics.robot_import import parse_mjcf, parse_urdf
 
@@ -1049,6 +1052,9 @@ def export_robot_files(
         )
         for fmt in formats:
             notes.setdefault(fmt, []).append(missing)
+    for note in extra_notes:
+        for fmt in formats:
+            notes.setdefault(fmt, []).append(str(note))
     flexible_doc: dict[str, Any] | None = None
     if flexible_body is not None:
         from piginot.robotics.flexible_export import write_flexible_part

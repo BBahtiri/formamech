@@ -245,6 +245,10 @@ def build_oracle_tool_specs(server: FormaMechMcpServer) -> tuple[McpToolSpec, ..
             "hotspot_node_index": hotspot_node,
             "hotspot_xyz_mm": list(hotspot_xyz),
             "cre_bound": cre.bound.document(),
+            # How the stress behind the upper side was obtained, and why a balanced
+            # one was not built when it was not, so an agent can act on it.
+            "cre_dual_stress": cre.dual_stress_document(),
+            "cre_static_admissibility": cre.static_admissibility.document(),
             "credibility_passport": passport.document(),
             "passport_sha256": passport.passport_sha256,
         }
