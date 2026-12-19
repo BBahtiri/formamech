@@ -159,6 +159,26 @@ def test_precision_dial_l0_l1_l2_and_adr204_immutable_promotion(tmp_path: Path) 
     assert r_l0.dial_executed is DialLevel.L0_INSTANT_CERTIFIED
     assert r_l0.escalated is False
     assert r_l0.fem_result is None
+    # Its energy interval rests on a stress in exact balance with the load, so it is
+    # a bound on the linear-elastic energy, even though the field is a surrogate's.
+    assert r_l0.cre_result is not None
+    assert r_l0.cre_result.dual_stress_method == "equilibrated"
+    assert r_l0.cre_result.bound.passed_tolerance is True
+    assert r_l0.document()["cre_dual_stress"]["method"] == "equilibrated"
+    # Without the balanced stress the L0 interval is an estimate and says why.
+    fast = PrecisionDialEngine(
+        surrogate_fn=engine.surrogate_fn,
+        config=PrecisionDialConfig(l0_balanced_stress=False),
+    ).evaluate(
+        req,
+        dial=DialLevel.L0_INSTANT_CERTIFIED,
+        youngs_modulus_mpa=1000.0,
+        poisson_ratio=0.30,
+    )
+    assert fast.cre_result is not None
+    assert fast.cre_result.dual_stress_method == "recovered"
+    assert fast.cre_result.bound.passed_tolerance is False
+    assert "equilibrate=False" in (fast.cre_result.dual_stress_note or "")
 
     # 2. L0 on OOD automatically escalates fail-closed to L1 exact FEM!
     r_ood = engine.evaluate(
@@ -175,6 +195,18 @@ def test_precision_dial_l0_l1_l2_and_adr204_immutable_promotion(tmp_path: Path) 
         np.linalg.norm(r_ood.nodal_displacement - ref_res.nodal_displacement)
     ) / max(float(np.linalg.norm(ref_res.nodal_displacement)), 1.0e-12)
     assert rel_err < 1.0e-8
+    # Both intervals bound the same exact energy, so they must overlap.
+    assert r_ood.cre_result is not None
+    lo0, hi0 = (
+        r_l0.cre_result.bound.qoi_lower_ball,
+        r_l0.cre_result.bound.qoi_upper_ball,
+    )
+    lo1, hi1 = (
+        r_ood.cre_result.bound.qoi_lower_ball,
+        r_ood.cre_result.bound.qoi_upper_ball,
+    )
+    assert max(lo0, lo1) <= min(hi0, hi1)
+    assert lo0 <= lo1
 
     # 3. L2 appends hash-chained shadow correction entry
     r_l2 = engine.evaluate(

@@ -136,10 +136,11 @@ def test_check_passes_and_spends_what_it_said(checked) -> None:  # type: ignore[
     h, env = checked
     doc = env.result
     assert doc["verdict"] == "PASS"
-    # The recovered stress is not in equilibrium, so the energy interval is an
-    # estimate and the claim stays at discrete FEM verification.
-    assert doc["claim"]["verification_tier"] == "DISCRETE_FEM_VERIFIED"
-    assert doc["tier1_25"]["static_admissibility"]["admissible"] is False
+    # The stress behind the energy interval is built in exact balance with the
+    # load, so the interval is a bound and the claim is hypercircle certified.
+    assert doc["claim"]["verification_tier"] == "HYPERCIRCLE_CERTIFIED"
+    assert doc["tier1_25"]["static_admissibility"]["admissible"] is True
+    assert doc["tier1_25"]["dual_stress"]["method"] == "equilibrated"
     assert doc["claim"]["experimental_validation_tier"] == "UNVALIDATED"
     assert h.fem_solves_used == 3
     assert env.receipt_sha256 == doc["receipt_sha256"]
@@ -302,3 +303,52 @@ def test_a_failing_part_gets_ranked_face_edits(tmp_path: Path) -> None:
         {"face-0001", "face-0002"}
     )
     assert h.fem_solves_used == 5
+
+
+def test_a_step_part_with_curved_holes_is_certified(tmp_path: Path) -> None:
+    """STEP imports mesh TET10 with straight edges, so the balanced stress applies.
+
+    The lug's bolt and pin holes are cylindrical CAD faces; the energy interval is
+    still a bound, and it contains the solve's own strain energy.
+    """
+    h = FormaMechAgentHarness(
+        tmp_path / "agent",
+        budget=HarnessBudget(max_fem_solves=10, max_dofs=200_000),
+    )
+    env = h.invoke(
+        "cad.generate_sample_3d",
+        {"workspace_dir": "lug", "template": "mounting-lug", "mesh_size_mm": 8.0},
+    )
+    assert env.ok, env.error_message
+    faces = h.invoke("cad.list_faces_3d", {"workspace_dir": "lug"}).result
+    assert faces is not None
+    holes = sorted(
+        (f["area_mm2"], f["face_tag"])
+        for f in faces["faces"]
+        if f["kind"] == "cylindrical"
+    )
+    # Two bolt holes (smallest cylinders) are clamped; the pin bore is loaded.
+    bolts = [tag for _, tag in holes[:2]]
+    pin = holes[2][1]
+    brief = {
+        "workspace_dir": "lug",
+        "faces": [
+            *({"face_tag": t, "role": "clamped"} for t in bolts),
+            {"face_tag": pin, "role": "loaded", "force_n": [0, 0, 800]},
+        ],
+        "material": {"preset": "steel-s355"},
+        "safety_factor_target": 1.5,
+    }
+    assert h.invoke("cad.set_design_brief_3d", brief).ok
+    env = h.invoke("certify.check_part_3d", {"workspace_dir": "lug"})
+    assert env.ok, env.error_message
+    doc = env.result
+    assert doc["part"]["cell_type"] == "tet10"
+    tier = doc["tier1_25"]
+    assert tier["dual_stress"]["method"] == "equilibrated"
+    assert tier["passed_tolerance"] is True
+    assert doc["claim"]["verification_tier"] == "HYPERCIRCLE_CERTIFIED"
+    lo, hi = tier["bound"]["qoi_lower_ball"], tier["bound"]["qoi_upper_ball"]
+    energy = doc["scenarios"][0]["total_strain_energy_mj"]
+    assert lo < hi
+    assert lo == pytest.approx(energy, rel=1e-2)
