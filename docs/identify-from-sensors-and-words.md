@@ -14,6 +14,7 @@ analyses and an agent all use. Nothing is applied until you (or your agent) say 
 | Capability | Cost | What it does |
 | --- | --- | --- |
 | `identify.reconstruct_from_sensors_3d` | 1 factorization per support set | Loads and full field from sensor readings, with a verdict. |
+| `identify.replay_sensor_log_3d` | 1 factorization per support set, for the whole log | The loads and peak stress at every moment of a sensor log over time, with a verdict per moment. |
 | `identify.simulate_sensor_readings_3d` | 1 factorization | Places sensors on the part and writes the readings its brief would give, with noise. |
 | `cad.propose_brief_from_text` | no solve | Reads a load case written in words into a proposed brief. |
 
@@ -121,6 +122,50 @@ says whether the bands rest on a measured or an assumed model error. Loads defau
 `load_scale`; each test can name its own loads and supports, so tests with and without a prop go into one
 calibration. On Validate → **Sensor readings of a part**, *Have readings under known loads?* calibrates from one
 uploaded test at a share of the brief's loads.
+
+### Replay a log over time
+
+A part in service, or on a test rig, is logged: a fibre interrogator or a gauge amplifier writes one row per moment.
+`identify.replay_sensor_log_3d` reads every selected moment of such a log with the same twin as a single set of
+readings, on one FEM factorization, with the calibration of the part when there is one.
+
+What goes in:
+
+- `layout_path`: a readings file of the part (gage table, DIC points, fibre line or observation JSON) that says where
+  each sensor sits, along which direction and over which gage length. Its values are not used.
+- `log_path`: a CSV with an optional time column (`t_s`, `time_s`, `time` or `t`; otherwise the row number is the
+  time) and one column per sensor id of the layout, matched without regard to case. `#` lines are comments; an empty
+  or non-numeric cell is a gap. Strains are in `strain_unit` (microstrain by default), displacements in
+  `displacement_unit`. `zero_at_start: true` subtracts each channel's first reading.
+- `start_s`, `end_s`, `every` and `max_frames` (200 by default, at most 2000) choose the moments; a longer window is
+  thinned evenly.
+- `reference_loads`: log columns that measured a load, such as a load cell, each with the face it acts on, its unit
+  and `component` (`magnitude`, `x`, `y` or `z`). The twin never sees them; they are compared afterwards.
+- Supports, candidate faces, material and the twin settings as for `identify.reconstruct_from_sensors_3d`. `draws`
+  defaults to 100 per moment.
+
+Each channel's noise is the layout's stated `sigma`, then `noise_sigma_microstrain` or `noise_sigma_mm`, and otherwise
+estimated from the log itself from second differences along time (robust to a few steps). The report says which.
+
+What comes out, in `identification/`:
+
+- `sensor_log_replay.json`: per moment the verdict, and for an identified moment the loads with their 90% bands, the
+  peak von Mises stress with its 5-95% range and the safety factor. A moment with a gap is `GAP`; a moment the twin
+  refuses (a gauge came loose, a load the sensors cannot see) is `REFUSED` with its reason and carries no loads. The
+  summary counts the verdicts and names the moment of the highest stress; each reference column gets its RMS error and
+  how many moments fall inside the 90% band.
+- `sensor_log_replay.csv`: the same over time, one row per moment, for a spreadsheet or a dashboard.
+- `sensor_log_replay_peak_readings.csv`: the readings of the highest-stress moment as a gage table. Pass it as
+  `readings_path` to `identify.reconstruct_from_sensors_3d` for that moment's full field, a proposed brief and the
+  certified part check.
+
+If the call nears its time limit, it stops after the moments it has read and says so; narrow the window or lower
+`max_frames` to read the rest. On Validate → **Sensor readings of a part**, *Have a log over time?* uploads the log
+against the readings shown above and plots the load with its band against the load cells, the peak stress and a strip
+of verdicts, with **Reconstruct the highest-stress moment**.
+
+Each moment is read on its own: no dynamics and no smoothing between moments. Agreement with a load cell is a check of
+the twin on that log, not an experimental validation of the model.
 
 ### No readings yet
 

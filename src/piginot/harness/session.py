@@ -1220,6 +1220,12 @@ class FormaMechAgentHarness:
             ),
             "identify.calibrate_sensor_twin_3d": (
                 "identify.reconstruct_from_sensors_3d",
+                "identify.replay_sensor_log_3d",
+            ),
+            "identify.replay_sensor_log_3d": (
+                "identify.reconstruct_from_sensors_3d",
+                "identify.calibrate_sensor_twin_3d",
+                "governance.verify_session_ledger",
             ),
             "identify.reconstruct_from_sensors_3d": (
                 "identify.calibrate_sensor_twin_3d",

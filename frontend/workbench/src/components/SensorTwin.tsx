@@ -8,6 +8,7 @@ import { inWorkspace } from "../lib/faceRoles";
 import { refreshProjectViews, useProject } from "../lib/queries";
 import { formatNumber } from "../lib/run";
 import { CapabilityTool } from "./CapabilityTool";
+import { SensorLogReplay } from "./SensorLogReplay";
 
 const Viewer3D = lazy(() => import("./Viewer3D"));
 
@@ -393,7 +394,7 @@ function isSimulated(r: unknown): r is SimulatedDoc {
 }
 
 /** Puts a sensor file into the project and returns its path. */
-function ReadingsUpload({ onDone }: { onDone: (path: string) => void }) {
+function ReadingsUpload({ onDone, label = "Upload readings" }: { onDone: (path: string) => void; label?: string }) {
   const input = useRef<HTMLInputElement>(null);
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -420,11 +421,11 @@ function ReadingsUpload({ onDone }: { onDone: (path: string) => void }) {
         type="file"
         hidden
         accept=".csv,.json"
-        aria-label="Upload sensor readings"
+        aria-label={label}
         onChange={(e) => void upload(e.target.files)}
       />
       <Button variant="secondary" disabled={busy} onClick={() => input.current?.click()}>
-        Upload readings
+        {label}
       </Button>
       {error ? (
         <span role="alert" style={{ color: "var(--danger)" }}>
@@ -583,6 +584,12 @@ export function SensorTwinTool() {
         }
       />
       <CalibrateTwin workspace={ws} />
+      <SensorLogReplay
+        workspace={ws}
+        layoutPath={readings?.path ?? null}
+        upload={(onDone) => <ReadingsUpload onDone={onDone} label="Upload a log" />}
+        onUsePeak={(path) => setReadings({ path, simulated: readings?.simulated ?? false })}
+      />
       <details>
         <summary className="muted" style={{ cursor: "pointer" }}>
           No readings yet? Try a sensor layout on simulated readings
