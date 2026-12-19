@@ -5,7 +5,9 @@ limits, damping, armature, masses and inertias) and the primitive shapes for dra
 not understand they refuse with a message, rather than import a robot that moves differently from
 the file:
 
-* floating, planar, ball and free joints (the dynamics here assume a fixed base);
+* floating, planar, ball and free joints (the dynamics here assume a fixed base). A floating or
+  free joint on the root body can instead be pinned where the file puts it with
+  ``fix_floating_base=True``, which imports a humanoid as if it were mounted on a stand;
 * MJCF ``<include>`` and ``<frame>`` elements, and tendons or equality constraints that couple joints
   (reported as warnings when they only affect actuation).
 
@@ -214,8 +216,14 @@ _URDF_KINDS: Final[Mapping[str, JointKind]] = {
 }
 
 
-def parse_urdf(data: bytes, *, source_path: str = "") -> RobotModel:
-    """Read a URDF document (bytes) into a robot model."""
+def parse_urdf(
+    data: bytes, *, source_path: str = "", fix_floating_base: bool = False
+) -> RobotModel:
+    """Read a URDF document (bytes) into a robot model.
+
+    With ``fix_floating_base``, a ``floating`` joint on the root link becomes a fixed joint at
+    its origin (the robot is pinned where the file puts it), with a warning.
+    """
     root = _parse_xml(data)
     if root.tag != "robot":
         raise RobotImportError(f"a URDF file starts with <robot>, not <{root.tag}>")
@@ -239,14 +247,24 @@ def parse_urdf(data: bytes, *, source_path: str = "") -> RobotModel:
             )
         links.append(Link(lname, _urdf_inertial(el.find("inertial"), lname), geometry))
     joints: list[Joint] = []
+    pinned: list[str] = []
     for el in root.findall("joint"):
         jname = el.get("name") or ""
         jtype = el.get("type") or ""
+        if jtype == "floating" and fix_floating_base:
+            pinned.append(jname)
+            jtype = "fixed"
         if jtype not in _URDF_KINDS:
+            hint = (
+                " Import with fix_floating_base to pin the robot at the joint's origin, as if "
+                "on a stand."
+                if jtype == "floating"
+                else ""
+            )
             raise RobotImportError(
                 f"joint {jname!r} is of type {jtype!r}; only revolute, continuous, prismatic "
                 "and fixed joints are supported (the base is fixed, so floating and planar "
-                "joints are refused)"
+                "joints are refused)." + hint
             )
         parent = el.find("parent")
         child = el.find("child")
@@ -254,7 +272,9 @@ def parse_urdf(data: bytes, *, source_path: str = "") -> RobotModel:
             raise RobotImportError(f"joint {jname!r} needs <parent> and <child>")
         axis = (1.0, 0.0, 0.0)
         axis_el = el.find("axis")
-        if axis_el is not None:
+        # A fixed joint does not move, so its axis is never used: some published models (Unitree
+        # H1) give fixed joints a zero axis, which must not stop the import.
+        if axis_el is not None and jtype != "fixed":
             axis = _unit(
                 _floats(axis_el.get("xyz"), 3, f"joint {jname!r} axis"),
                 f"joint {jname!r} axis",
@@ -311,6 +331,18 @@ def parse_urdf(data: bytes, *, source_path: str = "") -> RobotModel:
             f"a robot needs exactly one root link; this file has {len(roots)}: {roots[:5]}"
         )
     base = roots[0]
+    if pinned:
+        parent_of = {j.name: j.parent for j in joints}
+        inner = [n for n in pinned if parent_of[n] != base]
+        if inner:
+            raise RobotImportError(
+                f"floating joint {inner[0]!r} is not on the root link; only the base of the "
+                "robot can be pinned"
+            )
+        warnings.append(
+            f"floating joint {pinned[0]!r} is pinned at its origin (fix_floating_base): the "
+            "robot is held there as if mounted on a stand, so it cannot fall or walk"
+        )
     _warn_friction(joints, warnings)
     sha = hashlib.sha256(data).hexdigest()
     try:
@@ -556,8 +588,13 @@ def _geom_inertial(
     return total, ""
 
 
-def parse_mjcf(data: bytes, *, source_path: str = "") -> RobotModel:
+def parse_mjcf(
+    data: bytes, *, source_path: str = "", fix_floating_base: bool = False
+) -> RobotModel:
     """Read an MJCF (MuJoCo XML) document into a robot model.
+
+    With ``fix_floating_base``, a free joint on a body directly under ``<worldbody>`` is dropped,
+    so that body stays at the pose the file gives it, with a warning.
 
     Supported: nested ``<body>`` trees under ``<worldbody>``, hinge and slide joints (several per body
     become a chain), ``<inertial>`` or inertia from primitive geoms, ``<default>`` classes with
@@ -597,7 +634,9 @@ def parse_mjcf(data: bytes, *, source_path: str = "") -> RobotModel:
             "<equality> constraints are ignored; joints they couple move independently here"
         )
 
-    def read_body(el: ET.Element, inherited_class: str) -> _MjBody:
+    pinned: list[str] = []
+
+    def read_body(el: ET.Element, inherited_class: str, top: bool) -> _MjBody:
         cls_child = el.get("childclass", inherited_class)
         bname = el.get("name") or ""
         if not bname:
@@ -606,10 +645,22 @@ def parse_mjcf(data: bytes, *, source_path: str = "") -> RobotModel:
         pose = _mj_pose(body_attrs, comp, f"body {bname!r}")
         joints: list[dict[str, str]] = []
         for j in el:
-            if j.tag == "freejoint":
+            is_free = j.tag == "freejoint" or (
+                j.tag == "joint"
+                and defaults.attrs(j.get("class", cls_child), "joint", j).get("type")
+                == "free"
+            )
+            if is_free:
+                if fix_floating_base and top:
+                    pinned.append(bname)
+                    continue
                 raise RobotImportError(
                     f"body {bname!r} has a free joint; floating-base robots are not supported "
-                    "(the dynamics assume a fixed base). Remove the free joint to fix the base."
+                    "(the dynamics assume a fixed base). Import with fix_floating_base to pin "
+                    "the robot where the file puts it, as if on a stand."
+                    if top
+                    else f"body {bname!r} has a free joint inside the robot; only the base "
+                    "can be pinned"
                 )
             if j.tag != "joint":
                 continue
@@ -638,10 +689,15 @@ def parse_mjcf(data: bytes, *, source_path: str = "") -> RobotModel:
             reason = "no <inertial> and inertiafromgeom is false"
         else:
             inertial, reason = _geom_inertial(geoms)
-        children = [read_body(c, cls_child) for c in el.findall("body")]
+        children = [read_body(c, cls_child, False) for c in el.findall("body")]
         return _MjBody(bname, pose, joints, inertial, geoms, children, reason)
 
-    top_bodies = [read_body(b, "main") for b in world.findall("body")]
+    top_bodies = [read_body(b, "main", True) for b in world.findall("body")]
+    if pinned:
+        warnings.append(
+            f"the free joint of {pinned[0]!r} is pinned at the body's pose (fix_floating_base): "
+            "the robot is held there as if mounted on a stand, so it cannot fall or walk"
+        )
     if not top_bodies:
         raise RobotImportError("the MJCF <worldbody> has no <body>")
     if len(top_bodies) > 1:
@@ -806,13 +862,19 @@ def _mj_joint(
 # ----------------------------------------------------------------------------------------------
 
 
-def parse_robot(data: bytes, *, source_path: str = "") -> RobotModel:
+def parse_robot(
+    data: bytes, *, source_path: str = "", fix_floating_base: bool = False
+) -> RobotModel:
     """Read URDF or MJCF, chosen by the root element."""
     root = _parse_xml(data)
     if root.tag == "robot":
-        return parse_urdf(data, source_path=source_path)
+        return parse_urdf(
+            data, source_path=source_path, fix_floating_base=fix_floating_base
+        )
     if root.tag == "mujoco":
-        return parse_mjcf(data, source_path=source_path)
+        return parse_mjcf(
+            data, source_path=source_path, fix_floating_base=fix_floating_base
+        )
     if root.tag == "sdf":
         raise RobotImportError(
             "SDFormat files are not supported; export the model as URDF or MJCF"
@@ -823,14 +885,20 @@ def parse_robot(data: bytes, *, source_path: str = "") -> RobotModel:
     )
 
 
-def load_robot_file(path: Path, *, source_path: str = "") -> RobotModel:
+def load_robot_file(
+    path: Path, *, source_path: str = "", fix_floating_base: bool = False
+) -> RobotModel:
     """Read a URDF or MJCF file from disk."""
     if path.stat().st_size > MAX_ROBOT_FILE_BYTES:
         raise RobotImportError(
             f"the robot file is {path.stat().st_size} bytes; the limit is "
             f"{MAX_ROBOT_FILE_BYTES}"
         )
-    return parse_robot(path.read_bytes(), source_path=source_path or path.name)
+    return parse_robot(
+        path.read_bytes(),
+        source_path=source_path or path.name,
+        fix_floating_base=fix_floating_base,
+    )
 
 
 def load_builtin_robot(name: str) -> RobotModel:

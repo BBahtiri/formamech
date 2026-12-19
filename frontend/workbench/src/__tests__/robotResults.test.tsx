@@ -101,6 +101,14 @@ describe("bring your own robot", () => {
     expect(container.querySelectorAll("rect[fill='var(--danger-tint)']")).toHaveLength(1);
   });
 
+  it("says when the filter's hold had to be softened, and stays quiet when it did not", () => {
+    wrap(<RobotMpcView run={mpc} />);
+    expect(screen.queryByText("Filter's hold softened")).not.toBeInTheDocument();
+    wrap(<RobotMpcView run={{ ...mpc, backup_gain_scale: 0.64 }} />);
+    expect(screen.getByText("Filter's hold softened")).toBeInTheDocument();
+    expect(screen.getByText("64% of the gains")).toBeInTheDocument();
+  });
+
   it("shows the mounted part's mass", () => {
     const mount: RobotMount = {
       schema: "formamech.robot-mounted-part-v1",

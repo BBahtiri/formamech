@@ -47,7 +47,61 @@ _TOOL_LINK = {
     "maxLength": 128,
     "description": "Link whose origin is the tool point. Default: the end of the longest chain.",
 }
+_LOCKED = {
+    "type": "object",
+    "additionalProperties": {"type": "number"},
+    "maxProperties": 64,
+    "description": (
+        "Joints held still for this run, by name, at a position in degrees (mm for sliders). "
+        "They become fixed joints, so joint position lists then cover only the joints that "
+        "still move, in joint order (the result lists them as joint_names)."
+    ),
+}
+_FREE = {
+    "type": "array",
+    "items": {"type": "string", "maxLength": 128},
+    "maxItems": 64,
+    "description": (
+        "Only these joints move; every other joint is held at its value in locked_joints, or "
+        "at home when it has none. For a humanoid on a stand: the joints of one arm."
+    ),
+}
 ROBOTS_DIR = "robots"
+
+
+def _apply_locks(
+    model: Any, args: Mapping[str, Any]
+) -> tuple[Any, list[dict[str, Any]]]:
+    from piginot.robotics.robot_runs import lock_joints_for_run
+
+    free = args.get("free_joints")
+    return lock_joints_for_run(
+        model,
+        locked_joints=args.get("locked_joints"),
+        free_joints=None if free is None else [str(n) for n in free],
+    )
+
+
+def _finish(
+    ctx: HarnessContext,
+    doc: dict[str, Any],
+    path: Path,
+    model: Any,
+    base_sha: str,
+    locked: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Name the saved robot and the joints held, then seal the receipt over all of it."""
+    from piginot.contracts.canonical import canonical_json_bytes
+
+    doc["robot_file"] = ctx.relative_path(path)
+    if locked:
+        doc.pop("receipt_sha256", None)
+        doc.setdefault("joint_names", [j.name for j in model.moving_joints])
+        doc["locked_joints"] = locked
+        doc["robot_file_model_sha256"] = base_sha
+        doc["receipt_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+    ctx.set_receipt(str(doc["receipt_sha256"]))
+    return doc
 
 
 def _robot_path(ctx: HarnessContext, args: Mapping[str, Any]) -> Path:
@@ -133,7 +187,11 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 raise FileNotFoundError(
                     f"robot file {raw_path!r} not found in the project; upload it first"
                 )
-            model = load_robot_file(src, source_path=ctx.relative_path(src))
+            model = load_robot_file(
+                src,
+                source_path=ctx.relative_path(src),
+                fix_floating_base=bool(args.get("fix_floating_base", False)),
+            )
         else:
             model = load_builtin_robot(str(builtin))
         name = _safe_name(args.get("name") or model.name)
@@ -174,8 +232,10 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "robots/<name>.robot.json with a hash, for the pose check, part mounting and the "
                 "controllers. Fixed links are kept as frames and their mass is lumped onto the "
                 "moving body. Floating bases, ball joints, includes and entity declarations are "
-                "refused with a reason; mimic joints, transmissions, tendons and equality "
-                "constraints are imported with a warning that says what is left out. Mesh "
+                "refused with a reason, except that fix_floating_base pins a floating or free "
+                "root joint where the file puts it (a humanoid on a stand); mimic joints, "
+                "transmissions, tendons and equality constraints are imported with a warning "
+                "that says what is left out. Mesh "
                 "geometry is referenced, not loaded. builtin 'demo_arm_6dof' is a 6-joint arm "
                 "that ships with FormaMech; robot_path wins when both are given."
             ),
@@ -188,6 +248,15 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     },
                     "builtin": {"type": "string", "enum": ["demo_arm_6dof"]},
                     "name": {"type": "string", "pattern": _NAME_PATTERN},
+                    "fix_floating_base": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "Pin a floating (URDF) or free (MJCF) joint on the robot's base "
+                            "where the file puts it, as if the robot were mounted on a stand. "
+                            "The robot then cannot fall or walk; a warning says so."
+                        ),
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -200,7 +269,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     def _pose(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.robotics.robot_runs import pose_report
 
-        model, path = _load_model(ctx, args)
+        saved, path = _load_model(ctx, args)
+        model, locked = _apply_locks(saved, args)
         doc = pose_report(
             model,
             joint_positions=args.get("joint_positions"),
@@ -208,9 +278,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             payload_kg=float(args.get("payload_kg", 0.0)),
             payload_offset_mm=tuple(args.get("payload_offset_mm", (0.0, 0.0, 0.0))),
         )
-        doc["robot_file"] = ctx.relative_path(path)
-        ctx.set_receipt(str(doc["receipt_sha256"]))
-        return doc
+        return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
         CapabilitySpec(
@@ -232,6 +300,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "robot": _ROBOT_ARG,
                     "joint_positions": _JOINTS,
                     "tool_link": _TOOL_LINK,
+                    "locked_joints": _LOCKED,
+                    "free_joints": _FREE,
                     "payload_kg": {
                         "type": "number",
                         "minimum": 0.0,
@@ -346,7 +416,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     def _reach(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.robotics.robot_runs import reach_target
 
-        model, path = _load_model(ctx, args)
+        saved, path = _load_model(ctx, args)
+        model, locked = _apply_locks(saved, args)
         doc = reach_target(
             model,
             target_mm=args.get("target_mm"),
@@ -363,9 +434,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 args.get("max_clearance_loss_per_step", 0.5)
             ),
         )
-        doc["robot_file"] = ctx.relative_path(path)
-        ctx.set_receipt(str(doc["receipt_sha256"]))
-        return doc
+        return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
         CapabilitySpec(
@@ -389,6 +458,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "reach_joint_positions": _JOINTS,
                     "start_joint_positions": _JOINTS,
                     "tool_link": _TOOL_LINK,
+                    "locked_joints": _LOCKED,
+                    "free_joints": _FREE,
                     "iterations": {"type": "integer", "minimum": 1, "maximum": 200},
                     "tolerance_mm": {"type": "number", "minimum": 0.01},
                     "obstacle_center_mm": _VEC3,
@@ -413,7 +484,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     def _mpc(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.robotics.robot_runs import track_with_mpc
 
-        model, path = _load_model(ctx, args)
+        saved, path = _load_model(ctx, args)
+        model, locked = _apply_locks(saved, args)
         prange = [float(v) for v in args.get("payload_range_kg", [0.0, 2.0])]
         if len(prange) != 2:
             raise ValueError("payload_range_kg must be [low, high]")
@@ -447,9 +519,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             filter_horizon=int(args.get("filter_horizon", 15)),
             effort_limits=args.get("effort_limits"),
         )
-        doc["robot_file"] = ctx.relative_path(path)
-        ctx.set_receipt(str(doc["receipt_sha256"]))
-        return doc
+        return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
         CapabilitySpec(
@@ -474,6 +544,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "target_joint_positions": _JOINTS,
                     "start_joint_positions": _JOINTS,
                     "tool_link": _TOOL_LINK,
+                    "locked_joints": _LOCKED,
+                    "free_joints": _FREE,
                     "payload_range_kg": {
                         "type": "array",
                         "items": {"type": "number", "minimum": 0.0},

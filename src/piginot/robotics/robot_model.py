@@ -14,7 +14,9 @@ Conventions, the same as URDF:
   the child link frame *is* the joint frame. The joint moves the child about (revolute,
   continuous) or along (prismatic) ``axis``, given in the joint frame.
 * The base link is fixed to the world. Floating-base robots are refused at import, because the
-  dynamics here assume a fixed base.
+  dynamics here assume a fixed base, unless the import pins the floating joint where the file
+  puts it (a humanoid on a stand). :meth:`RobotModel.with_locked_joints` holds further joints
+  still for one run.
 
 Each link's inertia records where it came from (``explicit`` in the file, computed from primitive
 ``geoms``, from a FormaMech ``part`` mesh, or ``none``), so a dynamics result can refuse a robot whose
@@ -715,6 +717,70 @@ class RobotModel:
         if part is not None:
             parts = parts + (part,)
         return replace(self, links=links, joints=joints, mounted_parts=parts)
+
+    def with_locked_joints(self, values: Mapping[str, float]) -> RobotModel:
+        """A copy in which each named joint is held at a value and becomes a fixed joint.
+
+        ``values`` maps joint names to positions in rad (m for prismatic joints). A locked joint's
+        motion at that value is folded into its origin, so the links behind it sit exactly where
+        they would with the joint at that position, and their mass is lumped by the dynamics like
+        any other fixed link. This is how a humanoid on a stand holds its legs and waist while one
+        arm runs alone; the model hash changes, so a result names the joints it held.
+        """
+        by_name = {j.name: j for j in self.joints}
+        for name, value in values.items():
+            joint = by_name.get(name)
+            if joint is None:
+                raise ValueError(
+                    f"cannot lock {name!r}: the robot has no joint of that name"
+                )
+            if not joint.moving:
+                raise ValueError(f"cannot lock {name!r}: it is already a fixed joint")
+            if not math.isfinite(value):
+                raise ValueError(f"cannot lock {name!r}: the value must be finite")
+            tol = 1.0e-9
+            if (joint.lower is not None and value < joint.lower - tol) or (
+                joint.upper is not None and value > joint.upper + tol
+            ):
+                raise ValueError(
+                    f"cannot lock {name!r} at {value:g}: outside its limits "
+                    f"[{joint.lower}, {joint.upper}]"
+                )
+        joints: list[Joint] = []
+        notes: list[str] = []
+        for j in self.joints:
+            if j.name not in values:
+                joints.append(j)
+                continue
+            value = float(values[j.name])
+            if j.kind == "prismatic":
+                motion = Transform.from_arrays(np.eye(3), np.asarray(j.axis) * value)
+            else:
+                motion = Transform.from_arrays(
+                    axis_angle_matrix(j.axis, value), np.zeros(3)
+                )
+            joints.append(
+                Joint(
+                    name=j.name,
+                    kind="fixed",
+                    parent=j.parent,
+                    child=j.child,
+                    origin=j.origin.compose(motion),
+                )
+            )
+        followers = [
+            j.name
+            for j in self.joints
+            if j.mimic_of in values and j.name not in values and j.moving
+        ]
+        if followers:
+            notes.append(
+                "locked joints lead mimic joints that still move freely: "
+                + ", ".join(followers)
+            )
+        return replace(
+            self, joints=tuple(joints), warnings=self.warnings + tuple(notes)
+        )
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
