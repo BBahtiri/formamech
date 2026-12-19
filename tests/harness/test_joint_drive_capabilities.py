@@ -157,6 +157,46 @@ def test_fit_without_writing_into_the_robot(
     assert robot.read_bytes() == before
 
 
+def test_some_joints_only_with_the_rest_held(tmp_path: Path) -> None:
+    h = FormaMechAgentHarness(tmp_path)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    plan = _ok(
+        h.invoke(
+            "robotics.design_joint_excitation",
+            {
+                "period_s": 4,
+                "periods": 1,
+                "free_joints": ["wrist_1", "wrist_2"],
+                "locked_joints": {"elbow": -90.0},
+            },
+        )
+    )
+    assert plan["joint_names"] == ["wrist_1", "wrist_2"]
+    assert {r["joint"] for r in plan["locked_joints"]} == {
+        "shoulder_pan",
+        "shoulder_lift",
+        "elbow",
+        "wrist_3",
+    }
+    sim = _ok(h.invoke("robotics.simulate_joint_log", {}))
+    assert sim["joint_names"] == ["wrist_1", "wrist_2"]
+    # The log has the two joints only; the others are held as the plan held them.
+    fit = _ok(
+        h.invoke(
+            "robotics.identify_joint_drives",
+            {
+                "free_joints": ["wrist_1", "wrist_2"],
+                "locked_joints": {"elbow": -90.0},
+                "validation_log_path": sim["log_file"],
+            },
+        )
+    )
+    rows = {r["joint"]: r for r in fit["report"]["joints"]}
+    assert set(rows) == {"wrist_1", "wrist_2"}
+    assert rows["wrist_1"]["verdict"] == "IDENTIFIED"
+    assert rows["wrist_1"]["validation"]["rms_nm"] < 0.1
+
+
 def test_refusals_say_what_to_do(tmp_path: Path) -> None:
     h = FormaMechAgentHarness(tmp_path)
     _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))

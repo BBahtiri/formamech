@@ -803,7 +803,9 @@ def register_drive_capabilities(reg: CapabilityRegistry) -> None:
                 "when it would have predicted better. Writes the report, the drives of the "
                 "IDENTIFIED joints as robots/<name>.drives.json and, unless apply_to_robot is "
                 "false, their rotor inertia, viscous and Coulomb friction into the robot file. "
-                "A validation log gives the misfit on another run. On a log from "
+                "A log of some joints only is fitted with the others held, at home unless "
+                "locked_joints says where. A validation log gives the misfit on another run. "
+                "On a log from "
                 "robotics.simulate_joint_log the fitted values are set against the true ones. "
                 "A calibration on one run, not a validation."
             ),
