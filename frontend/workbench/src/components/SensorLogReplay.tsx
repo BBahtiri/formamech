@@ -274,7 +274,8 @@ export function ReplayResult({ doc, onUsePeak }: { doc: ReplayDoc; onUsePeak?: (
       },
     ];
     for (const ref of doc.references.filter((r) => r.face_tag === face)) {
-      out.push({ label: `${ref.column}, measured`, color: "var(--chart-3)", dash: "6 4", y: ref.series.map((p) => p.measured_n) });
+      // Same colour as the face it measures, dashed: solid is the twin, dashed the load cell.
+      out.push({ label: `${ref.column}, measured`, color, dash: "6 4", y: ref.series.map((p) => p.measured_n) });
     }
     return out;
   });
