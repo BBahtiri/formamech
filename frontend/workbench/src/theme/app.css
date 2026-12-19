@@ -29,6 +29,7 @@
 .grid { display: grid; gap: var(--space-4); }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .row { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: var(--space-4); }
 .spread { justify-content: space-between; }
@@ -79,6 +80,7 @@
   .topbar { position: static; height: auto; min-height: var(--topbar-height); flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-4); }
   .topbar-left .mono, .topbar-right .muted:not(a) { display: none; }
   .grid-3 { grid-template-columns: 1fr; }
+  .grid-2 { grid-template-columns: 1fr; }
   .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
   .content { padding: var(--space-4); }
   .bar-row { grid-template-columns: 1fr; gap: var(--space-1); }
