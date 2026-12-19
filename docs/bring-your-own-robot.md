@@ -130,10 +130,12 @@ in the result.
   default), with the floor and the keep-out sphere or on its own, and reports the clearance over
   time with and without the filter (`self_clearance_mm`, `min_self_clearance_mm`, `self_collided`).
 
-On the G1 with only its left arm free, swinging the arm in towards the torso (shoulder roll from
-20 to -80 degrees), the unfiltered run takes the elbow 8.5 mm into the torso's capsules and the
-filtered one keeps it 0.8 mm clear (329 link pairs checked, about 20 s for 40 steps with both runs,
-CPU).
+On the G1 (`g1_29dof.urdf` with its STL meshes) with only its left arm free and the other joints
+held at home, swinging the arm in towards the torso (shoulder roll from 20 to -80 degrees, 40 steps
+of 10 ms, tool `left_rubber_hand`, payload range 0 to 2 kg with 1 kg true and assumed, safety margin
+5 mm), the unfiltered run takes the elbow 12.4 mm into the torso's capsules and the filtered one
+keeps it 0.23 mm clear (329 link pairs checked, about 23 s for both runs, CPU). The run is
+deterministic: the same arguments give the same clearances.
 
 Capsules are convex and hold every vertex of their shape, so a reported clearance is never larger
 than the true one between the shapes in the file. It can be much smaller: a capsule round a flat
