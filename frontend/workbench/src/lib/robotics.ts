@@ -722,6 +722,106 @@ export interface HumanoidStand {
   scope: string;
 }
 
+/** One walk of control.humanoid_walk, on the native floor or MuJoCo's. */
+export interface HumanoidWalkRun {
+  controller: "walk";
+  plant: "native" | "mujoco";
+  walked: boolean;
+  fell: { time_s: number; reason: string } | null;
+  /** The step gate held the foot down and the robot stood instead (the backup). */
+  stopped: { time_s: number; before_step: number; reason: string } | null;
+  steps_planned: number;
+  steps_completed: number;
+  landings: { step: number; foot: string; time_s: number; early_by_s: number; landing_error_mm: number; sole_height_mm: number }[];
+  distance_m: number;
+  mean_speed_m_s: number;
+  duration_s: number;
+  dt_s: number;
+  mass_kg: number;
+  final_tilt_deg: number;
+  peak_com_error_m: number;
+  peak_slip_m: number;
+  peak_foot_tilt_deg: number;
+  peak_torque_utilisation: number;
+  qp: { mean_solve_ms: number; max_solve_ms: number; not_converged_steps: number; steps: number };
+  wall_time_s: number;
+  series: {
+    time_s: number[];
+    base_position_m: number[][];
+    tilt_deg: number[];
+    com_m: number[][];
+    com_ref_m: number[][];
+    zmp_ref_m: number[][];
+    zmp_command_m: (number[] | null)[];
+    capture_point_m: number[][];
+    support_margin_m: (number | null)[];
+    foot_normal_force_n: number[][];
+    foot_height_m: number[][];
+    swing_foot: (string | null)[];
+    slip_m: number[];
+    torque_utilisation: number[];
+  };
+  final_drawing: RobotDrawing;
+  final_joint_positions: number[];
+  /** The pose at the start, at each landing and at the end. */
+  frames: { time_s: number; drawing: RobotDrawing }[];
+  plant_info?: { mujoco_version: string; integrator: string; cone: string; contact_sphere_radius_mm: number; mjcf_sha256: string };
+  comparison?: {
+    same_verdict: boolean;
+    same_steps: boolean;
+    distance_gap_mm: number;
+    max_base_gap_mm: number;
+    final_base_gap_mm: number;
+    compared_samples: number;
+  };
+}
+
+/** control.humanoid_walk: footsteps, a CoM path from the ZMP, and the walk the balance QP made of them. */
+export interface HumanoidWalk {
+  schema: "formamech.humanoid-walk-v1";
+  robot_file?: string;
+  robot_file_model_sha256?: string;
+  robot: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  feet: string[];
+  contact_points: { link: string; point_mm: number[] }[];
+  joint_names: string[];
+  joint_units: string[];
+  effort_limits: number[];
+  crouch_mm: number;
+  start_joint_positions: number[];
+  gait: {
+    steps: number;
+    step_length_mm: number;
+    single_support_s: number;
+    double_support_s: number;
+    swing_height_mm: number;
+    settle_s: number;
+    hold_s: number;
+    first_foot: string;
+  };
+  plan: {
+    footsteps: { step: number; foot: string; liftoff_s: number; touchdown_s: number; from_mm: number[]; to_mm: number[] }[];
+    com_height_m: number;
+    duration_s: number;
+    distance_mm: number;
+    preview_horizon_s: number;
+    zmp_plan_max_error_mm: number;
+  };
+  payload: { link: string; mass_kg: number; offset_mm: number[] } | null;
+  dt_s: number;
+  floor: { friction_mu: number; native: Record<string, string | number> };
+  safety: { gate_mm: number; dcm_gain: number; support_margin_mm: number; backup: string };
+  fall_limits: { min_height_fraction: number; max_tilt_deg: number; max_slip_mm: number; max_foot_tilt_deg: number };
+  initial_drawing: RobotDrawing;
+  walk: HumanoidWalkRun;
+  mujoco?: HumanoidWalkRun;
+  locked_joints?: { joint: string; position: number; unit: string }[];
+  wall_time_s: number;
+  scope: string;
+}
+
 const hasSchema = (r: unknown, schema: string): boolean =>
   typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === schema;
 
@@ -732,6 +832,7 @@ export const isRobotReach = (r: unknown): r is RobotReach => hasSchema(r, "forma
 export const isRobotMpc = (r: unknown): r is RobotMpc => hasSchema(r, "formamech.robot-mpc-run-v1");
 export const isRobotGrip = (r: unknown): r is RobotGrip => hasSchema(r, "formamech.robot-grasp-check-v1");
 export const isHumanoidStand = (r: unknown): r is HumanoidStand => hasSchema(r, "formamech.humanoid-stand-v1");
+export const isHumanoidWalk = (r: unknown): r is HumanoidWalk => hasSchema(r, "formamech.humanoid-walk-v1");
 
 /** The robot's joint segments projected onto one plane: pairs of 2D points per segment. */
 export function projectSegments(drawing: RobotDrawing, a: number, b: number): [number, number][][] {

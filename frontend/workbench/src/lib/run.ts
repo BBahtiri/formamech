@@ -8,7 +8,7 @@ import type { CapabilitySummary } from "../api/types";
  * safety filter rolls the robot's dynamics forward for every candidate torque, and the C99 edge
  * export, which serves a few hundred surrogate predictions and compiles and times the C.
  */
-const SLOW_BUT_ZERO_SOLVE = new Set(["robotics.rollout_newton", "control.robot_mpc_track", "control.humanoid_stand", "export.c99_edge_runtime"]);
+const SLOW_BUT_ZERO_SOLVE = new Set(["robotics.rollout_newton", "control.robot_mpc_track", "control.humanoid_stand", "control.humanoid_walk", "export.c99_edge_runtime"]);
 
 export function runsAsJob(cap: Pick<CapabilitySummary, "name" | "cost_class">): boolean {
   return (

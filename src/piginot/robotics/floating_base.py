@@ -290,28 +290,55 @@ class NativeContactPlant:
         if external is not None:
             gen0 = gen0 + external
         # The floor force at the end of the step, linearised:
-        # F' = F0 + dF/dv (J qd' - v) + dF/dp dt J qd'. A point whose linearised normal force
-        # turns negative is leaving the floor, which only pushes: it is dropped and the step
-        # solved again (at most once per point), so the floor never pulls on a foot.
+        # F' = F0 + dF/dv (J qd' - v) + dF/dp dt J qd'. The floor only pushes, so the points
+        # that push are found as an active set: a point whose linearised normal force at the end
+        # of the step turns negative is leaving the floor and is dropped; a point in the floor
+        # that was dropped but would push given the new solution comes back. If the set has not
+        # settled after a few rounds, points are only dropped from then on, so the floor never
+        # pulls on a foot and a loaded point does not sink through it unopposed.
+        candidate = -pos[:, 2] > 0.0
         active = forces[:, 2] > 0.0
-        for _ in range(self._max_resolves(active)):
-            w = active.to(DTYPE)
+        k_floor = self.ground.stiffness_n_per_m
+        c_floor = self.ground.damping_n_s_per_m
+
+        def solve(act: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+            w = act.to(DTYPE)
             gain = (dv + dt_s * dp) * w[:, None, None]
             lhs = lhs0 - dt_s * torch.einsum("pin,pij,pjm->nm", jac, gain, jac)
             f_lin = (forces - torch.einsum("pij,pj->pi", dv, vel)) * w[:, None]
             gen = gen0 + torch.einsum("pin,pi->n", jac, f_lin)
-            qd_next = torch.linalg.solve(lhs, m @ qd + dt_s * gen)
-            v_next = torch.einsum("pin,n->pi", jac, qd_next)
-            applied = (
+            qd_new = torch.linalg.solve(lhs, m @ qd + dt_s * gen)
+            v_new = torch.einsum("pin,n->pi", jac, qd_new)
+            pushed = (
                 forces
-                + torch.einsum("pij,pj->pi", dv, v_next - vel)
-                + dt_s * torch.einsum("pij,pj->pi", dp, v_next)
+                + torch.einsum("pij,pj->pi", dv, v_new - vel)
+                + dt_s * torch.einsum("pij,pj->pi", dp, v_new)
+            ) * w[:, None]
+            return qd_new, v_new, pushed
+
+        qd_next, v_next, applied = solve(active)
+        settled = False
+        for _ in range(4):
+            # What a point in the floor would push with given this solution: its spring and
+            # damper at the end of the step.
+            would_push = (
+                k_floor * (-pos[:, 2] - dt_s * v_next[:, 2]) - c_floor * v_next[:, 2]
             )
-            applied = applied * w[:, None]
-            pulling = active & (applied[:, 2] < 0.0)
-            if not bool(pulling.any()):
+            new_active = (active & (applied[:, 2] >= 0.0)) | (
+                candidate & ~active & (would_push > 0.0)
+            )
+            if bool(torch.equal(new_active, active)):
+                settled = True
                 break
-            active = active & ~pulling
+            active = new_active
+            qd_next, v_next, applied = solve(active)
+        if not settled:
+            for _ in range(self._max_resolves(active)):
+                pulling = active & (applied[:, 2] < 0.0)
+                if not bool(pulling.any()):
+                    break
+                active = active & ~pulling
+                qd_next, v_next, applied = solve(active)
         q_next = q + dt_s * qd_next
         state = ContactState(
             forces_n=applied.detach().numpy().copy(),

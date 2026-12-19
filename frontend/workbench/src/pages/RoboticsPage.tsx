@@ -24,7 +24,8 @@ import { SafetyExplorer } from "../components/SafetyExplorer";
 import { SelfCheckView } from "../components/SelfCheckResults";
 import { isSelfCheck } from "../lib/selfCheck";
 import { HumanoidStandView } from "../components/HumanoidStandView";
-import { isHumanoidStand, isRobotGrip, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
+import { HumanoidWalkView } from "../components/HumanoidWalkView";
+import { isHumanoidStand, isHumanoidWalk, isRobotGrip, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
@@ -420,8 +421,34 @@ function YourRobotSteps() {
         view={(r) => (isHumanoidStand(r) ? <HumanoidStandView stand={r} /> : null)}
       />
       <CapabilityTool
+        capability="control.humanoid_walk"
+        {...(holds ? { patch: holds } : {})}
+        title="9. Walk a humanoid"
+        intro={
+          <>
+            The same humanoid as in step 8 takes a few steps forward on a flat floor. The legs bend a little first, then a
+            footstep plan and a centre-of-mass path from ZMP preview control drive the whole-body balance controller, which
+            steers the capture point and swings each foot in turn. Before every lift-off a step gate checks that the stance
+            foot alone can still steer the robot; if it cannot, the robot keeps both feet down and stands instead of
+            falling. Add a payload to walk with a load in the hand. Switch on the MuJoCo check to walk on MuJoCo&apos;s floor
+            too and compare. It runs as a background job of one to three minutes.
+          </>
+        }
+        initial={{
+          steps: 4,
+          step_length_mm: 60,
+          single_support_s: 0.6,
+          double_support_s: 0.2,
+          swing_height_mm: 40,
+          friction_mu: 0.8,
+          mujoco_check: false,
+        }}
+        runLabel="Walk it"
+        view={(r) => (isHumanoidWalk(r) ? <HumanoidWalkView walk={r} /> : null)}
+      />
+      <CapabilityTool
         capability="export.robot_model"
-        title="9. Export the robot to MuJoCo, Isaac and ROS"
+        title="10. Export the robot to MuJoCo, Isaac and ROS"
         intro={
           <>
             Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
@@ -436,7 +463,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="export.ros2_robot_safety_package"
-        title="10. Generate a ROS 2 safety node"
+        title="11. Generate a ROS 2 safety node"
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside

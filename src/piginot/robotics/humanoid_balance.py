@@ -90,6 +90,14 @@ class BalanceGains:
     posture_weight: float = 0.1
     force_weight: float = 1.0e-3
     accel_weight: float = 1.0e-6
+    # Hold each loaded contact point to its PD acceleration as a constraint (within this band,
+    # m/s^2) instead of only as a weighted task; None keeps it a task. Walking uses it so the
+    # forces the QP plans are ones the floor can give without the stance foot sliding.
+    contact_band_m_s2: float | None = None
+    # Include the dJ/dt qd terms of the CoM and contact-point tasks (one more Jacobian per
+    # step). Standing leaves them out; walking, with the swing leg moving fast, needs them.
+    velocity_terms: bool = False
+    qp_max_iter: int = 400
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +110,31 @@ class BalanceStep:
     converged: bool
     iterations: int
     solve_ms: float
+
+
+@dataclass(frozen=True, slots=True)
+class MotionReference:
+    """Where the balance QP should take the robot this step (world frame, m, m/s, m/s^2).
+
+    Standing holds the CoM over the feet and the contact points still; walking moves both. Each
+    task is a PD toward the reference plus its acceleration as a feed-forward term. ``support``
+    says which contact points may carry floor force this step: a swing foot carries none even
+    while it still touches the floor at lift-off.
+    """
+
+    com_m: FloatArray  # (3,)
+    com_velocity_m_s: FloatArray  # (3,)
+    com_acceleration_m_s2: FloatArray  # (3,)
+    points_m: FloatArray  # (3P,) contact point positions, point after point
+    points_velocity_m_s: FloatArray  # (3P,)
+    points_acceleration_m_s2: FloatArray  # (3P,)
+    support: NDArray[np.bool_]  # (P,)
+    # Fraction (0 to 1) of the usual normal-force bound each point may take: a foot that has
+    # just landed is loaded gradually, and one about to lift is unloaded first.
+    force_cap: FloatArray | None = None
+    # Heading the base turns to (rad, world yaw); None keeps the start heading. Walking points
+    # it where the feet point, so the base does not twist against the soles' friction.
+    base_yaw_rad: float | None = None
 
 
 def com_and_jacobian(tree: KinematicTree, q: Tensor) -> tuple[Tensor, Tensor, float]:
@@ -210,7 +243,7 @@ class BalanceController:
         self.anchor: FloatArray | None = (
             None  # where the contact points should stay (world, m)
         )
-        self.qp = DenseQp(eps_abs=1e-4, eps_rel=1e-4, max_iter=400)
+        self.qp = DenseQp(eps_abs=1e-4, eps_rel=1e-4, max_iter=gains.qp_max_iter)
 
     def _cost(
         self,
@@ -221,21 +254,38 @@ class BalanceController:
         jc: FloatArray,
         vc: FloatArray,
         pc: FloatArray,
-        anchor: FloatArray,
-    ) -> tuple[FloatArray, FloatArray]:
+        ref: MotionReference,
+        drift_com: FloatArray | None = None,
+        drift_feet: FloatArray | None = None,
+    ) -> tuple[FloatArray, FloatArray, FloatArray]:
         g = self.gains
         n, p3 = self.n, 3 * self.p
         nx = n + p3
         rows: list[tuple[FloatArray, FloatArray, float]] = []
         vcom = jcom @ qd
-        a_com = g.com_kp * (self.com_target - com) - g.com_kd * vcom
+        a_com = (
+            ref.com_acceleration_m_s2
+            + g.com_kp * (ref.com_m - com)
+            + g.com_kd * (ref.com_velocity_m_s - vcom)
+        )
+        if drift_com is not None:
+            a_com = a_com - drift_com
         rows.append((np.hstack([jcom, np.zeros((3, p3))]), a_com, g.com_weight))
         sel = np.zeros((3, nx))
         sel[:, 3:6] = np.eye(3)
-        a_base = g.base_kp * (self.q_posture[3:6] - q[3:6]) - g.base_kd * qd[3:6]
+        base_ref = self.q_posture[3:6].copy()
+        if ref.base_yaw_rad is not None:
+            base_ref[0] = ref.base_yaw_rad
+        a_base = g.base_kp * (base_ref - q[3:6]) - g.base_kd * qd[3:6]
         w_base = np.array([g.yaw_weight, g.base_weight, g.base_weight])
         rows.append((sel * np.sqrt(w_base)[:, None], a_base * np.sqrt(w_base), 1.0))
-        a_feet = g.feet_kp * (anchor - pc) - g.feet_kd * vc
+        a_feet = (
+            ref.points_acceleration_m_s2
+            + g.feet_kp * (ref.points_m - pc)
+            + g.feet_kd * (ref.points_velocity_m_s - vc)
+        )
+        if drift_feet is not None:
+            a_feet = a_feet - drift_feet
         rows.append(
             (np.hstack([jc, np.zeros((jc.shape[0], p3))]), a_feet, g.feet_weight)
         )
@@ -255,7 +305,7 @@ class BalanceController:
         for a, b, w in rows:
             hess += 2.0 * w * a.T @ a
             lin -= 2.0 * w * a.T @ b
-        return hess, lin
+        return hess, lin, a_feet
 
     def step(
         self,
@@ -267,8 +317,13 @@ class BalanceController:
         positions_m: Tensor,
         jacobian: Tensor,
         com: tuple[Tensor, Tensor] | None = None,
+        reference: MotionReference | None = None,
     ) -> BalanceStep:
-        """The torques for this step, from the state and the plant's own dynamics terms."""
+        """The torques for this step, from the state and the plant's own dynamics terms.
+
+        Without a ``reference`` the controller stands: the CoM goes to ``com_target_m`` and the
+        contact points stay where they were at the first step.
+        """
         t0 = time.perf_counter()
         n, pc = self.n, self.p
         qn = q.detach().numpy()
@@ -282,10 +337,41 @@ class BalanceController:
         else:
             com_p, jcom = com
         pc_now = positions_m.detach().numpy().reshape(-1)
-        if self.anchor is None:
-            self.anchor = pc_now.copy()
-        hess, lin = self._cost(
-            qn, qdn, com_p.numpy(), jcom.numpy(), jc, vc, pc_now, self.anchor
+        if reference is None:
+            if self.anchor is None:
+                self.anchor = pc_now.copy()
+            zeros3 = np.zeros(3)
+            zeros_p = np.zeros(3 * pc)
+            reference = MotionReference(
+                com_m=self.com_target,
+                com_velocity_m_s=zeros3,
+                com_acceleration_m_s2=zeros3,
+                points_m=self.anchor,
+                points_velocity_m_s=zeros_p,
+                points_acceleration_m_s2=zeros_p,
+                support=np.ones(pc, dtype=bool),
+            )
+        drift_com = drift_feet = None
+        if self.gains.velocity_terms:
+            # dJ/dt qd by a finite difference of the Jacobians along qd.
+            eps = 1.0e-6
+            q_ahead = q + eps * qd
+            _, jac_ahead = self.tree.points_jacobian(q_ahead[None, :], self._spec)
+            jc_ahead = jac_ahead[0].detach().numpy().reshape(3 * pc, n)
+            drift_feet = (jc_ahead - jc) @ qdn / eps
+            _, jcom_ahead, _ = com_and_jacobian(self.tree, q_ahead)
+            drift_com = (jcom_ahead.numpy() - jcom.numpy()) @ qdn / eps
+        hess, lin, a_feet = self._cost(
+            qn,
+            qdn,
+            com_p.numpy(),
+            jcom.numpy(),
+            jc,
+            vc,
+            pc_now,
+            reference,
+            drift_com,
+            drift_feet,
         )
         s = self._force_scale
         jt_scaled = jc.T * s  # (n, 3P): J^T applied to the scaled forces
@@ -302,8 +388,15 @@ class BalanceController:
         hi.append(self.effort[6:] - h[6:])
         # Friction pyramid and normal bounds per point (in scaled units).
         mu = self.mu / math.sqrt(2.0)
-        on_floor = positions_m[:, 2].detach().numpy() <= CONTACT_GAP_M
+        on_floor = (positions_m[:, 2].detach().numpy() <= CONTACT_GAP_M) & np.asarray(
+            reference.support, dtype=bool
+        )
         fz_max = 3.0 * self.weight_n / s
+        cap = (
+            np.ones(pc)
+            if reference.force_cap is None
+            else np.clip(np.asarray(reference.force_cap, dtype=np.float64), 0.0, 1.0)
+        )
         for i in range(pc):
             base = n + 3 * i
             row = np.zeros((5, n + 3 * pc))
@@ -319,10 +412,23 @@ class BalanceController:
             cons.append(row)
             if on_floor[i]:
                 lo.append(np.array([-np.inf, 0.0, -np.inf, 0.0, 0.0]))
-                hi.append(np.array([0.0, np.inf, 0.0, np.inf, fz_max]))
+                hi.append(np.array([0.0, np.inf, 0.0, np.inf, fz_max * cap[i]]))
             else:
                 lo.append(np.array([-np.inf, 0.0, -np.inf, 0.0, 0.0]))
                 hi.append(np.array([0.0, np.inf, 0.0, np.inf, 0.0]))
+        band = self.gains.contact_band_m_s2
+        if band is not None:
+            # A row for every point, free for those not loaded, so the problem keeps its shape
+            # from step to step and the solver's warm start carries over.
+            # The constraint is the velocity part only, -dJ qd - kd v: a rigid sole's points
+            # agree on it, so the rows stay consistent; the position part stays in the task.
+            loaded = np.repeat(on_floor & (cap >= 0.999), 3)
+            hold = -self.gains.feet_kd * vc
+            if drift_feet is not None:
+                hold = hold - drift_feet
+            cons.append(np.hstack([jc, np.zeros((3 * pc, 3 * pc))]))
+            lo.append(np.where(loaded, hold - band, -np.inf))
+            hi.append(np.where(loaded, hold + band, np.inf))
         a = np.vstack(cons)
         lo_v = np.concatenate(lo)
         hi_v = np.concatenate(hi)
@@ -693,35 +799,40 @@ def _report(
     return out
 
 
-def stand_run(
+def static_sink_m(tree: KinematicTree, n_points: int, ground: GroundContact) -> float:
+    """How far the floor springs give under the robot's weight shared evenly by ``n_points``."""
+    mass = sum(float(b.mass_kg) for b in tree.body_inertia)
+    weight = mass * abs(float(STANDARD_GRAVITY_M_S2[2]))
+    return weight / (max(n_points, 1) * ground.stiffness_n_per_m)
+
+
+@dataclass(frozen=True, slots=True)
+class FreeRobot:
+    """A pinned robot taken off its stand: free base, feet, contact points and the start state."""
+
+    free: RobotModel
+    tree: KinematicTree
+    feet: tuple[str, ...]
+    points: tuple[ContactPoint, ...]
+    effort: FloatArray  # (n,) N m or N, zero on the base coordinates
+    effort_limits: tuple[float, ...]  # one per moving joint of the pinned model
+    q_joints: FloatArray  # start, internal units, one per moving joint
+    q0: FloatArray  # (n,) base upright with the lowest contact point on the floor
+
+
+def free_robot(
     model: RobotModel,
     *,
     feet: Sequence[str] | None = None,
     start_joint_positions: FloatArray | None = None,
-    duration_s: float = 2.0,
-    dt_s: float = 0.002,
-    push: Push | None = None,
-    ground: GroundContact = _DEFAULT_GROUND,
     effort_limits: Sequence[float] | None = None,
-    compare_stiff_hold: bool = True,
-    mujoco_check: bool = False,
-    fall: FallLimits = _DEFAULT_FALL,
-) -> dict[str, Any]:
-    """Stand ``model`` (its base pinned, as imported) on the floor with the balance controller.
+    ground: GroundContact = _DEFAULT_GROUND,
+) -> FreeRobot:
+    """Free ``model``'s base and stand it on its feet, refusing what the floor run cannot use.
 
-    ``start_joint_positions`` are internal units (rad, m) for ``model``'s moving joints; the base
-    starts upright with the lowest contact point on the floor. ``push`` is optional. With
-    ``compare_stiff_hold`` the stiff-hold baseline runs from the same start; with
-    ``mujoco_check`` the balance controller also runs with MuJoCo as the plant.
+    The soles start pressed into the floor by the static sink of an even share of the weight,
+    so the first step does not start on the knife edge between touching and not touching.
     """
-    from piginot.robotics.robot_runs import to_display
-
-    if not (0.0 < dt_s <= 0.01):
-        raise ValueError(
-            "dt_s must be in (0, 0.01] s: the floor contact needs a small step"
-        )
-    if not (0.0 < duration_s <= 10.0):
-        raise ValueError("duration_s must be in (0, 10] s")
     feet = tuple(feet) if feet else guess_feet(model)
     for foot in feet:
         model.link(foot)
@@ -762,7 +873,63 @@ def stand_run(
     if q_joints.shape != (len(joints),):
         raise ValueError(f"start_joint_positions needs {len(joints)} values")
     q0 = np.concatenate([np.zeros(6), q_joints])
-    q0[2] = settle_height(tree, points, q0)
+    q0[2] = settle_height(tree, points, q0) - static_sink_m(tree, len(points), ground)
+    return FreeRobot(
+        free=free,
+        tree=tree,
+        feet=feet,
+        points=tuple(points),
+        effort=effort,
+        effort_limits=tuple(limits),
+        q_joints=q_joints,
+        q0=q0,
+    )
+
+
+def stand_run(
+    model: RobotModel,
+    *,
+    feet: Sequence[str] | None = None,
+    start_joint_positions: FloatArray | None = None,
+    duration_s: float = 2.0,
+    dt_s: float = 0.002,
+    push: Push | None = None,
+    ground: GroundContact = _DEFAULT_GROUND,
+    effort_limits: Sequence[float] | None = None,
+    compare_stiff_hold: bool = True,
+    mujoco_check: bool = False,
+    fall: FallLimits = _DEFAULT_FALL,
+) -> dict[str, Any]:
+    """Stand ``model`` (its base pinned, as imported) on the floor with the balance controller.
+
+    ``start_joint_positions`` are internal units (rad, m) for ``model``'s moving joints; the base
+    starts upright with the lowest contact point on the floor. ``push`` is optional. With
+    ``compare_stiff_hold`` the stiff-hold baseline runs from the same start; with
+    ``mujoco_check`` the balance controller also runs with MuJoCo as the plant.
+    """
+    from piginot.robotics.robot_runs import to_display
+
+    if not (0.0 < dt_s <= 0.01):
+        raise ValueError(
+            "dt_s must be in (0, 0.01] s: the floor contact needs a small step"
+        )
+    if not (0.0 < duration_s <= 10.0):
+        raise ValueError("duration_s must be in (0, 10] s")
+    robot = free_robot(
+        model,
+        feet=feet,
+        start_joint_positions=start_joint_positions,
+        effort_limits=effort_limits,
+        ground=ground,
+    )
+    free, tree, points, q0 = robot.free, robot.tree, robot.points, robot.q0
+    feet, effort, limits, q_joints = (
+        robot.feet,
+        robot.effort,
+        list(robot.effort_limits),
+        robot.q_joints,
+    )
+    joints = model.moving_joints
     if push is not None:
         free.link(push.link)
     common: dict[str, Any] = {
@@ -896,6 +1063,9 @@ __all__ = (
     "BalanceController",
     "BalanceGains",
     "BalanceStep",
+    "FreeRobot",
+    "free_robot",
+    "MotionReference",
     "Push",
     "com_and_jacobian",
     "simulate_stand",

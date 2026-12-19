@@ -7,7 +7,7 @@ kinematics, masses and limits, and with the part you designed in FormaMech mount
 
 ## The steps
 
-All seven are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
+All eight are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
 CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same code.
 
 | Capability | What it does |
@@ -19,6 +19,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. |
 | `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
 | `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
+| `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. See [Walking a humanoid](#walking-a-humanoid). |
 
 To hand the robot and the part on to MuJoCo, Isaac Sim, Newton or ROS 2 (URDF, MJCF and USD with
 the part's stiffness, and a generated ROS 2 safety node), see
@@ -271,6 +272,70 @@ planned ones for a step; the run reports what the plant did. Only the contact po
 floor, the links do not collide with each other, there is no joint friction, the native plant
 does not enforce joint ranges (MuJoCo does), and the floor is flat. These are numbers from the robot file, not a validation of the real
 robot's balance.
+
+## Walking a humanoid
+
+`control.humanoid_walk` walks the same robot as `control.humanoid_stand` (module
+`piginot.robotics.humanoid_walk`). It first bends the knees so the pelvis sits `crouch_mm` lower
+(default 8% of the hip height) with the soles flat where they stood: on straight knees the stance
+leg could not shorten to keep the centre of mass level as it passes over the foot. The robot then
+stands for `settle_s` and takes `steps` steps of `step_length_mm`: the first step is one step
+length, the middle ones two, and the last brings the feet together, so the robot ends standing
+`(steps - 1) x step_length_mm` further on. Each step spends `single_support_s` on one foot, with
+`double_support_s` on both feet between steps.
+
+The plan comes first. The zero-moment point (ZMP) reference moves from the middle of the feet to
+the stance foot in each double support and stays under it while the other foot swings. The
+centre-of-mass path that follows it comes from ZMP preview control on the linear inverted
+pendulum (Kajita's cart-table model, looking 1.6 s ahead, with the Riccati equation solved by
+doubling, no solver dependency). The result reports how far the plan's own ZMP strays from the
+reference (`zmp_plan_max_error_mm`).
+
+The balance QP of `control.humanoid_stand` then tracks the plan with three additions. The centre
+of mass is steered by its capture point (divergent component of motion): the controller asks for
+the ZMP that brings the measured capture point back onto the planned one, clipped onto the soles
+that touch the floor, so the centre of mass is only asked for what the feet can push it to. The
+swing foot rises, travels and comes down in overlapping windows of the swing (it moves forward only
+once clear of the floor and is over its foothold before it drops), aiming 0.5 mm into the floor
+so it lands even if it lags its path, and it is planted where it actually touched. A foot's share
+of the weight ramps down over the double support before it lifts and up over the one after it
+lands.
+
+Before each lift-off the step gate checks two things: that the stance sole alone could steer the
+capture point back onto the plan with the ZMP at most `gate_mm` (default 20 mm) past its edge, and
+that the stance foot is flat on the floor. If either fails, the robot does not lift the foot: it
+keeps both feet where they are and balances over them for the rest of the run, and the result says
+`stopped` with the step and the reason. A run that falls anyway is reported as a fall with the
+limits of `control.humanoid_stand`.
+
+The native floor of a walk solves the contact impulses at the sole points as one small convex QP
+per step (module `piginot.robotics.impulse_contact`): no point is pulled, every impulse is inside
+its friction pyramid, and a point in the floor comes back out at a fifth of its depth per step past
+0.2 mm. The spring floor of `control.humanoid_stand` bounces a landing foot; this one does not.
+With `mujoco_check` the same plan and controller walk again with MuJoCo as the plant, and the
+result says whether both walked the same steps and how far apart the pelvis paths are. `payload`
+adds a carried mass (kg) to a link at an offset (mm).
+
+On the built-in `demo_biped_12dof`, two steps of 60 mm walk 59.9 mm on the native floor, with each
+foot landing within 0.3 mm of its planned spot and the stance feet sliding 0.1 mm; MuJoCo walks
+the same two steps, 0.8 mm further, with its softer floor letting the stance feet slide 5.6 mm.
+One step of 2 ms takes 25 to 40 ms on one CPU (the balance QP about 8 ms of it), so a walk is a background job of
+one to three minutes per floor. On the G1 with arms and waist held, four steps of 60 mm
+(35 kg, 8 sole points, 63 mm knee bend) walk 181.6 mm on the native floor at 0.06 m/s: the centre
+of mass stays within 4 mm of its plan, the stance feet slide 0.4 mm and the worst landing is 9.7 mm
+from its planned spot. The most loaded joint reaches its effort limit; the drive damping, which is
+integrated implicitly, goes 0.6% past it for a step. MuJoCo walks the same four steps 1.2 mm
+further, with the pelvis paths at most 6.6 mm apart, landings within 1.1 mm and 21 mm of stance-foot
+slide on its softer floor. The plan's own ZMP is within 6.6 mm of its reference. A faster gait, six
+steps of 100 mm with 0.5 s on one foot and 0.15 s on both, walks 501.7 mm at 0.13 m/s on the
+native floor, with the centre of mass within 11 mm of its plan and the most loaded joint at 83% of
+its limit.
+
+The plan is fixed before the walk: the footsteps do not move when the robot is pushed, so the gate
+stops the walk where a real controller would step to catch itself. The floor is flat and rigid,
+only the sole points touch it, the links do not collide with each other, there is no joint
+friction, and the native plant does not enforce joint ranges (MuJoCo does). These are numbers
+from the robot file, not a validation of the real robot's gait.
 
 ## How it is computed
 

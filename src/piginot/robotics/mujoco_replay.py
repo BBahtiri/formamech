@@ -36,9 +36,10 @@ MM_PER_M: Final = 1000.0
 _POINT_INERTIA: Final = 1.0e-12
 
 
-def _with_payload(
+def with_payload(
     model: RobotModel, tool: str, payload_kg: float, offset_mm: Sequence[float]
 ) -> RobotModel:
+    """``model`` with a point mass of ``payload_kg`` rigidly fixed to ``tool`` at ``offset_mm``."""
     if payload_kg <= 0.0:
         return model
     com = tuple(float(v) / MM_PER_M for v in offset_mm)
@@ -66,7 +67,7 @@ def replay_mjcf(
     from piginot.robotics.robot_export import write_mjcf
 
     data, _, _ = write_mjcf(
-        _with_payload(model, tool_link, payload_kg, payload_offset_mm)
+        with_payload(model, tool_link, payload_kg, payload_offset_mm)
     )
     root = ET.fromstring(data)
     option = root.find("option")
@@ -209,4 +210,5 @@ __all__ = [
     "replay_mjcf",
     "replay_report",
     "replay_torques",
+    "with_payload",
 ]

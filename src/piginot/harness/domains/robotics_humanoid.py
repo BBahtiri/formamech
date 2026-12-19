@@ -3,6 +3,9 @@
 * ``control.humanoid_stand`` frees the robot's floating base, puts its feet on a flat floor and
   balances it with a whole-body QP, optionally through a push, beside a stiff-hold baseline and,
   with ``mujoco_check``, with MuJoCo as the plant.
+* ``control.humanoid_walk`` plans footsteps and a centre-of-mass path for the same free robot and
+  walks it with the balance QP, a capture-point step gate and standing as the backup, optionally
+  carrying a payload and checked against MuJoCo.
 """
 
 from __future__ import annotations
@@ -188,6 +191,213 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
             tags=("robotics", "humanoid", "balance", "floating-base", "contact", "qp"),
         ),
         _stand,
+    )
+    _register_walk(reg)
+
+
+def _register_walk(reg: CapabilityRegistry) -> None:
+    def _walk(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.robotics.floating_base import GroundContact, guess_feet
+        from piginot.robotics.humanoid_balance import leg_joints
+        from piginot.robotics.humanoid_walk import GaitSpec, Payload, walk_run
+        from piginot.robotics.robot_runs import lock_joints_for_run, to_internal
+
+        saved, path = _load_model(ctx, args)
+        feet = [str(f) for f in args.get("feet") or guess_feet(saved)]
+        free = args.get("free_joints")
+        if free is None:
+            held = set(args.get("locked_joints") or {})
+            free = [n for n in leg_joints(saved, feet) if n not in held]
+        model, locked = lock_joints_for_run(
+            saved,
+            locked_joints=args.get("locked_joints"),
+            free_joints=[str(n) for n in free],
+        )
+        payload_args = args.get("payload")
+        payload = None
+        if payload_args:
+            payload = Payload(
+                link=str(payload_args.get("link") or model.base_link),
+                mass_kg=float(payload_args["mass_kg"]),
+                offset_m=_mm_to_m(payload_args.get("offset_mm")),
+            )
+        crouch = args.get("crouch_mm")
+        gait = GaitSpec(
+            steps=int(args.get("steps", 4)),
+            step_length_m=float(args.get("step_length_mm", 60.0)) / 1000.0,
+            single_support_s=float(args.get("single_support_s", 0.6)),
+            double_support_s=float(args.get("double_support_s", 0.2)),
+            swing_height_m=float(args.get("swing_height_mm", 40.0)) / 1000.0,
+            first_foot=None
+            if args.get("first_foot") is None
+            else str(args["first_foot"]),
+        )
+        doc = walk_run(
+            model,
+            feet=feet,
+            start_joint_positions=(
+                None
+                if args.get("start_joint_positions") is None
+                else to_internal(model, args["start_joint_positions"])
+            ),
+            gait=gait,
+            crouch_m=None if crouch is None else float(crouch) / 1000.0,
+            dt_s=float(args.get("dt_s", 0.002)),
+            ground=GroundContact(friction_mu=float(args.get("friction_mu", 0.8))),
+            effort_limits=args.get("effort_limits"),
+            payload=payload,
+            mujoco_check=bool(args.get("mujoco_check", False)),
+            gate_m=float(args.get("gate_mm", 20.0)) / 1000.0,
+        )
+        return _finish(ctx, doc, path, model, saved.model_sha256, locked)
+
+    reg.register(
+        CapabilitySpec(
+            name="control.humanoid_walk",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Walk your humanoid a few steps on its own feet: does it get there?",
+            description=(
+                "Takes the humanoid imported with robotics.import_robot off its stand, bends "
+                "its knees (crouch_mm, default 8% of the hip height) and walks it on a flat "
+                "floor. The footsteps are laid out first (the first step one step length, the "
+                "middle ones two, the last closes the feet), and the centre-of-mass path comes "
+                "from ZMP preview control on the linear inverted pendulum. The whole-body "
+                "balance QP of control.humanoid_stand tracks it, with capture-point feedback "
+                "that keeps the ZMP on the soles and swing feet that rise, travel and come "
+                "down in turn. A step gate checks before each lift-off that the stance sole "
+                "alone can still steer the capture point; if not, the robot does not lift the "
+                "foot and stands on both feet instead (the backup). Reports whether it walked, "
+                "or where it stopped or fell and why, the distance and speed, each landing's "
+                "error, the CoM, ZMP and capture point over time, foot forces, slip and torque "
+                "use, and the pose at each landing. The native floor solves contact impulses "
+                "each step; mujoco_check walks it again with MuJoCo as the plant (optional "
+                "extra sim-mujoco). payload adds a carried mass. Try it on demo_biped_12dof or "
+                "a G1 or H1 imported with fix_floating_base. Runs about 1 to 3 minutes."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "robot": _ROBOT_ARG,
+                    "feet": {**_FEET, "minItems": 2, "maxItems": 2},
+                    "start_joint_positions": _JOINTS,
+                    "locked_joints": _LOCKED,
+                    "free_joints": _FREE,
+                    "steps": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 20,
+                        "default": 4,
+                        "title": "Steps (the last closes the feet)",
+                    },
+                    "step_length_mm": {
+                        "type": "number",
+                        "minimum": -300.0,
+                        "maximum": 300.0,
+                        "default": 60.0,
+                        "title": "Step length (mm, negative walks backwards)",
+                    },
+                    "single_support_s": {
+                        "type": "number",
+                        "minimum": 0.2,
+                        "maximum": 2.0,
+                        "default": 0.6,
+                        "title": "Time on one foot per step (s)",
+                    },
+                    "double_support_s": {
+                        "type": "number",
+                        "minimum": 0.04,
+                        "maximum": 1.0,
+                        "default": 0.2,
+                        "title": "Time on both feet between steps (s)",
+                    },
+                    "swing_height_mm": {
+                        "type": "number",
+                        "minimum": 5.0,
+                        "maximum": 150.0,
+                        "default": 40.0,
+                        "title": "Swing foot height (mm)",
+                    },
+                    "first_foot": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "title": "Foot that steps first (default: the first foot)",
+                    },
+                    "crouch_mm": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 500.0,
+                        "title": "Knee bend: how far the base sits lower (mm)",
+                    },
+                    "gate_mm": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 200.0,
+                        "default": 20.0,
+                        "title": "Step gate (mm the ZMP may need beyond the stance sole)",
+                    },
+                    "dt_s": {
+                        "type": "number",
+                        "minimum": 0.0005,
+                        "maximum": 0.005,
+                        "default": 0.002,
+                        "title": "Time step (s)",
+                    },
+                    "friction_mu": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 2.0,
+                        "default": 0.8,
+                        "title": "Floor friction coefficient",
+                    },
+                    "payload": {
+                        "type": "object",
+                        "title": "Payload",
+                        "properties": {
+                            "link": {
+                                "type": "string",
+                                "maxLength": 128,
+                                "title": "Link that carries it (default: the base)",
+                            },
+                            "mass_kg": {
+                                "type": "number",
+                                "exclusiveMinimum": 0.0,
+                                "maximum": 100.0,
+                                "title": "Mass (kg)",
+                            },
+                            "offset_mm": {**_VEC3, "title": "Where on the link (mm)"},
+                        },
+                        "required": ["mass_kg"],
+                        "additionalProperties": False,
+                    },
+                    "mujoco_check": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "Walk it again with MuJoCo's floor and integrator as the plant and "
+                            "report whether it gets as far. Needs pip install "
+                            "'formamech[sim-mujoco]'."
+                        ),
+                    },
+                    "effort_limits": {
+                        "type": "array",
+                        "items": {"type": "number", "exclusiveMinimum": 0.0},
+                        "maxItems": 64,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=(
+                "robotics",
+                "humanoid",
+                "walking",
+                "floating-base",
+                "contact",
+                "qp",
+                "zmp",
+            ),
+        ),
+        _walk,
     )
 
 
