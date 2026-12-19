@@ -7,7 +7,7 @@ kinematics, masses and limits, and with the part you designed in FormaMech mount
 
 ## The steps
 
-All five are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
+All six are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
 CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same code.
 
 | Capability | What it does |
@@ -17,6 +17,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.mount_part_on_robot` | Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, centre of mass and inertia at the density of the design brief's material (or one you give), and fixes it to a link (default: the tool). The robot file is saved again with the part. With `compliant`, the part's springs from `robotics.part_interface_stiffness` are recorded for the exports. |
 | `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
 | `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. |
+| `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
 
 To hand the robot and the part on to MuJoCo, Isaac Sim, Newton or ROS 2 (URDF, MJCF and USD with
 the part's stiffness, and a generated ROS 2 safety node), see
@@ -158,6 +159,43 @@ On the demo arm with an unexpected 4 kg at the tool the two tool paths stay with
 Change a link's mass in the file MuJoCo reads by a fifth and the paths part by more than half a
 degree, so the check notices a robot computed differently. Agreement is numerical evidence that
 both compute the robot file's dynamics the same way, not a check against the real robot.
+
+## Checking a grip
+
+`robotics.robot_grasp_check` answers whether the robot, at a pose, holds an object it touches at
+two or more points. Each contact is a link and a point in that link's frame (mm): two fingertips,
+two points either side of a parallel gripper's tool, or a humanoid's left and right hand. Every
+contact squeezes towards the object centre (by default the middle of the contacts) with
+`grasp_force_n`, and the contacts share the rest of the load equally: the object's weight, its
+acceleration (`object_acceleration_m_s2`, to check a grip while the arm moves) and any part of the
+squeeze that does not cancel out. The result gives, per contact, the force it presses with, the
+force along the surface and how much of the Coulomb limit `mu * Fn` that uses; the smallest grip
+force that holds and a recommended one with `safety_factor`; and the torque at every joint for
+that grip at this pose, gravity included, against the effort limits.
+
+A soft pad starts to slip at its edge long before the whole grip lets go. With `tactile: true` the
+worst contact is solved with the finite-strain contact FEM of the tactile pad
+(`control.tactile_slip_sweep` uses the same model): the pad is pressed to that contact's normal
+force with friction on, then sheared until half of its contact is at the friction limit. You get
+the tangential force at which that happens, the pad's margin against the force the grip needs, and
+the share of the contact already slipping at that load, which is what a grasp controller watches
+to tighten in time. The pad material is `pad_youngs_modulus_mpa` and `pad_poisson_ratio`, or with
+`pad_from_design_brief` the material of the design brief on the Geometry page, for a fingertip pad
+designed in the same project. The pad check spends up to 11 FEM solves and runs as a job.
+
+On the G1 with both arms forward around a 2 kg box (contacts on `left_rubber_hand` and
+`right_rubber_hand`, 40 N each, `mu` 0.6) each hand uses 41% of its friction limit; the smallest
+squeeze that holds is 16.3 N and 24.5 N is recommended. The busiest joint is the waist pitch at 54%
+of its effort limit. With a 2 MPa pad and the box's edge taken as a 150 mm radius, half the pad
+slips at 14.3 N against the 9.8 N the grip needs, and 11% of the contact already slips at that
+load. The whole check takes about 9 s on one CPU.
+
+The load split is the equal-share model, not the solution of a statically indeterminate grasp, so
+a real hand that redistributes load between fingers can do better or worse at one contact. The pad
+is the built-in 18 x 24 x 4 mm brick pressed by a sphere at fixed depth, not the robot's own
+fingertip mesh, and its normal force falls a little as it is sheared, so its margin is cautious
+for a hand that keeps its squeeze. These are model numbers from the robot file and the material
+you give, not measurements.
 
 ## How it is computed
 

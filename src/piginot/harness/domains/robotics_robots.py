@@ -12,6 +12,9 @@ step works on the same model and can prove it by its hash:
   tendon arm, around an optional obstacle.
 * ``control.robot_mpc_track`` drives the robot with torque MPC behind the rollout safety filter,
   with an uncertain payload, and compares with the unfiltered controller.
+* ``robotics.robot_grasp_check`` checks whether two or more contacts on the robot's links (two
+  fingertips, both hands) hold an object by friction, with the joint torques for that grasp and an
+  optional tactile-pad FEM check of partial slip.
 """
 
 from __future__ import annotations
@@ -131,6 +134,33 @@ def part_density_kg_m3(args: Mapping[str, Any], ws: Any) -> float:
             "a material on the Geometry page"
         )
     return float(loaded[0].material.density_g_per_cm3) * 1000.0
+
+
+# Most FEM solves the pad check of robotics.robot_grasp_check spends (grasp.PAD_CHECK_MAX_SOLVES,
+# kept as a literal so that registering the capability does not import the robotics stack).
+_GRASP_TACTILE_SOLVES = 11
+
+
+def _brief_material(
+    ctx: HarnessContext, args: Mapping[str, Any]
+) -> tuple[float, float]:
+    """Young's modulus (MPa) and Poisson's ratio of the design brief's material."""
+    from piginot.ui.workbench_3d.brief_3d import load_design_brief
+    from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
+
+    ws_path = ctx.resolve_path(
+        str(
+            args.get("workspace_dir", ctx.state_kv.get("last_3d_workspace", "study_3d"))
+        )
+    )
+    loaded = load_design_brief(Workbench3DWorkspace(ws_path))
+    if loaded is None:
+        raise ValueError(
+            "pad_from_design_brief needs a design brief with a material on the Geometry page; "
+            "state one there or give pad_youngs_modulus_mpa and pad_poisson_ratio"
+        )
+    material = loaded[0].material
+    return float(material.youngs_modulus_mpa), float(material.poisson_ratio)
 
 
 def _load_model(ctx: HarnessContext, args: Mapping[str, Any]) -> tuple[Any, Path]:
@@ -606,6 +636,166 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             tags=("robotics", "mpc", "cbf", "safety", "payload", "dynamics"),
         ),
         _mpc,
+    )
+
+    def _grasp(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.robotics.grasp import grasp_check
+        from piginot.robotics.robot_runs import to_display, to_internal
+
+        saved, path = _load_model(ctx, args)
+        model, locked = _apply_locks(saved, args)
+        tactile = bool(args.get("tactile", False))
+        youngs = float(args.get("pad_youngs_modulus_mpa", 0.25))
+        poisson = float(args.get("pad_poisson_ratio", 0.48))
+        pad_source = "arguments"
+        if tactile and args.get("pad_from_design_brief", False):
+            youngs, poisson = _brief_material(ctx, args)
+            pad_source = "design brief"
+        if tactile:
+            ctx.require_fem_solves(_GRASP_TACTILE_SOLVES)
+        q = to_internal(model, args.get("joint_positions"))
+        doc = grasp_check(
+            model,
+            q,
+            contacts=list(args.get("contacts", ())),
+            object_mass_kg=float(args.get("object_mass_kg", 0.5)),
+            grasp_force_n=float(args.get("grasp_force_n", 20.0)),
+            friction_mu=float(args.get("friction_mu", 0.6)),
+            object_acceleration_m_s2=tuple(
+                args.get("object_acceleration_m_s2", (0.0, 0.0, 0.0))
+            ),
+            object_center_mm=args.get("object_center_mm"),
+            object_radius_mm=float(args.get("object_radius_mm", 30.0)),
+            safety_factor=float(args.get("safety_factor", 1.5)),
+            tactile=tactile,
+            pad_youngs_modulus_mpa=youngs,
+            pad_poisson_ratio=poisson,
+            joint_values=to_display(model, q),
+        )
+        if tactile:
+            ctx.consume_fem_solves(int(doc["tactile"]["fem_solves"]))
+            doc.pop("receipt_sha256", None)
+            doc["tactile"]["material_source"] = pad_source
+            from piginot.contracts.canonical import canonical_json_bytes
+
+            doc["receipt_sha256"] = hashlib.sha256(
+                canonical_json_bytes(doc)
+            ).hexdigest()
+        return _finish(ctx, doc, path, model, saved.model_sha256, locked)
+
+    reg.register(
+        CapabilitySpec(
+            name="robotics.robot_grasp_check",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Check a grasp: will your robot hold this object with its hands or fingertips?",
+            description=(
+                "The imported robot touches an object at two or more points on its links (two "
+                "fingertips, or both hands around a box). Each contact squeezes towards the "
+                "object centre with the grasp force and the contacts share the object's weight "
+                "and acceleration. Reports per contact the normal and tangential force and how "
+                "close it is to slipping (|Ft| / mu Fn), the smallest grasp force that holds and a "
+                "recommended one with the safety factor, and the joint torques for that grasp at "
+                "the pose against the effort limits. With tactile on, the worst contact is also "
+                "solved with the finite-strain tactile pad FEM (up to 11 solves): pressed to its "
+                "normal force and sheared until half of it slips, giving the share of the contact "
+                "already slipping at the load. The pad material can come from the design brief "
+                "on the Geometry page."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "robot": _ROBOT_ARG,
+                    "joint_positions": _JOINTS,
+                    "locked_joints": _LOCKED,
+                    "free_joints": _FREE,
+                    "contacts": {
+                        "type": "array",
+                        "minItems": 2,
+                        "maxItems": 10,
+                        "description": (
+                            "Where the robot touches the object: a link and a point in that "
+                            "link's frame (mm). Two fingertips, or the left and right hand."
+                        ),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "link": {"type": "string", "maxLength": 128},
+                                "point_mm": _VEC3,
+                            },
+                            "required": ["link"],
+                            "additionalProperties": False,
+                        },
+                    },
+                    "object_mass_kg": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1000.0,
+                    },
+                    "object_acceleration_m_s2": {
+                        **_VEC3,
+                        "description": (
+                            "Acceleration of the object in the robot base frame, m/s2. "
+                            "Gravity acts along -z of that frame."
+                        ),
+                    },
+                    "object_center_mm": {
+                        **_VEC3,
+                        "description": "Default: the mean of the contact points.",
+                    },
+                    "object_radius_mm": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 2000.0,
+                        "description": "Curvature radius of the object at the contacts (pad check).",
+                    },
+                    "grasp_force_n": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 100000.0,
+                    },
+                    "friction_mu": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 5.0,
+                    },
+                    "safety_factor": {
+                        "type": "number",
+                        "minimum": 1.0,
+                        "maximum": 10.0,
+                    },
+                    "tactile": {"type": "boolean"},
+                    "pad_youngs_modulus_mpa": {
+                        "type": "number",
+                        "minimum": 0.01,
+                        "maximum": 1000.0,
+                    },
+                    "pad_poisson_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.49,
+                    },
+                    "pad_from_design_brief": {"type": "boolean"},
+                    "workspace_dir": {"type": "string", "maxLength": 512},
+                },
+                "required": ["contacts"],
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=0,
+            fem_solve_estimate=lambda _ctx, a: (
+                _GRASP_TACTILE_SOLVES if a.get("tactile") else 0
+            ),
+            tags=(
+                "robotics",
+                "grasp",
+                "grasp",
+                "friction",
+                "tactile",
+                "humanoid",
+                "hand",
+            ),
+        ),
+        _grasp,
     )
 
 
