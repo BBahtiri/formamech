@@ -336,3 +336,40 @@ def test_a_grip_is_checked_on_the_saved_robot_and_the_pad_spends_fem_solves(
     small = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=4))
     refused = small.invoke("robotics.robot_grasp_check", {**args, "tactile": True})
     assert not refused.ok and refused.error_code is not None
+
+
+def test_the_soft_finger_self_check_writes_its_run_and_self_model_to_the_project(
+    tmp_path: Path,
+) -> None:
+    name = "control.soft_finger_self_check"
+    h = _harness(tmp_path)
+    assert h.invoke("discover.describe", {"name": name}).ok
+    assert page_for(name) == "robotics"
+    env = h.invoke(
+        name,
+        {
+            "drift": "cut",
+            "severity": 0.3,
+            "drift_start_s": 7,
+            "duration_s": 18,
+            "compare_unaware": False,
+        },
+    )
+    doc = _ok(env)
+    assert env.receipt_sha256 == doc["receipt_sha256"]
+    run = json.loads((tmp_path / doc["run_file"]).read_text())
+    assert run["receipt_sha256"] == doc["receipt_sha256"]
+    state = json.loads((tmp_path / doc["self_model_file"]).read_text())
+    assert state["claim_level"] == "NOT_VERIFIED"
+    assert state["requalifications"] >= 1
+    assert state["self_model"] == doc["aware"]["final_self_model"]
+    assert set(env.artifact_paths) >= {doc["run_file"], doc["self_model_file"]}
+
+
+def test_the_soft_finger_self_check_rejects_unknown_finger_fields(
+    tmp_path: Path,
+) -> None:
+    env = _harness(tmp_path).invoke(
+        "control.soft_finger_self_check", {"finger": {"youngs": 1.0}}
+    )
+    assert not env.ok

@@ -375,7 +375,7 @@ describe("BundleRedTeam", () => {
     const tol = screen.getByLabelText("Tolerance in percent");
     await userEvent.clear(tol);
     await userEvent.type(tol, "15");
-    expect(screen.getByText(/reserves 8 FEM solves/)).toBeInTheDocument();
+    expect(screen.getByText(/spends at most 8 FEM solves, charged as they run/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Start red team" }));
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]?.body).toMatchObject({
@@ -404,6 +404,45 @@ describe("BundleRedTeam", () => {
     expect(screen.getByText("13 FEM solves")).toBeInTheDocument();
     // One retrain at a time: the button waits for the job.
     expect(button).toBeDisabled();
+  });
+
+  it("offers to continue a retrain that stopped at the time limit, with the same arguments", async () => {
+    const posted: { body?: Record<string, unknown> }[] = [];
+    const base = route(FOUND, posted, ["bundle", "bundle-r2"]);
+    const stopped = {
+      id: "job1",
+      capability: "surrogate.train_parametric_3d",
+      state: "REFUSED",
+      dry_run: false,
+      result: {
+        ok: false,
+        capability: "surrogate.train_parametric_3d",
+        dry_run: false,
+        result: null,
+        error_code: "TRAINING_STOPPED_AT_TIME_LIMIT",
+        error_message: "training stopped before the call's time limit",
+        recovery_hint: "Call the same capability again with the same arguments.",
+        allowed_next_actions: ["surrogate.train_parametric_3d"],
+        artifact_paths: [],
+        receipt_sha256: null,
+        wall_time_s: 101,
+        budget: {},
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) =>
+        url.includes("/api/v1/jobs/job") ? json(stopped) : base(url, init),
+      ),
+    );
+    wrap(<BundleRedTeam dir="bundle" bundleHash={HASH} manifest={MANIFEST} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Retrain with the 1 counterexample" }));
+    const again = await screen.findByRole("button", { name: "Continue training" });
+    expect(again).toBeEnabled();
+    expect(screen.getByTestId("retrain-stopped")).toHaveTextContent("kept its progress");
+    await userEvent.click(again);
+    await waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]?.body).toEqual(posted[0]?.body);
   });
 });
 

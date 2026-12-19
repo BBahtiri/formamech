@@ -40,6 +40,7 @@ const OTHER_TITLES: Record<string, string> = {
   "control.mpc_track": "Track a target (MPC)",
   "control.robot_mpc_track": "Drive your robot with MPC",
   "control.robot_reach_clik": "Reach a target with your robot",
+  "control.soft_finger_self_check": "Soft finger material self-check",
   "control.steer_tendon_arm_clik": "Steer a tendon arm",
   "control.tactile_slip_sweep": "Tactile slip sweep",
   "design.adopt_candidate_3d": "Adopt a design candidate",
