@@ -295,6 +295,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "control.robot_reach_clik",
                 "control.robot_mpc_track",
                 "robotics.robot_grasp_check",
+                "control.humanoid_stand",
             ],
         }
         doc["receipt_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
@@ -319,7 +320,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "collision meshes (STL or OBJ, found next to the robot file in the project) "
                 "are read and covered by capsules for the self-collision check, and the result "
                 "says how many link pairs are checked. builtin 'demo_arm_6dof' is a 6-joint arm "
-                "that ships with FormaMech; robot_path wins when both are given."
+                "and 'demo_biped_12dof' a two-legged robot (for control.humanoid_stand) that "
+                "ship with FormaMech; robot_path wins when both are given."
             ),
             input_schema={
                 "type": "object",
@@ -328,7 +330,10 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                         "type": "string",
                         "description": "Project path of a .urdf or MJCF .xml file.",
                     },
-                    "builtin": {"type": "string", "enum": ["demo_arm_6dof"]},
+                    "builtin": {
+                        "type": "string",
+                        "enum": ["demo_arm_6dof", "demo_biped_12dof"],
+                    },
                     "name": {"type": "string", "pattern": _NAME_PATTERN},
                     "fix_floating_base": {
                         "type": "boolean",

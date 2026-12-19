@@ -7,17 +7,18 @@ kinematics, masses and limits, and with the part you designed in FormaMech mount
 
 ## The steps
 
-All six are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
+All seven are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
 CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same code.
 
 | Capability | What it does |
 |---|---|
-| `robotics.import_robot` | Reads a URDF or MJCF file from the project (or the built-in `demo_arm_6dof`) and saves it as `robots/<name>.robot.json` with a SHA-256 hash. |
+| `robotics.import_robot` | Reads a URDF or MJCF file from the project (or the built-in `demo_arm_6dof` or `demo_biped_12dof`) and saves it as `robots/<name>.robot.json` with a SHA-256 hash. |
 | `robotics.robot_pose` | At given joint positions: tool position and orientation, joint limits, singular values of the position Jacobian, the torque each joint needs to hold the arm and a payload against gravity, and the heaviest payload the arm can hold there. |
 | `robotics.mount_part_on_robot` | Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, centre of mass and inertia at the density of the design brief's material (or one you give), and fixes it to a link (default: the tool). The robot file is saved again with the part. With `compliant`, the part's springs from `robotics.part_interface_stiffness` are recorded for the exports. |
 | `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
 | `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. |
 | `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
+| `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
 
 To hand the robot and the part on to MuJoCo, Isaac Sim, Newton or ROS 2 (URDF, MJCF and USD with
 the part's stiffness, and a generated ROS 2 safety node), see
@@ -216,6 +217,60 @@ is the built-in 18 x 24 x 4 mm brick pressed by a sphere at fixed depth, not the
 fingertip mesh, and its normal force falls a little as it is sheared, so its margin is cautious
 for a hand that keeps its squeeze. These are model numbers from the robot file and the material
 you give, not measurements.
+
+## Standing a humanoid on its own feet
+
+`control.humanoid_stand` gives the base of a humanoid imported with `fix_floating_base` (or the
+built-in `demo_biped_12dof`) its six degrees of freedom back and stands it on the floor
+`z = 0`. The base becomes six virtual joints in front of the robot's own (slides along x, y and z,
+then yaw, pitch and roll; module `piginot.robotics.floating_base`), so the rigid-body algorithms
+run unchanged and the robot's mass is exactly that of the file. Euler angles are singular at a
+pitch of 90 degrees; a run stops as a fall long before. The feet touch the floor at the bottoms of
+their collision spheres, or the lower corners of their collision boxes (`feet` names them; by
+default the two links named like an ankle-roll or foot link). The floor is a spring and damper per
+contact point with smoothed Coulomb friction (`friction_mu`), integrated linearly implicitly with
+the joint damping, so it is stable at the default 2 ms step and a contact that would pull is
+dropped from the step. By default only the legs move: arms, waist and head are held at home, and
+`locked_joints` holds more.
+
+The balance controller (module `piginot.robotics.humanoid_balance`) solves one QP per step for
+the joint accelerations and the floor forces at the contact points, with a small ADMM solver
+(`piginot.robotics.dense_qp`, the OSQP iteration, warm-started). The base rows of the equations of
+motion hold exactly, the motor torques stay inside the effort limits and each floor force inside
+its friction pyramid. The objective keeps the centre of mass over the middle of the feet, the
+pelvis upright, the feet where they stood and the joints near their start. The torques go to the
+plant, whose floor makes its own forces, so the QP is checked against the plant at every step; the
+drives damp each joint towards the velocity the QP planned. The stiff-hold baseline holds every
+joint at its start angle with a stiff PD (300 N m/rad, 10 N m s/rad), the way a robot without a
+balance controller stands.
+
+A run reports a fall the moment the pelvis drops below 60% of its height or tilts past 45
+degrees, a foot slides more than 50 mm or rolls past 20 degrees onto an edge of its sole. Over
+time it records the pelvis position and lean, the centre of mass and how far it is inside the
+support polygon (the footprint of every sole that touches the floor; null while none does), the floor force on each foot, slip and
+torque use. `push` applies a force (N, world axes) to a link for a time window. With
+`mujoco_check` the balance controller runs again with MuJoCo as the plant: the same MJCF as
+`export.robot_model` with the base as six joints, a floor plane and a 5 mm sphere at each contact
+point, MuJoCo's `implicitfast` integrator and elliptic friction cones. The result says whether both
+plants reached the same verdict and how far the pelvis paths drift apart.
+
+On the G1 with arms and waist held (18 coordinates, 35 kg, 8 contact points), the balance
+controller holds it for 2 s with a lean of 0.01 degrees and 0.3 mm of foot slip, while the stiff hold
+leans 6 degrees in the first second because the centre of mass is not over the feet. Through a
+push of 120 N for 0.1 s on the pelvis the balance controller stays up: the lean peaks at 2.2
+degrees and is back to 0.01 degrees at 2 s. The centre of mass comes within 21 mm of the toes and
+the soles rock at most 1.1 degrees. The stiff hold rolls a foot past 20 degrees and
+falls at 1.25 s. MuJoCo reaches the same verdict, with the pelvis paths at most 8 mm apart and 1.3
+mm apart at the end; its softer floor lets the feet slide up to 12 mm where the native floor allows
+0.3 mm. One step takes about 15 ms on one CPU (the QP about 1 ms), so a 2 s run is a background job
+of about 15 s per controller.
+
+The QP leaves out the `dJ qd` terms of its tasks, which are small at standing speeds, and it plans
+with the floor forces it chooses, not the floor's spring, so the plant's forces can differ from the
+planned ones for a step; the run reports what the plant did. Only the contact points touch the
+floor, the links do not collide with each other, there is no joint friction, the native plant
+does not enforce joint ranges (MuJoCo does), and the floor is flat. These are numbers from the robot file, not a validation of the real
+robot's balance.
 
 ## How it is computed
 
