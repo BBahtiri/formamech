@@ -109,8 +109,12 @@ _RECONSTRUCT_PROPERTIES: dict[str, Any] = {
         "type": "number",
         "minimum": 0,
         "maximum": 0.2,
-        "default": 0.02,
-        "description": "Share of each reading added to its noise for the error of the FEM model itself (mesh, geometry, clamp).",
+        "description": (
+            "Share of each reading added to its noise for the error of the FEM model "
+            "itself (mesh, geometry, clamp). Leave it out to use the error measured by "
+            "the part's calibration, or 2% without one; a value given here replaces "
+            "the measured one."
+        ),
     },
     "folds": {
         "type": "integer",

@@ -272,3 +272,17 @@ def test_a_log_without_the_layout_sensors_is_refused(
     )
     assert not env.ok
     assert "no column 'SG01'" in (env.error_message or "")
+
+
+def test_model_error_has_no_schema_default_so_forms_keep_the_calibration() -> None:
+    """A form fills schema defaults into its arguments; a default here would silently
+    replace the model error a calibration measured."""
+    from piginot.harness.catalog import build_default_registry
+
+    reg = build_default_registry()
+    for name in (
+        "identify.replay_sensor_log_3d",
+        "identify.reconstruct_from_sensors_3d",
+    ):
+        prop = reg.get(name)[0].input_schema["properties"]["model_error_fraction"]
+        assert "default" not in prop
