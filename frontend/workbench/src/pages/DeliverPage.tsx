@@ -58,6 +58,14 @@ export function DeliverPage() {
                 <Link to="/p/robotics?controller=robot">Open Your robot on Robotics</Link>
               </span>
             </div>
+            <div className="banner" role="note">
+              <span className="eyebrow">Contact with a person</span>
+              <span>
+                Before a collaborative cell is measured, pre-check the force and pressure your tool&apos;s contact face would put
+                on each body region against the limits you enter, and get a pad that passes as a STEP file.{" "}
+                <Link to="/p/robotics?controller=robot#contact-with-a-person">Open steps 9 to 11 on Robotics</Link>
+              </span>
+            </div>
             <CapabilityTool
               key={k ? `k-${solve?.jobId}` : "placeholder"}
               capability="export.mujoco_compliance"

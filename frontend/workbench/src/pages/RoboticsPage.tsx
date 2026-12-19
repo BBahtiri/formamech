@@ -25,6 +25,8 @@ import { isSelfCheck } from "../lib/selfCheck";
 import { isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { SoftRobotCards } from "../components/SoftRobotCards";
+import { ContactCheckView, EffectiveMassView, PadDesignView } from "../components/ContactSafetyResults";
+import { isContactCheck, isEffectiveMass, isPadDesign } from "../lib/contactSafety";
 import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
 import { Tabs } from "../kit";
 import { PageView } from "./PageView";
@@ -369,6 +371,62 @@ function YourRobot() {
         initial={{ control_rate_hz: 250, margin_fraction: 0.02 }}
         runLabel="Generate the package"
         view={(r) => (isRos2Package(r) ? <Ros2PackageView result={r} /> : null)}
+      />
+      <h3 id="contact-with-a-person">Contact with a person (ISO 10218-2 pre-check)</h3>
+      <CapabilityTool
+        capability="robotics.robot_effective_mass"
+        title="9. The robot's effective mass at the tool"
+        intro={
+          <>
+            The mass a person would feel if the tool hit them: from the robot&apos;s rigid-body model with your part on it,
+            at the joint positions you give, along the direction the tool moves (robot base frame, down by default). A
+            payload adds to it. Joints are taken as free, so brakes and controller stiffness are not counted.
+          </>
+        }
+        initial={{ joint_positions: [0, 45, -100, 0, -35, 0], contact_direction: [0, 0, -1], payload_kg: 0 }}
+        runLabel="Compute the effective mass"
+        view={(r) => (isEffectiveMass(r) ? <EffectiveMassView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.contact_pressure_check"
+        title="10. Pre-check the force and pressure on a person"
+        intro={
+          <>
+            Takes your part&apos;s contact face (the face its design brief loads, unless you name one) as rigid, with the
+            radius of its edges and any pad, and presses it into each body region&apos;s soft layer on its spring with
+            contact FEM, the way a measuring device is pressed. For each body region it compares the collision at your
+            speed, and clamping at your clamping force, with the limits you enter, zone by zone (the face, each pair of
+            edges, the corners), and gives the highest speed that stays within them. FormaMech ships no body-region
+            values: add each region the tool may touch with its force and pressure limits, effective mass, spring
+            constant and soft layer, and where they come from (the standard you work to, your risk assessment). The
+            robot&apos;s effective mass comes from step 9 unless you type one. One solve per region, a few minutes each,
+            as a background job.
+          </>
+        }
+        initial={{
+          body_regions: [],
+          speed_mm_s: 250,
+          joint_positions: [0, 45, -100, 0, -35, 0],
+          edge_radius_mm: 0.5,
+        }}
+        runLabel="Run the pre-check"
+        view={(r) => (isContactCheck(r) ? <ContactCheckView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.contact_pad_redesign"
+        title="11. Find the least change that passes"
+        intro={
+          <>
+            Tries changes to the contact face of step 10, least change first: rounder edges, then a compliant pad over
+            the face, thin and stiff first, then softer, then thicker. Each change is solved first on the body region that
+            failed worst, and only a change that passes there is tried on the others. A pad that passes is written as a
+            STEP file to bond onto the face; rounder edges are a radius to set in your CAD. Run step 10 again on the
+            changed tool before you measure.
+          </>
+        }
+        initial={{ edge_radii_mm: [1, 2, 3, 5], moduli_mpa: [5, 2, 1], thicknesses_mm: [3, 5, 8], max_candidates: 8 }}
+        runLabel="Search a change"
+        view={(r) => (isPadDesign(r) ? <PadDesignView result={r} /> : null)}
       />
     </div>
   );
