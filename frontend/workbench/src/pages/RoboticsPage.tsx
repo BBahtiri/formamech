@@ -23,9 +23,9 @@ import { SafetyExplorer } from "../components/SafetyExplorer";
 import { SelfCheckView } from "../components/SelfCheckResults";
 import { isSelfCheck } from "../lib/selfCheck";
 import { isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
-import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
+import { FlexiblePartView, PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { SoftRobotCards } from "../components/SoftRobotCards";
-import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
+import { isFlexiblePart, isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
 import { Tabs } from "../kit";
 import { PageView } from "./PageView";
 
@@ -280,8 +280,24 @@ function YourRobot() {
         view={(r) => (isPartStiffness(r) ? <PartStiffnessView result={r} /> : null)}
       />
       <CapabilityTool
+        capability="robotics.reduce_flexible_part"
+        title="4. Make your part a flexible body (optional)"
+        intro={
+          <>
+            Six springs say how stiff the part is, not at what frequency it rings or how its mass moves when it does. This
+            reduces the same mesh to its two interfaces (the brief&apos;s held faces as the mount, the loaded faces as the
+            tool) and the normal modes below a cutoff frequency in Hz, and checks each frequency against the full mesh. Set
+            the cutoff above what your drives and contacts excite. If the modes allowed are not enough, it says so and gives
+            the full mesh&apos;s frequencies instead. The export in step 8 writes the body for Simscape Multibody.
+          </>
+        }
+        initial={{ cutoff_hz: 1000, tolerance: 0.01, max_modes: 40 }}
+        runLabel="Reduce the part"
+        view={(r) => (isFlexiblePart(r) ? <FlexiblePartView result={r} /> : null)}
+      />
+      <CapabilityTool
         capability="robotics.mount_part_on_robot"
-        title="4. Mount your part on the robot"
+        title="5. Mount your part on the robot"
         intro={
           <>
             Uses the 3D mesh of this project from the Geometry page: its exact volume, mass, centre of mass and inertia at
@@ -296,7 +312,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="control.robot_reach_clik"
-        title="5. Reach a target around an obstacle"
+        title="6. Reach a target around an obstacle"
         intro={
           <>
             The closed-loop IK controller of the tendon arm, on this robot&apos;s exact Jacobian and inside its joint limits.
@@ -317,7 +333,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="control.robot_mpc_track"
-        title="6. Drive it with MPC behind the safety filter"
+        title="7. Drive it with MPC behind the safety filter"
         intro={
           <>
             Torque MPC on the robot&apos;s rigid-body dynamics, within the joints&apos; effort limits. In the example the
@@ -343,22 +359,23 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="export.robot_model"
-        title="7. Export the robot to MuJoCo, Isaac and ROS"
+        title="8. Export the robot to MuJoCo, Isaac and ROS"
         intro={
           <>
             Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
             effort limits and the part&apos;s surface mesh. A part mounted as compliant hangs on its six springs in MJCF and
             USD. The URDF and MJCF files are read back and their dynamics compared with the robot here. Switch on part only
-            to export just the part, held by a fixed mount, for your own scene.
+            to export just the part, held by a fixed mount, for your own scene. Switch on flexible to add the flexible body
+            from step 4 as matrices and a MATLAB script for Simscape Multibody.
           </>
         }
-        initial={{ formats: ["urdf", "mjcf", "usd"], part_only: false, damping_ratio: 0.05 }}
+        initial={{ formats: ["urdf", "mjcf", "usd"], part_only: false, flexible: false, damping_ratio: 0.05 }}
         runLabel="Export"
         view={(r) => (isRobotExport(r) ? <RobotExportView result={r} /> : null)}
       />
       <CapabilityTool
         capability="export.ros2_robot_safety_package"
-        title="8. Generate a ROS 2 safety node"
+        title="9. Generate a ROS 2 safety node"
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside

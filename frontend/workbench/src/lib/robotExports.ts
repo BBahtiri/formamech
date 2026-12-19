@@ -25,6 +25,33 @@ export interface PartStiffness {
   scope: string;
 }
 
+export interface FlexiblePart {
+  schema: "formamech.reduced-flexible-body-v1";
+  verdict: "REDUCED" | "ESCALATED";
+  coordinates: string[];
+  mount_origin_m: number[];
+  tool_origin_m: number[];
+  fixed_interface_frequencies_hz: number[];
+  clamped_modes: { frequency_hz: number; full_frequency_hz: number; relative_error: number }[];
+  cutoff_hz: number;
+  tolerance: number;
+  full_model_frequencies_hz: number[];
+  lumped_frequencies_hz: number[];
+  mass_kg: number;
+  rigid_body_mass_error_rel: number;
+  rigid_body_strain_rel: number;
+  n_dofs: number;
+  n_modes: number;
+  size: number;
+  mount_faces: string[];
+  tool_faces: string[];
+  material: { youngs_modulus_mpa: number; poisson_ratio: number; density_kg_m3: number };
+  notes: string[];
+  mesh_sha256: string;
+  receipt_sha256: string;
+  scope: string;
+}
+
 export interface RoundTrip {
   ok: boolean;
   reason?: string;
@@ -55,6 +82,17 @@ export interface RobotExport {
     mjcf_timestep_s: number;
     spring_model_error_rel: number;
   } | null;
+  /** Present when exported with flexible (robotics.reduce_flexible_part). */
+  flexible_part?: {
+    part_link: string;
+    mount_link: string;
+    n_modes: number;
+    first_frequencies_hz: number[];
+    lumped_frequencies_hz: number[];
+    cutoff_hz: number;
+    damping_ratio: number;
+    note: string;
+  };
   output_dir: string;
   part_surface_exported: boolean;
   manifest_sha256: string;
@@ -79,6 +117,7 @@ const hasSchema = (r: unknown, schema: string): boolean =>
   typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === schema;
 
 export const isPartStiffness = (r: unknown): r is PartStiffness => hasSchema(r, "formamech.interface-stiffness-6x6-v1");
+export const isFlexiblePart = (r: unknown): r is FlexiblePart => hasSchema(r, "formamech.reduced-flexible-body-v1");
 export const isRobotExport = (r: unknown): r is RobotExport => hasSchema(r, "formamech.robot-export-v1");
 export const isRos2Package = (r: unknown): r is Ros2Package => hasSchema(r, "formamech.ros2-safety-package-v1");
 
@@ -96,4 +135,7 @@ export const FORMAT_LABEL: Record<string, string> = {
   mjcf: "MJCF (MuJoCo)",
   usd: "OpenUSD (Isaac Sim, Newton)",
   stl: "Part surface (STL)",
+  csv: "Flexible body matrix (CSV)",
+  matlab: "Flexible body for Simscape (MATLAB)",
+  json: "Flexible body with its check (JSON)",
 };

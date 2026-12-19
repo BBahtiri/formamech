@@ -2,13 +2,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
-import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
+import { FlexiblePartView, PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { RobotMountView } from "../components/RobotResults";
 import { capabilityLabel } from "../lib/labels";
 import {
+  type FlexiblePart,
   type PartStiffness,
   type Ros2Package,
   type RobotExport,
+  isFlexiblePart,
   isPartStiffness,
   isRobotExport,
   isRos2Package,
@@ -23,6 +25,8 @@ const stiffness = fixture.stiffness as unknown as PartStiffness;
 const mount = fixture.mount as unknown as RobotMount;
 const exported = fixture.export as unknown as RobotExport;
 const ros2 = fixture.ros2 as unknown as Ros2Package;
+const flexible = fixture.flexible as unknown as FlexiblePart;
+const flexiblePart = fixture.flexible_part as unknown as NonNullable<RobotExport["flexible_part"]>;
 
 const wrap = (node: React.ReactNode) =>
   render(
@@ -88,5 +92,36 @@ describe("robot exports", () => {
     expect(screen.getByText("guard logic tested, not run on ROS here")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Limits the node enforces" }).querySelectorAll("tbody tr")).toHaveLength(6);
     expect(screen.getAllByText(/-180 to 180 deg/).length).toBeGreaterThan(0);
+  });
+
+  it("shows the flexible body's modes against the full mesh and the six-spring model", () => {
+    expect(isFlexiblePart(flexible)).toBe(true);
+    expect(isFlexiblePart(stiffness)).toBe(false);
+    expect(capabilityLabel("robotics.reduce_flexible_part")).toBe("Make your part a flexible body");
+    expect(runsAsJob({ name: "robotics.reduce_flexible_part", cost_class: "SOLVER_ORACLE" })).toBe(true);
+    wrap(<FlexiblePartView result={flexible} />);
+    expect(screen.getByRole("heading", { name: "Flexible body of the part" })).toBeInTheDocument();
+    expect(screen.getByText("reduced, checked against the full mesh")).toBeInTheDocument();
+    const rows = screen.getByRole("table", { name: "Natural frequencies with the mount held" }).querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(flexible.clamped_modes.length);
+    expect(screen.getByText(/The six-spring model of step 3/)).toBeInTheDocument();
+    expect(screen.queryByText("Escalated to the full mesh")).toBeNull();
+  });
+
+  it("says when the modes were not enough and gives the full mesh's frequencies", () => {
+    wrap(<FlexiblePartView result={{ ...flexible, verdict: "ESCALATED" }} />);
+    expect(screen.getByText("escalated: not enough modes")).toBeInTheDocument();
+    expect(screen.getByText("Escalated to the full mesh")).toBeInTheDocument();
+  });
+
+  it("points an export with the flexible body to Simscape", () => {
+    const files = [
+      ...exported.files,
+      { format: "matlab", path: "formamech_demo_arm.flexible_part.m", sha256: "0".repeat(64) },
+    ];
+    wrap(<RobotExportView result={{ ...exported, files, flexible_part: flexiblePart }} />);
+    expect(screen.getByText("Flexible part")).toBeInTheDocument();
+    expect(screen.getByText("Flexible body for Simscape (MATLAB)")).toBeInTheDocument();
+    expect(screen.getByText("for Simscape Multibody")).toBeInTheDocument();
   });
 });

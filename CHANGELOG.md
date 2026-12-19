@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (your part as a flexible body)
+
+- **`robotics.reduce_flexible_part`: the part as a reduced flexible body.** A Craig-Bampton reduction of the part meshed on the Geometry page (new module `piginot.fem.craig_bampton_3d`): the design brief's held faces are a rigid mount interface and its loaded faces a rigid tool interface, each with six coordinates, plus the normal modes with both held. Modes are added until every natural frequency below `cutoff_hz` with the mount held is within `tolerance` (default 1 %) of the full mesh's own; if `max_modes` is not enough the verdict is `ESCALATED` and the full mesh's frequencies are given instead. Statics are exact (the tool block equals the 6x6 interface stiffness), and the reduced mass carries the part's mass. The result also gives the six frequencies of the six-spring model, so the user sees what the lumped springs miss. Saved as `robots/part_flexible.json`, one FEM solve unit.
+- **Flexible part in the robot export.** `export.robot_model` takes `flexible`, which writes the body beside URDF, MJCF and USD (new module `piginot.robotics.flexible_export`): the reduced stiffness and mass as CSV in Simscape Multibody's Reduced Order Flexible Solid order, a MATLAB script with the frame origins and damping for that block, and the body as JSON. A body from another mesh of the part, or one that escalated, is refused. Exports without `flexible` are unchanged.
+- **Workbench.** *Robotics > Controllers > Your robot* has a new step 4, *Make your part a flexible body*, with the frequencies against the full mesh and the six-spring model; the export step has the *flexible* switch and points to Simscape, and the Deliver page mentions it. See [The part as a flexible body](docs/robot-exports.md#the-part-as-a-flexible-body).
+
 ### Added (a humanoid on a stand)
 
 - **Import a humanoid with a free pelvis.** `robotics.import_robot` takes `fix_floating_base`, which pins a floating (URDF) or free (MJCF) joint on the robot's base where the file puts it, with a warning that the robot cannot fall or walk. Unitree's G1 and H1 from MuJoCo Menagerie now import; a free or floating joint inside the robot is still refused.

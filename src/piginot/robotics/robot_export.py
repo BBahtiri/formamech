@@ -964,8 +964,13 @@ def export_robot_files(
     formats: Sequence[str] = EXPORT_FORMATS,
     part_surface: PartSurface | None = None,
     damping_ratio: float = 0.05,
+    flexible_body: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Write the requested formats into ``output_dir`` and return the export manifest."""
+    """Write the requested formats into ``output_dir`` and return the export manifest.
+
+    ``flexible_body`` (from ``robotics.reduce_flexible_part``) is written beside them for
+    multibody tools with flexible bodies; the formats themselves keep the part rigid.
+    """
     from piginot.robotics.robot_import import parse_mjcf, parse_urdf
 
     unknown = sorted(set(formats) - set(EXPORT_FORMATS))
@@ -1044,6 +1049,23 @@ def export_robot_files(
         )
         for fmt in formats:
             notes.setdefault(fmt, []).append(missing)
+    flexible_doc: dict[str, Any] | None = None
+    if flexible_body is not None:
+        from piginot.robotics.flexible_export import write_flexible_part
+
+        if part is None:
+            raise ValueError("a flexible body needs a part mounted on the robot")
+        parent = next(j.parent for j in model.joints if j.child == part.link)
+        flex_files, flexible_doc, flex_note = write_flexible_part(
+            flexible_body,
+            output_dir,
+            stem=stem,
+            part_link=part.link,
+            parent_link=parent,
+            damping_ratio=damping_ratio,
+        )
+        files.extend(flex_files)
+        flexible_doc["note"] = flex_note
     compliance_doc: dict[str, Any] | None = None
     found = _compliant_part(model)
     if found is not None:
@@ -1081,6 +1103,8 @@ def export_robot_files(
             "by reading URDF and MJCF back; nothing here is validated against the real robot."
         ),
     }
+    if flexible_doc is not None:
+        manifest["flexible_part"] = flexible_doc
     manifest["manifest_sha256"] = _sha_bytes(canonical_json_bytes(manifest))
     (output_dir / f"{stem}.export.json").write_bytes(canonical_json_bytes(manifest))
     return manifest
