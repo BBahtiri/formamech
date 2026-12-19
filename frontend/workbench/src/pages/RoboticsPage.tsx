@@ -20,6 +20,8 @@ import {
   RobotReachView,
 } from "../components/RobotResults";
 import { SafetyExplorer } from "../components/SafetyExplorer";
+import { SelfCheckView } from "../components/SelfCheckResults";
+import { isSelfCheck } from "../lib/selfCheck";
 import { isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { SoftRobotCards } from "../components/SoftRobotCards";
@@ -32,6 +34,11 @@ const CONTROLLERS = [
   { id: "mpc", label: "Track a target (MPC)", detail: "A real-time planner behind the safety filter." },
   { id: "arm", label: "Steer a tendon arm", detail: "Closed-loop shape control around an obstacle." },
   { id: "slip", label: "Tactile slip", detail: "How far a gripper pad can be sheared before it slips." },
+  {
+    id: "drift",
+    label: "Material drift",
+    detail: "A soft finger notices its material changing, measures itself again and re-qualifies its safety filter.",
+  },
   { id: "cosim", label: "Co-simulate (Newton)", detail: "Press a tool into an elastic object with the reaction fed back." },
   { id: "import", label: "Import a simulator log", detail: "Bring contact forces from MuJoCo, Newton or ROS 2 into the project." },
 ] as const;
@@ -140,6 +147,35 @@ function Controllers() {
           }}
           runLabel="Sweep the shear"
           view={(r) => (isSlipSweep(r) ? <SlipView sweep={r} /> : null)}
+        />
+      ) : null}
+
+      {id === "drift" ? (
+        <CapabilityTool
+          capability="control.soft_finger_self_check"
+          title="Let a soft finger notice its own material drift"
+          intro={
+            <>
+              A soft finger grasps over and over behind the adaptive safety filter. Part way through, its material
+              changes: a jam overstretches it and leaves Mullins softening (the law the Rate-dependent response analysis
+              solves in 3D), a cut takes some of its stiffness, or it ages. The finger watches the energy balance of its own
+              model and, when it no longer adds up, lets go, measures itself with a gentle excitation that stays below the
+              deflection it has already reached, re-fits its stiffness and damping and re-qualifies the filter before it
+              grasps again. The same run without self-awareness is shown alongside. The finger is simulated, and the new
+              state is written to the project as not verified. Takes a few seconds.
+            </>
+          }
+          initial={{
+            drift: "cut",
+            severity: 0.3,
+            drift_start_s: 9,
+            duration_s: 24,
+            deflection_limit_mm: 20,
+            grasp_deflection_mm: 15,
+            compare_unaware: true,
+          }}
+          runLabel="Run the self-check"
+          view={(r) => (isSelfCheck(r) ? <SelfCheckView result={r} /> : null)}
         />
       ) : null}
 
