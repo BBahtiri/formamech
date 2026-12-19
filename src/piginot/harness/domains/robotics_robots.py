@@ -296,6 +296,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "control.robot_mpc_track",
                 "robotics.robot_grasp_check",
                 "control.humanoid_stand",
+                "control.humanoid_walk",
             ],
         }
         doc["receipt_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
@@ -320,7 +321,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "collision meshes (STL or OBJ, found next to the robot file in the project) "
                 "are read and covered by capsules for the self-collision check, and the result "
                 "says how many link pairs are checked. builtin 'demo_arm_6dof' is a 6-joint arm "
-                "and 'demo_biped_12dof' a two-legged robot (for control.humanoid_stand) that "
+                "and 'demo_biped_12dof' a two-legged robot (for control.humanoid_stand and control.humanoid_walk) that "
                 "ship with FormaMech; robot_path wins when both are given."
             ),
             input_schema={

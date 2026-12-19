@@ -76,6 +76,7 @@ const OTHER_TITLES: Record<string, string> = {
   "robotics.part_interface_stiffness": "Measure your part's stiffness",
   "robotics.robot_grasp_check": "Check a grip with your robot",
   "control.humanoid_stand": "Stand your humanoid on its feet",
+  "control.humanoid_walk": "Walk your humanoid",
   "robotics.robot_pose": "Check a robot pose and payload",
   "robotics.rollout_newton": "Co-simulate with Newton",
   "surrogate.adapt_foundation_lora_3d": "Adapt the foundation surrogate",

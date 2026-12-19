@@ -382,3 +382,28 @@ def test_a_humanoid_stands_through_a_push_on_its_own_feet(tmp_path: Path) -> Non
     _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
     arm = h.invoke("control.humanoid_stand", {"duration_s": 0.1})
     assert not arm.ok and "feet" in (arm.error_message or "")
+
+
+def test_a_humanoid_walks_its_steps_and_the_gait_is_checked_first(
+    tmp_path: Path,
+) -> None:
+    h = _harness(tmp_path)
+    imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_biped_12dof"}))
+    assert "control.humanoid_walk" in imported["next_steps"]
+    assert page_for("control.humanoid_walk") == "robotics"
+    doc = _ok(h.invoke("control.humanoid_walk", {"steps": 2, "step_length_mm": 50}))
+    assert doc["schema"] == "formamech.humanoid-walk-v1"
+    assert doc["robot_file"] == "robots/formamech_demo_biped.robot.json"
+    assert doc["walk"]["walked"] is True
+    assert doc["walk"]["steps_completed"] == 2
+    assert doc["walk"]["distance_m"] == pytest.approx(0.05, abs=0.005)
+    assert doc["gait"]["step_length_mm"] == pytest.approx(50.0)
+    assert doc["safety"]["gate_mm"] == pytest.approx(20.0)
+    assert h.fem_solves_used == 0
+
+    too_deep = h.invoke("control.humanoid_walk", {"steps": 2, "crouch_mm": 400})
+    assert not too_deep.ok and "crouch" in (too_deep.error_message or "")
+    assert too_deep.error_code is not None
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    arm = h.invoke("control.humanoid_walk", {"steps": 2})
+    assert not arm.ok and "feet" in (arm.error_message or "")
