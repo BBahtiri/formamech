@@ -39,6 +39,7 @@ from piginot.robotics.impulse_contact import ImpulseContactPlant
 from piginot.robotics.rigid_body import DTYPE
 from piginot.robotics.robot_import import load_builtin_robot
 from piginot.robotics.robot_model import RobotModel
+from piginot.robotics.state_estimation import SensorSpec
 
 GRAVITY = 9.80665
 
@@ -284,8 +285,38 @@ def test_the_impulse_floor_carries_a_held_robot_and_never_pulls(ready: Ready) ->
 
 
 @pytest.fixture(scope="module")
-def walked(biped: RobotModel) -> dict[str, object]:
-    return walk_run(biped, gait=GaitSpec(steps=2, hold_s=0.3))
+def walked(
+    biped: RobotModel, tmp_path_factory: pytest.TempPathFactory
+) -> dict[str, object]:
+    bag = tmp_path_factory.mktemp("bag") / "demo.walk_bag"
+    return walk_run(
+        biped,
+        gait=GaitSpec(steps=2, hold_s=0.3),
+        sensors=SensorSpec(),
+        ros2_bag_dir=bag,
+    )
+
+
+def test_the_walk_is_read_by_its_sensors_and_the_estimate_stays_close(
+    walked: dict[str, object],
+) -> None:
+    est = walked["state_estimate"]
+    assert isinstance(est, dict)
+    assert est["sensors"]["rate_hz"] == pytest.approx(500.0)
+    assert est["imu_link"] == "pelvis"
+    assert est["contact"]["agreement"] > 0.9
+    assert est["orientation"]["peak_tilt_error_deg"] < 1.0
+    assert est["position"]["peak_error_mm"] < 15.0
+    assert est["position"]["estimated_travel_mm"] == pytest.approx(
+        est["position"]["true_travel_mm"], abs=10.0
+    )
+    assert est["velocity"]["rms_error_mm_s"] < 30.0
+    run = walked["walk"]
+    assert isinstance(run, dict)
+    assert est["steps"] == run["steps_run"]
+    bag = est["ros2_bag"]
+    assert bag["messages"] == est["steps"] * len(bag["topics"])
+    assert {t["name"] for t in bag["topics"]} >= {"/imu/data", "/joint_states"}
 
 
 def test_the_demo_biped_walks_its_steps_on_the_native_floor(
@@ -349,7 +380,8 @@ def test_the_workbench_fixture_has_the_fields_a_walk_run_returns(
     walked: dict[str, object],
 ) -> None:
     """If this fails, regenerate ``humanoidWalk.fixture.json`` (``walk_run`` on the demo biped,
-    2 steps, ``mujoco_check=True``, ``robot_file`` set as the harness sets it) and update
+    2 steps, ``mujoco_check=True``, ``sensors`` on, ``robot_file`` and the bag's ``path`` set as
+    the harness sets them) and update
     ``HumanoidWalk`` in ``frontend/workbench/src/lib/robotics.ts``."""
     import json
     from pathlib import Path
@@ -362,6 +394,12 @@ def test_the_workbench_fixture_has_the_fields_a_walk_run_returns(
     mujoco = fixture.pop("mujoco")
     doc = dict(walked)
     doc["robot_file"] = fixture["robot_file"]
+    est = dict(doc["state_estimate"])  # type: ignore[call-overload]
+    est["ros2_bag"] = {
+        **est["ros2_bag"],
+        "path": "robots/formamech_demo_biped.walk_bag",
+    }
+    doc["state_estimate"] = est
     assert _keys(doc) == _keys(fixture)
     # The MuJoCo walk has the native walk's fields, plus what MuJoCo was and the comparison.
     assert _keys(mujoco) == _keys(doc["walk"]) | {

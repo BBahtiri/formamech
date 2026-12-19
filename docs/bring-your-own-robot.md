@@ -20,7 +20,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
 | `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
 | `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
-| `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. See [Walking a humanoid](#walking-a-humanoid). |
+| `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. See [Walking a humanoid](#walking-a-humanoid) and [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it). |
 
 To hand the robot and the part on to MuJoCo, Isaac Sim, Newton or ROS 2 (URDF, MJCF and USD with
 the part's stiffness, and a generated ROS 2 safety node), see
@@ -383,6 +383,67 @@ stops the walk where a real controller would step to catch itself. The floor is 
 only the sole points touch it, the links do not collide with each other, there is no joint
 friction, and the native plant does not enforce joint ranges (MuJoCo does). These are numbers
 from the robot file, not a validation of the real robot's gait.
+
+## What the robot's own sensors tell it
+
+A simulation knows exactly where the robot is. The real robot does not: it has an IMU in the
+pelvis, an encoder on each joint and, on many humanoids, a six-axis force/torque sensor at each
+ankle, and its controller works from what those read. `control.humanoid_walk` with `sensors` on
+(noise, bias and resolution in `sensor_settings`) reads them at every control step of the walk
+and estimates the robot's state from them alone (module `piginot.robotics.state_estimation`):
+
+* the **IMU** at the base link's origin reads the body angular velocity and the specific force
+  `R^T (a - g)`, with white noise and a constant bias of the given size in a random direction
+  (`seed`);
+* the **encoders** round each joint position to `2 pi / 2^encoder_bits` (prismatic joints to
+  `encoder_linear_resolution_um`), and the joint velocity is the low-pass filtered difference of
+  two readings;
+* the **ankle force/torque sensors** read the floor's push on each foot, summed over its sole
+  points, as force and moment about the foot link's origin in the foot frame, with noise.
+
+The estimator is the kind a humanoid runs on board. Its orientation is a complementary filter
+(Mahony): the gyro integrated, the tilt pulled toward the gravity the accelerometer reads, and the
+gyro bias learnt from that pull. Nothing corrects the heading, so it drifts with the gyro bias
+about the vertical. Its position and velocity come from a Kalman filter driven by the
+accelerometer and corrected by leg odometry: a foot counts as down when its ankle sensor reads
+more than `contact_threshold_fraction` of the robot's weight (default 10%), the filter notes where
+a foot lands, and while it stays down the encoders and the estimated orientation say where the
+pelvis must be relative to it. The estimate starts at the known start pose, at rest.
+
+The result's `state_estimate` reports the largest and average tilt error, the heading drift, the
+pelvis position error at most and at the end, the distance the robot thinks it walked against the
+true one, the velocity error, and how often the ankle sensors called each foot's contact right.
+The estimator is an observer: the walk's controller reads the true state, so the walk is the same
+with sensors on or off. The sensors read the walk on the native floor, not the MuJoCo one. The sensors have no delay, dropouts, temperature drift or dynamics of
+their own.
+
+The readings, the estimate and the truth are saved as a ROS 2 bag beside the robot,
+`robots/<name>.walk_bag` (rosbag2 sqlite3 storage, metadata version 5, the format ROS 2 Humble
+writes and later releases read; module `piginot.robotics.ros2_bag`, standard library only). Its
+topics are standard messages, so `ros2 bag play robots/<name>.walk_bag`, Foxglove and PlotJuggler
+open it without FormaMech:
+
+| Topic | Type | What it holds |
+|---|---|---|
+| `/imu/data` | `sensor_msgs/msg/Imu` | gyro and accelerometer in the IMU link's frame, orientation marked unknown (REP 145) |
+| `/joint_states` | `sensor_msgs/msg/JointState` | encoder positions and velocities, and the torque the drives applied |
+| `/ft/<foot link>` | `geometry_msgs/msg/WrenchStamped` | each ankle force/torque sensor in its foot frame |
+| `/odometry/estimate` | `nav_msgs/msg/Odometry` | the estimator's pelvis pose and twist, `odom` to the IMU link |
+| `/odometry/ground_truth` | `nav_msgs/msg/Odometry` | the simulation's true pelvis pose and twist |
+
+Time stamps are simulation time from 0. A bag the walk wrote before is replaced; a file of your own
+in that directory makes the walk refuse rather than delete it. The Workbench shows the errors, the
+estimate against the truth over time and where the bag is under the walk's result.
+
+With the default sensors (gyro noise 0.1 deg/s and bias 0.2 deg/s, accelerometer noise
+0.02 m/s^2 and bias 0.05 m/s^2, 14-bit encoders, 1 N of force/torque noise), the demo biped's two
+steps keep the tilt estimate within 0.25 deg and the pelvis within 3.7 mm of the truth, and the
+ankle sensors call contact right 97.7% of the time; the misses are the few steps around each
+touchdown and lift-off where the foot carries less than the threshold. On the G1 with arms and waist
+held, the four 60 mm steps keep the tilt within 0.33 deg and the pelvis within 6.3 mm; the robot
+thinks its pelvis moved 164.5 mm where it moved 167.7 mm, and its heading drifts 1.1 deg, the gyro
+bias about the vertical over the 5.7 s walk. The bag holds 17,100 messages, and an independent
+rosbag2 reader (`rosbags`, not a FormaMech dependency) reads every topic back.
 
 ## How it is computed
 

@@ -437,8 +437,31 @@ def test_soft_soles_are_measured_once_and_used_by_the_stand_and_the_walk(
         )
     )
     assert stand["floor"]["sole"]["receipt_sha256"] == sole["receipt_sha256"]
-    walk = _ok(h.invoke("control.humanoid_walk", {"steps": 2, "soft_soles": True}))
+    refused = h.invoke(
+        "control.humanoid_walk",
+        {"steps": 2, "sensors": True, "sensor_settings": {"encoder_bits": 4}},
+    )
+    assert not refused.ok
+    walk = _ok(
+        h.invoke(
+            "control.humanoid_walk",
+            {
+                "steps": 2,
+                "soft_soles": True,
+                "sensors": True,
+                "sensor_settings": {"seed": 3},
+            },
+        )
+    )
     assert walk["walk"]["walked"] is True
+    # The robot's own sensors read the walk; the bag is saved beside the robot.
+    est = walk["state_estimate"]
+    assert est["sensors"]["seed"] == 3
+    assert est["position"]["peak_error_mm"] < 15.0
+    bag = est["ros2_bag"]
+    assert bag["path"] == "robots/formamech_demo_biped.walk_bag"
+    for name in bag["files"]:
+        assert (tmp_path / bag["path"] / name).is_file()
     assert walk["sole"]["receipt_sha256"] == sole["receipt_sha256"]
     assert (
         walk["floor"]["native"]["normal"]

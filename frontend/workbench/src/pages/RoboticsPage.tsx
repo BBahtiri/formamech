@@ -412,7 +412,8 @@ function YourRobotSteps() {
             steers the capture point and swings each foot in turn. Before every lift-off a step gate checks that the stance
             foot alone can still steer the robot; if it cannot, the robot keeps both feet down and stands instead of
             falling. Add a payload to walk with a load in the hand. Switch on the MuJoCo check to walk on MuJoCo&apos;s floor
-            too and compare. It runs as a background job of one to three minutes.
+            too and compare. Switch on sensors to see what the robot&apos;s own IMU, encoders and ankle force sensors tell it
+            about where it is, and to save them as a ROS 2 bag. It runs as a background job of one to three minutes.
           </>
         }
         initial={{
@@ -423,6 +424,7 @@ function YourRobotSteps() {
           swing_height_mm: 40,
           friction_mu: 0.8,
           mujoco_check: false,
+          sensors: false,
         }}
         runLabel="Walk it"
         view={(r) => (isHumanoidWalk(r) ? <HumanoidWalkView walk={r} /> : null)}
