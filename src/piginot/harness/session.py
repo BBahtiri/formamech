@@ -191,6 +191,19 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "mesh.",
             ("discover.capabilities", "governance.verify_session_ledger"),
         )
+    progress = sys.modules.get("piginot.training.parametric_3d_progress")
+    if progress is not None and isinstance(exc, progress.TrainingStoppedAtTimeLimit):
+        done = exc.progress
+        return (
+            "TRAINING_STOPPED_AT_TIME_LIMIT",
+            "Training stopped before the per-call time limit and kept its progress "
+            f"({done.get('anchors_done', 0)} of {done.get('anchors_total', 0)} FEM "
+            f"anchors, {done.get('epochs_done', 0)} of {done.get('epochs_total', 0)} "
+            "epochs). Only the work that ran was charged. Call the same capability "
+            "again with the same arguments: it continues where it stopped, solves no "
+            "anchor twice and gives the bundle an uninterrupted run would give.",
+            ("surrogate.train_parametric_3d", "governance.verify_session_ledger"),
+        )
     edge = sys.modules.get("piginot.export.c99_edge_distill")
     if edge is not None and isinstance(exc, edge.C99ParityError):
         return (
@@ -328,7 +341,8 @@ class HarnessContext:
         self.require_fem_solves(count)
         self._harness.fem_solves_used += count
 
-    def consume_training_epochs(self, epochs: int) -> None:
+    def require_training_epochs(self, epochs: int) -> None:
+        """Refuse, without spending anything, when ``epochs`` no longer fit."""
         if epochs < 0:
             raise ValueError("training epochs must be nonnegative")
         used = self._harness.training_epochs_used
@@ -341,6 +355,9 @@ class HarnessContext:
             raise ResourceLimitError(
                 f"training epoch budget exhausted: requested {epochs}, used {used}/{cap}"
             )
+
+    def consume_training_epochs(self, epochs: int) -> None:
+        self.require_training_epochs(epochs)
         self._harness.training_epochs_used += epochs
 
     def record_artifact(self, path: Path | str) -> str:
