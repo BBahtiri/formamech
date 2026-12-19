@@ -3,13 +3,16 @@ import { useState } from "react";
 import { ApiError, api } from "../api/client";
 import type { ParametricBundle, ParametricRedTeam } from "../api/types";
 import { Button, CostChip } from "../kit";
-import { useCapability } from "../lib/queries";
+import { useCapability, useJob } from "../lib/queries";
 import { useParametricBundles } from "../lib/bundles";
 import { isRedTeamReport, MAX_EXTRA_DESIGNS, retrainArgs, retrainDesigns, retrainSolves } from "../lib/redTeam";
 import { JobCard } from "./JobCard";
 import { ReferenceSolverNote } from "./ReferenceSolverNote";
 
 import { Result } from "./RedTeamResult";
+
+/** The refusal of a 3D training run that stopped in time and kept its progress. */
+const TRAINING_STOPPED = "TRAINING_STOPPED_AT_TIME_LIMIT";
 
 export { ProbeChart } from "./RedTeamChart";
 
@@ -64,6 +67,10 @@ export function BundleRedTeam({
   const tol = Math.min(1000, Math.max(0.1, Number(tolText) || 25)) / 100;
   const [jobId, setJobId] = useState<string | null>(null);
   const [retrainJob, setRetrainJob] = useState<string | null>(null);
+  // A retrain that stopped before the per-call time limit kept its progress; running
+  // it again with the same arguments continues it.
+  const { data: retrainRun } = useJob(retrainJob);
+  const retrainStopped = retrainRun?.result?.error_code === TRAINING_STOPPED;
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (capability: string, args: Record<string, unknown>, set: (id: string) => void) => {
@@ -119,10 +126,12 @@ export function BundleRedTeam({
       {allowRun && d && n > 0 && manifest && trainCap && used > 0 ? (
         <div className="stack" style={{ gap: 6 }}>
           <div className="row">
-            <Button variant="secondary" disabled={retrainJob !== null} onClick={() => void retrain()}>
-              {n > used
-                ? `Retrain with the ${used} worst of ${n} counterexamples`
-                : `Retrain with the ${n} counterexample${n === 1 ? "" : "s"}`}
+            <Button variant="secondary" disabled={retrainJob !== null && !retrainStopped} onClick={() => void retrain()}>
+              {retrainStopped
+                ? "Continue training"
+                : n > used
+                  ? `Retrain with the ${used} worst of ${n} counterexamples`
+                  : `Retrain with the ${n} counterexample${n === 1 ? "" : "s"}`}
             </Button>
             <CostChip cost={trainCap.cost_class} />
             <span className="muted mono">
@@ -137,6 +146,12 @@ export function BundleRedTeam({
             {solves > 0 ? " It trains against exact FEM, one solve per training design." : ""} Qualify and search it again
             to lift the fences.
           </span>
+          {retrainStopped ? (
+            <span className="muted" data-testid="retrain-stopped">
+              Training stopped before the per-call time limit and kept its progress; only the work that ran was charged.
+              Continue training picks up where it stopped and gives the same surrogate as one uninterrupted run.
+            </span>
+          ) : null}
           {retrainJob ? <JobCard jobId={retrainJob} /> : null}
         </div>
       ) : null}
@@ -175,8 +190,9 @@ export function BundleRedTeam({
               </Button>
               <CostChip cost={cap.cost_class} />
               <span className="muted">
-                Runs as a background job and reserves {budget} FEM solve{budget === 1 ? "" : "s"}. The same tolerance applies to
-                the displacement field, the peak stress and the largest displacement.
+                Runs as a background job and spends at most {budget} FEM solve{budget === 1 ? "" : "s"}, charged as they run. A
+                search that would pass the per-call time limit stops early and continues when you search again. The same
+                tolerance applies to the displacement field, the peak stress and the largest displacement.
               </span>
             </div>
             <ReferenceSolverNote />
