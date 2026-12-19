@@ -4,6 +4,7 @@ import { ApiError, api } from "../api/client";
 import type { Envelope } from "../api/types";
 import { Button, Spinner } from "../kit";
 import { useCapability } from "../lib/queries";
+import type { FormPatch } from "../lib/robotSelection";
 import { ResultView } from "../pages/ResultView";
 import { CapabilityRunner } from "./CapabilityRunner";
 import { JobCard } from "./JobCard";
@@ -34,6 +35,7 @@ export function CapabilityTool({
   example,
   runLabel,
   view,
+  patch,
 }: {
   capability: string;
   title: string;
@@ -42,6 +44,8 @@ export function CapabilityTool({
   example?: { kind: string; field: string };
   runLabel?: string;
   view: (result: unknown) => ReactNode;
+  /** A change the page pushes into the form (for example joints held from the robot's 3D view). */
+  patch?: FormPatch;
 }) {
   const { data: cap } = useCapability(capability);
   const qc = useQueryClient();
@@ -101,6 +105,7 @@ export function CapabilityTool({
           cap={cap}
           initial={{ ...initial, ...filled }}
           {...(runLabel ? { runLabel } : {})}
+          {...(patch ? { patch } : {})}
           onSubmit={(data) => setUsedExample(example !== undefined && examplePath !== null && data[example.field] === examplePath)}
           onResult={(e) => {
             setJobId(null);

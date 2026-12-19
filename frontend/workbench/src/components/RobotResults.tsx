@@ -16,6 +16,7 @@ import {
   viewBounds,
 } from "../lib/robotics";
 import { MultiLineChart } from "./MultiLineChart";
+import { RobotLinkPicker, RobotScene } from "./RobotScene";
 
 const JOINT_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--ink-muted)"];
 const jointColor = (k: number) => JOINT_COLORS[k % JOINT_COLORS.length] ?? "var(--ink-muted)";
@@ -185,7 +186,7 @@ export function RobotImportView({ result }: { result: RobotImport }) {
             />
           ) : null}
         </div>
-        <RobotFigure layers={[{ drawing: result.home_drawing, style: "pose" }]} label="the robot at its home pose" />
+        <RobotLinkPicker result={result} />
         <table className="table" aria-label="Joints of the robot">
           <thead>
             <tr>
@@ -305,7 +306,12 @@ export function RobotPoseView({ result }: { result: RobotPose }) {
           />
           <SelfCollisionStat sc={result.self_collision} />
         </div>
-        <RobotFigure layers={[{ drawing: result.drawing, style: "pose" }]} label="the robot at this pose" />
+        <RobotScene
+          drawing={result.drawing}
+          robotFile={result.robot_file}
+          modelSha={result.robot_file_model_sha256 ?? result.model_sha256}
+          label="the robot at this pose"
+        />
         <table className="table" aria-label="Joints at this pose">
           <thead>
             <tr>
@@ -820,8 +826,12 @@ export function RobotGripView({ grip }: { grip: RobotGrip }) {
             />
           ) : null}
         </div>
-        <RobotFigure
-          layers={[{ drawing: grip.drawing, style: "pose" }]}
+        <RobotScene
+          drawing={grip.drawing}
+          robotFile={grip.robot_file}
+          modelSha={grip.robot_file_model_sha256 ?? grip.model_sha256}
+          roles={Object.fromEntries(grip.contacts.map((c) => [c.link, "contact" as const]))}
+          markers={grip.contacts.map((c) => c.position_mm)}
           sphere={{ center_mm: grip.object.center_mm, radius_mm: grip.object.radius_mm }}
           label="the robot and the object it holds"
         />

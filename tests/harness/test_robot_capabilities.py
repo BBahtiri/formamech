@@ -51,6 +51,11 @@ def test_an_imported_robot_is_saved_once_and_every_later_step_uses_it(
     assert saved["model_sha256"] == imported["model_sha256"]
     assert imported["summary"]["dof"] == 6
     assert len(imported["home_drawing"]["segments"]) == 7
+    view = imported["visual"]
+    assert view["visual_file"] == "robots/formamech_demo_arm.visual.json"
+    saved_view = json.loads((tmp_path / view["visual_file"]).read_text())
+    assert saved_view["schema"] == "formamech.robot-visual-v1"
+    assert saved_view["sha256"] == view["sha256"] and view["links_drawn"] == 7
 
     pose = _ok(h.invoke("robotics.robot_pose", {"payload_kg": 1.0}))
     assert pose["model_sha256"] == imported["model_sha256"]
@@ -109,6 +114,19 @@ def test_the_meshed_part_is_mounted_with_its_mass_and_kept_in_the_robot_file(
     pose = _ok(h.invoke("robotics.robot_pose", {}))
     assert pose["drawing"]["mounted_parts"] == ["formamech_part"]
     assert pose["model_sha256"] == mounted["model_sha256"]
+    # The 3D view file gets the part's own surface, in place of the box the model keeps for it.
+    assert mounted["visual_file"] == "robots/formamech_demo_arm.visual.json"
+    visual = json.loads((tmp_path / mounted["visual_file"]).read_text(encoding="utf-8"))
+    part = visual["links"]["formamech_part"][0]
+    assert part["source"] == "mounted part" and part["kind"] == "mesh"
+    corners = [
+        part["vertices_mm"][i : i + 3] for i in range(0, len(part["vertices_mm"]), 3)
+    ]
+    assert max(c[0] for c in corners) - min(c[0] for c in corners) == pytest.approx(
+        100.0
+    )
+    assert "base_link" in visual["links"]
+    assert set(pose["drawing"]["link_rotations"]) == set(pose["drawing"]["links"])
 
 
 def test_mounting_without_a_meshed_part_points_to_the_geometry_page(
@@ -245,6 +263,10 @@ def test_collision_meshes_uploaded_with_the_robot_are_read_and_the_mpc_keeps_it_
     base = next(lk for lk in saved["links"] if lk["name"] == "base")
     assert base["collision"][0]["kind"] == "capsule"
     assert base["collision"][0]["mesh_file"] == "meshes/post.stl"
+    # The 3D view draws the post from the mesh file itself, thinned only if it is large.
+    view = json.loads((tmp_path / imported["visual"]["visual_file"]).read_text())
+    assert imported["visual"]["missing_meshes"] == []
+    assert any(sh["kind"] == "mesh" for sh in view["links"]["base"])
     pose = _ok(h.invoke("robotics.robot_pose", {"joint_positions": [0, -150]}))
     assert pose["self_collision"]["in_collision"] is True
     args = {

@@ -257,9 +257,58 @@ export interface RobotSegment {
 
 export interface RobotDrawing {
   links: Record<string, number[]>;
+  /** World rotation of each link frame, row-major 3x3 (absent in results saved before the 3D view). */
+  link_rotations?: Record<string, number[]>;
   segments: RobotSegment[];
   mounted_parts: string[];
 }
+
+/** One shape of a link in the 3D view file (robots/<name>.visual.json), in the link frame, mm. */
+export type RobotVisualShape =
+  | {
+      kind: "box" | "sphere" | "cylinder" | "capsule" | "ellipsoid";
+      source: string;
+      rotation: number[];
+      position_mm: number[];
+      /** sphere: radius; cylinder, capsule: radius and length; box: full sizes; ellipsoid: semi-axes. */
+      size_mm: number[];
+    }
+  | {
+      kind: "mesh";
+      source: string;
+      mesh_file: string;
+      source_triangles: number;
+      vertices_mm: number[];
+      triangles: number[];
+    };
+
+export interface RobotVisual {
+  schema: "formamech.robot-visual-v1";
+  robot: string;
+  links: Record<string, RobotVisualShape[]>;
+  source_triangles: number;
+  triangles: number;
+  missing_meshes: string[];
+  unreadable_meshes: string[];
+  sha256: string;
+}
+
+export interface RobotVisualSummary {
+  visual_file: string;
+  links_drawn: number;
+  triangles: number;
+  source_triangles: number;
+  missing_meshes: string[];
+  unreadable_meshes: string[];
+  sha256: string;
+}
+
+/** The 3D view file saved next to a robot file. */
+export const visualFileFor = (robotFile: string): string =>
+  `${robotFile.endsWith(".robot.json") ? robotFile.slice(0, -".robot.json".length) : robotFile}.visual.json`;
+
+export const isRobotVisual = (r: unknown): r is RobotVisual =>
+  typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === "formamech.robot-visual-v1";
 
 export interface RobotJointSummary {
   name: string;
@@ -299,6 +348,8 @@ export interface RobotImport {
   self_collision?: RobotSelfCollisionChecks;
   /** Whether torques and MPC can run: every moving joint has to carry some mass. */
   dynamics: { ready: boolean; massless_links: string[] };
+  /** The shapes the 3D view draws, saved next to the robot file. */
+  visual?: RobotVisualSummary;
 }
 
 export interface RobotLimitRow {
@@ -331,6 +382,9 @@ export interface RobotSelfCollision extends RobotSelfCollisionChecks {
 
 export interface RobotPose {
   schema: "formamech.robot-pose-v1";
+  /** The saved robot the check ran on (set by the harness). */
+  robot_file?: string;
+  robot_file_model_sha256?: string;
   robot: string;
   model_sha256: string;
   receipt_sha256: string;
@@ -363,6 +417,8 @@ export interface RobotMount {
   schema: "formamech.robot-mounted-part-v1";
   link: string;
   parent_link: string;
+  /** The 3D view file, now with the part's surface (set by the harness). */
+  visual_file?: string;
   mesh_sha256: string;
   density_kg_m3: number;
   volume_mm3: number;
@@ -549,6 +605,8 @@ export type RobotGripTactile =
 
 export interface RobotGrip {
   schema: "formamech.robot-grasp-check-v1";
+  robot_file?: string;
+  robot_file_model_sha256?: string;
   robot: string;
   model_sha256: string;
   receipt_sha256: string;

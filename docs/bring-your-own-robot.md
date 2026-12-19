@@ -160,6 +160,26 @@ Change a link's mass in the file MuJoCo reads by a fifth and the paths part by m
 degree, so the check notices a robot computed differently. Agreement is numerical evidence that
 both compute the robot file's dynamics the same way, not a check against the real robot.
 
+## Seeing the robot in 3D and picking links
+
+The import also saves `robots/<name>.visual.json` next to the robot file: each link's drawing
+shapes (box, sphere, cylinder, capsule, ellipsoid) in mm, and each mesh read from beside the robot
+file, inside the project, thinned by vertex clustering to about 60,000 triangles for the whole
+robot (the G1's 383,000 become about 46,000 in under 3 s). A link whose meshes are missing is
+drawn with its collision shapes, and the import result lists the missing files. A part mounted from
+the Geometry page is drawn with its own surface. The thinned meshes are only for looking; the
+clearance checks keep using the collision capsules.
+
+Every result that draws the robot now carries the rotation of each link (`link_rotations` in the
+`drawing`), so the Workbench shows the import, the pose check and the grip check in a 3D view you
+can turn, next to the side and top views. After an import you can pick a link in the 3D view, or in
+the list under it, and
+
+- use it as a grip contact: the grip check's `contacts` are filled in, and
+- hold the joint that moves it: the pose check, reach, MPC and grip check get `locked_joints`,
+  with the joint held at zero (or the nearest end of its range), and their joint-position lists are
+  re-ordered for the joints that still move.
+
 ## Checking a grip
 
 `robotics.robot_grasp_check` answers whether the robot, at a pose, holds an object it touches at
