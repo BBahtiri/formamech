@@ -4,6 +4,7 @@ import { formatNumber } from "../lib/run";
 import { type HumanoidWalk, type HumanoidWalkRun, downloadText, toCsv } from "../lib/robotics";
 import { MultiLineChart } from "./MultiLineChart";
 import { RobotScene } from "./RobotScene";
+import { soleLine } from "./SolePadView";
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const mm = (m: number) => formatNumber(m * 1000);
@@ -257,6 +258,9 @@ export function HumanoidWalkView({ walk }: { walk: HumanoidWalk }) {
           of lean, {formatNumber(walk.fall_limits.max_slip_mm)} mm of stance-foot slip or the pelvis below{" "}
           {Math.round(walk.fall_limits.min_height_fraction * 100)}% of its height. Floor friction coefficient{" "}
           {formatNumber(walk.floor.friction_mu)} at {walk.contact_points.length} sole points.
+          {walk.sole
+            ? ` ${soleLine(walk.sole.pad, Number(walk.floor.native.peak_depth_mm ?? 0), "at most during the walk")}`
+            : null}
         </p>
         <div className="row">
           <Button

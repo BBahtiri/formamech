@@ -5,10 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { HumanoidWalkView, walkVerdict } from "../components/HumanoidWalkView";
 import { capabilityLabel } from "../lib/labels";
-import { type HumanoidWalk, type RobotDrawing, isHumanoidWalk } from "../lib/robotics";
+import { type HumanoidWalk, type RobotDrawing, type SolePad, isHumanoidWalk } from "../lib/robotics";
 import { runsAsJob } from "../lib/run";
 // A real control.humanoid_walk output on the demo biped (tests/robotics/test_humanoid_walk.py keeps it current).
 import fixture from "./humanoidWalk.fixture.json";
+import soleFixture from "./solePad.fixture.json";
 
 // WebGL is not available in jsdom: the viewer is replaced by its links, with their roles.
 vi.mock("../components/RobotViewer3D", () => ({
@@ -26,6 +27,7 @@ beforeEach(() => {
 });
 
 const walk = fixture as unknown as HumanoidWalk;
+const sole = soleFixture as unknown as SolePad;
 
 const wrap = (node: React.ReactNode) =>
   render(
@@ -90,5 +92,23 @@ describe("humanoid walk", () => {
       tone: "refused",
       detail: "at 1.9 s: the base tilted past 45 degrees",
     });
+  });
+
+  it("a walk on soft soles says how far the pad was pressed", () => {
+    const base = walk;
+    const onSoles: HumanoidWalk = {
+      ...base,
+      floor: { ...base.floor, native: { ...base.floor.native, peak_depth_mm: 0.2812 } },
+      sole: {
+        pad: sole.pad,
+        patch_mm: sole.patch_mm,
+        law: sole.law,
+        damping_n_s_per_m: sole.law.damping_n_s_per_m,
+        one_foot_sink_mm: sole.one_foot_sink_mm,
+        receipt_sha256: sole.receipt_sha256,
+      },
+    };
+    wrap(<HumanoidWalkView walk={onSoles} />);
+    expect(screen.getByText(/On soft soles: 8 mm of pad at 0.5 MPa, sinking 0.2812 mm at most during the walk\./)).toBeInTheDocument();
   });
 });

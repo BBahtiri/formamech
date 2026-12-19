@@ -295,6 +295,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "control.robot_reach_clik",
                 "control.robot_mpc_track",
                 "robotics.robot_grasp_check",
+                "robotics.sole_pad",
                 "control.humanoid_stand",
                 "control.humanoid_walk",
             ],

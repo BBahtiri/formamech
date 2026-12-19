@@ -710,7 +710,22 @@ export interface HumanoidStand {
   duration_s: number;
   dt_s: number;
   push: { link: string; force_n: number[]; point_mm: number[]; start_s: number; duration_s: number; impulse_n_s: number } | null;
-  floor: { stiffness_n_per_m: number; damping_n_s_per_m: number; friction_mu: number; smoothing_m_per_s: number };
+  floor: {
+    stiffness_n_per_m: number;
+    damping_n_s_per_m: number;
+    friction_mu: number;
+    smoothing_m_per_s: number;
+    /** The soft soles the robot stood on (soft_soles), or null on bare feet. */
+    sole: {
+      pad: SolePadSpec;
+      patch_mm: number[];
+      law: SoleLawDoc;
+      standing_load_n: number;
+      standing_sink_mm: number;
+      linearised: string;
+      receipt_sha256: string;
+    } | null;
+  };
   fall_limits: { min_height_fraction: number; max_tilt_deg: number; max_slip_mm: number; max_foot_tilt_deg: number };
   initial_drawing: RobotDrawing;
   balance: HumanoidStandRun;
@@ -812,6 +827,15 @@ export interface HumanoidWalk {
   payload: { link: string; mass_kg: number; offset_mm: number[] } | null;
   dt_s: number;
   floor: { friction_mu: number; native: Record<string, string | number> };
+  /** The soft soles the walk stood on (soft_soles), or null on bare feet. */
+  sole: {
+    pad: SolePadSpec;
+    patch_mm: number[];
+    law: SoleLawDoc;
+    damping_n_s_per_m: number;
+    one_foot_sink_mm: number;
+    receipt_sha256: string;
+  } | null;
   safety: { gate_mm: number; dcm_gain: number; support_margin_mm: number; backup: string };
   fall_limits: { min_height_fraction: number; max_tilt_deg: number; max_slip_mm: number; max_foot_tilt_deg: number };
   initial_drawing: RobotDrawing;
@@ -819,6 +843,53 @@ export interface HumanoidWalk {
   mujoco?: HumanoidWalkRun;
   locked_joints?: { joint: string; position: number; unit: string }[];
   wall_time_s: number;
+  scope: string;
+}
+
+/** The sole pad law robotics.sole_pad measured with the contact FEM, as stand and walk report it. */
+export interface SoleLawDoc {
+  form: string;
+  a_n_per_mm: number;
+  b_n_per_mm2: number;
+  fit_max_error: number;
+  valid_to_depth_mm: number;
+  damping_n_s_per_m: number;
+}
+
+export interface SolePadSpec {
+  thickness_mm: number;
+  youngs_modulus_mpa: number;
+  poisson_ratio: number;
+  damping_ratio: number;
+}
+
+/** robotics.sole_pad: how hard a sole pad under the feet pushes back, from FEM. */
+export interface SolePad {
+  schema: "formamech.sole-pad-v1";
+  robot: string;
+  robot_file?: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  sole_file: string;
+  material_source: string;
+  pad: SolePadSpec;
+  patch_mm: number[];
+  feet: string[];
+  points_per_foot: number;
+  mass_kg: number;
+  fem: {
+    capability: string;
+    element: string;
+    floor: string;
+    cases: { depth_mm: number; force_n: number; peak_von_mises_mpa: number; fem_wall_time_s: number }[];
+    fem_solves: number;
+    wall_time_s: number;
+  };
+  law: SoleLawDoc;
+  one_foot_load_n: number;
+  one_foot_sink_mm: number;
+  stiffness_at_load_n_per_mm: number;
+  confinement_factor: number;
   scope: string;
 }
 
@@ -833,6 +904,7 @@ export const isRobotMpc = (r: unknown): r is RobotMpc => hasSchema(r, "formamech
 export const isRobotGrip = (r: unknown): r is RobotGrip => hasSchema(r, "formamech.robot-grasp-check-v1");
 export const isHumanoidStand = (r: unknown): r is HumanoidStand => hasSchema(r, "formamech.humanoid-stand-v1");
 export const isHumanoidWalk = (r: unknown): r is HumanoidWalk => hasSchema(r, "formamech.humanoid-walk-v1");
+export const isSolePad = (r: unknown): r is SolePad => hasSchema(r, "formamech.sole-pad-v1");
 
 /** The robot's joint segments projected onto one plane: pairs of 2D points per segment. */
 export function projectSegments(drawing: RobotDrawing, a: number, b: number): [number, number][][] {

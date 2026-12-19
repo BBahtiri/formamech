@@ -7,7 +7,7 @@ kinematics, masses and limits, and with the part you designed in FormaMech mount
 
 ## The steps
 
-All eight are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
+All nine are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
 CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same code.
 
 | Capability | What it does |
@@ -18,6 +18,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
 | `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. |
 | `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
+| `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
 | `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
 | `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. See [Walking a humanoid](#walking-a-humanoid). |
 
@@ -272,6 +273,39 @@ planned ones for a step; the run reports what the plant did. Only the contact po
 floor, the links do not collide with each other, there is no joint friction, the native plant
 does not enforce joint ranges (MuJoCo does), and the floor is flat. These are numbers from the robot file, not a validation of the real
 robot's balance.
+
+## Soft soles
+
+A humanoid's feet rarely meet the floor bare: a pad of rubber or foam a few millimetres thick sits
+under the sole. `robotics.sole_pad` (module `piginot.robotics.soft_sole`) measures how hard that pad
+pushes back with the finite-strain contact FEM of the tactile pad (`fem.solve_sdf_contact_3d`,
+quadratic tetrahedra, compressible neo-Hookean, the pad bonded to the foot). Each sole point carries
+an equal patch of the rectangle its foot's points span; a rigid flat floor wider than the patch
+presses it at 2, 5, 10 and 20% of the pad's thickness (4 FEM solves), and `F = a d + b d^2` is
+fitted through the four forces. How stiff a pad is depends on its shape as much as on its material:
+a thin pad of nearly incompressible rubber is held at its faces and cannot bulge, so it is several
+times stiffer than `E A / h`, and the report gives that factor. It also gives how far the pad sinks
+with the robot's whole weight on one foot, and refuses a pad that would compress more than 20%
+there, past what the law is measured to. The damping is `2 zeta sqrt(k m)` for the stated
+`damping_ratio`, with `k` the pad's stiffness at that load and `m` the robot's mass shared over the
+foot's points. The pad's material can come from the design brief (`pad_from_design_brief`).
+
+The law is saved beside the robot (`robots/<name>.sole.json`), and `control.humanoid_stand` and
+`control.humanoid_walk` stand and walk on it with `soft_soles`; a law measured for other feet or
+sole points is refused. On the walk's floor each sole point's normal row becomes the pad's force at
+its depth, linearised over the step, with its damping, as a soft constraint in the impulse QP; the
+result reports how far the floor pressed into the pad at most (`peak_depth_mm`). The stand's spring
+floor takes the pad's secant stiffness at the standing load per point. Only the normal direction
+is soft: the soles grip with Coulomb friction and no tangential give, and the pad's own mass and rate
+dependence are left out. MuJoCo, when it runs, keeps its own contact softness, and its result says so.
+
+On the G1 (35 kg, four points per foot, an 85 x 30 mm patch each), a 6 mm rubber pad at 3 MPa
+sinks 0.035 mm with the whole weight on one foot, at 2489 N/mm per point, 1.9 times stiffer than
+`E A / h`. An 8 mm foam pad at 0.5 MPa sinks 0.30 mm at 302 N/mm, 1.7 times `E A / h`; the four FEM
+solves take about 11 s. On the foam pad the G1 walks the same four 60 mm steps, 180.3 mm, with
+every landing within 1.5 mm of its foothold (9.7 mm on the bare floor), the stance feet sliding 0.18
+mm and the most loaded joint at 66% of its effort limit (its limit on the bare floor); the floor
+presses at most 0.63 mm into the pad.
 
 ## Walking a humanoid
 

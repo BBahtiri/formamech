@@ -23,7 +23,8 @@ import {
 import { SafetyExplorer } from "../components/SafetyExplorer";
 import { HumanoidStandView } from "../components/HumanoidStandView";
 import { HumanoidWalkView } from "../components/HumanoidWalkView";
-import { isHumanoidStand, isHumanoidWalk, isRobotGrip, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
+import { SolePadView } from "../components/SolePadView";
+import { isHumanoidStand, isHumanoidWalk, isRobotGrip, isSolePad, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
@@ -360,9 +361,25 @@ function YourRobotSteps() {
         view={(r) => (isRobotGrip(r) ? <RobotGripView grip={r} /> : null)}
       />
       <CapabilityTool
+        capability="robotics.sole_pad"
+        title="8. Give the feet soft soles"
+        intro={
+          <>
+            Optional, for a humanoid: a pad of rubber or foam bonded under each foot. The contact FEM presses the patch of
+            sole around one contact point at four depths and fits how hard it pushes back; a thin pad of nearly
+            incompressible rubber is several times stiffer than its modulus alone suggests, because it cannot bulge. The law
+            is saved beside the robot, and steps 9 and 10 stand and walk on it when you switch on soft soles. The pad&apos;s
+            material can come from the design brief. Spends 4 FEM solves, about 15 to 30 seconds.
+          </>
+        }
+        initial={{ thickness_mm: 6, youngs_modulus_mpa: 3, poisson_ratio: 0.45, damping_ratio: 0.3 }}
+        runLabel="Measure the soles"
+        view={(r) => (isSolePad(r) ? <SolePadView sole={r} /> : null)}
+      />
+      <CapabilityTool
         capability="control.humanoid_stand"
         {...(holds ? { patch: holds } : {})}
-        title="8. Stand a humanoid on its own feet"
+        title="9. Stand a humanoid on its own feet"
         intro={
           <>
             For a humanoid: import the built-in demo biped in step 1, or a G1 or H1 with fix floating base on. Its pelvis
@@ -387,10 +404,10 @@ function YourRobotSteps() {
       <CapabilityTool
         capability="control.humanoid_walk"
         {...(holds ? { patch: holds } : {})}
-        title="9. Walk a humanoid"
+        title="10. Walk a humanoid"
         intro={
           <>
-            The same humanoid as in step 8 takes a few steps forward on a flat floor. The legs bend a little first, then a
+            The same humanoid as in step 9 takes a few steps forward on a flat floor. The legs bend a little first, then a
             footstep plan and a centre-of-mass path from ZMP preview control drive the whole-body balance controller, which
             steers the capture point and swings each foot in turn. Before every lift-off a step gate checks that the stance
             foot alone can still steer the robot; if it cannot, the robot keeps both feet down and stands instead of
@@ -412,7 +429,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="export.robot_model"
-        title="10. Export the robot to MuJoCo, Isaac and ROS"
+        title="11. Export the robot to MuJoCo, Isaac and ROS"
         intro={
           <>
             Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
@@ -427,7 +444,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="export.ros2_robot_safety_package"
-        title="11. Generate a ROS 2 safety node"
+        title="12. Generate a ROS 2 safety node"
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside
