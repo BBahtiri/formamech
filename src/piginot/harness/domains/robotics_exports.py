@@ -3,6 +3,9 @@
 * ``robotics.part_interface_stiffness`` measures the 6x6 stiffness of the meshed part between the
   faces the design brief holds and the faces it loads (FEM, one factorisation, six load cases),
   and its six-spring model at the elastic centre. Saved as ``robots/part_stiffness.json``.
+* ``robotics.reduce_flexible_part`` reduces the part to a flexible body (Craig-Bampton: its two
+  rigid interfaces and the modes below a cutoff, checked against the full mesh). Saved as
+  ``robots/part_flexible.json``.
 * ``export.robot_model`` writes the robot imported with ``robotics.import_robot`` (with the part
   mounted on it, rigid or on its springs), or the part on its own, as URDF, MJCF and OpenUSD with
   physics, and checks the URDF and MJCF by reading them back.
@@ -31,6 +34,7 @@ from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 PART_STIFFNESS_FILE = f"{ROBOTS_DIR}/part_stiffness.json"
+PART_FLEXIBLE_FILE = f"{ROBOTS_DIR}/part_flexible.json"
 _WORKSPACE_ARG = {
     "type": "string",
     "description": "3D workspace of the part. Default: the one used last.",
@@ -63,6 +67,46 @@ def _mesh_and_sha(ctx: HarnessContext, ws: Any) -> tuple[Any, str]:
     return mesh, sha
 
 
+def _faces_and_material(
+    args: Mapping[str, Any], ws: Any
+) -> tuple[Any, dict[str, tuple[str, ...]], list[str], float, float]:
+    """Held faces, loaded faces and the elastic material: given, or from the design brief."""
+    from piginot.ui.workbench_3d.brief_3d import load_design_brief
+
+    loaded = load_design_brief(ws)
+    brief = loaded[0] if loaded is not None else None
+    held: dict[str, tuple[str, ...]] = {}
+    iface: list[str] = []
+    if "held_faces" in args or "interface_faces" in args:
+        held = {str(t): ("x", "y", "z") for t in args.get("held_faces", [])}
+        iface = [str(t) for t in args.get("interface_faces", [])]
+    elif brief is not None:
+        for face in brief.faces:
+            if face.role == "clamped":
+                held[face.face_tag] = ("x", "y", "z")
+            elif face.role == "supported":
+                held[face.face_tag] = tuple(face.fixed or ())
+            elif face.role == "loaded":
+                iface.append(face.face_tag)
+    if not held or not iface:
+        raise ValueError(
+            "say which faces hold the part and which carry the load: state the design "
+            "brief on the Geometry page (cad.set_design_brief_3d), or give held_faces and "
+            "interface_faces"
+        )
+    e_mod = args.get("youngs_modulus_mpa")
+    nu = args.get("poisson_ratio")
+    if e_mod is None or nu is None:
+        if brief is None:
+            raise ValueError(
+                "give youngs_modulus_mpa and poisson_ratio, or state a design brief with "
+                "a material on the Geometry page"
+            )
+        e_mod = brief.material.youngs_modulus_mpa if e_mod is None else e_mod
+        nu = brief.material.poisson_ratio if nu is None else nu
+    return loaded, held, iface, float(e_mod), float(nu)
+
+
 def load_part_compliance(ctx: HarnessContext, mesh_sha256: str) -> Any:
     """The saved part stiffness as a spring record, refused when it belongs to another mesh."""
     from piginot.robotics.robot_runs import part_compliance_from_stiffness
@@ -84,54 +128,40 @@ def load_part_compliance(ctx: HarnessContext, mesh_sha256: str) -> Any:
     )
 
 
+def load_part_flexible(ctx: HarnessContext, mesh_sha256: str) -> dict[str, Any]:
+    """The saved reduced flexible body, refused when it belongs to another mesh."""
+    path = ctx.resolve_path(PART_FLEXIBLE_FILE)
+    if not path.is_file():
+        raise FileNotFoundError(
+            "no flexible body of the part in this project yet: run "
+            "robotics.reduce_flexible_part first"
+        )
+    doc: dict[str, Any] = json.loads(path.read_bytes().decode("utf-8"))
+    if str(doc.get("mesh_sha256", "")) != mesh_sha256:
+        raise ValueError(
+            "the saved flexible body was reduced from another mesh of the part; run "
+            "robotics.reduce_flexible_part again on the current mesh"
+        )
+    return doc
+
+
 def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
     def _stiffness(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.contracts.canonical import canonical_json_bytes
         from piginot.fem.interface_stiffness_3d import interface_stiffness_6x6
-        from piginot.ui.workbench_3d.brief_3d import load_design_brief
 
         ws = _workspace(ctx, args)
         mesh, mesh_sha = _mesh_and_sha(ctx, ws)
         if str(getattr(mesh.unit, "value", mesh.unit)).lower() != "mm":
             raise ValueError("the part mesh must be in millimetres")
-        loaded = load_design_brief(ws)
-        brief = loaded[0] if loaded is not None else None
-        held: dict[str, tuple[str, ...]] = {}
-        iface: list[str] = []
-        if "held_faces" in args or "interface_faces" in args:
-            held = {str(t): ("x", "y", "z") for t in args.get("held_faces", [])}
-            iface = [str(t) for t in args.get("interface_faces", [])]
-        elif brief is not None:
-            for face in brief.faces:
-                if face.role == "clamped":
-                    held[face.face_tag] = ("x", "y", "z")
-                elif face.role == "supported":
-                    held[face.face_tag] = tuple(face.fixed or ())
-                elif face.role == "loaded":
-                    iface.append(face.face_tag)
-        if not held or not iface:
-            raise ValueError(
-                "say which faces hold the part and which carry the load: state the design "
-                "brief on the Geometry page (cad.set_design_brief_3d), or give held_faces and "
-                "interface_faces"
-            )
-        e_mod = args.get("youngs_modulus_mpa")
-        nu = args.get("poisson_ratio")
-        if e_mod is None or nu is None:
-            if brief is None:
-                raise ValueError(
-                    "give youngs_modulus_mpa and poisson_ratio, or state a design brief with "
-                    "a material on the Geometry page"
-                )
-            e_mod = brief.material.youngs_modulus_mpa if e_mod is None else e_mod
-            nu = brief.material.poisson_ratio if nu is None else nu
+        loaded, held, iface, e_mod, nu = _faces_and_material(args, ws)
         ctx.consume_fem_solves(1)
         result = interface_stiffness_6x6(
             mesh,
             held_faces=held,
             interface_faces=tuple(iface),
-            youngs_modulus_mpa=float(e_mod),
-            poisson_ratio=float(nu),
+            youngs_modulus_mpa=e_mod,
+            poisson_ratio=nu,
         )
         doc = result.document()
         doc.update(
@@ -207,6 +237,160 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
         _stiffness,
     )
 
+    def _flexible(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.contracts.canonical import canonical_json_bytes
+        from piginot.fem.craig_bampton_3d import craig_bampton_reduce
+
+        ws = _workspace(ctx, args)
+        mesh, mesh_sha = _mesh_and_sha(ctx, ws)
+        if str(getattr(mesh.unit, "value", mesh.unit)).lower() != "mm":
+            raise ValueError("the part mesh must be in millimetres")
+        loaded, held, iface, e_mod, nu = _faces_and_material(args, ws)
+        density = part_density_kg_m3(args, ws)
+        partial = sorted(t for t, comps in held.items() if len(comps) < 3)
+        ctx.consume_fem_solves(1)
+        body = craig_bampton_reduce(
+            mesh,
+            mount_faces=tuple(held),
+            tool_faces=tuple(iface),
+            youngs_modulus_mpa=e_mod,
+            poisson_ratio=nu,
+            density_t_per_mm3=density * 1.0e-12,  # kg/m^3 to t/mm^3
+            cutoff_hz=float(args.get("cutoff_hz", 1000.0)),
+            tolerance=float(args.get("tolerance", 0.01)),
+            max_modes=int(args.get("max_modes", 40)),
+        )
+        doc = body.document()
+        notes: list[str] = []
+        if partial:
+            notes.append(
+                f"{', '.join(partial)}: supported in the brief (held in some directions only), "
+                "held rigid in all six here as part of the mount interface"
+            )
+        if body.verdict == "ESCALATED":
+            notes.append(
+                f"{body.n_modes} modes did not bring every frequency below {body.cutoff_hz:g} Hz "
+                f"within {100 * body.tolerance:g} % of the full mesh: use the full model's "
+                "frequencies listed here, lower the cutoff, or raise max_modes; exports refuse "
+                "this body"
+            )
+        doc.update(
+            {
+                "mount_faces": sorted(held),
+                "tool_faces": sorted(iface),
+                "material": {
+                    "youngs_modulus_mpa": e_mod,
+                    "poisson_ratio": nu,
+                    "density_kg_m3": density,
+                },
+                "notes": notes,
+                "mesh_sha256": mesh_sha,
+                "workspace_dir": ctx.relative_path(ws.root),
+                "brief_sha256": loaded[0].brief_sha256 if loaded is not None else None,
+                "frame": "the part's mesh frame (the mounted part's link frame), in m",
+                "claim_level": "numerical",
+                "scope": (
+                    "Craig-Bampton reduction of the small-strain linear-elastic FEM of the meshed "
+                    "part, with the held faces moving as one rigid mount interface and the loaded "
+                    "faces as one rigid tool interface. The reduced frequencies with the mount "
+                    "held are checked against the full mesh's up to the cutoff. Numerical "
+                    "verification of the discrete model only; mesh convergence is not checked "
+                    "here, and nothing is validated against a physical test."
+                ),
+            }
+        )
+        doc["receipt_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+        out = ctx.resolve_path(PART_FLEXIBLE_FILE)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(canonical_json_bytes(doc))
+        ctx.set_receipt(str(doc["receipt_sha256"]))
+        summary = {k: v for k, v in doc.items() if k not in ("stiffness", "mass")}
+        summary["size"] = body.size
+        summary["files"] = [ctx.record_artifact(out)]
+        return summary
+
+    reg.register(
+        CapabilitySpec(
+            name="robotics.reduce_flexible_part",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Reduce your part to a flexible body for multibody simulators (Craig-Bampton).",
+            description=(
+                "Reduces the part meshed on the Geometry page to a flexible body: the faces the "
+                "design brief clamps or supports are the mount interface, the loaded faces the "
+                "tool interface, each rigid with six coordinates, plus the part's normal modes "
+                "with both held (Craig-Bampton). Modes are added until every natural frequency "
+                "below cutoff_hz with the mount held is within the tolerance of the full mesh's; "
+                "if max_modes is not enough the body is refused (ESCALATED) and the full mesh's "
+                "frequencies are given instead. Also gives the frequencies of the six-spring "
+                "model, to show what the lumped springs miss. Saved as "
+                "robots/part_flexible.json for export.robot_model (flexible), which writes it "
+                "for Simscape Multibody's Reduced Order Flexible Solid."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "workspace_dir": _WORKSPACE_ARG,
+                    "cutoff_hz": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 1.0e6,
+                        "default": 1000.0,
+                        "description": (
+                            "Highest frequency the body must get right, in Hz: above what the "
+                            "robot's drives and contacts excite."
+                        ),
+                    },
+                    "tolerance": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 0.2,
+                        "default": 0.01,
+                        "description": "Allowed relative error of each frequency below the cutoff.",
+                    },
+                    "max_modes": {
+                        "type": "integer",
+                        "minimum": 4,
+                        "maximum": 100,
+                        "default": 40,
+                    },
+                    "youngs_modulus_mpa": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "description": "Default: the design brief's material.",
+                    },
+                    "poisson_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.49,
+                        "description": "Default: the design brief's material.",
+                    },
+                    "density_kg_m3": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 30000.0,
+                        "description": "Default: the design brief's material.",
+                    },
+                    "held_faces": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 64,
+                        "description": "Mount face tags. Default: from the design brief.",
+                    },
+                    "interface_faces": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 64,
+                        "description": "Tool face tags. Default: from the design brief.",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            tags=("robotics", "fem", "modal", "flexible", "craig-bampton", "interop"),
+        ),
+        _flexible,
+    )
+
     def _export(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.robotics.newton_scenarios import part_arrays_from_mesh
         from piginot.robotics.robot_export import (
@@ -218,6 +402,7 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
 
         formats = tuple(str(f) for f in args.get("formats", EXPORT_FORMATS))
         surface: PartSurface | None = None
+        flexible: dict[str, Any] | None = None
         robot_file: Path | None = None
         if args.get("part_only", False):
             ws = _workspace(ctx, args)
@@ -242,6 +427,8 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
             )
             surface = PartSurface(nodes_mm, tris)
             source = "part"
+            if args.get("flexible", False):
+                flexible = load_part_flexible(ctx, mesh_sha)
         else:
             model, path = _load_model(ctx, args)
             robot_file = path
@@ -257,6 +444,13 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
                     if sha == part.mesh_sha256:
                         nodes_mm, _, tris = part_arrays_from_mesh(mesh)
                         surface = PartSurface(nodes_mm, tris)
+                if args.get("flexible", False):
+                    flexible = load_part_flexible(ctx, part.mesh_sha256)
+            elif args.get("flexible", False):
+                raise ValueError(
+                    "flexible needs a part on the robot: mount it with "
+                    "robotics.mount_part_on_robot, or export it with part_only"
+                )
         out_dir = ctx.resolve_path(
             str(args.get("output_dir", f"exports/robots/{_safe_name(model.name)}"))
         )
@@ -268,6 +462,7 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
             formats=formats,
             part_surface=surface,
             damping_ratio=float(args.get("damping_ratio", 0.05)),
+            flexible_body=flexible,
             extra_notes=drive_export_notes(ctx, model, robot_file),
         )
         manifest["source"] = source
@@ -293,8 +488,11 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
                 "damping and effort limits, the part's surface as an STL mesh. A part mounted as "
                 "compliant hangs on six springs from its FEM interface stiffness (MJCF and USD; "
                 "URDF cannot carry springs and says so). With part_only the part is exported on "
-                "its own, held by a fixed mount. URDF and MJCF are read back and their mass "
-                "matrix and gravity torques compared with the model."
+                "its own, held by a fixed mount. With flexible, the part's reduced flexible body "
+                "from robotics.reduce_flexible_part is written beside them (CSV matrices and a "
+                "MATLAB script for Simscape Multibody's Reduced Order Flexible Solid). URDF and "
+                "MJCF are read back and their mass matrix and gravity torques compared with the "
+                "model."
             ),
             input_schema={
                 "type": "object",
@@ -311,6 +509,14 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
                         "type": "boolean",
                         "default": False,
                         "description": "part_only: hang the part on its stiffness springs.",
+                    },
+                    "flexible": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": (
+                            "Also write the part's reduced flexible body "
+                            "(robotics.reduce_flexible_part) for Simscape Multibody."
+                        ),
                     },
                     "workspace_dir": _WORKSPACE_ARG,
                     "density_kg_m3": {

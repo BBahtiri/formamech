@@ -54,7 +54,9 @@ export function DeliverPage() {
               <span className="eyebrow">Whole robot</span>
               <span>
                 To hand over your robot with the part on it, measure the part&apos;s six-axis stiffness, export the robot to
-                URDF, MJCF and USD with a read-back check, and generate a ROS 2 safety node as a package you can build.{" "}
+                URDF, MJCF and USD with a read-back check, and generate a ROS 2 safety node as a package you can build. For
+                Simscape Multibody, reduce the part to a flexible body checked against its full mesh and export it with the
+                robot.{" "}
                 <Link to="/p/robotics?controller=robot">Open Your robot on Robotics</Link>
               </span>
             </div>
@@ -63,7 +65,7 @@ export function DeliverPage() {
               <span>
                 Before a collaborative cell is measured, pre-check the force and pressure your tool&apos;s contact face would put
                 on each body region against the limits you enter, and get a pad that passes as a STEP file.{" "}
-                <Link to="/p/robotics?controller=robot#contact-with-a-person">Open steps 13 to 15 on Robotics</Link>
+                <Link to="/p/robotics?controller=robot#contact-with-a-person">Open steps 14 to 16 on Robotics</Link>
               </span>
             </div>
             <CapabilityTool
@@ -109,7 +111,7 @@ export function DeliverPage() {
                   Writes the interface contract of a safety node: which topics it listens to and publishes, the message
                   types, the control rate and what it does when it cannot vouch for a command. It is a specification to
                   implement against, not generated code. For a node you can build and run, with your robot&apos;s joint
-                  limits, use step 12 under Your robot on <Link to="/p/robotics?controller=robot">Robotics</Link>.
+                  limits, use step 13 under Your robot on <Link to="/p/robotics?controller=robot">Robotics</Link>.
                 </>
               }
               initial={{ node_name: "grip_guard", control_rate_hz: 200, output_dir: "exports/ros2" }}

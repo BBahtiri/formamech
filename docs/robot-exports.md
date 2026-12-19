@@ -2,17 +2,20 @@
 
 Once your robot is in the project and your part is mounted on it
 ([Bring your own robot](bring-your-own-robot.md)), FormaMech can hand both on to the tools you
-simulate and run them in: MuJoCo, Isaac Sim or Newton, and ROS 2. Three capabilities do it, on the
-Robotics page (**Controllers → Your robot**, steps 6, 11 and 12), the CLI, the MCP server and the SDK.
+simulate and run them in: MuJoCo, Isaac Sim or Newton, Simscape Multibody, and ROS 2. Four
+capabilities do it, on the Robotics page (**Controllers → Your robot**, steps 6, 7, 12 and 13), the CLI,
+the MCP server and the SDK.
 
 | Capability | What it does |
 |---|---|
 | `robotics.part_interface_stiffness` | The part's 6x6 stiffness at its mounting interface from linear FEM, and the six springs at its elastic centre that reproduce it. Saved as `robots/part_stiffness.json`. One FEM solve unit, run as a job. |
+| `robotics.reduce_flexible_part` | The part as a reduced flexible body (Craig-Bampton): its mount and tool interfaces and the normal modes below a cutoff, each frequency checked against the full mesh. Saved as `robots/part_flexible.json`. One FEM solve unit, run as a job. |
 | `export.robot_model` | Writes the robot with its mounted part as URDF, MJCF and OpenUSD, with the part's surface as an STL, reads URDF and MJCF back and checks the dynamics, and writes a hashed manifest. |
 | `export.ros2_robot_safety_package` | Generates a ROS 2 (`ament_python`) package with a safety node that enforces the robot's joint limits, with its own tests. |
 
 ```bash
 formamech agent invoke robotics.part_interface_stiffness --workspace ./study
+formamech agent invoke robotics.reduce_flexible_part --workspace ./study --args-json '{"cutoff_hz": 1000}'
 formamech agent invoke robotics.mount_part_on_robot --workspace ./study --args-json '{"compliant": true}'
 formamech agent invoke export.robot_model --workspace ./study
 formamech agent invoke export.ros2_robot_safety_package --workspace ./study --args-json '{"control_rate_hz": 250}'
@@ -37,6 +40,50 @@ rotations scaled by the part's length) and how symmetric `K` came out (`symmetry
 The tests check it against beam theory: a bar in tension matches EA/L exactly, a cantilever's tip
 compliance is within 2 % of Timoshenko, torsion within 6 % of Saint-Venant (FEM on a coarse mesh is
 stiffer), and the elastic centre of a straight bar is at mid-length.
+
+## The part as a flexible body
+
+Six springs say how stiff the part is at its mount, not at what frequency it rings or how its mass
+moves when it does. `robotics.reduce_flexible_part` keeps both, in a model small enough for a
+multibody simulator. It uses the same mesh, brief and material as the stiffness (and the density of
+the brief's material unless you give `density_kg_m3`):
+
+- the held faces are the **mount** interface and the loaded faces the **tool** interface, each
+  moving as one rigid body with six coordinates (translations of its centre in m, rotations in rad);
+  a supported face that the brief holds in some directions only is held in all six here, and the
+  result says so;
+- the **constraint modes** are the part's static shapes when one interface coordinate moves by one
+  and the others are held (one sparse factorisation);
+- the **fixed-interface modes** are its normal modes with both interfaces held, with unit modal
+  mass.
+
+The reduced stiffness and mass, `12 + n` square in SI units, are exact in statics: their tool block
+with the mount held is the 6x6 stiffness of the section above (tested to 1e-6). With the mount held,
+the reduced model's natural frequencies are Rayleigh-Ritz values of the full mesh, so none is below
+the full model's. The capability computes the full mesh's own frequencies up to `cutoff_hz` and adds
+modes (from 4, doubling, up to `max_modes`) until every reduced frequency below the cutoff is within
+`tolerance` (default 1 %) of the full one. If `max_modes` is not enough, the verdict is `ESCALATED`:
+the body is not exported, and the full mesh's frequencies are given instead. Set the cutoff above
+what your drives and contacts excite.
+
+The result also gives the six frequencies of the six-spring model, the whole part rigid on its
+interface stiffness, so you can see what the springs miss. On a uniform aluminium cantilever the
+reduced body's first frequency is within 1e-4 of the full mesh and within 0.1 % of Euler-Bernoulli,
+and the six-spring model is 1.5 % low, as the rigid bar on the tip stiffness predicts; the springs
+have no second bending mode at all. On the TPU finger of the tests, 16 modes carry nine frequencies
+below 1 kHz, each within 0.2 % of the full mesh.
+
+`export.robot_model` with `flexible: true` writes the body beside the URDF, MJCF and USD files, for
+the robot with the part mounted on it or for the part alone (`part_only`):
+
+| File | Contents |
+|---|---|
+| `<name>.flexible_part.stiffness.csv`, `.mass.csv` | The reduced matrices in SI, ordered as Simscape Multibody's Reduced Order Flexible Solid expects: per frame `Tx Ty Tz Rx Ry Rz`, mount first, then the tool, then the modal coordinates. |
+| `<name>.flexible_part.m` | A MATLAB script that loads them, with the two frame origins in the part's link frame (m) and the damping ratio, into a struct for that block (Number of Frames 2, Uniform Modal damping). Frame 1 connects to the link the part is mounted on. |
+| `<name>.flexible_part.json` | The same body with its frequency check, units, material and the mesh hash. |
+
+URDF, MJCF and USD have no flexible bodies, so those files keep the part rigid or on its springs.
+A body reduced from another mesh of the part, or one that escalated, is refused.
 
 ## Mounting the part with its springs
 
@@ -90,6 +137,10 @@ have no velocity limit is refused, because the node could not bound its steps.
   measured on the part. Mesh convergence is not checked; refine the mesh to see how much it moves.
 - The six springs are a lumped model. They leave out the coupling between translation and rotation
   that `spring_model.relative_error` reports, and the part's own vibration modes.
+- The flexible body is checked against the full mesh's frequencies with the mount held, not against
+  a test of the part. Its rigid interfaces stiffen the part where the real joint (bolts, a clamp)
+  would give, and it is linear: small strains and small rotations of each interface relative to the
+  part.
 - USD drives act in one frame per joint: the translational springs are taken on the rotational
   principal axes, and the share of cross terms this drops is reported. MJCF keeps both sets of axes.
 - The part's mass properties come from its tetrahedral mesh, which is exact for the mesh, not for

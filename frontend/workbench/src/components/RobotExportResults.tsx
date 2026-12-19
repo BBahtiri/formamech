@@ -2,6 +2,7 @@ import { api } from "../api/client";
 import { Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge } from "../kit";
 import {
   FORMAT_LABEL,
+  type FlexiblePart,
   type PartStiffness,
   type RobotExport,
   type Ros2Package,
@@ -92,7 +93,98 @@ export function PartStiffnessView({ result }: { result: PartStiffness }) {
           </table>
           <p className="muted">Translations in mm and rotations in rad; forces in N and moments in N mm. Hover a value for its unit.</p>
         </details>
-        <p className="muted">Next: mount the part with “compliant” on in step 7, then export the robot or the part alone in step 11.</p>
+        <p className="muted">Next: mount the part with “compliant” on in step 8, then export the robot or the part alone in step 12.</p>
+        <div className="row">
+          <ReceiptChip sha={result.receipt_sha256} />
+          <span className="chip mono" title={result.mesh_sha256}>
+            mesh {result.mesh_sha256.slice(0, 12)}
+          </span>
+        </div>
+        <EpistemicBanner>{result.scope}</EpistemicBanner>
+      </div>
+    </Card>
+  );
+}
+
+/** The part as a reduced flexible body: its modes against the full mesh and the six-spring model. */
+export function FlexiblePartView({ result }: { result: FlexiblePart }) {
+  const reduced = result.verdict === "REDUCED";
+  const first = result.clamped_modes[0];
+  const lumped = result.lumped_frequencies_hz[0];
+  const lumpedGap = first && lumped !== undefined ? (lumped - first.frequency_hz) / first.frequency_hz : undefined;
+  return (
+    <Card featured>
+      <div className="stack">
+        <div className="row">
+          <h3 style={{ margin: 0 }}>Flexible body of the part</h3>
+          <StatusBadge tone={reduced ? "ok" : "refused"}>
+            {reduced ? "reduced, checked against the full mesh" : "escalated: not enough modes"}
+          </StatusBadge>
+          <StatusBadge tone="unverified">numerical, not tested on a rig</StatusBadge>
+        </div>
+        <p className="muted">
+          Mount on <span className="mono">{result.mount_faces.join(", ")}</span>, tool on{" "}
+          <span className="mono">{result.tool_faces.join(", ")}</span>, each moving as one rigid interface. E ={" "}
+          <span className="mono">{formatNumber(result.material.youngs_modulus_mpa)} MPa</span>, ν ={" "}
+          <span className="mono">{formatNumber(result.material.poisson_ratio)}</span>, ρ ={" "}
+          <span className="mono">{formatNumber(result.material.density_kg_m3)} kg/m³</span>; {formatNumber(result.n_dofs)} unknowns
+          reduced to <span className="mono">{result.size}</span>.
+        </p>
+        <div className="grid grid-3">
+          <Stat label="Modes kept" value={result.n_modes} hint={`plus 12 interface coordinates, up to ${formatNumber(result.cutoff_hz)} Hz`} />
+          <Stat
+            label="First frequency, mount held"
+            value={first ? `${formatNumber(first.frequency_hz)} Hz` : "none below the cutoff"}
+            hint={first ? `full mesh ${formatNumber(first.full_frequency_hz)} Hz` : undefined}
+          />
+          <Stat label="Mass" value={`${formatNumber(result.mass_kg)} kg`} hint={`carried within ${formatNumber(result.rigid_body_mass_error_rel)} (relative)`} />
+        </div>
+        {!reduced ? (
+          <div className="banner" role="alert">
+            <span className="eyebrow">Escalated to the full mesh</span>
+            <span>
+              {result.n_modes} modes were not enough for every frequency below {formatNumber(result.cutoff_hz)} Hz to be within{" "}
+              {formatNumber(100 * result.tolerance)} % of the full mesh, so this body is not exported. The full mesh&apos;s
+              frequencies are <span className="mono">{vec(result.full_model_frequencies_hz)} Hz</span>. Lower the cutoff or raise
+              the number of modes and run it again.
+            </span>
+          </div>
+        ) : null}
+        <table className="table" aria-label="Natural frequencies with the mount held">
+          <thead>
+            <tr>
+              <th>Mode</th>
+              <th>Reduced body</th>
+              <th>Full mesh</th>
+              <th>Error</th>
+            </tr>
+          </thead>
+          <tbody>
+            {result.clamped_modes.map((m, i) => (
+              <tr key={i}>
+                <td>{i + 1}</td>
+                <td className="mono">{formatNumber(m.frequency_hz)} Hz</td>
+                <td className="mono">{formatNumber(m.full_frequency_hz)} Hz</td>
+                <td className="mono">{formatNumber(100 * m.relative_error)} %</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {lumpedGap !== undefined ? (
+          <p className="muted">
+            The six-spring model of step 6, with the whole part rigid on its springs, rings first at{" "}
+            <span className="mono">{formatNumber(lumped ?? 0)} Hz</span> ({formatNumber(100 * lumpedGap)} % from the reduced
+            body) and has six modes in all; the reduced body has {result.clamped_modes.length} below the cutoff.
+          </p>
+        ) : null}
+        {result.notes.length ? (
+          <ul className="muted" style={{ margin: 0 }}>
+            {result.notes.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        ) : null}
+        <p className="muted">Next: export the robot or the part alone with “flexible” on in step 12, for Simscape Multibody.</p>
         <div className="row">
           <ReceiptChip sha={result.receipt_sha256} />
           <span className="chip mono" title={result.mesh_sha256}>
@@ -162,7 +254,7 @@ export function RobotExportView({ result }: { result: RobotExport }) {
                         <span className="muted">{checkText(check)}</span>
                       </span>
                     ) : (
-                      <span className="muted">surface for drawing and contact</span>
+                      <span className="muted">{f.format === "stl" ? "surface for drawing and contact" : "for Simscape Multibody"}</span>
                     )}
                   </td>
                   <td>
@@ -183,6 +275,19 @@ export function RobotExportView({ result }: { result: RobotExport }) {
               <span className="mono">{formatNumber(1e6 * c.mjcf_timestep_s)} µs</span> for a stable explicit spring. Damping is{" "}
               <span className="mono">{formatNumber(100 * c.damping_ratio)} %</span> of critical. If that step is too small for your
               simulation, mount the part rigid instead.
+            </span>
+          </div>
+        ) : null}
+        {result.flexible_part ? (
+          <div className="banner" role="status">
+            <span className="eyebrow">Flexible part</span>
+            <span>
+              The part&apos;s reduced flexible body ({result.flexible_part.n_modes} modes up to{" "}
+              <span className="mono">{formatNumber(result.flexible_part.cutoff_hz)} Hz</span>, first at{" "}
+              <span className="mono">{formatNumber(result.flexible_part.first_frequencies_hz[0] ?? 0)} Hz</span>) is in the CSV
+              files and the MATLAB script: in Simscape Multibody, give them to a Reduced Order Flexible Solid with frame 1 on{" "}
+              <span className="mono">{result.flexible_part.mount_link}</span>, in place of the rigid part. The URDF, MJCF and USD
+              files keep the part rigid or on its springs.
             </span>
           </div>
         ) : null}

@@ -24,13 +24,13 @@ import { SafetyExplorer } from "../components/SafetyExplorer";
 import { SelfCheckView } from "../components/SelfCheckResults";
 import { isSelfCheck } from "../lib/selfCheck";
 import { isRobotGrip, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
-import { PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
+import { FlexiblePartView, PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "../components/JointDriveResults";
 import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { ContactCheckView, EffectiveMassView, PadDesignView } from "../components/ContactSafetyResults";
 import { isContactCheck, isEffectiveMass, isPadDesign } from "../lib/contactSafety";
-import { isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
+import { isFlexiblePart, isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
 import { Tabs } from "../kit";
 import { PageView } from "./PageView";
 
@@ -331,8 +331,24 @@ function YourRobot() {
         view={(r) => (isPartStiffness(r) ? <PartStiffnessView result={r} /> : null)}
       />
       <CapabilityTool
+        capability="robotics.reduce_flexible_part"
+        title="7. Make your part a flexible body (optional)"
+        intro={
+          <>
+            Six springs say how stiff the part is, not at what frequency it rings or how its mass moves when it does. This
+            reduces the same mesh to its two interfaces (the brief&apos;s held faces as the mount, the loaded faces as the
+            tool) and the normal modes below a cutoff frequency in Hz, and checks each frequency against the full mesh. Set
+            the cutoff above what your drives and contacts excite. If the modes allowed are not enough, it says so and gives
+            the full mesh&apos;s frequencies instead. The export in step 12 writes the body for Simscape Multibody.
+          </>
+        }
+        initial={{ cutoff_hz: 1000, tolerance: 0.01, max_modes: 40 }}
+        runLabel="Reduce the part"
+        view={(r) => (isFlexiblePart(r) ? <FlexiblePartView result={r} /> : null)}
+      />
+      <CapabilityTool
         capability="robotics.mount_part_on_robot"
-        title="7. Mount your part on the robot"
+        title="8. Mount your part on the robot"
         intro={
           <>
             Uses the 3D mesh of this project from the Geometry page: its exact volume, mass, centre of mass and inertia at
@@ -347,7 +363,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="control.robot_reach_clik"
-        title="8. Reach a target around an obstacle"
+        title="9. Reach a target around an obstacle"
         intro={
           <>
             The closed-loop IK controller of the tendon arm, on this robot&apos;s exact Jacobian and inside its joint limits.
@@ -368,7 +384,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="control.robot_mpc_track"
-        title="9. Drive it with MPC behind the safety filter"
+        title="10. Drive it with MPC behind the safety filter"
         intro={
           <>
             Torque MPC on the robot&apos;s rigid-body dynamics, within the joints&apos; effort limits. In the example the
@@ -394,7 +410,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="robotics.robot_grasp_check"
-        title="10. Check a grip"
+        title="11. Check a grip"
         intro={
           <>
             Two or more points on the robot&apos;s links touch an object: two fingertips, or both hands around a box. Each
@@ -427,22 +443,23 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="export.robot_model"
-        title="11. Export the robot to MuJoCo, Isaac and ROS"
+        title="12. Export the robot to MuJoCo, Isaac and ROS"
         intro={
           <>
             Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
             effort limits and the part&apos;s surface mesh. A part mounted as compliant hangs on its six springs in MJCF and
             USD. The URDF and MJCF files are read back and their dynamics compared with the robot here. Switch on part only
-            to export just the part, held by a fixed mount, for your own scene.
+            to export just the part, held by a fixed mount, for your own scene. Switch on flexible to add the flexible body
+            from step 7 as matrices and a MATLAB script for Simscape Multibody.
           </>
         }
-        initial={{ formats: ["urdf", "mjcf", "usd"], part_only: false, damping_ratio: 0.05 }}
+        initial={{ formats: ["urdf", "mjcf", "usd"], part_only: false, flexible: false, damping_ratio: 0.05 }}
         runLabel="Export"
         view={(r) => (isRobotExport(r) ? <RobotExportView result={r} /> : null)}
       />
       <CapabilityTool
         capability="export.ros2_robot_safety_package"
-        title="12. Generate a ROS 2 safety node"
+        title="13. Generate a ROS 2 safety node"
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside
@@ -457,7 +474,7 @@ function YourRobot() {
       <h3 id="contact-with-a-person">Contact with a person (ISO 10218-2 pre-check)</h3>
       <CapabilityTool
         capability="robotics.robot_effective_mass"
-        title="13. The robot's effective mass at the tool"
+        title="14. The robot's effective mass at the tool"
         intro={
           <>
             The mass a person would feel if the tool hit them: from the robot&apos;s rigid-body model with your part on it,
@@ -471,7 +488,7 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="robotics.contact_pressure_check"
-        title="14. Pre-check the force and pressure on a person"
+        title="15. Pre-check the force and pressure on a person"
         intro={
           <>
             Takes your part&apos;s contact face (the face its design brief loads, unless you name one) as rigid, with the
@@ -481,7 +498,7 @@ function YourRobot() {
             edges, the corners), and gives the highest speed that stays within them. FormaMech ships no body-region
             values: add each region the tool may touch with its force and pressure limits, effective mass, spring
             constant and soft layer, and where they come from (the standard you work to, your risk assessment). The
-            robot&apos;s effective mass comes from step 13 unless you type one. One solve per region, a few minutes each,
+            robot&apos;s effective mass comes from step 14 unless you type one. One solve per region, a few minutes each,
             as a background job.
           </>
         }
@@ -496,13 +513,13 @@ function YourRobot() {
       />
       <CapabilityTool
         capability="robotics.contact_pad_redesign"
-        title="15. Find the least change that passes"
+        title="16. Find the least change that passes"
         intro={
           <>
-            Tries changes to the contact face of step 14, least change first: rounder edges, then a compliant pad over
+            Tries changes to the contact face of step 15, least change first: rounder edges, then a compliant pad over
             the face, thin and stiff first, then softer, then thicker. Each change is solved first on the body region that
             failed worst, and only a change that passes there is tried on the others. A pad that passes is written as a
-            STEP file to bond onto the face; rounder edges are a radius to set in your CAD. Run step 14 again on the
+            STEP file to bond onto the face; rounder edges are a radius to set in your CAD. Run step 15 again on the
             changed tool before you measure.
           </>
         }
