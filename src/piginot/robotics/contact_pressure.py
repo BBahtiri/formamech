@@ -1129,7 +1129,7 @@ def write_pad_step(
 ) -> dict[str, Any]:
     """The rounded pad as a STEP solid (build123d, the ``[cad-occ]`` extra), or why not."""
     try:
-        import build123d as b3d
+        import build123d as b3d  # type: ignore[import-not-found,unused-ignore]
     except ImportError:
         return {
             "written": False,
