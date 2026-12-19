@@ -194,3 +194,86 @@ def test_a_pad_too_soft_for_the_squeeze_is_refused_with_what_to_change() -> None
     )
     assert pad["available"] is False
     assert "stiffer pad material" in pad["reason"] and pad["fem_solves"] <= 4
+
+
+def test_an_off_centre_object_twists_a_pinch_that_point_contacts_cannot_hold() -> None:
+    model, q = _arm()
+    doc = grasp_check(
+        model,
+        q,
+        contacts=GRIPPER,
+        object_mass_kg=0.5,
+        grasp_force_n=20.0,
+        friction_mu=0.6,
+        object_com_offset_mm=[30.0, 0.0, 0.0],
+    )
+    twist = doc["twist"]
+    assert twist["checked"] and twist["axis"] == pytest.approx(
+        [0.0, -1.0, 0.0], abs=1e-9
+    )
+    # 0.5 kg hanging 30 mm off the line between the fingers: m g times 30 mm about it.
+    assert twist["required_n_mm"] == pytest.approx(0.5 * G * 30.0, rel=1e-9)
+    assert twist["holds_with_point_contacts"] is False and twist["holds"] is False
+    assert "switch on tactile" in twist["note"]
+    assert doc["object"]["com_offset_mm"] == [30.0, 0.0, 0.0]
+    # On the line between the fingers the offset needs no twist.
+    on_line = grasp_check(
+        model,
+        q,
+        contacts=GRIPPER,
+        object_mass_kg=0.5,
+        grasp_force_n=20.0,
+        friction_mu=0.6,
+        object_com_offset_mm=[0.0, 25.0, 0.0],
+    )
+    assert on_line["twist"]["required_n_mm"] == pytest.approx(0.0, abs=1e-9)
+    assert on_line["twist"]["holds"] is True
+    three = grasp_check(
+        model,
+        q,
+        contacts=[*GRIPPER, {"link": "tool_tip", "point_mm": [40, 0, 0]}],
+        object_mass_kg=0.5,
+        grasp_force_n=20.0,
+        friction_mu=0.6,
+    )
+    assert three["twist"]["checked"] is False
+
+
+def test_soft_fingertips_hold_twist_by_friction_over_their_fem_patch() -> None:
+    model, q = _arm()
+    doc = grasp_check(
+        model,
+        q,
+        contacts=GRIPPER,
+        object_mass_kg=0.5,
+        grasp_force_n=20.0,
+        friction_mu=0.6,
+        object_com_offset_mm=[30.0, 0.0, 0.0],
+        tactile=True,
+        pad_youngs_modulus_mpa=2.0,
+    )
+    pad = doc["tactile"]["twist"]
+    radius = pad["patch_radius_mm"]
+    # The FEM patch is of the size a Hertz contact of a 30 mm sphere on the pad would have, and
+    # the twist it holds is between that of a Hertz patch, 3 pi / 16 mu F a, and a uniform one,
+    # 2 / 3 mu F a, at the taxel grid's resolution.
+    e_star = 2.0 / (1.0 - 0.48**2)
+    hertz_a = (3.0 * pad["pressed_force_n"] * 30.0 / (4.0 * e_star)) ** (1.0 / 3.0)
+    assert 0.5 * hertz_a < radius < 2.0 * hertz_a
+    low = 3.0 * math.pi / 16.0 * 0.6 * pad["pressed_force_n"] * radius
+    high = 2.0 / 3.0 * 0.6 * pad["pressed_force_n"] * radius
+    assert 0.7 * low < pad["twist_capacity_n_mm"] < 1.3 * high
+    twist = doc["twist"]
+    assert twist["pads"]["holds_n_mm"] == pytest.approx(
+        sum(twist["pads"]["capacity_n_mm"])
+    )
+    need = twist["required_n_mm"]
+    assert twist["holds"] is (need <= twist["pads"]["holds_n_mm"])
+    # The squeeze it reports would hold the twist, by the Hertz scaling it uses.
+    f_hold = twist["pads"]["normal_force_to_hold_n"]
+    held = (
+        2.0
+        * pad["twist_capacity_n_mm"]
+        * (f_hold / pad["pressed_force_n"]) ** (4.0 / 3.0)
+    )
+    assert held == pytest.approx(need, rel=1e-9)

@@ -185,6 +185,42 @@ def _save_model(ctx: HarnessContext, model: Any, path: Path) -> dict[str, Any]:
     return {"robot_file": rel, "model_sha256": doc["model_sha256"]}
 
 
+def visual_file_for(robot_file: str) -> str:
+    """Project path of the 3D view's shapes for a saved robot (``<name>.visual.json``)."""
+    stem = (
+        robot_file[: -len(".robot.json")]
+        if robot_file.endswith(".robot.json")
+        else robot_file
+    )
+    return f"{stem}.visual.json"
+
+
+def _draw_mounted_part(
+    ctx: HarnessContext, model: Any, doc: Mapping[str, Any], nodes_mm: Any, tets: Any
+) -> str:
+    """Put the mounted part's surface into the robot's 3D view file and return its path."""
+    import numpy as np
+
+    from piginot.contracts.canonical import canonical_json_bytes
+    from piginot.robotics.collision import boundary_triangles
+    from piginot.robotics.robot_runs import PART_LINK_NAME
+    from piginot.robotics.robot_visual import visual_document, with_part_mesh
+
+    rel = visual_file_for(str(doc["robot_file"]))
+    path = ctx.resolve_path(rel)
+    try:
+        current = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # Saved before the 3D view existed: primitives only, meshes are not re-read here.
+        current = visual_document(model, None, None)
+    surface = boundary_triangles(np.asarray(nodes_mm, dtype=np.float64) / 1000.0, tets)
+    updated = with_part_mesh(
+        current, PART_LINK_NAME, surface, label="Geometry page part"
+    )
+    path.write_bytes(canonical_json_bytes(updated))
+    return ctx.record_artifact(path)
+
+
 def _safe_name(value: Any) -> str:
     name = re.sub(r"[^A-Za-z0-9_-]", "_", str(value))[:64].strip("_") or "robot"
     if (
@@ -196,6 +232,7 @@ def _safe_name(value: Any) -> str:
 
 def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     def _import(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.contracts.canonical import canonical_json_bytes
         from piginot.robotics.collision import SelfCollision
         from piginot.robotics.rigid_body import KinematicTree
         from piginot.robotics.robot_import import (
@@ -204,6 +241,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             summary_document,
         )
         from piginot.robotics.robot_runs import robot_drawing
+        from piginot.robotics.robot_visual import visual_document, visual_summary
 
         raw_path = args.get("robot_path")
         builtin = args.get("builtin")
@@ -225,11 +263,20 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 mesh_root=ctx.workspace_root,
             )
         else:
+            src = None
             model = load_builtin_robot(str(builtin))
         name = _safe_name(args.get("name") or model.name)
         saved = _save_model(
             ctx, model, ctx.resolve_path(f"{ROBOTS_DIR}/{name}.robot.json")
         )
+        visual = visual_document(
+            model,
+            None if src is None else src.resolve().parent,
+            ctx.workspace_root,
+        )
+        visual_path = ctx.resolve_path(visual_file_for(saved["robot_file"]))
+        visual_path.write_bytes(canonical_json_bytes(visual))
+        visual_rel = ctx.record_artifact(visual_path)
         tree = KinematicTree(model)
         doc: dict[str, Any] = {
             "schema": "formamech.robot-import-v1",
@@ -241,15 +288,18 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "massless_links": list(tree.massless_bodies()),
             },
             "home_drawing": robot_drawing(model, tree, model.home_configuration()),
+            "visual": visual_summary(visual, visual_rel),
             "next_steps": [
                 "robotics.robot_pose",
                 "robotics.mount_part_on_robot",
                 "control.robot_reach_clik",
                 "control.robot_mpc_track",
+                "robotics.robot_grasp_check",
+                "robotics.sole_pad",
+                "control.humanoid_stand",
+                "control.humanoid_walk",
             ],
         }
-        from piginot.contracts.canonical import canonical_json_bytes
-
         doc["receipt_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
         ctx.set_receipt(str(doc["receipt_sha256"]))
         return doc
@@ -272,7 +322,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "collision meshes (STL or OBJ, found next to the robot file in the project) "
                 "are read and covered by capsules for the self-collision check, and the result "
                 "says how many link pairs are checked. builtin 'demo_arm_6dof' is a 6-joint arm "
-                "that ships with FormaMech; robot_path wins when both are given."
+                "and 'demo_biped_12dof' a two-legged robot (for control.humanoid_stand and control.humanoid_walk) that "
+                "ship with FormaMech; robot_path wins when both are given."
             ),
             input_schema={
                 "type": "object",
@@ -281,7 +332,10 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                         "type": "string",
                         "description": "Project path of a .urdf or MJCF .xml file.",
                     },
-                    "builtin": {"type": "string", "enum": ["demo_arm_6dof"]},
+                    "builtin": {
+                        "type": "string",
+                        "enum": ["demo_arm_6dof", "demo_biped_12dof"],
+                    },
                     "name": {"type": "string", "pattern": _NAME_PATTERN},
                     "fix_floating_base": {
                         "type": "boolean",
@@ -397,6 +451,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             compliance=compliance,
         )
         doc.update(_save_model(ctx, new_model, path))
+        doc["visual_file"] = _draw_mounted_part(ctx, new_model, doc, nodes_mm, tets)
         ctx.set_receipt(str(doc["receipt_sha256"]))
         return doc
 
@@ -665,6 +720,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 args.get("object_acceleration_m_s2", (0.0, 0.0, 0.0))
             ),
             object_center_mm=args.get("object_center_mm"),
+            object_com_offset_mm=args.get("object_com_offset_mm"),
             object_radius_mm=float(args.get("object_radius_mm", 30.0)),
             safety_factor=float(args.get("safety_factor", 1.5)),
             tactile=tactile,
@@ -698,8 +754,11 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "the pose against the effort limits. With tactile on, the worst contact is also "
                 "solved with the finite-strain tactile pad FEM (up to 11 solves): pressed to its "
                 "normal force and sheared until half of it slips, giving the share of the contact "
-                "already slipping at the load. The pad material can come from the design brief "
-                "on the Geometry page."
+                "already slipping at the load. With object_com_offset_mm and two contacts, the "
+                "twist the off-centre load puts about the line through them is checked: point "
+                "contacts hold none, and with tactile on the fingertip pads hold what friction "
+                "over their FEM contact patch gives. The pad material can come from the design "
+                "brief on the Geometry page."
             ),
             input_schema={
                 "type": "object",
@@ -719,8 +778,15 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                         "items": {
                             "type": "object",
                             "properties": {
-                                "link": {"type": "string", "maxLength": 128},
-                                "point_mm": _VEC3,
+                                "link": {
+                                    "type": "string",
+                                    "maxLength": 128,
+                                    "title": "Link",
+                                },
+                                "point_mm": {
+                                    **_VEC3,
+                                    "title": "Point on the link (mm)",
+                                },
                             },
                             "required": ["link"],
                             "additionalProperties": False,
@@ -741,6 +807,14 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                     "object_center_mm": {
                         **_VEC3,
                         "description": "Default: the mean of the contact points.",
+                    },
+                    "object_com_offset_mm": {
+                        **_VEC3,
+                        "description": (
+                            "Where the object's centre of mass sits from its centre, mm. With "
+                            "two contacts, the twist it puts about the line through them is "
+                            "checked against the fingertip pads (tactile)."
+                        ),
                     },
                     "object_radius_mm": {
                         "type": "number",

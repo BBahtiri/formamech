@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../api/client";
 import {
   RobotFigure,
   RobotGripView,
@@ -30,6 +31,38 @@ import {
 import { formatNumber, runsAsJob } from "../lib/run";
 // Real outputs of the Python runs on the demo arm (tests/robotics/test_robot_fixture.py keeps them current).
 import fixture from "./robotResults.fixture.json";
+// The demo arm's 3D view file as robotics.import_robot writes it.
+import visualFixture from "./robotVisual.fixture.json";
+import { RobotSelectionProvider, applyLocks, useRobotSelection } from "../lib/robotSelection";
+import { isRobotVisual, visualFileFor } from "../lib/robotics";
+import type { RobotDrawing } from "../lib/robotics";
+
+// WebGL is not available in jsdom: the viewer is replaced by its links as buttons, with their roles.
+vi.mock("../components/RobotViewer3D", () => ({
+  default: ({
+    drawing,
+    label,
+    roles = {},
+    onPick,
+  }: {
+    drawing: RobotDrawing;
+    label: string;
+    roles?: Record<string, string>;
+    onPick?: (l: string | null) => void;
+  }) => (
+    <div role="img" aria-label={label}>
+      {Object.keys(drawing.links).map((l) => (
+        <button key={l} type="button" onClick={() => onPick?.(l)}>
+          {`3d ${l}${roles[l] ? ` (${roles[l]})` : ""}`}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+
+beforeEach(() => {
+  vi.spyOn(api, "artifactJson").mockResolvedValue(visualFixture);
+});
 
 const imp = fixture.imp as unknown as RobotImport;
 const pose = fixture.pose as unknown as RobotPose;
@@ -62,7 +95,64 @@ describe("bring your own robot", () => {
     expect(table.querySelectorAll("tbody tr")).toHaveLength(6);
     expect(screen.getAllByText("-180 to 180 deg").length).toBeGreaterThan(0);
     expect(screen.getByText("-100 to 100 deg")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "3D view" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Side and top views" }));
     expect(screen.getAllByRole("img", { name: /the robot at its home pose/ })).toHaveLength(2);
+  });
+
+  it("draws the imported robot in 3D from the shapes saved next to it", async () => {
+    expect(isRobotVisual(visualFixture)).toBe(true);
+    expect(visualFileFor("robots/formamech_demo_arm.robot.json")).toBe("robots/formamech_demo_arm.visual.json");
+    wrap(<RobotImportView result={imp} />);
+    expect(await screen.findByRole("img", { name: /the robot at its home pose in 3D/ })).toBeInTheDocument();
+    expect(api.artifactJson).toHaveBeenCalledWith("robots/formamech_demo_arm.visual.json");
+  });
+
+  it("picks a link in 3D as a grip contact and holds the joint that moves it", async () => {
+    let seen: ReturnType<typeof useRobotSelection> = null;
+    function Probe() {
+      seen = useRobotSelection();
+      return null;
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RobotSelectionProvider>
+          <RobotImportView result={imp} />
+          <Probe />
+        </RobotSelectionProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "3d tool_tip" }));
+    expect(screen.getByText(/moved by wrist_3/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use as a grip contact" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hold wrist_3" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Let wrist_3 move" })).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Remove grip contact tool_tip" })).toBeInTheDocument();
+    // The list is the keyboard way to the same pick.
+    fireEvent.change(screen.getByRole("combobox", { name: "Pick a link" }), { target: { value: "forearm_link" } });
+    expect(screen.getByText(/moved by elbow/)).toBeInTheDocument();
+    expect(within(screen.getByRole("img", { name: /in 3D/ })).getByText("3d tool_flange (locked)")).toBeInTheDocument();
+
+    const sel = seen as unknown as NonNullable<ReturnType<typeof useRobotSelection>>;
+    expect(sel.contacts).toEqual([{ link: "tool_tip", point_mm: [0, 0, 0] }]);
+    const form = sel.patchFor(true)?.apply({ joint_positions: [0, 45, -100, 0, -35, 7] });
+    expect(form).toEqual({
+      joint_positions: [0, 45, -100, 0, -35],
+      locked_joints: { wrist_3: 0 },
+      contacts: [{ link: "tool_tip", point_mm: [0, 0, 0] }],
+    });
+  });
+
+  it("re-orders joint positions when held joints change, and gives a freed joint its hold value", () => {
+    const joints = imp.summary.joints;
+    const held = applyLocks({ target_joint_positions: [1, 2, 3, 4, 5, 6] }, joints, { elbow: 0 });
+    expect(held).toEqual({ target_joint_positions: [1, 2, 4, 5, 6], locked_joints: { elbow: 0 } });
+    expect(applyLocks(held, joints, {})).toEqual({ target_joint_positions: [1, 2, 0, 4, 5, 6] });
+    // A start written for some other set of joints is left for the user to see; an optional pose is dropped.
+    expect(applyLocks({ start_joint_positions: [1, 2], joint_positions: [1, 2] }, joints, { elbow: 0 })).toEqual({
+      start_joint_positions: [1, 2],
+      locked_joints: { elbow: 0 },
+    });
   });
 
   it("says when an imported robot can only do kinematics, and which links lack mass", () => {
@@ -178,6 +268,39 @@ describe("bring your own robot", () => {
     expect(screen.getByText("slips")).toBeInTheDocument();
     expect(screen.getByText("not run")).toBeInTheDocument();
     expect(screen.getByText(/already slips as a whole/)).toBeInTheDocument();
+  });
+
+  it("says whether a pinch holds the twist of an off-centre object, with and without soft pads", () => {
+    const base = { checked: true as const, axis: [0, -1, 0], required_n_mm: 147.1, point_contacts_hold_n_mm: 0, holds_with_point_contacts: false };
+    const { unmount } = wrap(
+      <RobotGripView
+        grip={{
+          ...grip,
+          twist: { ...base, pads: null, holds: false, note: "two point contacts cannot hold a twist about the line through them; switch on tactile to check what the fingertip pads hold" },
+        }}
+      />,
+    );
+    expect(screen.getByText("Twist about the line between the fingers")).toBeInTheDocument();
+    expect(screen.getByText("147.1 N mm, point contacts hold none")).toBeInTheDocument();
+    expect(screen.getByText("the object swivels")).toBeInTheDocument();
+    expect(screen.getByText(/switch on tactile/)).toBeInTheDocument();
+    unmount();
+    wrap(
+      <RobotGripView
+        grip={{
+          ...grip,
+          twist: {
+            ...base,
+            pads: { capacity_n_mm: [100, 100], holds_n_mm: 200, patch_radius_mm: 3.7, method: "FEM", normal_force_to_hold_n: 15.9 },
+            holds: true,
+            margin: 0.26,
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText("147.1 of 200 N mm the pads hold")).toBeInTheDocument();
+    expect(screen.getByText("the pinch holds the twist")).toBeInTheDocument();
+    expect(screen.getByText(/friction over a 3.7 mm patch on each fingertip \(FEM\)$/)).toBeInTheDocument();
   });
 
   it("says how closely MuJoCo reproduced the run when it was replayed there", () => {

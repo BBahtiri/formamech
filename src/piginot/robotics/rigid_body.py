@@ -384,10 +384,13 @@ class KinematicTree:
         b = body_r.shape[0] if self.n else self._batch(q).shape[0]
         z = torch.einsum("bkij,kj->bki", body_r, self._axis) if self.n else body_r
         pos_out, jac_out = [], []
+        prismatic = torch.tensor(self._prismatic, dtype=torch.bool, device=self.device)
         for link, local in points:
             frame = self.frames[link]
-            off = frame.offset.compose(Transform(local))
-            off_p = torch.tensor(off.p, dtype=DTYPE, device=self.device)
+            off_np = (
+                frame.offset.r @ np.asarray(local, dtype=np.float64) + frame.offset.p
+            )
+            off_p = torch.tensor(off_np, dtype=DTYPE, device=self.device)
             if frame.body < 0:
                 pos_out.append(off_p.expand(b, 3))
                 jac_out.append(
@@ -398,14 +401,11 @@ class KinematicTree:
                 body_p[:, frame.body] + (body_r[:, frame.body] @ off_p[:, None])[..., 0]
             )
             mask = self._ancestors[frame.body].to(DTYPE)
-            cols = [
-                z[:, k]
-                if self._prismatic[k]
-                else torch.cross(z[:, k], point - body_p[:, k], dim=-1)
-                for k in range(self.n)
-            ]
+            # Column k: the joint axis for a slider, axis x (point - joint origin) for a hinge.
+            cross = torch.cross(z, point[:, None, :] - body_p, dim=-1)
+            cols = torch.where(prismatic[None, :, None], z, cross)
             pos_out.append(point)
-            jac_out.append(torch.stack(cols, -1) * mask)
+            jac_out.append(cols.transpose(1, 2) * mask)
         return torch.stack(pos_out, 1), torch.stack(jac_out, 1)
 
     # ------------------------------------------------------------------------------------------
