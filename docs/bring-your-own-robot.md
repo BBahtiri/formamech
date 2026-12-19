@@ -298,8 +298,8 @@ searched between the requested torque and the backup, plus a band sized by each 
 light wrist is not kicked by a random candidate.
 
 On the demo arm swinging over a table at 150 mm with an unexpected 4 kg at the tool (planned for 0 kg,
-filter range 0 to 4 kg), the arm without the filter sags 86 mm into the table; with the filter it
-stays above it. The filter rolls the dynamics forward for every candidate torque, so in this Python
+filter range 0 to 4 kg), the arm without the filter sags 93.7 mm into the table (minimum clearance
+-93.7 mm); with the filter its closest approach is 5.0 mm above it. The filter rolls the dynamics forward for every candidate torque, so in this Python
 implementation one filtered step takes about 0.3 s: the run is an offline simulation and the
 Workbench runs it as a background job, and the result says that it is slower than the control period.
 

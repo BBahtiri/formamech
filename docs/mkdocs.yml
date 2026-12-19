@@ -54,6 +54,7 @@ nav:
       - Robotics Physics AI & Real-Time Control (V6): v6-robotics.md
       - Adaptive Hysteresis, CLIK, Coupling & 1M Scaling (V7): v7-robotics.md
       - Real-Data Robotics Validation Studies (Studies R1-R10): robotics-studies.md
+      - A soft finger that notices its own material drift: soft-robot-self-awareness.md
       - SNAP Nonlinear Preconditioning: snap_preconditioning.md
       - Finite-Strain PANN & Hyperreduced FEMU: neural_femu.md
       - Neural materials as a user material (UMAT): umat-export.md

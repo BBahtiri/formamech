@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, Final
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
@@ -22,6 +24,35 @@ def _red_team_solves(_ctx: Any, args: Mapping[str, Any]) -> int:
     from piginot.training.parametric_3d_red_team import RedTeamConfig
 
     return int(args.get("fem_budget", RedTeamConfig().fem_budget))
+
+
+def _retrain_designs(
+    bundle_dir: Any, counterexamples: Sequence[Mapping[str, Any]]
+) -> tuple[list[dict[str, float]], int]:
+    """Counterexample designs for a retrain, worst first, within the trainer's cap.
+
+    The trainer takes at most ``_MAX_EXTRA_DESIGNS`` added designs in total, the
+    ones the bundle was already given included (the same rule the Workbench's
+    retrain button applies). Returns the designs and how many were left out.
+    """
+    from piginot.harness.domains.surrogate_governance import (
+        _MAX_EXTRA_DESIGNS,
+        _same_design,
+    )
+
+    manifest_path = Path(bundle_dir) / "bundle.json"
+    earlier: list[dict[str, float]] = []
+    if manifest_path.is_file():
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        earlier = [dict(d) for d in raw.get("extra_designs", ()) or ()]
+    worst_first = sorted(counterexamples, key=lambda c: -float(c.get("score", 0.0)))
+    fresh: list[dict[str, float]] = []
+    for c in worst_first:
+        d = {str(k): float(v) for k, v in dict(c["parameters"]).items()}
+        if not any(_same_design(d, e) for e in (*earlier, *fresh)):
+            fresh.append(d)
+    room = max(0, _MAX_EXTRA_DESIGNS - len(earlier))
+    return fresh[:room], max(0, len(fresh) - room)
 
 
 def _discretization_solves(_ctx: Any, args: Mapping[str, Any]) -> int:
@@ -395,6 +426,7 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
         sidecar = write_red_team(bdir, doc)
         ctx.record_artifact(sidecar)
         ctx.set_receipt(report.report_hash)
+        retrain, left_out = _retrain_designs(bdir, doc["counterexamples"])
         return {
             **doc,
             "report_hash": report.report_hash,
@@ -404,14 +436,15 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
             # The bundle-wide claim from qualification; fenced designs are lower.
             "claim_level": verified_claim_level(qualification),
             "claim_effect": RED_TEAM_CLAIM_EFFECT,
-            "retrain_designs": [dict(c["parameters"]) for c in doc["counterexamples"]],
+            # The worst counterexamples first, as many as one retrain takes beside
+            # the designs this bundle was already given.
+            "retrain_designs": retrain,
+            "retrain_left_out": left_out,
             # Pass these to surrogate.train_parametric_3d (with a new output_dir) to
             # retrain like for like: same settings, plus the counterexamples.
             "retrain_arguments": {
                 "base_bundle_dir": ctx.relative_path(bdir),
-                "extra_designs": [
-                    dict(c["parameters"]) for c in doc["counterexamples"]
-                ],
+                "extra_designs": retrain,
             },
             "scope": RED_TEAM_SCOPE,
         }
