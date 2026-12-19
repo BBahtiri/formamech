@@ -21,7 +21,9 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 
 To hand the robot and the part on to MuJoCo, Isaac Sim, Newton or ROS 2 (URDF, MJCF and USD with
 the part's stiffness, and a generated ROS 2 safety node), see
-[Hand your robot and part on](robot-exports.md).
+[Hand your robot and part on](robot-exports.md). To give the robot its real drives (friction,
+rotor inertia and gearbox stiffness fitted to a logged run), see
+[Your robot's drives](joint-drive-identification.md).
 
 Every result carries the `model_sha256` of the robot it ran on, so a pose check or a controller run
 can be traced to the exact model, including a mounted part.

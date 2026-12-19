@@ -273,7 +273,7 @@ export function ContactCheckView({ result }: { result: ContactCheck }) {
             <span>
               {result.unsolved.map((u) => `${u.region}: ${u.reason}`).join("; ")}.{" "}
               {result.unsolved.some((u) => u.out_of_time)
-                ? `The time for one run ran out first: run step 11 again with only ${result.unsolved
+                ? `The time for one run ran out first: run step 14 again with only ${result.unsolved
                     .filter((u) => u.out_of_time)
                     .map((u) => u.region)
                     .join(", ")}.`
@@ -282,7 +282,7 @@ export function ContactCheckView({ result }: { result: ContactCheck }) {
           </div>
         ) : null}
         <Remaining items={result.remaining_measurements} />
-        <p className="muted">Next: let step 12 try rounder edges or a pad over this face, starting with the region that fails worst.</p>
+        <p className="muted">Next: let step 15 try rounder edges or a pad over this face, starting with the region that fails worst.</p>
         <div className="row">
           <ReceiptChip sha={result.receipt_sha256} />
           <span className="chip mono" title={result.mesh_sha256}>
@@ -332,7 +332,7 @@ export function PadDesignView({ result }: { result: PadDesign }) {
             <span className="eyebrow">Time limit</span>
             <span>
               {result.candidates_tried.length} {result.candidates_tried.length === 1 ? "change" : "changes"} tried so far, none within the
-              limits; {left.length} still to try. Run step 12 again with the same settings and it goes on from here.
+              limits; {left.length} still to try. Run step 15 again with the same settings and it goes on from here.
             </span>
           </div>
         ) : (
@@ -345,7 +345,7 @@ export function PadDesignView({ result }: { result: PadDesign }) {
         {d && result.change === "edge_radius" ? (
           <p className="muted">
             Round the edges of face <span className="mono">{result.face.tag}</span> to{" "}
-            <span className="mono">{formatNumber(d.edge_radius_mm)} mm</span> in your CAD, then run step 11 again on the new part.
+            <span className="mono">{formatNumber(d.edge_radius_mm)} mm</span> in your CAD, then run step 14 again on the new part.
           </p>
         ) : null}
         {d && step ? (

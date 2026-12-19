@@ -102,7 +102,7 @@ describe("contact with a person", () => {
     wrap(<PadDesignView result={stopped} />);
     expect(screen.getByRole("heading", { name: "Search stopped at the time limit" })).toBeInTheDocument();
     expect(screen.getByText("not settled")).toBeInTheDocument();
-    expect(screen.getByText(/Run step 12 again with the same settings and it goes on from here/)).toBeInTheDocument();
+    expect(screen.getByText(/Run step 15 again with the same settings and it goes on from here/)).toBeInTheDocument();
     const tried = screen.getByRole("table", { name: "Changes tried, least change first" });
     expect(within(tried).getAllByRole("row").slice(1)).toHaveLength(pad.candidates_tried.length + 1);
     expect(within(tried).getByText("not tried yet")).toBeInTheDocument();
@@ -117,6 +117,6 @@ describe("contact with a person", () => {
       unsolved: [{ region: "forearm", failed_depth_mm: 0.3, reason: "not solved: the time for one call ran out first", out_of_time: true }],
     };
     wrap(<ContactCheckView result={late} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("run step 11 again with only forearm");
+    expect(screen.getByRole("alert")).toHaveTextContent("run step 14 again with only forearm");
   });
 });
