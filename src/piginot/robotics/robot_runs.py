@@ -25,6 +25,11 @@ import torch
 from numpy.typing import NDArray
 
 from piginot.contracts.canonical import canonical_json_bytes
+from piginot.robotics.collision import (
+    SelfCollision,
+    boundary_triangles,
+    mesh_capsules,
+)
 from piginot.robotics.rigid_body import (
     DynamicsUnavailableError,
     KinematicTree,
@@ -271,6 +276,7 @@ def pose_report(
         "drawing": robot_drawing(model, tree, q),
         "payload_kg": float(payload_kg),
         "payload_offset_mm": [float(v) for v in payload_offset_mm],
+        "self_collision": SelfCollision(model, tree).report(q[None, :]),
     }
     try:
         tree.check_dynamics_ready()
@@ -372,8 +378,14 @@ def mount_part(
         workspace_dir=workspace_dir,
         compliance=compliance,
     )
+    # The part is a real solid, so the capsules that hold its surface are collision shapes: a
+    # part carried by a humanoid's hand is kept off its torso like the hand itself.
+    surface = boundary_triangles(nodes_m, tets)
+    collision = mesh_capsules(
+        LinkGeometry("mesh", Transform(), (1.0, 1.0, 1.0)), surface
+    )
     new = model.with_link(
-        Link(PART_LINK_NAME, inertial, (box,)),
+        Link(PART_LINK_NAME, inertial, (box,), collision),
         Joint(f"{PART_LINK_NAME}_mount", "fixed", parent, PART_LINK_NAME, origin),
         part=record,
     )
@@ -649,6 +661,10 @@ def reach_target(
         "reached": errors[-1] <= float(tolerance_mm),
         "collided": bool(obstacles)
         and any(c is not None and c < 0.0 for c in clearance),
+        # CLIK does not steer around the robot's own links; this says whether the path hits one.
+        "self_collision": SelfCollision(
+            model, tree, start=to_internal(model, joints[0])
+        ).report(np.array([to_internal(model, jp) for jp in joints])),
         "at_joint_limit": [
             bool(abs(v - lo[k]) < 1e-9 or abs(v - hi[k]) < 1e-9)
             for k, v in enumerate(q)
@@ -656,8 +672,9 @@ def reach_target(
         "mean_step_ms": float(sum(step_ms) / len(step_ms)) if step_ms else 0.0,
         "scope": (
             "Kinematic: the joints are moved as commanded, without dynamics or joint speed "
-            "limits. Clearance is checked on the line through the link origins, not on the "
-            "link shapes."
+            "limits. Obstacle clearance is checked on the line through the link origins, not "
+            "on the link shapes. Self-collision is checked between capsules that hold the "
+            "links' collision shapes, and reported, not avoided."
         ),
     }
     doc["receipt_sha256"] = _sha(doc)
@@ -733,6 +750,7 @@ def track_with_mpc(
     floor_z_mm: float | None = None,
     keep_out_center_mm: Sequence[float] | None = None,
     keep_out_radius_mm: float = 100.0,
+    self_collision: bool = True,
     safety_filter: bool = True,
     safety_margin_mm: float = 5.0,
     steps: int = 120,
@@ -750,6 +768,9 @@ def track_with_mpc(
     ``safety_filter`` on, each torque command passes the rollout safety filter, which rolls the
     robot forward under every payload in the range (low, middle, high) with a braking backup
     policy and keeps the monitored points above ``floor_z_mm`` and outside the keep-out sphere.
+    With ``self_collision`` it also keeps the capsules around the robot's links apart (see
+    :class:`~piginot.robotics.collision.SelfCollision`); they already hold the link shapes, so
+    they only have to stay apart, without the safety margin.
     """
     from piginot.robotics.mpc import CondensedQpMpcConfig, CondensedQpMpcController
     from piginot.robotics.rollout_cbf import (
@@ -795,10 +816,19 @@ def track_with_mpc(
     lo, hi = control_limits(model)
     q0 = np.clip(to_internal(model, start_joint_positions), lo, hi)
     q_ref = np.clip(to_internal(model, target_joint_positions), lo, hi)
-    if floor_z_mm is None and keep_out_center_mm is None and safety_filter:
+    checker = SelfCollision(model, tree, start=q0) if self_collision else None
+    if checker is not None and checker.pair_count == 0:
+        checker = None
+    if (
+        floor_z_mm is None
+        and keep_out_center_mm is None
+        and checker is None
+        and safety_filter
+    ):
         raise ValueError(
             "the safety filter needs something to keep the robot from: give floor_z_mm or "
-            "keep_out_center_mm, or turn safety_filter off"
+            "keep_out_center_mm, or turn safety_filter off (the robot has no collision shapes "
+            "for a self-collision check)"
         )
     # Monitor the chain links whose origin can move; a link origin on the first joint axis
     # never moves, so a floor or sphere constraint on it could never be met or broken.
@@ -829,23 +859,32 @@ def track_with_mpc(
     def gravity_assumed(q: torch.Tensor) -> torch.Tensor:
         return tree.gravity_torques(q, payload_kg=assumed)
 
-    def margin_of(states: FloatArray) -> FloatArray:
-        """Smallest clearance (mm) of the monitored points per row and time: ``(B, T)``."""
-        b, t_len, _ = states.shape
-        flat = torch.tensor(
-            states.reshape(b * t_len, 2 * n)[:, :n], dtype=torch.float64
+    def environment_clearance(q_rows: FloatArray) -> FloatArray:
+        """Smallest floor and keep-out clearance (mm) of the monitored points per row."""
+        _, pos = tree.link_poses(
+            torch.as_tensor(q_rows, dtype=torch.float64), monitored
         )
-        _, pos = tree.link_poses(flat, monitored)
-        p = pos.numpy() * MM_PER_M  # (B*T, P, 3)
-        margins = []
+        p = pos.numpy() * MM_PER_M  # (N, P, 3)
+        margins = [np.full(p.shape[0], math.inf)]
         if floor_z_mm is not None:
             margins.append((p[..., 2] - float(floor_z_mm)).min(axis=1))
         if keep_c is not None:
             dist = np.linalg.norm(p - keep_c[None, None, :], axis=2)
             margins.append((dist - float(keep_out_radius_mm)).min(axis=1))
-        return np.asarray(
-            np.min(np.stack(margins), axis=0).reshape(b, t_len), dtype=np.float64
-        )
+        return np.asarray(np.min(np.stack(margins), axis=0), dtype=np.float64)
+
+    def margin_of(states: FloatArray) -> FloatArray:
+        """Smallest clearance (mm) per row and time: ``(B, T)``."""
+        b, t_len, _ = states.shape
+        q_rows = np.ascontiguousarray(states.reshape(b * t_len, 2 * n)[:, :n])
+        margin = environment_clearance(q_rows)
+        if checker is not None:
+            # The filter keeps every margin above the safety margin; the capsules already hold
+            # the links, so they only need to stay apart.
+            margin = np.minimum(
+                margin, checker.clearance_mm(q_rows) + float(safety_margin_mm)
+            )
+        return np.asarray(margin.reshape(b, t_len), dtype=np.float64)
 
     # Backup: hold the joints where they are when the filter is asked (a stiff PD on position),
     # compensating gravity for the middle of the payload range, which is what the filter knows.
@@ -1006,9 +1045,12 @@ def track_with_mpc(
             [np.concatenate([to_internal(model, qd), np.zeros(n)]) for qd in traj_q]
         )
         clear = (
-            margin_of(states_arr[None, :, :])[0]
+            environment_clearance(states_arr[:, :n])
             if (floor_z_mm is not None or keep_c is not None)
             else None
+        )
+        self_clear = (
+            None if checker is None else checker.clearance_mm(states_arr[:, :n])
         )
         vel_lim = np.array(
             [
@@ -1026,8 +1068,18 @@ def track_with_mpc(
             "rollout_margin_mm": margin,
             "safety_state": state,
             "clearance_mm": None if clear is None else [float(v) for v in clear],
-            "violated": bool(clear is not None and float(np.min(clear)) < 0.0),
+            "violated": bool(clear is not None and float(np.min(clear)) < 0.0)
+            or bool(self_clear is not None and float(np.min(self_clear)) < 0.0),
             "min_clearance_mm": None if clear is None else float(np.min(clear)),
+            "self_clearance_mm": None
+            if self_clear is None
+            else [float(v) for v in self_clear],
+            "min_self_clearance_mm": None
+            if self_clear is None
+            else float(np.min(self_clear)),
+            "self_collided": bool(
+                self_clear is not None and float(np.min(self_clear)) < 0.0
+            ),
             "final_joint_error": to_display(model, final_err),
             "max_joint_error_final": float(max(to_display(model, final_err), key=abs)),
             "solve_time_ms": solve_ms,
@@ -1081,6 +1133,9 @@ def track_with_mpc(
             "radius_mm": float(keep_out_radius_mm),
         },
         "monitored_links": list(monitored),
+        "self_collision": {"checked": False}
+        if checker is None
+        else {"checked": True, **checker.summary()},
         "safety_margin_mm": float(safety_margin_mm),
         # 1 when each joint's own cap already keeps the filter's hold stable (the demo arm);
         # below 1 when coupled joints needed softer hold gains (a humanoid's arm).
@@ -1096,7 +1151,9 @@ def track_with_mpc(
         "Rigid-body simulation of the robot with the true payload at the tool, semi-implicit "
         "Euler at dt_s, viscous joint damping, no joint friction, no contact. The filter's "
         "guarantee holds for the three payload samples it rolls out, not for every payload in "
-        "the range, and for the monitored link origins, not the link shapes."
+        "the range. Floor and keep-out clearance is checked at the monitored link origins, "
+        "not the link shapes; self-collision is checked between capsules that hold the links' "
+        "collision shapes."
     )
     doc["receipt_sha256"] = _sha(doc)
     return doc

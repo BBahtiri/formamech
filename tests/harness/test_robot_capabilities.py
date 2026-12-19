@@ -210,6 +210,59 @@ def test_pose_reach_and_mpc_hold_locked_joints_and_say_which(tmp_path: Path) -> 
     assert not wrong.ok and "no_such_joint" in (wrong.error_message or "")
 
 
+def test_collision_meshes_uploaded_with_the_robot_are_read_and_the_mpc_keeps_it_off_itself(
+    tmp_path: Path,
+) -> None:
+    import numpy as np
+
+    from tests.robotics.test_self_collision import (
+        ARM_URDF,
+        _box_triangles,
+        _write_binary_stl,
+    )
+
+    h = _harness(tmp_path)
+    up = tmp_path / "uploads" / "toy"
+    (up / "meshes").mkdir(parents=True)
+    # The post becomes a mesh beside the robot file; the arm keeps its primitive shapes.
+    post = _box_triangles(np.array([0.17, -0.15, -0.15]), np.array([0.23, -0.09, 0.15]))
+    _write_binary_stl(up / "meshes" / "post.stl", post)
+    urdf = ARM_URDF.replace(
+        '<collision><origin xyz="0.2 -0.12 0.0"/><geometry><cylinder radius="0.03" length="0.3"/></geometry></collision>',
+        '<collision><geometry><mesh filename="meshes/post.stl"/></geometry></collision>',
+    )
+    assert "post.stl" in urdf
+    (up / "toy.urdf").write_text(urdf, encoding="utf-8")
+    imported = _ok(
+        h.invoke("robotics.import_robot", {"robot_path": "uploads/toy/toy.urdf"})
+    )
+    assert imported["self_collision"]["pairs_checked"] == 1
+    assert imported["self_collision"]["shape_sources"] == {
+        "collision": 3,
+        "unread_mesh": 0,
+    }
+    saved = json.loads((tmp_path / imported["robot_file"]).read_text(encoding="utf-8"))
+    base = next(lk for lk in saved["links"] if lk["name"] == "base")
+    assert base["collision"][0]["kind"] == "capsule"
+    assert base["collision"][0]["mesh_file"] == "meshes/post.stl"
+    pose = _ok(h.invoke("robotics.robot_pose", {"joint_positions": [0, -150]}))
+    assert pose["self_collision"]["in_collision"] is True
+    args = {
+        "target_joint_positions": [0, -165],
+        "start_joint_positions": [0, 0],
+        "payload_range_kg": [0, 0.5],
+        "steps": 60,
+    }
+    mpc = _ok(h.invoke("control.robot_mpc_track", args))
+    assert mpc["self_collision"]["checked"] is True
+    assert mpc["unfiltered"]["self_collided"] is True
+    assert mpc["closed_loop"]["self_collided"] is False
+    off = h.invoke(
+        "control.robot_mpc_track", {**args, "self_collision": False, "steps": 5}
+    )
+    assert not off.ok and "floor_z_mm" in (off.error_message or "")
+
+
 def test_the_soft_finger_self_check_writes_its_run_and_self_model_to_the_project(
     tmp_path: Path,
 ) -> None:

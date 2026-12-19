@@ -328,13 +328,20 @@ class Link:
     name: str
     inertial: Inertial = field(default_factory=Inertial)
     geometry: tuple[LinkGeometry, ...] = ()
+    # Shapes for self-collision (URDF <collision>, MJCF geoms that collide). Mesh shapes are
+    # replaced by the capsule that holds the mesh when the mesh file is read at import.
+    collision: tuple[LinkGeometry, ...] = ()
 
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "name": self.name,
             "inertial": self.inertial.document(),
             "geometry": [g.document() for g in self.geometry],
         }
+        # Written only when present, so models saved before keep their hash.
+        if self.collision:
+            doc["collision"] = [g.document() for g in self.collision]
+        return doc
 
     @staticmethod
     def from_document(doc: Mapping[str, Any]) -> Link:
@@ -343,6 +350,9 @@ class Link:
             inertial=Inertial.from_document(doc["inertial"]),
             geometry=tuple(
                 LinkGeometry.from_document(g) for g in doc.get("geometry", ())
+            ),
+            collision=tuple(
+                LinkGeometry.from_document(g) for g in doc.get("collision", ())
             ),
         )
 

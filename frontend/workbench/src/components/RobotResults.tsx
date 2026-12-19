@@ -8,6 +8,7 @@ import {
   type RobotMpc,
   type RobotPose,
   type RobotReach,
+  type RobotSelfCollision,
   downloadText,
   projectSegments,
   toCsv,
@@ -171,6 +172,17 @@ export function RobotImportView({ result }: { result: RobotImport }) {
           <Stat label="Moving joints" value={s.dof} hint={`${s.n_links} links, ${s.n_joints} joints, from ${s.format.toUpperCase()}`} />
           <Stat label="Total mass" value={`${formatNumber(s.total_mass_kg)} kg`} hint={`base ${s.base_link}`} />
           <Stat label="Tool link" value={<span className="mono">{s.tool_link}</span>} hint="end of the longest chain" />
+          {result.self_collision ? (
+            <Stat
+              label="Self-collision"
+              value={result.self_collision.pairs_checked ? `${result.self_collision.pairs_checked} link pairs checked` : "not checked"}
+              hint={
+                result.self_collision.pairs_checked
+                  ? `capsules around the collision shapes of ${result.self_collision.shape_sources.collision} links${result.self_collision.shape_sources.unread_mesh ? `; ${result.self_collision.shape_sources.unread_mesh} with a mesh that was not found` : ""}`
+                  : "the robot file gives no collision shapes"
+              }
+            />
+          ) : null}
         </div>
         <RobotFigure layers={[{ drawing: result.home_drawing, style: "pose" }]} label="the robot at its home pose" />
         <table className="table" aria-label="Joints of the robot">
@@ -226,6 +238,28 @@ export function RobotImportView({ result }: { result: RobotImport }) {
 }
 
 /** One pose: where the tool is, whether the joints are in range, and what it takes to hold it there. */
+/** Where the robot comes closest to itself: a badge and a stat, shared by the pose and reach views. */
+function selfCollisionHint(sc: RobotSelfCollision): string {
+  const pairs = `${sc.pairs_checked} link pair${sc.pairs_checked === 1 ? "" : "s"} checked as capsules`;
+  const skipped = sc.pairs_touching_at_home.length + sc.pairs_touching_at_start.length;
+  const between = sc.closest_links ? `${sc.closest_links.join(" and ")}; ` : "";
+  return `${between}${pairs}${skipped ? `, ${skipped} touching by design left out` : ""}`;
+}
+
+function SelfCollisionBadge({ sc, when }: { sc: RobotSelfCollision | undefined; when?: string }) {
+  if (!sc || sc.pairs_checked === 0) return null;
+  return (
+    <StatusBadge tone={sc.in_collision ? "refused" : "ok"}>
+      {sc.in_collision ? `touches itself${when ?? ""}` : "clear of itself"}
+    </StatusBadge>
+  );
+}
+
+function SelfCollisionStat({ sc }: { sc: RobotSelfCollision | undefined }) {
+  if (!sc || sc.pairs_checked === 0 || sc.min_clearance_mm === null) return null;
+  return <Stat label="Closest between its own links" value={`${formatNumber(sc.min_clearance_mm)} mm`} hint={selfCollisionHint(sc)} />;
+}
+
 export function RobotPoseView({ result }: { result: RobotPose }) {
   const dyn = result.dynamics;
   const outside = result.limits.filter((l) => !l.inside_limits);
@@ -244,6 +278,7 @@ export function RobotPoseView({ result }: { result: RobotPose }) {
               {dyn.within_effort_limits ? "holds the payload" : "a joint is over its effort limit"}
             </StatusBadge>
           ) : null}
+          <SelfCollisionBadge sc={result.self_collision} />
         </div>
         <div className="grid grid-3">
           <Stat label={`Tool position (${result.tool_link})`} value={<span className="mono">{mm3(result.tool_position_mm)} mm</span>} hint={`roll, pitch, yaw ${mm3(result.tool_rpy_deg)} deg`} />
@@ -267,6 +302,7 @@ export function RobotPoseView({ result }: { result: RobotPose }) {
             value={result.position_rank < 3 ? "singular" : `${formatNumber(smallest)} mm per unit`}
             hint="smallest singular value of the position Jacobian"
           />
+          <SelfCollisionStat sc={result.self_collision} />
         </div>
         <RobotFigure layers={[{ drawing: result.drawing, style: "pose" }]} label="the robot at this pose" />
         <table className="table" aria-label="Joints at this pose">
@@ -370,6 +406,10 @@ export function RobotReachView({ run }: { run: RobotReach }) {
             {run.obstacle ? (
               <StatusBadge tone={run.collided ? "refused" : "ok"}>{run.collided ? "touched the obstacle" : "kept clear"}</StatusBadge>
             ) : null}
+            <SelfCollisionBadge
+              sc={run.self_collision}
+              when={run.self_collision?.first_contact_step != null ? ` at update ${run.self_collision.first_contact_step}` : undefined}
+            />
           </div>
           <span className="muted mono">{formatNumber(run.mean_step_ms)} ms per update</span>
         </div>
@@ -387,6 +427,7 @@ export function RobotReachView({ run }: { run: RobotReach }) {
           {worst !== null ? (
             <Stat label="Closest to the obstacle" value={`${formatNumber(worst)} mm`} hint={run.safety_filter_active ? "safety filter on" : "safety filter off"} />
           ) : null}
+          <SelfCollisionStat sc={run.self_collision} />
         </div>
         <RobotFigure
           layers={[
@@ -469,6 +510,8 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
   const n = loop.joint_positions.length;
   const t = Array.from({ length: n }, (_, i) => i * run.dt_s);
   const hasConstraint = loop.clearance_mm !== null;
+  const selfChecked = run.self_collision?.checked === true && loop.self_clearance_mm != null;
+  const anyLimit = hasConstraint || selfChecked;
   const exceeded = loop.velocity_limit_exceeded.some(Boolean);
   const leftLimits = loop.left_joint_limits.some(Boolean);
   return (
@@ -477,9 +520,10 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
         <div className="row spread">
           <div className="row">
             <h3 style={{ margin: 0 }}>MPC on {run.robot}</h3>
-            {hasConstraint ? (
+            {anyLimit ? (
               <StatusBadge tone={loop.violated ? "refused" : "ok"}>{loop.violated ? "crossed the safe limit" : "stayed clear"}</StatusBadge>
             ) : null}
+            {selfChecked && loop.self_collided ? <StatusBadge tone="refused">touched itself</StatusBadge> : null}
             {exceeded ? <StatusBadge tone="fallback">faster than a joint&apos;s speed limit</StatusBadge> : null}
             {leftLimits ? <StatusBadge tone="fallback">left a joint&apos;s range</StatusBadge> : null}
           </div>
@@ -507,6 +551,15 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
           {bare ? (
             <Card>
               <Stat label="Filter changed the torque" value={`${Math.round(loop.filter_modified_fraction * 100)}% of the steps`} />
+            </Card>
+          ) : null}
+          {selfChecked && run.self_collision?.checked ? (
+            <Card>
+              <Stat
+                label="Closest between its own links"
+                value={`${formatNumber(loop.min_self_clearance_mm ?? 0)} mm`}
+                hint={`${bare?.min_self_clearance_mm != null ? `${formatNumber(bare.min_self_clearance_mm)} mm without the filter; ` : ""}${run.self_collision.pairs_checked} link pairs checked as capsules`}
+              />
             </Card>
           ) : null}
           {run.backup_gain_scale !== undefined && run.backup_gain_scale < 1 ? (
@@ -540,6 +593,19 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
               ...(bare?.clearance_mm ? [{ label: "Without the filter", y: bare.clearance_mm, color: "var(--chart-3)", dashed: true }] : []),
             ]}
             refs={[{ y: 0, label: "limit", color: "var(--danger)" }]}
+          />
+        ) : null}
+        {selfChecked ? (
+          <MultiLineChart
+            ariaLabel="Clearance between the robot's own links over time"
+            x={t}
+            xLabel="Time (s)"
+            yLabel="Closest between its own links (mm)"
+            series={[
+              { label: bare ? "With the filter" : "Controlled", y: loop.self_clearance_mm ?? [], color: "var(--chart-5)" },
+              ...(bare?.self_clearance_mm ? [{ label: "Without the filter", y: bare.self_clearance_mm, color: "var(--chart-4)", dashed: true }] : []),
+            ]}
+            refs={[{ y: 0, label: "touching", color: "var(--danger)" }]}
           />
         ) : null}
         <MultiLineChart
@@ -584,6 +650,8 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
                   })),
                   { header: "clearance_mm", values: loop.clearance_mm ?? [] },
                   { header: "clearance_unfiltered_mm", values: bare?.clearance_mm ?? [] },
+                  { header: "self_clearance_mm", values: loop.self_clearance_mm ?? [] },
+                  { header: "self_clearance_unfiltered_mm", values: bare?.self_clearance_mm ?? [] },
                 ]),
               )
             }

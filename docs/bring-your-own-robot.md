@@ -101,6 +101,40 @@ the safety filter and the unfiltered comparison took 6.2 s on the G1's left arm 
 demo arm on the same machine (CPU). All 29 joints free, a forward-dynamics call is about five times
 slower than on the demo arm.
 
+## Keeping the robot off itself
+
+The import reads the robot's collision shapes: URDF `<collision>` elements, and MJCF geoms that
+take part in contact (`contype` or `conaffinity` not 0). Collision meshes are read from STL or OBJ
+files next to the robot file, so upload the mesh folder with it (`package://pkg/meshes/a.stl` is
+looked for as `meshes/a.stl` and `pkg/meshes/a.stl` beside the file and one folder up, never
+outside the project). Each shape is covered by capsules: a primitive by one, a mesh by up to six
+fitted around its surface, so a torso is not one big ball. The import result says how many link
+pairs are checked and warns about meshes it did not find. Shapes a link is only drawn with are not
+used: they are often cut to look right, not to hold the link.
+
+Pairs on the same rigid body, a body and its parent, and pairs that overlap with every joint at home
+are left out, as URDF and MJCF tools do. A run also leaves out pairs that overlap where it starts:
+the robot is really there, so that overlap is the capsules' overshoot, not contact. Both lists are
+in the result.
+
+- `robotics.robot_pose` reports the closest two links and their clearance (`self_collision`).
+- `control.robot_reach_clik` reports the closest approach along the path and the first update at
+  which two links touch. Reaching does not steer around the robot's own links.
+- `control.robot_mpc_track` keeps the links apart in its safety filter (`self_collision`, on by
+  default), with the floor and the keep-out sphere or on its own, and reports the clearance over
+  time with and without the filter (`self_clearance_mm`, `min_self_clearance_mm`, `self_collided`).
+
+On the G1 with only its left arm free, swinging the arm in towards the torso (shoulder roll from
+20 to -80 degrees), the unfiltered run takes the elbow 8.5 mm into the torso's capsules and the
+filtered one keeps it 0.8 mm clear (329 link pairs checked, about 20 s for 40 steps with both runs,
+CPU).
+
+Capsules are convex and hold every vertex of their shape, so a reported clearance is never larger
+than the true one between the shapes in the file. It can be much smaller: a capsule round a flat
+motor disc sticks out along its axis, and on the G1 an arm hanging straight down already overlaps
+the hip motors' capsules. Start from such a pose and the pair is left out (and named); otherwise
+the filter keeps the arm a few centimetres further out than the real robot needs.
+
 ## How it is computed
 
 `piginot.robotics.rigid_body.KinematicTree` implements forward kinematics, point Jacobians, the
