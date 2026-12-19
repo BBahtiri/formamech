@@ -3,6 +3,8 @@
 * ``control.humanoid_stand`` frees the robot's floating base, puts its feet on a flat floor and
   balances it with a whole-body QP, optionally through a push, beside a stiff-hold baseline and,
   with ``mujoco_check``, with MuJoCo as the plant.
+* ``robotics.sole_pad`` measures with the contact FEM how a rubber or foam sole pad under the
+  feet pushes back, and saves the law beside the robot for the two runs below (``soft_soles``).
 * ``control.humanoid_walk`` plans footsteps and a centre-of-mass path for the same free robot and
   walks it with the balance QP, a capture-point step gate and standing as the backup, optionally
   carrying a payload and checked against MuJoCo.
@@ -10,7 +12,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
@@ -20,6 +25,7 @@ from piginot.harness.domains.robotics_robots import (
     _LOCKED,
     _ROBOT_ARG,
     _VEC3,
+    _brief_material,
     _finish,
     _load_model,
 )
@@ -84,6 +90,7 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
             compare_stiff_hold=bool(args.get("compare_stiff_hold", True)),
             mujoco_check=bool(args.get("mujoco_check", False)),
             fall=FallLimits(),
+            sole=_saved_sole(ctx, path) if args.get("soft_soles") else None,
         )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
@@ -170,6 +177,16 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                         "default": True,
                         "description": "Also run the stiff-hold baseline from the same start.",
                     },
+                    "soft_soles": {
+                        "type": "boolean",
+                        "default": False,
+                        "title": "Stand on the soft soles from robotics.sole_pad",
+                        "description": (
+                            "Use the sole pad law that robotics.sole_pad measured with FEM for "
+                            "this robot's feet as the floor's give at each sole point. MuJoCo, "
+                            "when it runs, keeps its own contact softness."
+                        ),
+                    },
                     "mujoco_check": {
                         "type": "boolean",
                         "default": False,
@@ -193,6 +210,7 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
         _stand,
     )
     _register_walk(reg)
+    _register_sole_pad(reg)
 
 
 def _register_walk(reg: CapabilityRegistry) -> None:
@@ -248,6 +266,7 @@ def _register_walk(reg: CapabilityRegistry) -> None:
             payload=payload,
             mujoco_check=bool(args.get("mujoco_check", False)),
             gate_m=float(args.get("gate_mm", 20.0)) / 1000.0,
+            sole=_saved_sole(ctx, path) if args.get("soft_soles") else None,
         )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
@@ -369,6 +388,16 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                         "required": ["mass_kg"],
                         "additionalProperties": False,
                     },
+                    "soft_soles": {
+                        "type": "boolean",
+                        "default": False,
+                        "title": "Stand on the soft soles from robotics.sole_pad",
+                        "description": (
+                            "Use the sole pad law that robotics.sole_pad measured with FEM for "
+                            "this robot's feet as the floor's give at each sole point. MuJoCo, "
+                            "when it runs, keeps its own contact softness."
+                        ),
+                    },
                     "mujoco_check": {
                         "type": "boolean",
                         "default": False,
@@ -409,3 +438,147 @@ def _mm_to_m(values: Any) -> tuple[float, float, float]:
 
 
 __all__ = ("register_humanoid_capabilities",)
+
+
+def sole_file_for(robot_file: str) -> str:
+    """Project path of the sole pad law saved for a robot (``<name>.sole.json``)."""
+    stem = (
+        robot_file[: -len(".robot.json")]
+        if robot_file.endswith(".robot.json")
+        else robot_file
+    )
+    return f"{stem}.sole.json"
+
+
+def _saved_sole(ctx: HarnessContext, robot_path: Path) -> dict[str, Any]:
+    path = ctx.resolve_path(sole_file_for(ctx.relative_path(robot_path)))
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"no sole pad measured for {ctx.relative_path(robot_path)} yet; run "
+            "robotics.sole_pad first, or switch soft_soles off"
+        )
+    doc: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return doc
+
+
+def _register_sole_pad(reg: CapabilityRegistry) -> None:
+    def _sole(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.contracts.canonical import canonical_json_bytes
+        from piginot.robotics.floating_base import guess_feet
+        from piginot.robotics.humanoid_balance import free_robot
+        from piginot.robotics.soft_sole import FEM_SOLVES, SolePad, sole_pad_law
+
+        saved, path = _load_model(ctx, args)
+        feet = [str(f) for f in args.get("feet") or guess_feet(saved)]
+        robot = free_robot(saved, feet=feet)
+        youngs = float(args.get("youngs_modulus_mpa", 3.0))
+        poisson = float(args.get("poisson_ratio", 0.45))
+        source = "arguments"
+        if args.get("pad_from_design_brief", False):
+            youngs, poisson = _brief_material(ctx, args)
+            source = "design brief"
+        pad = SolePad(
+            thickness_mm=float(args.get("thickness_mm", 6.0)),
+            youngs_modulus_mpa=youngs,
+            # The FEM pad takes at most 0.49; a brief's 0.5 (incompressible) is capped and said so.
+            poisson_ratio=min(poisson, 0.49),
+            damping_ratio=float(args.get("damping_ratio", 0.3)),
+        )
+        pad.check()
+        ctx.require_fem_solves(FEM_SOLVES)
+        doc = sole_pad_law(
+            pad,
+            points=robot.points,
+            feet=robot.feet,
+            mass_kg=robot.free.total_mass_kg,
+            friction_mu=float(args.get("friction_mu", 0.8)),
+        )
+        ctx.consume_fem_solves(FEM_SOLVES)
+        doc["robot"] = saved.name
+        doc["model_sha256"] = saved.model_sha256
+        doc["material_source"] = source
+        if poisson > 0.49:
+            doc["poisson_ratio_capped_from"] = poisson
+        rel = sole_file_for(ctx.relative_path(path))
+        doc["sole_file"] = rel
+        doc.pop("receipt_sha256", None)
+        doc["receipt_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+        out = ctx.resolve_path(rel)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(canonical_json_bytes(doc))
+        ctx.record_artifact(out)
+        return _finish(ctx, doc, path, saved, saved.model_sha256, [])
+
+    reg.register(
+        CapabilitySpec(
+            name="robotics.sole_pad",
+            domain=CapabilityDomain.SURROGATE,
+            summary="Give your humanoid's feet soft soles: how hard does the pad push back?",
+            description=(
+                "Measures with the finite-strain contact FEM (fem.solve_sdf_contact_3d, 4 "
+                "solves) how a sole pad of rubber or foam bonded under the feet of the robot "
+                "imported with robotics.import_robot pushes back as the floor presses into it. "
+                "The patch of sole around one contact point is pressed by a rigid flat floor at "
+                "2, 5, 10 and 20% of the pad's thickness, and F = a d + b d^2 is fitted through "
+                "the forces. A thin pad of nearly incompressible rubber cannot bulge, so it is "
+                "several times stiffer than E A / h; the report gives that factor, how far the "
+                "pad sinks with the whole weight on one foot, and the damping from the stated "
+                "ratio. The law is saved beside the robot (robots/<name>.sole.json); "
+                "control.humanoid_stand and control.humanoid_walk use it with soft_soles. The "
+                "material can come from the design brief. Refuses a pad that would compress "
+                "more than 20% under the robot's weight on one foot."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "robot": _ROBOT_ARG,
+                    "feet": {**_FEET, "minItems": 2, "maxItems": 2},
+                    "thickness_mm": {
+                        "type": "number",
+                        "minimum": 0.5,
+                        "maximum": 50.0,
+                        "default": 6.0,
+                        "title": "Pad thickness (mm)",
+                    },
+                    "youngs_modulus_mpa": {
+                        "type": "number",
+                        "minimum": 0.05,
+                        "maximum": 2000.0,
+                        "default": 3.0,
+                        "title": "Young's modulus of the pad (MPa)",
+                        "description": "About 1 to 5 MPa for rubber, 0.1 to 1 MPa for foam.",
+                    },
+                    "poisson_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.49,
+                        "default": 0.45,
+                        "title": "Poisson's ratio of the pad",
+                    },
+                    "damping_ratio": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 2.0,
+                        "default": 0.3,
+                        "title": "Damping ratio of the pad",
+                    },
+                    "pad_from_design_brief": {
+                        "type": "boolean",
+                        "default": False,
+                        "title": "Take the pad's material from the design brief",
+                    },
+                    "friction_mu": {
+                        "type": "number",
+                        "minimum": 0.05,
+                        "maximum": 2.0,
+                        "default": 0.8,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=4,
+            tags=("robotics", "humanoid", "sole", "contact", "fem", "elastomer"),
+        ),
+        _sole,
+    )

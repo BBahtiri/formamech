@@ -270,6 +270,39 @@ describe("bring your own robot", () => {
     expect(screen.getByText(/already slips as a whole/)).toBeInTheDocument();
   });
 
+  it("says whether a pinch holds the twist of an off-centre object, with and without soft pads", () => {
+    const base = { checked: true as const, axis: [0, -1, 0], required_n_mm: 147.1, point_contacts_hold_n_mm: 0, holds_with_point_contacts: false };
+    const { unmount } = wrap(
+      <RobotGripView
+        grip={{
+          ...grip,
+          twist: { ...base, pads: null, holds: false, note: "two point contacts cannot hold a twist about the line through them; switch on tactile to check what the fingertip pads hold" },
+        }}
+      />,
+    );
+    expect(screen.getByText("Twist about the line between the fingers")).toBeInTheDocument();
+    expect(screen.getByText("147.1 N mm, point contacts hold none")).toBeInTheDocument();
+    expect(screen.getByText("the object swivels")).toBeInTheDocument();
+    expect(screen.getByText(/switch on tactile/)).toBeInTheDocument();
+    unmount();
+    wrap(
+      <RobotGripView
+        grip={{
+          ...grip,
+          twist: {
+            ...base,
+            pads: { capacity_n_mm: [100, 100], holds_n_mm: 200, patch_radius_mm: 3.7, method: "FEM", normal_force_to_hold_n: 15.9 },
+            holds: true,
+            margin: 0.26,
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText("147.1 of 200 N mm the pads hold")).toBeInTheDocument();
+    expect(screen.getByText("the pinch holds the twist")).toBeInTheDocument();
+    expect(screen.getByText(/friction over a 3.7 mm patch on each fingertip \(FEM\)$/)).toBeInTheDocument();
+  });
+
   it("says how closely MuJoCo reproduced the run when it was replayed there", () => {
     wrap(<RobotMpcView run={mpc} />);
     expect(screen.queryByText("Replayed in MuJoCo")).not.toBeInTheDocument();

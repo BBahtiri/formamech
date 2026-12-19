@@ -22,7 +22,9 @@ mass matrix with the drives' PD and the joint damping folded in implicitly, as i
 plant.
 
 The floor's ``stiffness_n_per_m`` and ``damping_n_s_per_m`` do not apply here; only
-``friction_mu`` does. Numerical model, not a validation of any real floor.
+``friction_mu`` does. With a ``sole`` (a :class:`~piginot.robotics.soft_sole.SoleLaw` measured by
+FEM), each point's normal row becomes the pad's spring and damper as a soft constraint instead of
+the near-rigid push-out. Numerical model, not a validation of any real floor.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ import torch
 from piginot.robotics.dense_qp import DenseQp
 from piginot.robotics.floating_base import ContactPoint, ContactState, GroundContact
 from piginot.robotics.rigid_body import DTYPE, KinematicTree, Tensor
+from piginot.robotics.soft_sole import SoleLaw
 
 BAUMGARTE: Final = 0.2
 """Fraction of a point's depth in the floor removed per step."""
@@ -54,15 +57,22 @@ class ImpulseContactPlant:
     name: Final = "native"
 
     def __init__(
-        self, tree: KinematicTree, points: Sequence[ContactPoint], ground: GroundContact
+        self,
+        tree: KinematicTree,
+        points: Sequence[ContactPoint],
+        ground: GroundContact,
+        *,
+        sole: SoleLaw | None = None,
     ) -> None:
         self.tree = tree
         self.points = tuple(points)
         self.ground = ground
+        self.sole = sole
         self._spec = tuple((c.link, c.point_m) for c in self.points)
         self._qp = DenseQp(eps_abs=1.0e-7, eps_rel=1.0e-6, max_iter=2000)
         self.not_converged_steps = 0
         self.steps = 0
+        self.peak_depth_m = 0.0
 
     def contact_kinematics(
         self, q: Tensor, qd: Tensor
@@ -118,14 +128,28 @@ class ImpulseContactPlant:
             v_free = (j_near @ qd_free).detach().numpy()
             v_ref = np.zeros(3 * idx.size)
             depth = -z[idx]
-            # A point in the floor comes back out at BAUMGARTE of its depth per step (past the
-            # allowed rest depth); a point above it may approach no faster than closes the gap.
-            v_ref[2::3] = np.where(
-                depth > ALLOWED_DEPTH_M,
-                BAUMGARTE * (depth - ALLOWED_DEPTH_M) / dt_s,
-                np.minimum(0.0, depth / dt_s),
-            )
+            self.peak_depth_m = max(self.peak_depth_m, float(depth.max()))
             soft = SOFTNESS * np.maximum(np.diag(g), 1.0e-12)
+            if self.sole is None:
+                # A point in the floor comes back out at BAUMGARTE of its depth per step (past
+                # the allowed rest depth); a point above it may approach no faster than closes
+                # the gap.
+                v_ref[2::3] = np.where(
+                    depth > ALLOWED_DEPTH_M,
+                    BAUMGARTE * (depth - ALLOWED_DEPTH_M) / dt_s,
+                    np.minimum(0.0, depth / dt_s),
+                )
+            else:
+                # A sole pad: the floor's push at the end of the step is the pad's force at its
+                # depth, linearised, less its damping, F - (k dt + c) v. As a soft constraint
+                # that is v = F / (k dt + c) - lambda / (dt (k dt + c)) while it pushes; a point
+                # above the floor may approach no faster than closes the gap.
+                law = self.sole
+                denom = law.stiffness(depth) * dt_s + law.damping_n_s_per_m
+                v_ref[2::3] = np.where(
+                    depth > 0.0, law.force(depth) / denom, np.minimum(0.0, depth / dt_s)
+                )
+                soft[2::3] += 1.0 / (dt_s * denom)
             hess = g + np.diag(soft)
             lin = v_free - v_ref
             mu = self.ground.friction_mu / math.sqrt(2.0)
@@ -167,15 +191,20 @@ class ImpulseContactPlant:
 
 def impulse_plant_info(plant: ImpulseContactPlant) -> dict[str, Any]:
     """What the run's native floor was, for the report."""
-    return {
+    info: dict[str, Any] = {
         "contact": "impulses from a convex QP per step (soft, friction pyramid, no pull)",
         "friction_mu": plant.ground.friction_mu,
+        "normal": "rigid, pushed out past the allowed depth"
+        if plant.sole is None
+        else "sole pad law from FEM, as a soft constraint",
         "baumgarte": BAUMGARTE,
         "allowed_depth_mm": 1000.0 * ALLOWED_DEPTH_M,
         "softness": SOFTNESS,
+        "peak_depth_mm": round(1000.0 * plant.peak_depth_m, 4),
         "contact_qp_steps": plant.steps,
         "contact_qp_not_converged_steps": plant.not_converged_steps,
     }
+    return info
 
 
 __all__ = ("ImpulseContactPlant", "impulse_plant_info")

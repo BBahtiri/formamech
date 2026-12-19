@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal, Protocol
 
@@ -886,6 +886,39 @@ def free_robot(
     )
 
 
+def _sole_ground(
+    sole: Mapping[str, Any], robot: FreeRobot, ground: GroundContact
+) -> tuple[GroundContact, dict[str, Any]]:
+    """The floor with each point's spring and damper the sole pad's, at the standing load."""
+    from dataclasses import replace
+
+    from piginot.robotics.soft_sole import sole_law
+
+    law = sole_law(
+        sole, points=robot.points, feet=robot.feet, mass_kg=robot.free.total_mass_kg
+    )
+    load = (
+        robot.free.total_mass_kg
+        * abs(float(STANDARD_GRAVITY_M_S2[2]))
+        / len(robot.points)
+    )
+    depth = law.depth_at(load)
+    secant = float(law.force(np.array(depth))) / depth
+    floor = replace(
+        ground, stiffness_n_per_m=secant, damping_n_s_per_m=law.damping_n_s_per_m
+    )
+    summary = {
+        "pad": dict(sole["pad"]),
+        "patch_mm": list(sole["patch_mm"]),
+        "law": dict(sole["law"]),
+        "standing_load_n": round(load, 6),
+        "standing_sink_mm": round(MM_PER_M * depth, 6),
+        "linearised": "secant stiffness at the standing load per point",
+        "receipt_sha256": sole["receipt_sha256"],
+    }
+    return floor, summary
+
+
 def stand_run(
     model: RobotModel,
     *,
@@ -899,13 +932,16 @@ def stand_run(
     compare_stiff_hold: bool = True,
     mujoco_check: bool = False,
     fall: FallLimits = _DEFAULT_FALL,
+    sole: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Stand ``model`` (its base pinned, as imported) on the floor with the balance controller.
 
     ``start_joint_positions`` are internal units (rad, m) for ``model``'s moving joints; the base
     starts upright with the lowest contact point on the floor. ``push`` is optional. With
     ``compare_stiff_hold`` the stiff-hold baseline runs from the same start; with
-    ``mujoco_check`` the balance controller also runs with MuJoCo as the plant.
+    ``mujoco_check`` the balance controller also runs with MuJoCo as the plant. ``sole`` (a
+    :func:`~piginot.robotics.soft_sole.sole_pad_law` report) makes each point's floor spring the
+    sole pad's, linearised at the standing load.
     """
     from piginot.robotics.robot_runs import to_display
 
@@ -922,6 +958,16 @@ def stand_run(
         effort_limits=effort_limits,
         ground=ground,
     )
+    sole_floor: dict[str, Any] | None = None
+    if sole is not None:
+        ground, sole_floor = _sole_ground(sole, robot, ground)
+        robot = free_robot(
+            model,
+            feet=feet,
+            start_joint_positions=start_joint_positions,
+            effort_limits=effort_limits,
+            ground=ground,
+        )
     free, tree, points, q0 = robot.free, robot.tree, robot.points, robot.q0
     feet, effort, limits, q_joints = (
         robot.feet,
@@ -977,6 +1023,7 @@ def stand_run(
             "damping_n_s_per_m": ground.damping_n_s_per_m,
             "friction_mu": ground.friction_mu,
             "smoothing_m_per_s": ground.smoothing_m_per_s,
+            "sole": sole_floor,
         },
         "fall_limits": {
             "min_height_fraction": fall.min_height_fraction,
@@ -996,6 +1043,10 @@ def stand_run(
         }
     if mujoco_check:
         doc["mujoco"] = _mujoco_check(model, tree, points, ground, q0, balance, common)
+        if sole_floor is not None:
+            doc["mujoco"]["plant_info"]["sole"] = (
+                "not modelled: MuJoCo's own soft contact"
+            )
     doc["wall_time_s"] = round(time.perf_counter() - t0, 3)
     doc["scope"] = (
         "Rigid-body simulation of the robot with a free-floating base on a flat floor. The "

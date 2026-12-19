@@ -1,0 +1,71 @@
+{
+ "confinement_factor": 2.0724,
+ "feet": [
+  "left_ankle_roll_link",
+  "right_ankle_roll_link"
+ ],
+ "fem": {
+  "capability": "fem.solve_sdf_contact_3d",
+  "cases": [
+   {
+    "depth_mm": 0.16,
+    "fem_wall_time_s": 2.874,
+    "force_n": 119.163577,
+    "peak_von_mises_mpa": 0.024968
+   },
+   {
+    "depth_mm": 0.4,
+    "fem_wall_time_s": 3.833,
+    "force_n": 312.861645,
+    "peak_von_mises_mpa": 0.064661
+   },
+   {
+    "depth_mm": 0.8,
+    "fem_wall_time_s": 3.809,
+    "force_n": 670.565705,
+    "peak_von_mises_mpa": 0.137514
+   },
+   {
+    "depth_mm": 1.6,
+    "fem_wall_time_s": 6.888,
+    "force_n": 1551.073789,
+    "peak_von_mises_mpa": 0.330493
+   }
+  ],
+  "element": "TET10, compressible neo-Hookean, base bonded",
+  "fem_solves": 4,
+  "floor": "rigid flat plate wider than the patch, frictionless in compression",
+  "wall_time_s": 17.413
+ },
+ "law": {
+  "a_n_per_mm": 712.371551,
+  "b_n_per_mm2": 160.513457,
+  "damping_n_s_per_m": 1480.955436,
+  "fit_max_error": 0.009021,
+  "form": "F = a d + b d^2 per sole point, d the depth the floor presses in",
+  "valid_to_depth_mm": 1.6
+ },
+ "mass_kg": 32.6,
+ "material_source": "arguments",
+ "model_sha256": "c9809be273cf5cc7b03a96342fcd6afee0cc0151c0d33feb110dfa7f6cec34c7",
+ "one_foot_load_n": 79.924198,
+ "one_foot_sink_mm": 0.109493,
+ "pad": {
+  "damping_ratio": 0.3,
+  "poisson_ratio": 0.45,
+  "thickness_mm": 8.0,
+  "youngs_modulus_mpa": 0.5
+ },
+ "patch_mm": [
+  110.0,
+  50.0
+ ],
+ "points_per_foot": 4,
+ "receipt_sha256": "b052d6b1e70cf12404e72b428eb96d560561ea27612564d2930c3fb26c29f2f7",
+ "robot": "formamech_demo_biped",
+ "robot_file": "robots/formamech_demo_biped.robot.json",
+ "schema": "formamech.sole-pad-v1",
+ "scope": "Finite-strain FEM of the sole patch around one contact point pressed by a rigid flat floor, with the pad bonded to the foot. Normal force only: the sole holds the floor by Coulomb friction and no tangential give; the pad's mass and rate dependence are not modelled, the damping is from the stated ratio. Numerical results of a model, not a test of the real sole.",
+ "sole_file": "robots/formamech_demo_biped.sole.json",
+ "stiffness_at_load_n_per_mm": 747.521815
+}

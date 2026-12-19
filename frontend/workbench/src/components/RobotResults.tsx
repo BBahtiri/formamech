@@ -3,6 +3,7 @@ import { formatNumber } from "../lib/run";
 import {
   type RobotDrawing,
   type RobotGrip,
+  type RobotGripTwist,
   type RobotImport,
   type RobotLoop,
   type RobotMount,
@@ -767,6 +768,27 @@ function GripPadView({ grip }: { grip: RobotGrip }) {
 }
 
 /** Will the robot hold the object: friction at every contact, the squeeze needed, joint torques. */
+/** The twist an off-centre object puts on a two-contact pinch, against what the fingertip pads hold. */
+function TwistStat({ twist }: { twist: Extract<RobotGripTwist, { checked: true }> }) {
+  const pads = twist.pads;
+  const value = pads
+    ? `${formatNumber(twist.required_n_mm)} of ${formatNumber(pads.holds_n_mm)} N mm the pads hold`
+    : `${formatNumber(twist.required_n_mm)} N mm, point contacts hold none`;
+  const hint = pads
+    ? `friction over a ${formatNumber(pads.patch_radius_mm)} mm patch on each fingertip (FEM)${
+        !twist.holds && pads.normal_force_to_hold_n !== undefined
+          ? `; about ${formatNumber(pads.normal_force_to_hold_n)} N per pad would hold it`
+          : ""
+      }`
+    : (twist.note ?? "");
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <Stat label="Twist about the line between the fingers" value={<span className="mono">{value}</span>} hint={hint} />
+      <StatusBadge tone={twist.holds ? "ok" : "refused"}>{twist.holds ? "the pinch holds the twist" : "the object swivels"}</StatusBadge>
+    </div>
+  );
+}
+
 export function RobotGripView({ grip }: { grip: RobotGrip }) {
   const jt = grip.joint_torques;
   const worst = grip.contacts[grip.worst_contact];
@@ -825,6 +847,7 @@ export function RobotGripView({ grip }: { grip: RobotGrip }) {
               hint="the contacts do not face each other exactly; the rest pushes the object"
             />
           ) : null}
+          {grip.twist?.checked && grip.twist.required_n_mm > 1e-9 ? <TwistStat twist={grip.twist} /> : null}
         </div>
         <RobotScene
           drawing={grip.drawing}

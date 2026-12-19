@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -60,6 +60,7 @@ from piginot.robotics.humanoid_balance import (
 )
 from piginot.robotics.rigid_body import DTYPE, STANDARD_GRAVITY_M_S2, KinematicTree
 from piginot.robotics.robot_model import RobotModel
+from piginot.robotics.soft_sole import SoleLaw
 
 FloatArray = NDArray[np.float64]
 
@@ -1029,6 +1030,19 @@ class Payload:
     offset_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
+def _sole_summary(doc: Mapping[str, Any], law: SoleLaw | None) -> dict[str, Any]:
+    """The sole pad a run stood on: the pad, its law and the report it came from."""
+    assert law is not None
+    return {
+        "pad": dict(doc["pad"]),
+        "patch_mm": list(doc["patch_mm"]),
+        "law": dict(doc["law"]),
+        "damping_n_s_per_m": round(law.damping_n_s_per_m, 6),
+        "one_foot_sink_mm": doc["one_foot_sink_mm"],
+        "receipt_sha256": doc["receipt_sha256"],
+    }
+
+
 def _walk_report(
     run: dict[str, Any], free: RobotModel, tree: KinematicTree
 ) -> dict[str, Any]:
@@ -1056,6 +1070,7 @@ def walk_run(
     mujoco_check: bool = False,
     gate_m: float = 0.02,
     fall: FallLimits = _DEFAULT_FALL,
+    sole: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Walk ``model`` (its base pinned, as imported) ``gait.steps`` steps on a flat floor.
 
@@ -1093,7 +1108,14 @@ def walk_run(
         raise ValueError("a walk needs exactly two feet")
     feet2 = (robot.feet[0], robot.feet[1])
     tree, points = robot.tree, robot.points
-    plant = ImpulseContactPlant(tree, points, ground)
+    sole_law_ = None
+    if sole is not None:
+        from piginot.robotics.soft_sole import sole_law
+
+        sole_law_ = sole_law(
+            sole, points=points, feet=feet2, mass_kg=robot.free.total_mass_kg
+        )
+    plant = ImpulseContactPlant(tree, points, ground, sole=sole_law_)
     q_start = torch.as_tensor(robot.q0, dtype=DTYPE)
     pos0, _, _ = plant.contact_kinematics(q_start, torch.zeros(tree.n, dtype=DTYPE))
     hip = float(robot.q0[2] - pos0[:, 2].min())
@@ -1179,6 +1201,7 @@ def walk_run(
         },
         "dt_s": dt_s,
         "floor": {"friction_mu": ground.friction_mu, "native": native_info},
+        "sole": None if sole is None else _sole_summary(sole, sole_law_),
         "safety": {
             "gate_mm": MM_PER_M * gate_m,
             "dcm_gain": DCM_GAIN,
@@ -1196,7 +1219,17 @@ def walk_run(
     }
     if mujoco_check:
         doc["mujoco"] = _mujoco_walk(
-            model, tree, points, ground, q0, plan, robot.effort, doc, dt_s, gate_m, fall
+            model,
+            tree,
+            points,
+            ground,
+            q0,
+            plan,
+            robot.effort,
+            doc,
+            dt_s,
+            gate_m,
+            fall,
         )
     doc["wall_time_s"] = round(time.perf_counter() - t0, 3)
     doc["scope"] = (
@@ -1243,6 +1276,8 @@ def _mujoco_walk(
     gap = np.linalg.norm(a[:k] - b[:k], axis=1) * MM_PER_M if k else np.zeros(1)
     out = _walk_report(run, tree.model, tree)
     out["plant_info"] = plant_info(plant)
+    if doc.get("sole") is not None:
+        out["plant_info"]["sole"] = "not modelled: MuJoCo's own soft contact"
     out["comparison"] = {
         "same_verdict": bool(native["walked"] == run["walked"]),
         "same_steps": bool(native["steps_completed"] == run["steps_completed"]),

@@ -409,6 +409,44 @@ def test_a_humanoid_walks_its_steps_and_the_gait_is_checked_first(
     assert not arm.ok and "feet" in (arm.error_message or "")
 
 
+def test_soft_soles_are_measured_once_and_used_by_the_stand_and_the_walk(
+    tmp_path: Path,
+) -> None:
+    h = _harness(tmp_path)
+    imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_biped_12dof"}))
+    assert "robotics.sole_pad" in imported["next_steps"]
+    assert page_for("robotics.sole_pad") == "robotics"
+    missing = h.invoke(
+        "control.humanoid_stand", {"duration_s": 0.1, "soft_soles": True}
+    )
+    assert not missing.ok and "robotics.sole_pad" in (missing.error_message or "")
+
+    sole = _ok(
+        h.invoke("robotics.sole_pad", {"thickness_mm": 8, "youngs_modulus_mpa": 0.5})
+    )
+    assert sole["schema"] == "formamech.sole-pad-v1"
+    assert sole["sole_file"] == "robots/formamech_demo_biped.sole.json"
+    assert (tmp_path / sole["sole_file"]).is_file()
+    assert sole["material_source"] == "arguments"
+    assert h.fem_solves_used == 4
+
+    stand = _ok(
+        h.invoke(
+            "control.humanoid_stand",
+            {"duration_s": 0.1, "soft_soles": True, "compare_stiff_hold": False},
+        )
+    )
+    assert stand["floor"]["sole"]["receipt_sha256"] == sole["receipt_sha256"]
+    walk = _ok(h.invoke("control.humanoid_walk", {"steps": 2, "soft_soles": True}))
+    assert walk["walk"]["walked"] is True
+    assert walk["sole"]["receipt_sha256"] == sole["receipt_sha256"]
+    assert (
+        walk["floor"]["native"]["normal"]
+        == "sole pad law from FEM, as a soft constraint"
+    )
+    assert h.fem_solves_used == 4  # stand and walk reuse the saved law
+
+
 def test_the_soft_finger_self_check_writes_its_run_and_self_model_to_the_project(
     tmp_path: Path,
 ) -> None:

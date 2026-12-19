@@ -3,6 +3,7 @@ import { formatNumber } from "../lib/run";
 import { type HumanoidStand, type HumanoidStandRun, downloadText, toCsv } from "../lib/robotics";
 import { MultiLineChart } from "./MultiLineChart";
 import { RobotScene } from "./RobotScene";
+import { soleLine } from "./SolePadView";
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const mm = (m: number) => formatNumber(m * 1000);
@@ -173,6 +174,7 @@ export function HumanoidStandView({ stand }: { stand: HumanoidStand }) {
           A run counts as a fall past {formatNumber(stand.fall_limits.max_tilt_deg)} deg of lean, a foot rolled past{" "}
           {formatNumber(stand.fall_limits.max_foot_tilt_deg)} deg, {formatNumber(stand.fall_limits.max_slip_mm)} mm of slip, or the
           pelvis below {Math.round(stand.fall_limits.min_height_fraction * 100)}% of its height.
+          {stand.floor.sole ? ` ${soleLine(stand.floor.sole.pad, stand.floor.sole.standing_sink_mm, "standing")}` : null}
         </p>
         {push ? (
           <p className="muted">
