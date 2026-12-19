@@ -78,6 +78,7 @@ _INSTALL_HINTS: dict[str, str] = {
     "onnxruntime": "pip install 'formamech[export]'",
     "pyamg": "pip install 'formamech[scale]'",
     "mcp": "pip install 'formamech[mcp]'",
+    "mujoco": "pip install 'formamech[sim-mujoco]'",
 }
 _SYSTEM_LIBRARY = re.compile(
     r"\.so(\.\d+)*\b|\.dll\b|\.dylib\b|shared object", re.IGNORECASE

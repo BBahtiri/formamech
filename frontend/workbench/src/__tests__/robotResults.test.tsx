@@ -149,6 +149,39 @@ describe("bring your own robot", () => {
     expect(screen.getByRole("img", { name: /Clearance between the robot's own links over time/ })).toBeInTheDocument();
   });
 
+  it("says how closely MuJoCo reproduced the run when it was replayed there", () => {
+    wrap(<RobotMpcView run={mpc} />);
+    expect(screen.queryByText("Replayed in MuJoCo")).not.toBeInTheDocument();
+    const replayRun = {
+      steps: 25,
+      max_joint_difference: [1e-10, 0, 0, 0, 0, 0],
+      worst_joint: "shoulder_pan",
+      max_joint_difference_any: 1e-10,
+      tool_difference_mm: [0, 3.5e-10],
+      max_tool_difference_mm: 3.5e-10,
+      mujoco_joint_positions: [],
+      mjcf_sha256: "ab".repeat(32),
+      mujoco_version: "4.2.0",
+    };
+    const run: RobotMpc = {
+      ...mpc,
+      mujoco_replay: {
+        schema: "formamech.robot-mujoco-replay-v1",
+        runs: { closed_loop: replayRun },
+        max_tool_difference_mm: 3.5e-10,
+        agrees: true,
+        agreement_tolerance_mm: 1,
+        joint_units: ["deg"],
+        scope: "Replayed open loop in MuJoCo.",
+      },
+    };
+    wrap(<RobotMpcView run={run} />);
+    expect(screen.getByText("Replayed in MuJoCo")).toBeInTheDocument();
+    expect(screen.getByText("MuJoCo agrees")).toBeInTheDocument();
+    expect(screen.getByText("3.50e-10 mm")).toBeInTheDocument();
+    expect(screen.getByText(/MuJoCo 4.2.0, 25 steps/)).toBeInTheDocument();
+  });
+
   it("shows the mounted part's mass", () => {
     const mount: RobotMount = {
       schema: "formamech.robot-mounted-part-v1",

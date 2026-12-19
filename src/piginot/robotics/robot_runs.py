@@ -759,6 +759,7 @@ def track_with_mpc(
     filter_horizon: int = 15,
     effort_limits: Sequence[float] | None = None,
     filter_band: float = 0.15,
+    mujoco_check: bool = False,
 ) -> dict[str, Any]:
     """Drive the robot to target joint positions with torque MPC, optionally behind the filter.
 
@@ -770,7 +771,9 @@ def track_with_mpc(
     policy and keeps the monitored points above ``floor_z_mm`` and outside the keep-out sphere.
     With ``self_collision`` it also keeps the capsules around the robot's links apart (see
     :class:`~piginot.robotics.collision.SelfCollision`); they already hold the link shapes, so
-    they only have to stay apart, without the safety margin.
+    they only have to stay apart, without the safety margin. With ``mujoco_check`` both runs are
+    replayed in MuJoCo (see :mod:`piginot.robotics.mujoco_replay`) and the result says how far
+    the paths drift apart.
     """
     from piginot.robotics.mpc import CondensedQpMpcConfig, CondensedQpMpcController
     from piginot.robotics.rollout_cbf import (
@@ -1125,6 +1128,7 @@ def track_with_mpc(
         # The filter only rolls out payloads inside the range; outside it nothing is promised.
         "true_payload_inside_range": bool(low <= true_m <= high),
         "assumed_payload_kg": assumed,
+        "payload_offset_mm": [float(v) for v in payload_offset_mm],
         "floor_z_mm": None if floor_z_mm is None else float(floor_z_mm),
         "keep_out": None
         if keep_c is None
@@ -1146,6 +1150,10 @@ def track_with_mpc(
     if safety_filter:
         # The same controller without the filter, so the filter's effect is visible.
         doc["unfiltered"] = run(filtered=False)
+    if mujoco_check:
+        from piginot.robotics.mujoco_replay import replay_report
+
+        doc["mujoco_replay"] = replay_report(model, doc)
     doc["wall_time_s"] = time.perf_counter() - t0
     doc["scope"] = (
         "Rigid-body simulation of the robot with the true payload at the tool, semi-implicit "

@@ -137,6 +137,30 @@ motor disc sticks out along its axis, and on the G1 an arm hanging straight down
 the hip motors' capsules. Start from such a pose and the pair is left out (and named); otherwise
 the filter keeps the arm a few centimetres further out than the real robot needs.
 
+## Checking a run in MuJoCo
+
+`control.robot_mpc_track` takes `mujoco_check: true` to replay both runs in
+[MuJoCo](https://github.com/google-deepmind/mujoco) (Apache-2.0), an optional extra:
+
+```bash
+pip install 'formamech[sim-mujoco]'
+```
+
+The robot the run used (with its held joints) is written as MJCF by the same writer as
+`export.robot_model`, with the run's true payload added as a point mass at the tool. The torques
+the run applied are replayed open loop in MuJoCo from the same start, at the same time step, with
+MuJoCo's semi-implicit Euler, which treats joint damping implicitly as FormaMech does. Contact,
+joint limits and joint friction are switched off in MuJoCo, because the FormaMech run has none of
+them. The result (`mujoco_replay`) gives, per run, the largest joint difference, the gap between
+the two tool paths over time, MuJoCo's joint path, the hash of the MJCF it loaded and MuJoCo's
+version, and says whether the tool paths stay within 1 mm.
+
+On the demo arm with an unexpected 4 kg at the tool the two tool paths stay within 4e-10 mm over
+40 steps; on the G1 with its left arm free and 2 kg in the hand, within 6e-9 mm over 20 steps.
+Change a link's mass in the file MuJoCo reads by a fifth and the paths part by more than half a
+degree, so the check notices a robot computed differently. Agreement is numerical evidence that
+both compute the robot file's dynamics the same way, not a check against the real robot.
+
 ## How it is computed
 
 `piginot.robotics.rigid_body.KinematicTree` implements forward kinematics, point Jacobians, the
