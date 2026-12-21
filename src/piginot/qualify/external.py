@@ -650,6 +650,8 @@ def qualify_external_surrogate(
             fem_seconds=fem_seconds,
             inference_seconds=inference_seconds,
             dof_count=dof_count,
+            # The holdout's escalation rate: those queries are re-solved with FEM.
+            fem_fallback_rate=holdout_report.fallback_rate,
         )
 
     epistemic = _build_epistemic_assurance_layers(
@@ -904,10 +906,17 @@ def render_external_dossier_markdown(dossier: ExternalQualificationDossier) -> s
                 "## Honest Break-Even Amortization (`N*`)",
                 "",
                 f"- **Online speedup:** `{a.online_speedup:.2f}x` (FEM `{a.fem_seconds:.4g}s` vs. Inference `{a.inference_seconds:.4g}s`)",
-                f"- **Calibration-only `N*_cal`:** `{a.calibration_only_break_even_queries:.2f}` queries",
+                f"- **Sent back to FEM:** `{100.0 * a.fem_fallback_rate:.1f}%` of holdout queries, each paying the prediction and one FEM solve",
+                f"- **Calibration-only `N*_cal`:** `{a.calibration_only_break_even_queries:.2f}` queries"
+                if a.calibration_only_break_even_queries is not None
+                else "- **Calibration-only `N*_cal`:** never (the fallback rate leaves no saving per query)",
                 f"- **Full amortized `N*`:** `{a.break_even_queries:.2f}` queries"
                 if a.break_even_queries is not None
-                else "- **Full amortized `N*`:** `N/A` (training wall time not supplied)",
+                else (
+                    "- **Full amortized `N*`:** never (the fallback rate leaves no saving per query)"
+                    if not a.breaks_even
+                    else "- **Full amortized `N*`:** `N/A` (training wall time not supplied)"
+                ),
             ]
         )
 

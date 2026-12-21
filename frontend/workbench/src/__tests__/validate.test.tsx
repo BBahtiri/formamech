@@ -213,4 +213,31 @@ describe("result views", () => {
     expect(screen.getByText(/not experimentally validated/)).toBeInTheDocument();
     expect(screen.getByText(/pays off after about 42/)).toBeInTheDocument();
   });
+
+  it("says a surrogate never pays off when its fallback rate eats the saving", () => {
+    const result: PicpResult = {
+      verdict: "QUALIFIED",
+      qualified: true,
+      granted_claim_level: "HOLDOUT_VERIFIED",
+      dossier_sha256: "cd".repeat(32),
+      picp_holdout: {
+        total_count: 100,
+        covered_count: 91,
+        empirical_coverage: 0.91,
+        nominal_coverage: 0.9,
+        mean_half_width: 1.47,
+        baseline_split_cp_half_width: 1.93,
+        fallback_rate: 0.99,
+        unit: "MPa",
+      },
+      checks: [],
+      epistemic_assurance: {
+        "2_experimental_validation": { experimental_validation_tier: "UNVALIDATED", note: "Numerical only." },
+      },
+      amortization: { break_even_queries: null, fem_fallback_rate: 0.99, breaks_even: false },
+    };
+    wrap(<PicpView result={result} />);
+    expect(screen.getByText(/never pays off/)).toBeInTheDocument();
+    expect(screen.queryByText(/pays off after about/)).not.toBeInTheDocument();
+  });
 });

@@ -145,12 +145,26 @@ still expect. `piginot.verification.amortization.reuse_decision` answers it:
 | Path | Total cost for `Q` queries |
 | --- | --- |
 | Exact FEM | `Q * T_FEM` |
-| Test-time LoRA | `N_cal * T_FEM + Q * (T_lora + T_infer + p_rollback * T_FEM)` |
-| Retrain | `T_retrain + N_cal * T_FEM + Q * T_infer` |
-| Serve (no revision only) | `Q * T_infer` |
+| Test-time LoRA | `N_cal * T_FEM + Q * (T_lora + T_infer + p_rollback * T_FEM + (1 - p_rollback) * r_f * T_FEM)` |
+| Retrain | `T_retrain + N_cal * T_FEM + Q * (T_infer + r_f * T_FEM)` |
+| Serve (no revision only) | `Q * (T_infer + r_f * T_FEM)` |
 
-Ties resolve to exact FEM. The decision also reports each path's break-even
-query count (`None` if it never beats FEM).
+`r_f` (`fem_fallback_rate`) is the share of served predictions whose check
+refuses them, so they are solved again with exact FEM: each pays the prediction
+and the solve. Left at `0`, the costs assume every prediction is served, which
+overstates the saving whenever the funnel refuses some. Ties resolve to exact
+FEM. The decision also reports each path's break-even query count (`None` if it
+never beats FEM).
+
+The same rate enters the surrogate's own break-even count,
+`N* = (T_train + N_cal * T_FEM) / ((1 - r_f) * T_FEM - T_infer)`. An external
+qualification (`formamech qualify external`) uses its PI-CP holdout's
+escalation rate as `r_f`, so the dossier, FormaBench's economics axis and the
+Workbench's *pays off after* line count the queries sent back to the solver.
+When `(1 - r_f) * T_FEM <= T_infer` the surrogate never pays off: `N*` is
+`None` and `breaks_even` is `false`. `surrogate.estimate_archive_breakeven`
+takes the same rate as `fem_fallback_rate`, and the Workbench's revision reuse
+gate has a *Sent back to FEM (%)* field.
 
 The same logic is available everywhere:
 

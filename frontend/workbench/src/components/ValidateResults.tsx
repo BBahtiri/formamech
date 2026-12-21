@@ -344,10 +344,19 @@ export function PicpView({ result }: { result: PicpResult }) {
             </div>
           ))}
         </div>
-        {result.amortization?.break_even_queries != null ? (
+        {result.amortization?.breaks_even === false ? (
+          <p className="muted">
+            With {pct(result.amortization.fem_fallback_rate ?? 0)} of predictions sent back to the solver, this surrogate
+            never pays off: each of those costs a prediction and a full solve.
+          </p>
+        ) : result.amortization?.break_even_queries != null ? (
           <p className="muted">
             Training and validating this surrogate pays off after about {formatNumber(result.amortization.break_even_queries)}{" "}
-            queries.
+            queries
+            {result.amortization.fem_fallback_rate != null
+              ? `, counting the ${pct(result.amortization.fem_fallback_rate)} sent back to the solver`
+              : ""}
+            .
           </p>
         ) : null}
         <EpistemicBanner>
