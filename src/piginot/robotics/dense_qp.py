@@ -6,7 +6,8 @@ Rows with ``l == u`` are equalities and get a stiffer penalty. The iteration is 
 2020): one Cholesky factorisation of ``P + sigma I + A^T diag(rho) A``, then cheap steps, with the
 penalty rescaled from the residuals and the factorisation redone when it changes. A balance
 controller solves one such problem of a few dozen variables per control step, warm-started from
-the step before, so a dense solve in NumPy is enough and no solver dependency is needed.
+the step before, so a dense solve in NumPy (with PyTorch's triangular solves on the factor) is
+enough and no solver dependency is needed.
 
 The result says whether it converged to the tolerances; a caller decides what to do when it did
 not, and a controller reports how often that happened instead of hiding it.
@@ -19,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Final
 
 import numpy as np
+import torch
 from numpy.typing import NDArray
 
 FloatArray = NDArray[np.float64]
@@ -75,10 +77,13 @@ class DenseQp:
             x, z, y = np.zeros(n), np.clip(np.zeros(m), lo, hi), np.zeros(m)
         rho = self.rho
 
-        def factor(r: float) -> tuple[FloatArray, FloatArray]:
+        def factor(r: float) -> tuple[torch.Tensor, FloatArray]:
             rv = np.where(eq, r * _EQ_SCALE, r)
             k = p + _SIGMA * np.eye(n) + a.T @ (rv[:, None] * a)
-            return np.linalg.cholesky(k), rv
+            chol_np = np.linalg.cholesky(np.ascontiguousarray(k, dtype=np.float64))
+            # Held as a tensor for torch.cholesky_solve: two triangular solves per iteration,
+            # where np.linalg.solve would factorise the triangle again (LU) each time.
+            return torch.from_numpy(chol_np), rv
 
         chol, rv = factor(rho)
         converged = False
@@ -86,11 +91,14 @@ class DenseQp:
         it = 0
         for it in range(1, self.max_iter + 1):
             rhs = _SIGMA * x - q + a.T @ (rv * z - y)
-            xt = np.linalg.solve(chol.T, np.linalg.solve(chol, rhs))
+            xt = torch.cholesky_solve(
+                torch.from_numpy(np.ascontiguousarray(rhs))[:, None], chol
+            )[:, 0].numpy()
             zt = a @ xt
             x = _ALPHA * xt + (1.0 - _ALPHA) * x
             z_rel = _ALPHA * zt + (1.0 - _ALPHA) * z
-            z_new = np.clip(z_rel + y / rv, lo, hi)
+            # min(max(.)) is np.clip without its per-call overhead (lo <= hi is checked above).
+            z_new = np.minimum(np.maximum(z_rel + y / rv, lo), hi)
             y = y + rv * (z_rel - z_new)
             z = z_new
             if it % 10 == 0 or it == self.max_iter:

@@ -370,8 +370,8 @@ adds a carried mass (kg) to a link at an offset (mm).
 On the built-in `demo_biped_12dof`, two steps of 60 mm walk 59.9 mm on the native floor, with each
 foot landing within 0.3 mm of its planned spot and the stance feet sliding 0.1 mm; MuJoCo walks
 the same two steps, 0.8 mm further, with its softer floor letting the stance feet slide 5.6 mm.
-One step of 2 ms takes 25 to 40 ms on one CPU (the balance QP about 8 ms of it), so a walk is a background job of
-one to three minutes per floor. On the G1 with arms and waist held, four steps of 60 mm
+One step of 2 ms takes 10 to 15 ms on one CPU (the balance QP about 4 ms of it), so two steps on
+the demo biped take about 30 s per floor and four steps under a minute. On the G1 with arms and waist held, four steps of 60 mm
 (35 kg, 8 sole points, 63 mm knee bend) walk 181.6 mm on the native floor at 0.06 m/s: the centre
 of mass stays within 4 mm of its plan, the stance feet slide 0.4 mm and the worst landing is 9.7 mm
 from its planned spot. The most loaded joint reaches its effort limit; the drive damping, which is
