@@ -137,6 +137,89 @@ export function ErrorCheck({ p }: { p: ParametricPrediction }) {
   );
 }
 
+const BAND_QOIS: { key: string; label: string }[] = [
+  { key: "quadrature_peak_von_mises_mpa", label: "Peak von Mises, Gauss points" },
+  { key: "peak_von_mises_mpa", label: "Peak von Mises, nodes" },
+  { key: "max_displacement_mm", label: "Max displacement" },
+  { key: "compliance_n_mm", label: "Compliance" },
+];
+
+const FIELD_LABELS: Record<string, string> = {
+  von_mises_mpa: "Whole von Mises field",
+  displacement_mm: "Whole displacement field",
+};
+
+/**
+ * How far the surrogate's answer may be from FEM, from the bands calibrated on fresh FEM solves of this
+ * surrogate. A refused or FEM-solved answer carries none; a surrogate answer without bands says how to get them.
+ */
+export function ErrorBands({ p }: { p: ParametricPrediction }) {
+  const eb = p.error_bands;
+  if (!eb || !p.accepted) return null;
+  if (!eb.available) {
+    if (p.mode === "exact" || p.escalated) return null;
+    return (
+      <span className="muted" data-testid="error-bands-missing">
+        No error bands for this answer ({eb.reason}). Calibrate them under Error bands on the Surrogate page to see how far a
+        fast answer may be from FEM.
+      </span>
+    );
+  }
+  const cov = `${formatNumber(eb.nominal_coverage * 100)} %`;
+  const quantities = BAND_QOIS.flatMap((q) => {
+    const band = eb.quantities[q.key];
+    return band ? [{ ...q, band }] : [];
+  });
+  return (
+    <div className="stack" style={{ gap: 6 }} data-testid="error-bands">
+      <h4 style={{ margin: 0 }}>Error bands ({cov})</h4>
+      {Object.entries(eb.fields).map(([name, f]) => (
+        <span key={name}>
+          {FIELD_LABELS[name] ?? name}: every node within{" "}
+          <span className="mono">
+            ±{formatNumber(f.half_width)} {f.unit}
+          </span>{" "}
+          of this answer <span className="muted">({formatNumber(f.fraction_of_peak * 100)} % of its peak)</span>.
+        </span>
+      ))}
+      {quantities.length > 0 ? (
+        <table className="table" aria-label="Error bands by quantity">
+          <thead>
+            <tr>
+              <th scope="col">Quantity</th>
+              <th scope="col">Surrogate</th>
+              <th scope="col">Band</th>
+              <th scope="col">Conservative upper</th>
+            </tr>
+          </thead>
+          <tbody>
+            {quantities.map((q) => {
+              const b = q.band;
+              return (
+                <tr key={q.key}>
+                  <td>
+                    {q.label} ({b.unit})
+                  </td>
+                  <td className="mono">{formatNumber(b.predicted)}</td>
+                  <td className="mono">
+                    {formatNumber(b.lower)} to {formatNumber(b.upper)}
+                  </td>
+                  <td className="mono">{formatNumber(b.conservative_upper)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : null}
+      <span className="muted">
+        Calibrated on {eb.design_count} designs solved with{" "}
+        {eb.reference_solver ? solverName(eb.reference_solver) : "the built-in FEM"}: about {cov} of answers on designs drawn
+        inside the trained range fall inside these bands. This is numerical agreement with FEM, not experimental validation.
+      </span>
+    </div>
+  );
+}
+
 /** Distance to the training distribution as a bar against its acceptance threshold. */
 export function OodGauge({ distance, threshold }: { distance: number; threshold: number }) {
   const max = Math.max(distance, threshold) * 1.25 || 1;
@@ -248,6 +331,7 @@ export function PredictionResult({ env, claim }: { env: Envelope; claim?: string
           </div>
         ) : null}
         {p.accepted ? <ErrorCheck p={p} /> : null}
+        <ErrorBands p={p} />
       </div>
     </Card>
   );

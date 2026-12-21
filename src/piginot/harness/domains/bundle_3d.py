@@ -187,6 +187,120 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
         _qualify_p3d,
     )
 
+    def _calibrate_bands_p3d(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.bounds.conformal import NoFiniteBound
+        from piginot.training.parametric_3d_bands import (
+            DEFAULT_BAND_COUNT,
+            DEFAULT_BAND_SEED,
+            ERROR_BANDS_SCOPE,
+            BandCalibrationError,
+            calibrate_parametric_3d_bands,
+            write_error_bands,
+        )
+        from piginot.training.parametric_3d_engine import load_parametric_3d_bundle
+
+        raw_bdir = args.get(
+            "bundle_dir", ctx.state_kv.get("active_parametric_bundle_3d")
+        )
+        if not isinstance(raw_bdir, str) or not raw_bdir.strip():
+            raise FileNotFoundError(
+                "no bundle_dir provided and no active_parametric_bundle_3d in session"
+            )
+        bdir = ctx.resolve_path(raw_bdir)
+        count = int(args.get("design_count", DEFAULT_BAND_COUNT))
+        coverage = float(args.get("coverage", 0.9))
+        reference = resolve_for_call(ctx, args)
+        bundle = load_parametric_3d_bundle(bdir)
+        reference.require_material_model(bundle.physics.material_model)
+        # One exact FEM solve per calibration design.
+        ctx.consume_fem_solves(count)
+        try:
+            cal = calibrate_parametric_3d_bands(
+                bundle,
+                count=count,
+                alpha=1.0 - coverage,
+                seed_offset=int(args.get("seed_offset", DEFAULT_BAND_SEED)),
+                backend=reference.backend,
+            )
+        except NoFiniteBound as exc:
+            raise BandCalibrationError(
+                f"{count} designs are too few for {coverage:.0%} coverage: {exc}"
+            ) from exc
+        doc = cal.document()
+        sidecar = write_error_bands(bdir, doc)
+        ctx.record_artifact(sidecar)
+        ctx.set_receipt(doc["bands_sha256"])
+        return {
+            **doc,
+            "bundle_dir": ctx.relative_path(bdir),
+            "bands_path": ctx.relative_path(sidecar),
+            "reference_label": reference.label,
+            "scope": ERROR_BANDS_SCOPE,
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="surrogate.calibrate_bands_3d",
+            domain=CapabilityDomain.SURROGATE,
+            summary=(
+                "Calibrate error bands for a parametric 3D surrogate: how far its "
+                "answers may be from FEM, over the whole part."
+            ),
+            description=(
+                "Solves design_count fresh designs inside the envelope with exact FEM "
+                "and compares the surrogate's answers. Fits split-conformal bands at "
+                "the asked coverage: an interval for each quantity (peak von Mises "
+                "stress, largest displacement, compliance) and one half-width for the "
+                "whole von Mises and displacement fields, as a fraction of the "
+                "predicted peak, so every node is covered at once. Designs the "
+                "surrogate refuses are skipped and replaced, since it never serves "
+                "them. Writes error_bands.json beside the bundle; from then on "
+                "surrogate.predict_parametric_3d returns error_bands with every fast "
+                "or checked answer. Numerical agreement with the FEM model, not "
+                "experimental validation."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "bundle_dir": {"type": "string"},
+                    "design_count": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 64,
+                        "default": 19,
+                        "description": (
+                            "Fresh designs solved with FEM. At 90 % coverage at "
+                            "least 9 are needed, at 95 % at least 19."
+                        ),
+                    },
+                    "coverage": {
+                        "type": "number",
+                        "minimum": 0.5,
+                        "maximum": 0.99,
+                        "default": 0.9,
+                        "description": "Share of answers the bands should cover.",
+                    },
+                    "seed_offset": {"type": "integer", "minimum": 0, "default": 211},
+                    "reference_solver": {
+                        "type": "string",
+                        "enum": list(REFERENCE_SOLVER_IDS),
+                        "description": (
+                            "Solver the surrogate is compared with. Defaults to the "
+                            "project's choice, then to the built-in FEM."
+                        ),
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            fem_solve_estimate=lambda _ctx, a: int(a.get("design_count", 19)),
+            tags=("surrogate", "3d", "parametric", "conformal", "bands", "bundle"),
+        ),
+        _calibrate_bands_p3d,
+    )
+
     def _check_discretization_p3d(
         ctx: HarnessContext, args: Mapping[str, Any]
     ) -> Mapping[str, Any]:

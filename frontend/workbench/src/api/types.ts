@@ -725,6 +725,56 @@ export interface ParametricPrediction {
   error_tolerance_source?: "argument" | "red_team" | "default";
   /** Why the checked answer needed FEM (present even when the fallback was switched off). */
   escalation_reason?: string;
+  /** Calibrated error bands of the surrogate's answer, or why there are none. */
+  error_bands?: PredictionErrorBands;
+}
+
+/** One quantity's split-conformal interval around the surrogate's answer. */
+export interface QuantityBand {
+  unit: string;
+  predicted: number;
+  lower: number;
+  upper: number;
+  /** One-sided: the value the true one stays below at the same coverage. */
+  conservative_upper: number;
+}
+
+/** One half-width for a whole field: every node of the part at once. */
+export interface FieldBandAtAnswer {
+  unit: string;
+  predicted_peak: number;
+  half_width: number;
+  fraction_of_peak: number;
+  nominal_coverage: number;
+  sample_count: number;
+}
+
+export type PredictionErrorBands =
+  | { available: false; reason: string }
+  | {
+      available: true;
+      nominal_coverage: number;
+      design_count: number;
+      bands_sha256: string;
+      reference_solver?: ReferenceSolverRecord;
+      quantities: Record<string, QuantityBand>;
+      fields: Record<string, FieldBandAtAnswer>;
+      scope: string;
+    };
+
+/** error_bands.json beside a parametric bundle (surrogate.calibrate_bands_3d). */
+export interface ParametricErrorBands {
+  schema: string;
+  bundle_hash: string;
+  alpha: number;
+  nominal_coverage: number;
+  design_count: number;
+  refused_design_count: number;
+  reference_solver?: ReferenceSolverRecord;
+  field_bands: Record<string, { unit: string; fraction_of_peak: number; sample_count: number; nominal_coverage: number }>;
+  worst_field_errors: Record<string, number>;
+  bands_sha256: string;
+  scope: string;
 }
 
 export interface DwrEstimate3D {

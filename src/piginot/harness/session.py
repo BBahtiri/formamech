@@ -213,6 +213,16 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "(a compiler with fast-math or non-IEEE defaults can cause this).",
             ("discover.backends", "discover.describe"),
         )
+    bands = sys.modules.get("piginot.training.parametric_3d_bands")
+    if bands is not None and isinstance(exc, bands.BandCalibrationError):
+        return (
+            "BANDS_NOT_CALIBRATED",
+            "No error bands were written. If the surrogate refused too many designs, "
+            "train it on more designs first; if an FEM solve failed, check the mesh "
+            "and material with fem.solve_3d_solid. With too few designs for the "
+            "coverage asked, raise design_count or lower coverage.",
+            ("surrogate.train_parametric_3d", "surrogate.inspect_bundle"),
+        )
     red_team_info = sys.modules.get("piginot.training.parametric_3d_bundle_info")
     if red_team_info is not None and isinstance(
         exc, red_team_info.RedTeamReportInvalid
