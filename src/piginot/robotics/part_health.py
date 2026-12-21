@@ -530,7 +530,7 @@ def part_health_report(
             f"reads up to {peak_all:.4g} MPa ({100.0 * peak_all / limit:.0f}% of the limit). "
             "There the part is held rigidly and loaded through its nodes, so that value "
             "depends on the mesh and is left out of the verdict: check the real joint (bolts, "
-            "a clamp, a fillet) on its own."
+            "a clamp, a rounded corner) on its own."
         )
 
     # ---- evidence: stress continuity at the hotspot and superposition -------------------
