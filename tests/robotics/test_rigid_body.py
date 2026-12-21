@@ -147,6 +147,42 @@ def test_the_point_jacobian_matches_finite_differences() -> None:
     assert np.allclose(jlin[0].numpy(), fd, atol=1e-8)
 
 
+def test_link_motion_matches_finite_differences_of_the_link_pose() -> None:
+    """omega, alpha and the specific force a - g of a link at an offset on its body."""
+    tree = KinematicTree(load_builtin_robot("demo_arm_6dof"))
+    a0, a1, a2 = _rng_states(tree, seed=4)
+
+    def q_at(s: float) -> np.ndarray:
+        return a0 + a1 * s + 0.5 * a2 * s * s + 0.3 * np.sin(3.0 * s)
+
+    s0, h = 0.4, 1.0e-4
+    qd = a1 + a2 * s0 + 0.9 * np.cos(3.0 * s0)
+    qdd = a2 - 2.7 * np.sin(3.0 * s0)
+    omega, alpha, spec = (
+        v[0].numpy() for v in tree.link_motion(q_at(s0), qd, qdd, "tool_tip")
+    )
+
+    def pose(s: float) -> tuple[np.ndarray, np.ndarray]:
+        r, p = tree.link_poses(q_at(s), ("tool_tip",))
+        return r[0, 0].numpy(), p[0, 0].numpy()
+
+    def omega_world(s: float) -> np.ndarray:
+        (rp, _), (rm, _), (r, _) = pose(s + h), pose(s - h), pose(s)
+        w = r.T @ ((rp - rm) / (2.0 * h))
+        return r @ np.array([w[2, 1], w[0, 2], w[1, 0]])
+
+    r0, p0 = pose(s0)
+    acc = (pose(s0 + h)[1] - 2.0 * p0 + pose(s0 - h)[1]) / h**2
+    assert spec == pytest.approx(r0.T @ (acc - np.array([0.0, 0.0, -G])), abs=1e-5)
+    assert omega == pytest.approx(r0.T @ omega_world(s0), abs=1e-6)
+    d_omega = (omega_world(s0 + h) - omega_world(s0 - h)) / (2.0 * h)
+    assert alpha == pytest.approx(r0.T @ d_omega, abs=1e-4)
+    # The fixed base feels gravity alone.
+    w0, al0, sf0 = tree.link_motion(q_at(s0), qd, qdd, "base_link")
+    assert float(w0.abs().max()) == 0.0 and float(al0.abs().max()) == 0.0
+    assert sf0[0].numpy() == pytest.approx([0.0, 0.0, G])
+
+
 def test_all_points_at_once_match_one_point_at_a_time() -> None:
     tree = KinematicTree(parse_urdf(BRANCH_URDF))
     q = np.stack(_rng_states(tree, 11))  # a batch of three configurations

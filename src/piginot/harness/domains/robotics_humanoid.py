@@ -244,6 +244,11 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 mass_kg=float(payload_args["mass_kg"]),
                 offset_m=_mm_to_m(payload_args.get("offset_mm")),
             )
+        part_model = (
+            part_health_model(ctx, saved, payload, args.get("part_health_settings"))
+            if args.get("part_health")
+            else None
+        )
         crouch = args.get("crouch_mm")
         spec = sensor_spec(bool(args.get("sensors")), args.get("sensor_settings"))
         bag_rel = None if spec is None else bag_dir_for(ctx.relative_path(path))
@@ -276,6 +281,7 @@ def _register_walk(reg: CapabilityRegistry) -> None:
             sole=_saved_sole(ctx, path) if args.get("soft_soles") else None,
             sensors=spec,
             ros2_bag_dir=None if bag_rel is None else ctx.resolve_path(bag_rel),
+            part_health=part_model,
         )
         if bag_rel is not None:
             _record_bag(ctx, doc, bag_rel)
@@ -301,8 +307,15 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 "error, the CoM, ZMP and capture point over time, foot forces, slip and torque "
                 "use, and the pose at each landing. The native floor solves contact impulses "
                 "each step; mujoco_check walks it again with MuJoCo as the plant (optional "
-                "extra sim-mujoco). payload adds a carried mass. Try it on demo_biped_12dof or "
-                "a G1 or H1 imported with fix_floating_base. Runs about 20 s to a minute."
+                "extra sim-mujoco). payload adds a carried mass. With part_health, the part "
+                "mounted with robotics.mount_part_on_robot is checked at every step: its stress "
+                "from its link's motion (FEM of the part held at its mount, one factorisation of "
+                "twelve unit load cases, superposed), a step gate that keeps the foot down once "
+                "the part went over its allowable stress over the safety factor, and after the "
+                "walk its peak stress, fatigue damage over a service life (rainflow, Basquin, "
+                "Goodman, Miner) and a PASS, FAIL or REFUSED verdict. Try it on "
+                "demo_biped_12dof or a G1 or H1 imported with fix_floating_base. Runs about 20 s "
+                "to a minute."
             ),
             input_schema={
                 "type": "object",
@@ -423,6 +436,21 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                         ),
                     },
                     "sensor_settings": _SENSOR_SETTINGS_ARG,
+                    "part_health": {
+                        "type": "boolean",
+                        "default": False,
+                        "title": "Check the part mounted on the robot",
+                        "description": (
+                            "Computes the stress in the part from robotics.mount_part_on_robot "
+                            "at every step from its link's motion, with the design brief's "
+                            "faces (clamped and supported hold it, loaded faces carry a payload "
+                            "on the part) and material. The step gate keeps the foot down once "
+                            "the part went over its allowable stress over the safety factor; "
+                            "after the walk it reports the peak stress, the fatigue damage over "
+                            "the service life and a verdict. Spends one FEM solve."
+                        ),
+                    },
+                    "part_health_settings": _PART_HEALTH_SETTINGS_ARG,
                     "mujoco_check": {
                         "type": "boolean",
                         "default": False,
@@ -441,6 +469,8 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 "additionalProperties": False,
             },
             cost_class=CostClass.ZERO_SOLVE,
+            # The part check factorises the mounted part once; a walk alone spends no solve.
+            fem_solve_estimate=lambda _ctx, a: 1 if a.get("part_health") else 0,
             tags=(
                 "robotics",
                 "humanoid",
@@ -449,6 +479,9 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 "contact",
                 "qp",
                 "zmp",
+                "part-health",
+                "fatigue",
+                "fem",
             ),
         ),
         _walk,
@@ -506,6 +539,212 @@ def sensor_spec(enabled: bool, settings: Any) -> SensorSpec | None:
     spec = SensorSpec(**{str(k): v for k, v in settings.items()})
     spec.check()
     return spec
+
+
+_PART_HEALTH_SETTINGS_ARG: dict[str, Any] = {
+    "type": "object",
+    "title": "Part check settings",
+    "description": (
+        "Limits and fatigue data for the part check when part_health is on; leave a field out "
+        "for the design brief's value or the default."
+    ),
+    "properties": {
+        "service_steps": {
+            "type": "number",
+            "minimum": 1.0,
+            "default": 1.0e7,
+            "title": "Steps over the part's service life",
+            "description": "About 1.25 years of 4 hours' walking a day at 1.5 steps per second.",
+        },
+        "max_damage": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "maximum": 1.0,
+            "default": 0.5,
+            "title": "Fatigue damage allowed over that life (Miner sum)",
+        },
+        "stop_when_overstressed": {
+            "type": "boolean",
+            "default": True,
+            "title": "Stop the walk when the part is overstressed",
+        },
+        "allowable_von_mises_mpa": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Allowable stress (MPa; default: the design brief's)",
+        },
+        "safety_factor": {
+            "type": "number",
+            "minimum": 1.0,
+            "title": "Safety factor (default: the design brief's)",
+        },
+        "interface_band_mm": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Band around the mount and tool faces left out of the verdict (mm)",
+            "description": "Default: the part's smallest overall dimension.",
+        },
+        "ultimate_tensile_mpa": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Tensile strength R_m (MPa; default: the brief's preset material)",
+        },
+        "alloy_family": {
+            "type": "string",
+            "enum": ["steel", "aluminium", "titanium"],
+            "title": "Alloy family for the fatigue estimate",
+        },
+        "fatigue_strength_coeff_mpa": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Measured S-N law: sigma_f' (MPa)",
+        },
+        "fatigue_strength_exp": {
+            "type": "number",
+            "exclusiveMaximum": 0.0,
+            "minimum": -0.5,
+            "title": "Measured S-N law: exponent b",
+        },
+        "endurance_limit_mpa": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Endurance limit (MPa; default: none)",
+        },
+        "workspace_dir": {
+            "type": "string",
+            "title": "3D workspace of the part (default: where it was mounted from)",
+        },
+    },
+    "additionalProperties": False,
+}
+
+_FATIGUE_KEYS = (
+    "ultimate_tensile_mpa",
+    "alloy_family",
+    "fatigue_strength_coeff_mpa",
+    "fatigue_strength_exp",
+    "endurance_limit_mpa",
+)
+
+
+def _analysis_dofs(mesh: Any) -> int:
+    """Degrees of freedom of the part's stress model: a TET4 mesh gains a node per edge."""
+    import numpy as np
+
+    n = len(mesh.nodes)
+    if mesh.cell_type.value != "tet4":
+        return 3 * n
+    cells = np.asarray(mesh.cells, dtype=np.int64)
+    pairs = np.concatenate(
+        [
+            np.sort(cells[:, [a, b]], axis=1)
+            for a, b in ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))
+        ]
+    )
+    return 3 * (n + int(np.unique(pairs, axis=0).shape[0]))
+
+
+def part_health_model(
+    ctx: HarnessContext, model: Any, payload: Any, settings: Any
+) -> Any:
+    """The mounted part's stress model for a run: mesh, brief, material, limits, unit fields."""
+    from piginot.robotics.part_health import (
+        PartHealthSpec,
+        PartMaterial,
+        build_part_health_model,
+        fatigue_spec_for,
+    )
+    from piginot.robotics.robot_runs import PART_LINK_NAME
+    from piginot.ui.workbench_3d.brief_3d import load_design_brief
+    from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
+
+    opts: Mapping[str, Any] = settings if isinstance(settings, Mapping) else {}
+    if settings is not None and not isinstance(settings, Mapping):
+        raise ValueError("part_health_settings must be an object")
+    part = next((p for p in model.mounted_parts if p.link == PART_LINK_NAME), None)
+    if part is None:
+        raise ValueError(
+            "no part is mounted on this robot: mesh it on the Geometry page and mount it with "
+            "robotics.mount_part_on_robot, or switch part_health off"
+        )
+    ws = Workbench3DWorkspace(
+        ctx.resolve_path(str(opts.get("workspace_dir") or part.workspace_dir))
+    )
+    mesh = ws.load_mesh()
+    if mesh is None or not ws.mesh_path.is_file():
+        raise FileNotFoundError(
+            f"the mounted part's mesh is not in {ctx.relative_path(ws.root)}: mesh it on the "
+            "Geometry page again"
+        )
+    mesh_sha = hashlib.sha256(ws.mesh_path.read_bytes()).hexdigest()
+    if part.mesh_sha256 and mesh_sha != part.mesh_sha256:
+        raise ValueError(
+            "the part's mesh changed since it was mounted, so the robot carries another part's "
+            "mass: mount it again with robotics.mount_part_on_robot"
+        )
+    loaded = load_design_brief(ws)
+    if loaded is None:
+        raise ValueError(
+            "the part check needs the part's design brief (which faces hold it, which carry a "
+            "load, its material): state it on the Geometry page (cad.set_design_brief_3d)"
+        )
+    brief = loaded[0]
+    mount = sorted(
+        f.face_tag for f in brief.faces if f.role in ("clamped", "supported")
+    )
+    tool = sorted(f.face_tag for f in brief.faces if f.role == "loaded")
+    notes = []
+    if any(f.role == "supported" for f in brief.faces):
+        notes.append(
+            "Faces the brief supports in some directions only are held in all three here, as "
+            "part of the rigid mount."
+        )
+    if tool:
+        notes.append(
+            "The brief's loads on the loaded faces are not applied: in a run the part is loaded "
+            "by its motion, and by a payload the walk carries on the part."
+        )
+    material = brief.material
+    spec = PartHealthSpec(
+        allowable_von_mises_mpa=float(
+            opts.get("allowable_von_mises_mpa", material.allowable_von_mises_mpa)
+        ),
+        safety_factor=float(opts.get("safety_factor", brief.safety_factor_target)),
+        fatigue=fatigue_spec_for(
+            material.name, {k: opts[k] for k in _FATIGUE_KEYS if k in opts}
+        ),
+        service_steps=float(opts.get("service_steps", 1.0e7)),
+        max_damage=float(opts.get("max_damage", 0.5)),
+        stop_when_overstressed=bool(opts.get("stop_when_overstressed", True)),
+    )
+    on_part = payload is not None and payload.link == PART_LINK_NAME
+    ctx.check_mesh_3d(mesh)
+    ctx.check_dofs(_analysis_dofs(mesh))
+    ctx.consume_fem_solves(1)
+    return build_part_health_model(
+        mesh,
+        material=PartMaterial(
+            name=material.name,
+            youngs_modulus_mpa=float(material.youngs_modulus_mpa),
+            poisson_ratio=float(material.poisson_ratio),
+            density_kg_m3=float(part.density_kg_m3),
+        ),
+        spec=spec,
+        mount_faces=mount,
+        tool_faces=tool,
+        payload_kg=float(payload.mass_kg) if on_part else 0.0,
+        payload_point_mm=[1000.0 * v for v in payload.offset_m] if on_part else None,
+        interface_band_mm=None
+        if opts.get("interface_band_mm") is None
+        else float(opts["interface_band_mm"]),
+        provenance={
+            "mesh_sha256": mesh_sha,
+            "brief_sha256": str(brief.brief_sha256),
+            "workspace_dir": ctx.relative_path(ws.root),
+            "mounted_on": part.parent_link,
+        },
+        notes=notes,
+    )
 
 
 def bag_dir_for(robot_file: str) -> str:

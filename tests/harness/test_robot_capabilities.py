@@ -513,3 +513,81 @@ def test_the_soft_finger_self_check_rejects_unknown_finger_fields(
         "control.soft_finger_self_check", {"finger": {"youngs": 1.0}}
     )
     assert not env.ok
+
+
+BRACKET_BRIEF: dict[str, Any] = {
+    "workspace_dir": "study_3d",
+    "faces": [
+        {"face_tag": "x_min", "role": "clamped"},
+        {"face_tag": "x_max", "role": "loaded", "force_n": [0, 0, -1]},
+    ],
+    "material": {"preset": "aluminium-6061-t6"},
+    "safety_factor_target": 1.5,
+}
+
+
+def test_a_walk_checks_the_part_it_carries_from_its_mesh_and_brief(
+    tmp_path: Path,
+) -> None:
+    from piginot.geometry.mesh3d import make_brick_tet4_mesh
+    from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
+
+    ws = Workbench3DWorkspace(tmp_path / "study_3d")
+    ws.import_canonical_mesh(
+        make_brick_tet4_mesh(80.0, 10.0, 6.0, nx=16, ny=2, nz=2), source="bracket"
+    )
+    h = _walk_harness(tmp_path)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_biped_12dof"}))
+    unmounted = h.invoke("control.humanoid_walk", {"steps": 2, "part_health": True})
+    assert not unmounted.ok and unmounted.error_code is not None
+    assert "robotics.mount_part_on_robot" in (unmounted.error_message or "")
+
+    _ok(
+        h.invoke(
+            "robotics.mount_part_on_robot",
+            {"parent_link": "pelvis", "density_kg_m3": 2700.0},
+        )
+    )
+    no_brief = h.invoke("control.humanoid_walk", {"steps": 2, "part_health": True})
+    assert not no_brief.ok and "cad.set_design_brief_3d" in (
+        no_brief.error_message or ""
+    )
+    assert h.fem_solves_used == 0
+
+    _ok(h.invoke("cad.set_design_brief_3d", BRACKET_BRIEF))
+    dry = h.invoke("control.humanoid_walk", {"part_health": True}, dry_run=True)
+    assert dry.ok and dry.document()["result"]["estimated_fem_solves"] == 1
+    doc = _ok(
+        h.invoke(
+            "control.humanoid_walk",
+            {
+                "steps": 2,
+                "step_length_mm": 50,
+                "payload": {
+                    "link": "formamech_part",
+                    "mass_kg": 0.5,
+                    "offset_mm": [80, 5, 3],
+                },
+                "part_health": True,
+                "part_health_settings": {"service_steps": 1.0e6},
+            },
+        )
+    )
+    assert doc["walk"]["walked"] is True
+    health = doc["part_health"]
+    assert health["schema"] == "formamech.part-health-v1"
+    assert health["verdict"] == "PASS", health["reasons"]
+    # The brief's material and safety factor: 6061-T6 at 276 MPa over 1.5.
+    assert health["limits"]["stress_limit_mpa"] == pytest.approx(184.0)
+    assert health["fatigue"]["service_steps"] == 1.0e6
+    assert health["provenance"]["workspace_dir"] == "study_3d"
+    assert health["provenance"]["mounted_on"] == "pelvis"
+    assert 4.0 < health["peak"]["von_mises_mpa"] < 10.0
+    assert h.fem_solves_used == 1
+
+    # Remeshing the part after mounting it leaves the robot carrying the old part's mass.
+    ws.import_canonical_mesh(
+        make_brick_tet4_mesh(80.0, 10.0, 6.0, nx=8, ny=2, nz=2), source="bracket"
+    )
+    stale = h.invoke("control.humanoid_walk", {"steps": 2, "part_health": True})
+    assert not stale.ok and "mount it again" in (stale.error_message or "")

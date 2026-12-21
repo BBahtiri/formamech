@@ -1,0 +1,273 @@
+"""Part health: the stress of a part mounted on a robot, its step gate, fatigue and verdict."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from piginot.geometry.mesh3d import make_brick_tet4_mesh
+from piginot.robotics.humanoid_walk import GaitSpec, Payload, walk_run
+from piginot.robotics.newton_scenarios import part_arrays_from_mesh
+from piginot.robotics.part_health import (
+    PART_HEALTH_SCHEMA,
+    FatigueSpec,
+    PartHealthModel,
+    PartHealthSpec,
+    PartMaterial,
+    PartStressGate,
+    build_part_health_model,
+    fatigue_spec_for,
+    part_health_report,
+)
+from piginot.robotics.rigid_body import KinematicTree
+from piginot.robotics.robot_import import load_builtin_robot
+from piginot.robotics.robot_runs import PART_LINK_NAME, mount_part
+
+G = 9.80665
+AL = PartMaterial("Aluminium 6061-T6", 68_900.0, 0.33, 2700.0)
+MESH = make_brick_tet4_mesh(80.0, 10.0, 6.0, nx=16, ny=2, nz=2)
+
+
+def _spec(allowable: float = 276.0, **kw: object) -> PartHealthSpec:
+    return PartHealthSpec(
+        allowable_von_mises_mpa=allowable,
+        safety_factor=1.5,
+        fatigue=FatigueSpec.uniform_material_law(310.0, "aluminium"),
+        **kw,  # type: ignore[arg-type]
+    )
+
+
+def _model(spec: PartHealthSpec | None = None, **kw: object) -> PartHealthModel:
+    args: dict[str, object] = dict(
+        material=AL,
+        spec=spec or _spec(),
+        mount_faces=("x_min",),
+        tool_faces=("x_max",),
+        payload_kg=0.5,
+    )
+    args.update(kw)
+    return build_part_health_model(MESH, **args)  # type: ignore[arg-type]
+
+
+@pytest.fixture(scope="module")
+def bracket() -> PartHealthModel:
+    return _model()
+
+
+def _bounce(
+    g_amp: float = 0.3, hz: float = 2.0, seconds: float = 2.0, dt: float = 0.002
+) -> tuple[np.ndarray, np.ndarray]:
+    """Standing still with gravity, then a vertical bounce of ``g_amp`` g at ``hz``."""
+    t = np.arange(0.0, seconds, dt)
+    c = np.zeros((t.size, 12))
+    c[:, 2] = G * (1.0 + g_amp * np.sin(2.0 * math.pi * hz * t))
+    return c, t
+
+
+def test_a_bracket_that_bounces_gently_passes_with_its_evidence(
+    bracket: PartHealthModel,
+) -> None:
+    c, t = _bounce()
+    doc = part_health_report(bracket, c, t, dt_s=0.002, steps_completed=4)
+    assert doc["schema"] == PART_HEALTH_SCHEMA
+    assert doc["verdict"] == "PASS", doc["reasons"]
+    assert doc["part"]["analysis_cell_type"] == "tet10"
+    assert doc["part"]["interface_band_mm"] == pytest.approx(6.0)
+    # A 0.5 kg mass 74 mm out from the band's edge on a 10 x 6 mm section: bending stress.
+    peak = doc["peak"]["von_mises_mpa"]
+    assert peak == pytest.approx(6.0 * 0.5 * 1.3 * G * 74.0 / (10.0 * 6.0**2), rel=0.1)
+    assert doc["evidence"]["stress_jump_rel"] < 0.15
+    assert doc["evidence"]["quasi_static_ratio"] > 5.0
+    fat = doc["fatigue"]
+    assert fat["service_steps"] == 1.0e7 and fat["damage"] < 0.5
+    assert fat["material"]["source"].startswith("estimate: uniform material law")
+    assert "no energy bound is claimed" in doc["evidence"]["certificate"]
+    assert doc["claim_level"] == "discrete FEM verification"
+    assert (
+        len(doc["peak"]["series_time_s"])
+        == len(doc["peak"]["series_von_mises_mpa"])
+        <= 600
+    )
+    assert len(doc["receipt_sha256"]) == 64
+
+
+def test_too_much_stress_or_damage_fails(bracket: PartHealthModel) -> None:
+    c, t = _bounce(g_amp=3.0)
+    weak = PartHealthModel(**{**_fields(bracket), "spec": _spec(allowable=12.0)})
+    doc = part_health_report(weak, c, t, dt_s=0.002, steps_completed=4)
+    assert doc["verdict"] == "FAIL"
+    assert "above the limit" in doc["reasons"][0]
+    tired = PartHealthModel(
+        **{**_fields(bracket), "spec": _spec(service_steps=1.0e15, max_damage=0.01)}
+    )
+    doc = part_health_report(tired, c, t, dt_s=0.002, steps_completed=1)
+    assert doc["verdict"] == "FAIL"
+    assert any("fatigue damage" in r for r in doc["reasons"])
+
+
+def _fields(model: PartHealthModel) -> dict[str, object]:
+    return {name: getattr(model, name) for name in model.__dataclass_fields__}
+
+
+def test_the_verdict_is_refused_without_evidence(bracket: PartHealthModel) -> None:
+    # A load that varies near the part's own frequency: quasi-static stress is not valid.
+    f1 = bracket.basis.first_frequency_hz
+    assert f1 is not None
+    c, t = _bounce(hz=f1 / 2.0)
+    doc = part_health_report(bracket, c, t, dt_s=0.0005, steps_completed=4)
+    assert doc["verdict"] == "REFUSED"
+    assert any("rings at" in r for r in doc["reasons"])
+    # No completed step: the damage cannot be scaled to a service life.
+    c, t = _bounce()
+    doc = part_health_report(bracket, c, t, dt_s=0.002, steps_completed=0)
+    assert doc["verdict"] == "REFUSED"
+    assert any("completed no step" in r for r in doc["reasons"])
+    # Right next to the rigid clamp's corner the stress is a singularity, not a value.
+    at_clamp = _model(interface_band_mm=0.0)
+    doc = part_health_report(at_clamp, c, t, dt_s=0.002, steps_completed=4)
+    assert doc["verdict"] == "REFUSED"
+    assert any("not resolved" in r for r in doc["reasons"])
+
+
+def test_the_gate_trips_once_the_part_goes_over_its_limit() -> None:
+    model = _model(
+        spec=_spec(allowable=9.0)
+    )  # limit 6 MPa; holding the mass still is about 5.4
+    biped = load_builtin_robot("demo_biped_12dof")
+    nodes, tets, _ = part_arrays_from_mesh(MESH)
+    mounted, _ = mount_part(
+        biped,
+        nodes_mm=nodes,
+        tets=tets,
+        density_kg_m3=2700.0,
+        parent_link="left_shin_link",
+    )
+    tree = KinematicTree(mounted)  # pelvis pinned, as imported
+    gate = PartStressGate(model=model, tree=tree, link=PART_LINK_NAME)
+    q = np.zeros(tree.n)
+    still = gate.observe(0.0, q, q, q)
+    assert 0.5 < still < 1.0
+    assert gate.refusal() is None
+    jolt = np.zeros(tree.n)
+    jolt[tree.joint_names.index("left_knee_joint")] = 400.0  # rad/s^2 at the knee
+    assert gate.observe(0.002, q, q, jolt) > 1.0
+    reason = gate.refusal()
+    assert reason is not None and "of its stress limit at 0.00 s" in reason
+    assert gate.last_refusal is not None and gate.last_refusal["utilisation"] > 1.0
+    assert gate.refusal() is None  # each decision starts a new window
+    assert gate.coefficients().shape == (2, 12)
+    assert gate.peak_utilisation > 1.0
+
+
+def test_fatigue_data_comes_from_the_brief_preset_or_must_be_given() -> None:
+    spec = fatigue_spec_for("Aluminium 6061-T6")
+    assert spec.ultimate_tensile_mpa == 310.0
+    assert spec.fatigue_strength_coeff_mpa == pytest.approx(1.67 * 310.0)
+    assert spec.fatigue_strength_exp == -0.095
+    steel = fatigue_spec_for("Structural steel S355")
+    assert steel.fatigue_strength_coeff_mpa == pytest.approx(1.5 * 470.0)
+    given = fatigue_spec_for(
+        "custom",
+        {
+            "ultimate_tensile_mpa": 600.0,
+            "fatigue_strength_coeff_mpa": 900.0,
+            "fatigue_strength_exp": -0.1,
+        },
+    )
+    assert given.source == "given"
+    est = fatigue_spec_for(
+        "custom",
+        {
+            "ultimate_tensile_mpa": 500.0,
+            "alloy_family": "steel",
+            "endurance_limit_mpa": 200.0,
+        },
+    )
+    assert est.endurance_limit_mpa == 200.0 and "endurance limit given" in est.source
+    with pytest.raises(ValueError, match="no fatigue data"):
+        fatigue_spec_for("custom")
+    with pytest.raises(ValueError, match="needs"):
+        fatigue_spec_for("custom", {"fatigue_strength_exp": -0.1})
+    with pytest.raises(ValueError, match="safety factor"):
+        _spec(allowable=100.0).__class__(100.0, 0.5, spec)
+
+
+@pytest.fixture(scope="module")
+def walked_with_a_weak_part() -> dict[str, object]:
+    biped = load_builtin_robot("demo_biped_12dof")
+    nodes, tets, _ = part_arrays_from_mesh(MESH)
+    mounted, _ = mount_part(
+        biped, nodes_mm=nodes, tets=tets, density_kg_m3=2700.0, parent_link="pelvis"
+    )
+    model = _model(spec=_spec(allowable=10.0))
+    return walk_run(
+        mounted,
+        gait=GaitSpec(steps=2),
+        part_health=model,
+        payload=Payload(PART_LINK_NAME, 0.5, (0.08, 0.005, 0.003)),
+    )
+
+
+def test_the_walk_stops_and_stands_when_its_part_is_overstressed(
+    walked_with_a_weak_part: dict[str, object],
+) -> None:
+    doc = walked_with_a_weak_part
+    run = doc["walk"]
+    assert isinstance(run, dict)
+    assert run["stopped"] is not None and run["fell"] is None
+    assert "mounted part reached" in run["stopped"]["reason"]
+    part = doc["part_health"]
+    assert isinstance(part, dict)
+    assert part["verdict"] == "FAIL"
+    assert part["gate"]["stopped_the_walk"] is True
+    assert part["gate"]["stopped_at"]["utilisation"] > 1.0
+    assert part["part"]["carried_mass_kg"] == pytest.approx(0.5)
+    assert part["loads"]["peak_specific_force_g"] > 0.9
+
+
+def test_a_walk_refuses_a_part_check_that_does_not_match_the_robot() -> None:
+    biped = load_builtin_robot("demo_biped_12dof")
+    with pytest.raises(ValueError, match="mount the meshed part"):
+        walk_run(biped, gait=GaitSpec(steps=2), part_health=_model())
+    nodes, tets, _ = part_arrays_from_mesh(MESH)
+    mounted, _ = mount_part(
+        biped, nodes_mm=nodes, tets=tets, density_kg_m3=2700.0, parent_link="pelvis"
+    )
+    with pytest.raises(ValueError, match="same payload"):
+        walk_run(mounted, gait=GaitSpec(steps=2), part_health=_model())
+
+
+def _keys(doc: object, prefix: str = "") -> set[str]:
+    if not isinstance(doc, dict):
+        return set()
+    out: set[str] = set()
+    for k, v in doc.items():
+        out.add(prefix + k)
+        if k not in ("material", "provenance"):
+            out |= _keys(v, f"{prefix}{k}.")
+    return out
+
+
+def test_the_workbench_fixture_has_the_fields_a_report_returns(
+    bracket: PartHealthModel,
+) -> None:
+    import json
+    from pathlib import Path
+
+    fixture = Path(__file__).resolve().parents[2] / (
+        "frontend/workbench/src/__tests__/partHealth.fixture.json"
+    )
+    c, t = _bounce()
+    gate = {
+        "stop_when_overstressed": True,
+        "stopped_the_walk": False,
+        "stopped_at": None,
+        "peak_utilisation": 0.04,
+        "nodes_watched": 1,
+        "steps_observed": 1,
+    }
+    doc = part_health_report(bracket, c, t, dt_s=0.002, steps_completed=2, gate=gate)
+    shown = json.loads(fixture.read_text(encoding="utf-8"))
+    assert _keys(shown) == _keys(doc)

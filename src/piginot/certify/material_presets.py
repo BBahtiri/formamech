@@ -46,4 +46,14 @@ MATERIAL_PRESETS: Final[dict[str, dict[str, float | str]]] = {
     },
 }
 
-__all__ = ("MATERIAL_PRESETS",)
+# Ultimate tensile strength (typical or specified minimum) and the alloy family of each preset,
+# for fatigue estimates by the uniform material law when no measured S-N data is given.
+FATIGUE_PRESETS: Final[dict[str, dict[str, float | str]]] = {
+    "aluminium-6061-t6": {"ultimate_tensile_mpa": 310.0, "family": "aluminium"},
+    "aluminium-7075-t6": {"ultimate_tensile_mpa": 572.0, "family": "aluminium"},
+    "titanium-ti-6al-4v": {"ultimate_tensile_mpa": 950.0, "family": "titanium"},
+    "steel-s355": {"ultimate_tensile_mpa": 470.0, "family": "steel"},
+    "steel-316l": {"ultimate_tensile_mpa": 485.0, "family": "steel"},
+}
+
+__all__ = ("FATIGUE_PRESETS", "MATERIAL_PRESETS")

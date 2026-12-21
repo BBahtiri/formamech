@@ -519,6 +519,87 @@ class KinematicTree:
         g = STANDARD_GRAVITY_M_S2 if gravity is None else gravity
         return torch.tensor(g, dtype=DTYPE, device=self.device)
 
+    def _motion_pass(
+        self,
+        qb: Tensor,
+        qdb: Tensor,
+        qddb: Tensor,
+        gravity: tuple[float, float, float] | None,
+    ) -> tuple[tuple[Tensor, ...], list[Tensor], list[Tensor], list[Tensor]]:
+        """The outward pass of the RNEA: each body's spatial velocity and acceleration.
+
+        Returns the transposed joint transforms and, per body, ``v``, ``a`` (with gravity as an
+        upward acceleration of the base) and the motion cross product ``v x``, as ``(B, 6, 1)``
+        and ``(B, 6, 6)`` tensors in the body's own frame.
+        """
+        b = qb.shape[0]
+        rel_r, rel_p = self.joint_transforms(qb)
+        x_all = _plucker(rel_r, rel_p)
+        xs = x_all.unbind(1)
+        xts = x_all.transpose(-1, -2).unbind(1)
+        # Spatial vectors are kept as (B, 6, 1) columns through the recursion.
+        a0 = torch.zeros(b, 6, 1, dtype=DTYPE, device=self.device)
+        a0[:, 3:, 0] = -self._gravity(gravity)
+        v0 = torch.zeros(b, 6, 1, dtype=DTYPE, device=self.device)
+        s_col = self._s[:, :, None]
+        vjs = (s_col * qdb[:, :, None, None]).unbind(1)
+        ajs = (s_col * qddb[:, :, None, None]).unbind(1)
+        lift = _CRM_MAP.to(dtype=DTYPE, device=self.device)
+        vs: list[Tensor] = []
+        accs: list[Tensor] = []
+        crosses: list[Tensor] = []
+        for k in range(self.n):
+            x = xs[k]
+            par = self.parent[k]
+            vp, ap = (v0, a0) if par < 0 else (vs[par], accs[par])
+            vj = vjs[k]
+            v = x @ vp + vj
+            cross = (lift @ v).reshape(b, 6, 6)  # v x
+            a = x @ ap + ajs[k] + cross @ vj
+            vs.append(v)
+            accs.append(a)
+            crosses.append(cross)
+        return xts, vs, accs, crosses
+
+    def link_motion(
+        self,
+        q: Tensor | FloatArray,
+        qd: Tensor | FloatArray,
+        qdd: Tensor | FloatArray,
+        link: str,
+        *,
+        gravity: tuple[float, float, float] | None = None,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """How ``link`` moves, in its own frame: ``omega``, ``alpha`` and ``a - g``, each ``(B, 3)``.
+
+        ``omega`` and ``alpha`` are the link's angular velocity (rad/s) and acceleration
+        (rad/s^2); ``a - g`` is the acceleration of the link frame's origin minus gravity (m/s^2),
+        the specific force an accelerometer at the origin would read. A material point at ``r``
+        in the link frame then has ``a(r) - g = (a - g) + (alpha x r) + omega x (omega x r)``,
+        which is what a part fixed to the link feels as its inertial load.
+        """
+        qb = self._batch(q)
+        qdb, qddb = self._batch(qd), self._batch(qdd)
+        b = qb.shape[0]
+        frame = self.frames[link]
+        off_r = torch.tensor(frame.offset.r, dtype=DTYPE, device=self.device)
+        off_p = torch.tensor(frame.offset.p, dtype=DTYPE, device=self.device)
+        if frame.body < 0 or self.n == 0:
+            zero = torch.zeros(b, 3, dtype=DTYPE, device=self.device)
+            spec = -(self._gravity(gravity) @ off_r).expand(b, 3)
+            return zero, zero.clone(), spec.clone()
+        _, vs, accs, _ = self._motion_pass(qb, qdb, qddb, gravity)
+        v, a = vs[frame.body][..., 0], accs[frame.body][..., 0]
+        omega, v_o = v[:, :3], v[:, 3:]
+        alpha, a_o = a[:, :3], a[:, 3:]
+        # Spatial vectors at the body origin, moved to the link origin p: v_p = v_o + w x p and
+        # the spatial acceleration likewise; the classical acceleration adds w x v_p.
+        p = off_p.expand(b, 3)
+        v_p = v_o + torch.cross(omega, p, dim=-1)
+        a_p = a_o + torch.cross(alpha, p, dim=-1) + torch.cross(omega, v_p, dim=-1)
+        # Into the link frame: a row vector v in the body frame is v @ R in the link frame.
+        return omega @ off_r, alpha @ off_r, a_p @ off_r
+
     def inverse_dynamics(
         self,
         q: Tensor | FloatArray,
@@ -538,35 +619,13 @@ class KinematicTree:
         b = qb.shape[0]
         if self.n == 0:
             return torch.zeros(b, 0, dtype=DTYPE, device=self.device)
-        rel_r, rel_p = self.joint_transforms(qb)
-        x_all = _plucker(rel_r, rel_p)
-        xs = x_all.unbind(1)
-        xts = x_all.transpose(-1, -2).unbind(1)
+        xts, vs, accs, crosses = self._motion_pass(qb, qdb, qddb, gravity)
         inertias = self._inertias(b, payload_kg)
-        # Spatial vectors are kept as (B, 6, 1) columns through the recursion.
-        a0 = torch.zeros(b, 6, 1, dtype=DTYPE, device=self.device)
-        a0[:, 3:, 0] = -self._gravity(gravity)
-        v0 = torch.zeros(b, 6, 1, dtype=DTYPE, device=self.device)
-        s_col = self._s[:, :, None]
-        vjs = (s_col * qdb[:, :, None, None]).unbind(1)
-        ajs = (s_col * qddb[:, :, None, None]).unbind(1)
-        lift = _CRM_MAP.to(dtype=DTYPE, device=self.device)
-        vs: list[Tensor] = []
-        accs: list[Tensor] = []
         fs: list[Tensor] = []
         for k in range(self.n):
-            x = xs[k]
-            par = self.parent[k]
-            vp, ap = (v0, a0) if par < 0 else (vs[par], accs[par])
-            vj = vjs[k]
-            v = x @ vp + vj
-            cross = (lift @ v).reshape(b, 6, 6)  # v x
-            a = x @ ap + ajs[k] + cross @ vj
             inertia = inertias[k]
             # v x* (I v), with the force cross product v x* = -(v x)^T.
-            f = inertia @ a - cross.transpose(-1, -2) @ (inertia @ v)
-            vs.append(v)
-            accs.append(a)
+            f = inertia @ accs[k] - crosses[k].transpose(-1, -2) @ (inertia @ vs[k])
             fs.append(f)
         for k in range(self.n - 1, -1, -1):
             par = self.parent[k]
