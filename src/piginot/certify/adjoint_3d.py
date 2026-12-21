@@ -8,7 +8,9 @@ guard is tripped.
 Supported 3D differentiable QoIs:
 * :class:`ComplianceQoi3D`: external work ``f_ext^T u`` (mJ = N*mm).
 * :class:`ReactionForceQoi3D`: summed reaction component on a Dirichlet BC face.
-* :class:`TotalStrainEnergyQoi3D`: volumetric strain energy ``int W(F) dV``.
+* :class:`TotalStrainEnergyQoi3D`: volumetric strain energy ``int W(F) dV``. Its
+  Hessian is the tangent stiffness, so its estimate carries the exact second-order
+  term ``du^T K du / 2`` of the one-step correction.
 * :class:`SmoothedPeakVonMisesQoi3D`: differentiable Lp-norm proxy over
   unsmoothed Gauss-point Cauchy von Mises stress (preserving stress hotspots).
 """
@@ -272,6 +274,11 @@ class Dwr3DCertificationResult:
     escalation_tolerance: float | None
     wall_time_s: float
     reason: str
+    # The largest relative error estimate (over the QoIs and the one-step
+    # displacement change) and which quantity it belongs to, the number the
+    # tolerance was judged against. None when no estimate could be formed.
+    worst_relative_estimate: float | None = None
+    worst_quantity: str | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -287,9 +294,25 @@ class Dwr3DCertificationResult:
             "estimates": [e.document() for e in self.estimates],
             "should_escalate": self.should_escalate,
             "escalation_tolerance": self.escalation_tolerance,
+            "worst_relative_estimate": self.worst_relative_estimate,
+            "worst_quantity": self.worst_quantity,
             "wall_time_s": float(self.wall_time_s),
             "reason": self.reason,
         }
+
+
+# The name under which the one-step displacement change is judged against the
+# escalation tolerance, next to the QoI names.
+ONE_STEP_DISPLACEMENT_QUANTITY: Final = "displacement_field_rel_l2"
+
+# How the reason names a quantity, so a person reading a receipt or the Workbench
+# need not decode a QoI name. ``worst_quantity`` keeps the name itself.
+_QUANTITY_LABELS: Final[dict[str, str]] = {
+    ONE_STEP_DISPLACEMENT_QUANTITY: "displacement field",
+    "compliance": "compliance",
+    "total_strain_energy": "strain energy",
+    "smoothed_peak_von_mises_3d": "peak von Mises stress (smoothed)",
+}
 
 
 def linearize_3d_state(
@@ -364,7 +387,17 @@ def estimate_qoi_dwr_3d(
     escalation_tolerance: float | None = None,
     check_inertia: bool = True,
 ) -> Dwr3DCertificationResult:
-    """Compute 3D linear DWR adjoint error indicators for one surrogate prediction."""
+    """Compute 3D linear DWR adjoint error indicators for one surrogate prediction.
+
+    With ``escalation_tolerance``, ``should_escalate`` is set when any relative
+    estimate exceeds it: the relative DWR estimate of a QoI, or the one-step
+    displacement change ``|du| / |u + du|`` (the field error the qualification and
+    the red team judge). A failed or inadmissible linearization always escalates.
+    """
+    if escalation_tolerance is not None and not (
+        math.isfinite(float(escalation_tolerance)) and float(escalation_tolerance) > 0.0
+    ):
+        raise ValueError("escalation_tolerance must be finite and positive")
     t0 = time.perf_counter()
     active_qois: tuple[DifferentiableQoi3D, ...] = (
         (ComplianceQoi3D(), TotalStrainEnergyQoi3D(), SmoothedPeakVonMisesQoi3D())
@@ -491,7 +524,8 @@ def estimate_qoi_dwr_3d(
     )
 
     estimates: list[DwrEstimate3D] = []
-    max_rel = 0.0
+    worst_name = ONE_STEP_DISPLACEMENT_QUANTITY
+    max_rel = one_step_rel
     any_failed = False
     for qoi in active_qois:
         q_val = qoi.evaluate(state)
@@ -518,8 +552,16 @@ def estimate_qoi_dwr_3d(
             continue
         adj_res = float(np.linalg.norm(k_ff.T @ z_free - g_q))
         eta_dwr = float(-np.dot(z_free, r_free))
+        if isinstance(qoi, TotalStrainEnergyQoi3D):
+            # -z^T r is the first-order change g^T du along the Newton step. The
+            # strain energy is quadratic to leading order with Hessian K_ff, so the
+            # second-order term du^T K du / 2 is of the same size as the first
+            # whenever the surrogate's error is not a pure scaling of the field:
+            # without it the estimate is about twice the true error.
+            eta_dwr += 0.5 * en_quad
         rel_dwr = abs(eta_dwr) / max(abs(q_val), 1.0e-12)
-        max_rel = max(max_rel, rel_dwr)
+        if rel_dwr > max_rel:
+            max_rel, worst_name = rel_dwr, qoi.name
         estimates.append(
             DwrEstimate3D(
                 qoi_name=qoi.name,
@@ -540,11 +582,16 @@ def estimate_qoi_dwr_3d(
     )
     should_escalate = any_failed or exceeded_tol
     verdict = CertificateVerdict.INDEFINITE if any_failed else CertificateVerdict.OK
-    reason = (
-        "3D DWR adjoint estimate exceeded escalation_tolerance"
-        if exceeded_tol and not any_failed
-        else ("3D adjoint solve failed" if any_failed else "3D linear DWR certified")
-    )
+    if any_failed:
+        reason = "3D adjoint solve failed"
+    elif exceeded_tol:
+        label = _QUANTITY_LABELS.get(worst_name, worst_name)
+        reason = (
+            f"the {label} error estimate is {100.0 * max_rel:.1f}%, above the "
+            f"{100.0 * float(escalation_tolerance or 0.0):.1f}% tolerance"
+        )
+    else:
+        reason = "3D linear DWR certified"
     return Dwr3DCertificationResult(
         mesh_id=request.mesh.mesh_id,
         verdict=verdict,
@@ -559,11 +606,14 @@ def estimate_qoi_dwr_3d(
         escalation_tolerance=escalation_tolerance,
         wall_time_s=time.perf_counter() - t0,
         reason=reason,
+        worst_relative_estimate=max_rel,
+        worst_quantity=worst_name,
     )
 
 
 __all__ = (
     "DWR_3D_CERTIFICATION_SCHEMA",
+    "ONE_STEP_DISPLACEMENT_QUANTITY",
     "ComplianceQoi3D",
     "DifferentiableQoi3D",
     "Dwr3DCertificationResult",

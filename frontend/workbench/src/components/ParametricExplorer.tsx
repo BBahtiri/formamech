@@ -13,7 +13,7 @@ import { PredictionResult } from "./PredictionResult";
 
 const MODES = [
   ["fast", "Fast", "Surrogate only. Instant, but not verified."],
-  ["certified", "Certified", "Adds one FEM check against the surrogate."],
+  ["certified", "Certified", "Estimates the surrogate's error and solves with FEM when it is too large."],
   ["exact", "Exact", "Solves with FEM. Slowest and fully trusted."],
 ] as const;
 
@@ -147,7 +147,7 @@ export function ParametricExplorer() {
           return fence ? (
             <p className="muted" data-testid="explorer-fence">
               These values are inside the red-team fence of <span className="mono">{fence.counterexample_id}</span>: a fast
-              prediction here is not verified. Use Exact.
+              prediction here is not verified. Certified and Exact solve it with FEM.
             </p>
           ) : null;
         })()}
