@@ -39,6 +39,20 @@ every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
   session lock, linking to the last entry, whoever wrote it. `verify-ledger`, `session_status` and
   `governance.verify_session_ledger` list the lines where an older FormaMech
   started a new chain for a new session (`chain_restarts`).
+* **File hashes and lineage:** each run's ledger entry records the SHA-256 of the
+  files it read (`used_files`, hashed before it ran) and wrote (`generated_files`,
+  after it ran; a folder is hashed as the sorted list of its files). Entries
+  written before this have no such fields and still verify. `governance.export_lineage`
+  (also `GET /api/v1/ledger/lineage`) reads the session ledger and the serving and
+  sign-off ledgers (`audit-ledger.jsonl`, `hitl-audit-ledger.jsonl`) and writes a
+  W3C PROV-O graph in JSON-LD (`lineage/prov.jsonld`): runs and serving events are
+  `prov:Activity`, file versions are `prov:Entity` named `urn:sha256:<hash>` with
+  `wasGeneratedBy`, `used`, `wasDerivedFrom` and `wasRevisionOf`, and a sign-off
+  uses the file version it approves. Its own terms sit under
+  `https://formamech.dev/schemas/`, the Credibility Passport's domain. For each
+  file it says whether the file on disk is the version the ledger last recorded,
+  an older one, or one no run wrote. It shows which bytes a run, receipt or
+  sign-off refers to, not that they are right.
 * **Declared inputs and outputs, and a plan check:** the capabilities of the main
   chains (geometry, brief, contract, part check and closure, ranking and adoption,
   3D FEM, sensors, bushing and the 3D surrogate) declare which project files they

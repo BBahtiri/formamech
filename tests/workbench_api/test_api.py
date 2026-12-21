@@ -351,3 +351,22 @@ def test_candidate_capabilities_are_listed_on_the_design_page(
         "family"
     ]
     assert "parametric-l-bracket" in family["enum"]
+
+
+def test_ledger_lineage_lists_the_files_runs_wrote(client: TestClient) -> None:
+    resp = client.post(
+        f"{API_PREFIX}/capabilities/cad.generate_sample_3d/invoke",
+        json={"arguments": {"template": "box", "mesh_size_mm": 9.0}},
+        headers=AUTH,
+    )
+    assert resp.status_code == 200 and resp.json()["ok"], resp.text
+    before = client.get(f"{API_PREFIX}/ledger", headers=AUTH).json()["total"]
+    doc = client.get(f"{API_PREFIX}/ledger/lineage", headers=AUTH).json()
+    files = {f["path"]: f for f in doc["files"]}
+    mesh = files["study_3d/geometry_3d/preview_3d.json"]
+    assert mesh["status"] == "current"
+    assert mesh["versions"][0]["made_by"]["capability"] == "cad.generate_sample_3d"
+    assert doc["jsonld"]["@context"]["prov"] == "http://www.w3.org/ns/prov#"
+    # Read-only: looking at the lineage writes nothing to the ledger.
+    assert client.get(f"{API_PREFIX}/ledger", headers=AUTH).json()["total"] == before
+    assert client.get(f"{API_PREFIX}/ledger/lineage").status_code == 401

@@ -918,6 +918,99 @@ export interface LedgerEntry {
   client?: RunClient;
   /** SHA-256 of the result the harness kept for this call. Absent when none was kept. */
   result_sha256?: string;
+  /** Files the call read, hashed before it ran. Absent on entries from before file hashes. */
+  used_files?: HashedFile[];
+  /** Files the call wrote, hashed after it ran. Absent on entries from before file hashes. */
+  generated_files?: HashedFile[];
+}
+
+export interface HashedFile {
+  path: string;
+  /** Null when the file was too large or could not be read; `not_hashed` says why. */
+  sha256: string | null;
+  bytes: number;
+  kind?: string;
+  /** A folder hashed as the sorted list of its files with their hashes. */
+  tree?: boolean;
+  not_hashed?: string;
+}
+
+export interface LineageRun {
+  entry_sha256: string;
+  index: number;
+  capability: string;
+  timestamp_utc: string;
+  ok: boolean;
+  client: string;
+  receipt_sha256: string | null;
+}
+
+export interface LineageSignoff {
+  verdict: string;
+  reviewer_id: string;
+  reviewer_role: string;
+  artifact_id: string;
+  timestamp_utc: string;
+  signature_sha256: string | null;
+}
+
+export interface LineageVersion {
+  sha256: string;
+  bytes: number;
+  tree: boolean;
+  made_by: LineageRun | null;
+  inputs: { path: string; sha256: string; kind: string | null }[];
+  used_by: LineageRun[];
+  used_by_count: number;
+  signoffs: LineageSignoff[];
+}
+
+export type LineageStatus =
+  | "current"
+  | "older_version"
+  | "changed_outside_a_run"
+  | "missing"
+  | "unhashed"
+  | "not_hashed"
+  | "unreadable";
+
+export interface LineageFile {
+  path: string;
+  kind: string | null;
+  status: LineageStatus;
+  disk_sha256: string | null;
+  disk_bytes: number | null;
+  not_hashed: string | null;
+  /** Newest first. */
+  versions: LineageVersion[];
+  unhashed_runs: LineageRun[];
+}
+
+export interface LineageLedger {
+  kind: "harness" | "audit";
+  path: string;
+  entries: number;
+  chain_intact: boolean;
+  errors: string[];
+}
+
+export interface Lineage {
+  schema: string;
+  summary: {
+    runs: number;
+    runs_with_file_hashes: number;
+    file_versions: number;
+    files: number;
+    files_listed: number;
+    audit_events: number;
+    signoffs: number;
+    changed_outside_a_run: number;
+  };
+  ledgers: LineageLedger[];
+  files: LineageFile[];
+  /** The W3C PROV-O graph (JSON-LD) of the same facts. */
+  jsonld: Record<string, unknown>;
+  scope: string;
 }
 
 export interface RunClient {
