@@ -117,8 +117,8 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                 "joint held by a stiff PD). mujoco_check runs the same controller with MuJoCo "
                 "as the plant (optional extra sim-mujoco). By default only the legs move: the "
                 "other joints and any in locked_joints are held. Try it on the built-in "
-                "demo_biped_12dof, or a G1 or H1 imported with fix_floating_base. Runs about 20 "
-                "to 60 s."
+                "demo_biped_12dof, or a G1 or H1 imported with fix_floating_base. Runs about 10 "
+                "to 30 s."
             ),
             input_schema={
                 "type": "object",
@@ -302,7 +302,7 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 "use, and the pose at each landing. The native floor solves contact impulses "
                 "each step; mujoco_check walks it again with MuJoCo as the plant (optional "
                 "extra sim-mujoco). payload adds a carried mass. Try it on demo_biped_12dof or "
-                "a G1 or H1 imported with fix_floating_base. Runs about 1 to 3 minutes."
+                "a G1 or H1 imported with fix_floating_base. Runs about 20 s to a minute."
             ),
             input_schema={
                 "type": "object",
