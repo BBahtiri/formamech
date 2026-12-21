@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (3D deformable contact checked against Hertz)
+
+- **The 3D IPC contact solver no longer misses contact next to large surface triangles.** The broad phase of `piginot.fem.ipc_contact_3d` put any triangle whose box covered more than 512 hash cells into one cell, so a vertex near it was never paired with it: the barrier energy jumped, Newton failed with `line_search_failed`, and the collision filter let a body pass through a large face. Large triangles and edges are now checked against every candidate, and the hash cell is sized to the typical triangle. The line search also no longer stalls when the predicted energy drop is below the rounding error of the energy: inside that floor a step is taken only if it lowers the residual.
+- **New Hertz check, `piginot.fem.ipc_hertz_check`.** A near-rigid paraboloid pushed into an elastic block, compared with Hertz's sphere-on-flat force. On five meshes the force is 42 % above Hertz on the coarsest and 12 % on the finest, falling with refinement; the fitted force exponent is 1.496 (Hertz 1.5). `scripts/verify_ipc_hertz.py` reruns the study; results and scope are in `docs/contact-hertz-check.md`. This is a numerical check, not experimental validation, and the solver is still a library function.
 ### Added (track the loads across a sensor log)
 
 - **The Sensor Twin reads a log as a whole.** `identify.replay_sensor_log_3d` takes `track_loads`: besides each moment on its own, every row of the window (up to 20,000) is read together by a Kalman filter and a Rauch-Tung-Striebel smoother (new module `piginot.identify.tracking`), with the explanation the per-moment twin chose most often. The loads follow a random walk whose rate is fitted to the log (the most likely value on a grid, each moment's term capped so a fault cannot pick it); the part responds quasi-statically, through the same FEM responses, noise, model error and calibration as the per-moment twin.
