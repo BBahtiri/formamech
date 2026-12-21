@@ -515,7 +515,11 @@ function YourRobotSteps() {
             foot alone can still steer the robot; if it cannot, the robot keeps both feet down and stands instead of
             falling. Add a payload to walk with a load in the hand. Switch on the MuJoCo check to walk on MuJoCo&apos;s floor
             too and compare. Switch on sensors to see what the robot&apos;s own IMU, encoders and ankle force sensors tell it
-            about where it is, and to save them as a ROS 2 bag. It runs as a background job of one to three minutes.
+            about where it is, and to save them as a ROS 2 bag. Switch on the part check to follow the part you mounted in
+            step 8 through the walk: its stress at every control step from its own motion, its fatigue life over the
+            service steps you give, and a gate that makes the robot stand before the part goes over its limit. It takes the
+            faces that hold the part and its material from the part&apos;s design brief and spends one FEM solve. It runs as
+            a background job of one to three minutes.
           </>
         }
         initial={{
@@ -527,6 +531,7 @@ function YourRobotSteps() {
           friction_mu: 0.8,
           mujoco_check: false,
           sensors: false,
+          part_health: false,
         }}
         runLabel="Walk it"
         view={(r) => (isHumanoidWalk(r) ? <HumanoidWalkView walk={r} /> : null)}

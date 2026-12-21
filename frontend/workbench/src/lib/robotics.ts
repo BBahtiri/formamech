@@ -869,9 +869,93 @@ export interface HumanoidWalk {
   mujoco?: HumanoidWalkRun;
   /** What the robot's sensors read and how far its state estimate drifted (sensors), if asked. */
   state_estimate?: StateEstimate;
+  /** The stress and fatigue of the mounted part over the walk (part_health), if asked. */
+  part_health?: PartHealth;
   locked_joints?: { joint: string; position: number; unit: string }[];
   wall_time_s: number;
   scope: string;
+}
+
+/** The stress and fatigue of the user's part mounted on the robot over a run (part_health). */
+export interface PartHealth {
+  schema: "formamech.part-health-v1";
+  /** FAIL: over the stress limit or the damage budget; REFUSED: the evidence for the stress is too weak. */
+  verdict: "PASS" | "FAIL" | "REFUSED";
+  reasons: string[];
+  warnings: string[];
+  limits: { allowable_von_mises_mpa: number; safety_factor: number; stress_limit_mpa: number };
+  part: {
+    material: { name: string; youngs_modulus_mpa: number; poisson_ratio: number; density_kg_m3: number };
+    mesh_cell_type: string;
+    analysis_cell_type: string;
+    dofs: number;
+    mass_kg: number;
+    mount_faces: string[];
+    tool_faces: string[];
+    interface_band_mm: number;
+    nodes_judged: number;
+    nodes: number;
+    peak_near_interfaces_mpa: number;
+    carried_mass_kg: number;
+    carried_mass_point_mm: number[] | null;
+    first_frequency_hz: number | null;
+  };
+  peak: {
+    von_mises_mpa: number;
+    utilisation: number;
+    time_s: number;
+    node: number;
+    xyz_mm: number[];
+    series_time_s: number[];
+    series_von_mises_mpa: number[];
+  };
+  evidence: {
+    stress_jump_rel: number;
+    stress_jump_tolerance: number;
+    cells_at_hotspot: number;
+    quasi_static_ratio: number | null;
+    quasi_static_required: number;
+    load_energy_fraction: number;
+    certificate: string;
+  };
+  fatigue: {
+    material: {
+      ultimate_tensile_mpa: number;
+      fatigue_strength_coeff_mpa: number;
+      fatigue_strength_exp: number;
+      endurance_limit_mpa: number;
+      source: string;
+    };
+    service_steps?: number;
+    max_damage?: number;
+    damage?: number | null;
+    damage_per_step?: number | null;
+    steps_to_crack?: number | null;
+    below_endurance?: boolean;
+    largest_range_mpa?: number;
+    cycles_in_run?: number;
+    xyz_mm?: number[];
+    method?: string;
+    skipped?: string;
+  };
+  loads: {
+    peak_specific_force_g: number;
+    peak_angular_acceleration_rad_s2: number;
+    load_band_hz: number;
+    frames: number;
+  };
+  gate: {
+    stop_when_overstressed: boolean;
+    stopped_the_walk: boolean;
+    stopped_at: { time_s: number; utilisation: number; reason: string } | null;
+    peak_utilisation: number;
+    nodes_watched: number;
+    steps_observed: number;
+  } | null;
+  provenance: { mesh_sha256?: string; brief_sha256?: string; workspace_dir?: string; mounted_on?: string };
+  claim_level: string;
+  scope: string;
+  receipt_sha256: string;
 }
 
 /** The ROS 2 bag a walk saved its sensor readings, estimate and truth in. */
