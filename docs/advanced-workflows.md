@@ -273,6 +273,27 @@ formamech cad parametric-3d red-team runs/p3d --propose '[{"lx": 16, "ly": 10, "
   loop, and [`examples/claude_red_team`](https://github.com/BBahtiri/formamech/tree/main/examples/claude_red_team)
   runs it with Claude through the MCP server.
 
+- **When is a checked answer not enough?** A `certified` prediction of a parametric
+  3D bundle carries its own error estimates: one linearised FEM step at the
+  surrogate's field (`K du = -r`) gives the displacement field's change, and one
+  adjoint per quantity (`K^T z = dQ/du`, `dQ ~ -z^T r`) gives compliance, strain
+  energy (with its exact second-order term `du^T K du / 2`, since its Hessian is the
+  tangent) and the smoothed peak von Mises stress. When any of them exceeds the
+  tolerance, when the state is folded or the tangent indefinite, or when the design
+  lies inside a red-team fence, the answer falls back to a warm-started exact FEM
+  solve (`escalated`, `escalation_reason`, receipt tier `DISCRETE_FEM_VERIFIED`).
+  The tolerance is `error_tolerance` when given, else the tightest tolerance of the
+  bundle's red team, else 25 %, the default qualification and the red team use
+  (`error_tolerance`, `error_tolerance_source`). `escalate: false` serves the
+  surrogate answer anyway; its receipt is then not `DWR_BOUNDED`. A fallback whose
+  solve does not converge says so (`serving_path` `solve_failed`) and claims no bound.
+  The estimates are linearised, so they are estimates of the surrogate's error, not
+  bounds on it. The Workbench shows them against the tolerance under the result.
+
+```text
+formamech cad parametric-3d predict runs/p3d --cad-params p.json --mode certified --error-tolerance 0.1
+```
+
 ## VVUQ Nonlinear Benchmark Suite (Levels 1–4)
 
 Run the backend-agnostic ASME V&V 10 / NAFEMS nonlinear benchmark suite

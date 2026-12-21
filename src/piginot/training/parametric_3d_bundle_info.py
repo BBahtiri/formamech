@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -345,6 +346,50 @@ def claim_at_design(
     return claim, None
 
 
+def certified_check_policy(
+    red_team: Mapping[str, Any] | None,
+    fence: Mapping[str, Any] | None,
+    error_tolerance: float | None = None,
+    *,
+    fences_unknown: bool = False,
+) -> tuple[float, str, str | None]:
+    """How a ``certified`` answer at one design is checked: ``(tolerance, source, why)``.
+
+    The tolerance its own error estimates are judged against is the caller's, else
+    the tightest one the bundle's red team searched with, else the default that
+    qualification and the red team share (``source`` names which). ``why`` is set
+    when the design lies inside a red-team fence: exact FEM already showed the
+    surrogate wrong there, so the checked answer must fall back to FEM. With
+    ``fences_unknown`` (a ``red_team.json`` that cannot be trusted) no design can be
+    shown to lie outside a fence, so every checked answer falls back. Every surface
+    (harness, CLI) applies this one rule.
+    """
+    from piginot.training.parametric_3d_engine import DEFAULT_CERTIFIED_ERROR_TOLERANCE
+
+    why: str | None = None
+    if fence is not None:
+        why = (
+            f"inside red-team fence {fence.get('counterexample_id')}, where exact FEM "
+            "showed the surrogate wrong"
+        )
+    elif fences_unknown:
+        why = "the red-team report cannot be trusted, so its fences are unknown"
+    if error_tolerance is not None:
+        return float(error_tolerance), "argument", why
+    declared: list[float] = []
+    config = None if red_team is None else red_team.get("config")
+    tolerances = config.get("tolerances") if isinstance(config, Mapping) else None
+    if isinstance(tolerances, Mapping):
+        for value in tolerances.values():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                v = float(value)
+                if math.isfinite(v) and v > 0.0:
+                    declared.append(v)
+    if declared:
+        return min(declared), "red_team", why
+    return DEFAULT_CERTIFIED_ERROR_TOLERANCE, "default", why
+
+
 def verified_claim_level(qualification: dict[str, Any] | None) -> str:
     """The claim a qualification report grants; ``NOT_VERIFIED`` unless it passed."""
     if qualification is None or qualification.get("passed") is not True:
@@ -527,6 +572,7 @@ __all__ = (
     "RED_TEAM_NAME",
     "SCOPE_NOTE",
     "RedTeamReportInvalid",
+    "certified_check_policy",
     "check_red_team_report",
     "claim_at_design",
     "discretization_summary",

@@ -523,6 +523,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         from piginot.training.parametric_3d_bundle_info import (
             NOT_VERIFIED,
             RedTeamReportInvalid,
+            certified_check_policy,
             claim_at_design,
             read_qualification,
             read_red_team,
@@ -542,6 +543,12 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         bdir = ctx.resolve_path(raw_bdir)
         mode = str(args.get("mode", "fast"))
         snap_mode = str(args.get("snap_mode", "auto"))
+        if mode != "certified":
+            for key in ("error_tolerance", "escalate"):
+                if key in args:
+                    raise ValueError(
+                        f"{key} applies to mode='certified' only (got mode={mode!r})"
+                    )
         # Only an exact solve rests on a reference solver. A fast prediction must keep
         # working when the project's chosen solver is not installed on this machine.
         reference = resolve_for_call(ctx, args) if mode == "exact" else None
@@ -551,12 +558,34 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         if mode in ("certified", "exact"):
             ctx.consume_fem_solves(1)
         params = {str(k): float(v) for k, v in dict(args["parameters"]).items()}
+        # The claim this design may carry: what qualification earned for the bundle,
+        # lowered to NOT_VERIFIED inside a red-team fence. Never raised.
+        qualification, _ = read_qualification(bdir, bundle_hash=bundle.bundle_hash)
+        red_team_note: str | None = None
+        red_team: dict[str, Any] | None = None
+        fences_unknown = False
+        try:
+            red_team, _ = read_red_team(bdir, bundle_hash=bundle.bundle_hash)
+            earned, fence = claim_at_design(qualification, red_team, params)
+        except RedTeamReportInvalid as exc:
+            # The fences are unknown, so no design of this bundle may carry a claim.
+            earned, fence, fences_unknown = NOT_VERIFIED, None, True
+            red_team_note = f"{exc}; every prediction of this bundle is NOT_VERIFIED"
+        tolerance, tolerance_source, escalate_because = certified_check_policy(
+            red_team,
+            fence,
+            None if "error_tolerance" not in args else float(args["error_tolerance"]),
+            fences_unknown=fences_unknown,
+        )
         rep = predict_parametric_3d(
             bundle,
             params,
             mode=cast(Any, mode),
             snap_mode=snap_mode,
             backend=None if reference is None else reference.backend,
+            escalate=bool(args.get("escalate", True)),
+            dwr_tolerance=tolerance,
+            escalate_because=escalate_because,
         )
         ctx.set_receipt(rep.report_hash)
         snap_stats = (
@@ -564,17 +593,6 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             if rep.fem_result is None or rep.fem_result.snap_stats is None
             else dict(rep.fem_result.snap_stats)
         )
-        # The claim this design may carry: what qualification earned for the bundle,
-        # lowered to NOT_VERIFIED inside a red-team fence. Never raised.
-        qualification, _ = read_qualification(bdir, bundle_hash=bundle.bundle_hash)
-        red_team_note: str | None = None
-        try:
-            red_team, _ = read_red_team(bdir, bundle_hash=bundle.bundle_hash)
-            earned, fence = claim_at_design(qualification, red_team, params)
-        except RedTeamReportInvalid as exc:
-            # The fences are unknown, so no design of this bundle may carry a claim.
-            earned, fence = NOT_VERIFIED, None
-            red_team_note = f"{exc}; every prediction of this bundle is NOT_VERIFIED"
         if not rep.accepted:
             # A refused prediction carries no answer, so it carries no claim either,
             # whatever qualification earned for the designs the bundle does answer.
@@ -588,6 +606,11 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             "earned_claim_level": earned,
             "red_team_fence": fence,
             "red_team_note": red_team_note,
+            **(
+                {"error_tolerance_source": tolerance_source}
+                if mode == "certified"
+                else {}
+            ),
         }
 
     reg.register(
@@ -597,7 +620,10 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             summary="Predict (or OOD-refuse) an unseen 3D parametric CAD variant.",
             description=(
                 "Supports fast, certified, and SNAP-accelerated exact TET10 FEM verification "
-                "with automatic cross-process PANN material reload."
+                "with automatic cross-process PANN material reload. A certified answer "
+                "carries its own error estimates and falls back to exact FEM when one "
+                "exceeds error_tolerance, when the state is folded or unstable, or when "
+                "the design lies inside a red-team fence (escalated, escalation_reason)."
             ),
             input_schema={
                 "type": "object",
@@ -621,6 +647,27 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                         "description": (
                             "Solver for the exact verification solve (exact mode only). "
                             "Defaults to the project's choice, then to the built-in FEM."
+                        ),
+                    },
+                    "error_tolerance": {
+                        "type": "number",
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 10.0,
+                        "description": (
+                            "Certified mode only. The relative error a checked answer "
+                            "may carry: when any of its error estimates (compliance, "
+                            "strain energy, peak stress, field change) is larger, it "
+                            "falls back to an exact FEM solve. Defaults to the "
+                            "tightest tolerance of the bundle's red team, else 0.25."
+                        ),
+                    },
+                    "escalate": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "Certified mode only. False serves the surrogate answer "
+                            "even when its checks ask for FEM; its receipt is then "
+                            "not DWR-bounded and escalation_reason says why."
                         ),
                     },
                 },

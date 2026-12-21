@@ -2420,6 +2420,18 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
         help="solver for the exact verification solve (exact mode); default: the built-in FEM. "
         "`formamech doctor` shows which are installed",
     )
+    p3d_pred.add_argument(
+        "--error-tolerance",
+        type=float,
+        default=None,
+        help="certified mode: the relative error a checked answer may carry before it "
+        "falls back to exact FEM; default: the bundle's red-team tolerance, else 0.25",
+    )
+    p3d_pred.add_argument(
+        "--no-escalate",
+        action="store_true",
+        help="certified mode: serve the surrogate answer even when its checks ask for FEM",
+    )
     p3d_pred.add_argument("--output", type=Path, default=None)
     p3d_pred.set_defaults(handler=_cad)
 
