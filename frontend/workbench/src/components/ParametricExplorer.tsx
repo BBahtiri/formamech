@@ -5,6 +5,7 @@ import type { Envelope } from "../api/types";
 import { Button, Card, EmptyState, Spinner } from "../kit";
 import { useParametricBundles } from "../lib/bundles";
 import { BundleDiscretization } from "./BundleDiscretization";
+import { BundleErrorBands } from "./BundleErrorBands";
 import { BundleQualification, claimOf, useQualification } from "./BundleQualification";
 import { BundleRedTeam, useRedTeam } from "./BundleRedTeam";
 import { fenceContaining } from "../lib/redTeam";
@@ -166,6 +167,7 @@ export function ParametricExplorer() {
         {env ? <PredictionResult env={env} claim={earned} /> : null}
         {jobId ? <JobCard jobId={jobId} renderResult={(e) => <PredictionResult env={e} claim={earned} />} /> : null}
         <BundleQualification dir={dir} bundleHash={current.manifest.bundle_hash} />
+        <BundleErrorBands dir={dir} bundleHash={current.manifest.bundle_hash} />
         <BundleDiscretization dir={dir} bundleHash={current.manifest.bundle_hash} />
         <BundleRedTeam
           dir={dir}

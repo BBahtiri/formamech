@@ -127,7 +127,12 @@ export interface PicpResult {
   epistemic_assurance: {
     "2_experimental_validation": { experimental_validation_tier: string; note: string };
   };
-  amortization: { break_even_queries: number | null } | null;
+  amortization: {
+    break_even_queries: number | null;
+    /** Absent on servers that predate the fallback-aware break-even. */
+    fem_fallback_rate?: number;
+    breaks_even?: boolean;
+  } | null;
 }
 
 /** Plain-language reading of an experimental validation tier. */

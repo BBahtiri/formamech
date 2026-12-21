@@ -1,6 +1,6 @@
-# AI-Ready Agent Harness & Production 3D Suite (v0.4)
+# FormaMech track V4 — AI-Ready Agent Harness & Production 3D Suite
 
-FormaMech v0.4 turns the entire pure-MIT solid mechanics and physics-AI stack into
+FormaMech track V4 (shipped in 0.3.0) turns the entire pure-MIT solid mechanics and physics-AI stack into
 an **AI-agent-native engineering platform** while closing the remaining production
 physics, generative design, serving, and continual-qualification gaps.
 

@@ -10,10 +10,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BBahtiri/formamech/main/docs/assets/architecture/formamech-architecture-dark.svg">
-  <img alt="FormaMech architecture: the Workbench (React + FastAPI with background jobs), the formamech CLI, the MCP server, the Serving REST API and the Python SDK all call one Agent Harness. The harness checks budgets and the mesh circuit breaker, writes a SHA-256 receipt to the session ledger and dispatches through the capability registry (84 capabilities) to the engine packages: CAD and geometry, materials and physics, FEM solvers, design optimisation, operators and training, verified bundles, the serving funnel, certify/qualify/verify, Identify with the Sensor Twin, V&amp;V 10 validation, robotics, and export and governance." src="https://raw.githubusercontent.com/BBahtiri/formamech/main/docs/assets/architecture/formamech-architecture-light.svg" width="100%">
+  <img alt="FormaMech architecture: the Workbench (React + FastAPI with background jobs), the formamech CLI, the MCP server, the Serving REST API and the Python SDK all call one Agent Harness. The harness checks budgets and the mesh circuit breaker, writes a SHA-256 receipt to the session ledger and dispatches through the capability registry (116 capabilities) to the engine packages: CAD and geometry, materials and physics, FEM solvers, design optimisation, operators and training, verified bundles, the serving funnel, certify/qualify/verify, Identify with the Sensor Twin, V&amp;V 10 validation, robotics, and export and governance." src="https://raw.githubusercontent.com/BBahtiri/formamech/main/docs/assets/architecture/formamech-architecture-light.svg" width="100%">
 </picture>
 
-- **Every way in goes through one door.** The Workbench, the `formamech` CLI, the MCP server for AI agents, the Serving REST API and the Python SDK (`piginot.harness`) all run work through the same **Agent Harness**, so every surface sees the same 111 capabilities, the same budgets and the same receipts.
+- **Every way in goes through one door.** The Workbench, the `formamech` CLI, the MCP server for AI agents, the Serving REST API and the Python SDK (`piginot.harness`) all run work through the same **Agent Harness**, so every surface sees the same 116 capabilities, the same budgets and the same receipts.
 - **Fail-closed before anything runs.** The harness checks the session state, the FEM-solve, training-epoch and DOF budgets and the mesh circuit breaker, then appends a SHA-256 receipt to a hash-chained session ledger that refuses to resume if it was tampered with.
 - **Engines on demand.** The capability registry imports each engine package only when one of its capabilities is called. The engine rows follow the Workbench journey: Build and Design, Learn, Serve and Certify, then Validate, Robotics and Deliver.
 - **Honest claims.** Numerical claims stop at `HOLDOUT_VERIFIED` (agreement with converged FEM). Physical validation is tracked separately through ASME V&V 10.
@@ -543,6 +543,16 @@ formamech ingest --help
 
 Track IDs (`P1`–`P6`, `Q1`, `J2`, `V5`–`V7`, …) name development tracks, not package versions. Everything listed here ships in the current release; see [CHANGELOG.md](CHANGELOG.md) for what each version added.
 
+| Track IDs | What they name | First shipped in a package |
+| :--- | :--- | :--- |
+| `S1`–`S29` | Sprints of the 2D/3D core: problem spec, certificates, calibrated bounds, verified serving | `0.3.0` (built from source as the `0.2.0.dev0` line before that) |
+| `P1`–`P6`, `Q1`, `J2` | The workflow, qualification and plasticity tracks in the table below | `0.3.0` |
+| `V3`–`V7` (`V3-1`, `V4-0`, `V5-1`, `V6-R1`–`V6-R6`, `V7-R6`, …) | 3D scaling, the agent harness, the production gap and the robotics tracks | `0.3.0` |
+| `P1-A`–`P2-D` | The licensing, conformal, hypercircle, GPU FEM and FormaBench items of the consolidation release | `0.3.0` |
+| `Phase 0`–`Phase 3` (`W0.1`–`W3.5`) | The FormaMech 2.0 spine: `.fmb` v2, whole-domain conformal bands, the Precision Dial, edge and FMI export | `0.4.0` |
+
+The package version is the one in `pyproject.toml` (and on PyPI); [CHANGELOG.md](CHANGELOG.md) lists what is not released yet.
+
 | Domain | Track / Release | Key Capabilities | Guide |
 | :--- | :---: | :--- | :--- |
 | **Core Workflows** | `P1`–`P6` | Hierarchical `M0/M1/M2` energy training, multi-CAD tokens/OOD/LoRA, DWR active FEM, live `CADTrustReport` DWR adjoints, FEM-guarded design opt, viscoelastic rollouts | [Advanced Workflows](docs/advanced-workflows.md) · [Examples](examples/advanced_workflows/README.md) |
@@ -579,7 +589,7 @@ FormaMech is engineered around explicit trust boundaries—read [docs/limitation
 
 - **ASME V&V 10 orthogonality:** Numerical verification (`ClaimLevel`, capped at `HOLDOUT_VERIFIED` in `src/piginot/verification/status.py`) measures discrete agreement with a declared FEM model inside its input envelope only. It never establishes physical experimental validation unless `validate.experimental_vv10` passes blind physical holdouts (`ExperimentalValidationTier`).
 - **Fail-closed provenance:** Newly compiled CAD candidates, low-rank adapters, active-FEM multi-fidelity runs (explicitly disclosed as `multi-fidelity-label-efficient`, never `label-free`), design optimization reports, and stateful rollouts retain `NOT_VERIFIED` until formally qualified. Shipped specimen bundles carry their own recorded claim levels ([benchmarks](docs/benchmarks.md)), which do not transfer to newly trained geometries.
-- **Current modeling boundaries:** Rate-independent crystal plasticity, coupled ductile damage plasticity, and general multi-body deformable-to-deformable 3D self-contact remain outside the current verified interface. For the fixed-profile 2D compiler, essential boundaries use straight line groups; see [docs/limitations.md](docs/limitations.md) and [docs/architecture.md](docs/architecture.md) for exact per-subsystem limits.
+- **Current modeling boundaries:** Rate-independent crystal plasticity and coupled ductile damage plasticity remain outside the current verified interface. Deformable-to-deformable and self-contact exist as a library (`piginot.fem.ipc_contact_3d`, IPC barrier with lagged friction and CCD) that is tested for barrier derivatives, zero interpenetration and friction on a two-body case, but it is not yet checked against an analytical contact solution and no capability or Workbench page runs it, so it is not part of the verified interface either. For the fixed-profile 2D compiler, essential boundaries use straight line groups; see [docs/limitations.md](docs/limitations.md) and [docs/architecture.md](docs/architecture.md) for exact per-subsystem limits.
 
 ---
 
