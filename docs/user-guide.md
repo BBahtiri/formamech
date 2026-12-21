@@ -1,6 +1,6 @@
 # User guide
 
-This guide follows the current source development version (0.2.0.dev0).
+This guide follows FormaMech 0.4.0, the version in `pyproject.toml`.
 Read the [limitations](limitations.md) when assessing numerical output.
 Predictions belong to a declared geometry, material and input envelope.
 
@@ -212,7 +212,7 @@ figure.savefig("prediction.png", dpi=150, bbox_inches="tight")
 ![First Piola stress magnitude of the notched plate, width 22 mm, notch radius 4 mm, depth 3 mm, 15% strain](assets/notched-prediction.png)
 
 
-## Certified and exact predictions (0.2.0.dev, S22)
+## Certified and exact predictions (added in 0.2.0.dev0, S22)
 
 `formamech predict` takes `--mode` (from the development line; not in release
 0.1.0):
@@ -298,7 +298,7 @@ print(served.path.value, served.certificate["indicators"]["p_l2_change"])
 
 `inputs` comes from `parse_request` as in the example above.
 
-## Calibrated error bounds (0.2.0.dev, S23)
+## Calibrated error bounds (added in 0.2.0.dev0, S23)
 
 `--bounds` attaches calibrated 90% upper bounds to a served request, in any
 mode ([ADR 0104](https://github.com/BBahtiri/formamech/blob/7f7127820e706a71543941e2d917ca84fc298aa9/docs/adr/0104-s23-calibrated-bounds.md)). They bound the S14

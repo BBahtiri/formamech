@@ -275,8 +275,8 @@
       "id": "registry",
       "type": "backend",
       "label": "Capability registry",
-      "sublabel": "84 capabilities in 9 domains \u00b7 plugin entry points \u00b7 each handler imports its engine lazily",
-      "explanation": "Eight domain registrars (discover, cad, fem_multiphysics, surrogate_governance, production_v5, robotics, snap_femu_trust, spine_v2) register 84 capabilities: cad 9, fem 9, multiphysics 8, surrogate 17, optimize 4, ingest/validate 13, governance 13, export 6, discover 5. Third-party plugins register through an entry-point group. Handlers import their engine lazily.",
+      "sublabel": "115 capabilities in 9 domains \u00b7 plugin entry points \u00b7 each handler imports its engine lazily",
+      "explanation": "Nine domain registrars (discover, cad, fem_multiphysics, surrogate_governance, production_v5, robotics, snap_femu_trust, spine_v2, elastomer) register 115 capabilities: cad 11, fem 9, multiphysics 8, surrogate 36, optimize 6, ingest/validate 15, governance 15, export 10, discover 5. Third-party plugins register through an entry-point group. Handlers import their engine lazily.",
       "sources": [
         {
           "path": "src/piginot/harness/domains/__init__.py",
@@ -700,7 +700,7 @@
       "title": "Every surface, one harness",
       "items": [
         "Workbench, CLI, MCP server, Serving REST API and the Python SDK all call FormaMechAgentHarness.invoke",
-        "Same 84 capabilities, budgets and receipts everywhere"
+        "Same 115 capabilities, budgets and receipts everywhere"
       ]
     },
     {

@@ -21,6 +21,7 @@ const DEFAULTS: ReuseCosts = {
   retrain_seconds: 3600,
   recalibration_cases: 0,
   lora_rollback_probability: 0,
+  fem_fallback_rate: 0,
 };
 
 type Key = "fem_seconds" | "inference_seconds" | "lora_adapt_seconds" | "retrain_seconds";
@@ -156,6 +157,24 @@ export function ReuseGate() {
                 </option>
               ))}
             </select>
+          </label>
+          <label className="stack" style={{ gap: 4 }}>
+            <span className="muted">Sent back to FEM (%)</span>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step="any"
+              aria-label="Sent back to FEM (%)"
+              value={Math.round(costs.fem_fallback_rate * 1000) / 10}
+              onChange={(e) => {
+                const pctValue = Math.min(100, Math.max(0, Number(e.target.value)));
+                setCosts((c) => ({ ...c, fem_fallback_rate: pctValue / 100 }));
+              }}
+            />
+            <span className="muted" style={{ fontSize: 12 }}>
+              predictions whose check fails and are solved again; each costs both
+            </span>
           </label>
           <label className="stack" style={{ gap: 4, minWidth: 260 }}>
             <span className="muted">Expected queries: {queries.toLocaleString()}</span>

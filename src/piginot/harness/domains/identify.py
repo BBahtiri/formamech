@@ -38,6 +38,9 @@ _REPLAY_NAME = "sensor_log_replay.json"
 _REPLAY_CSV_NAME = "sensor_log_replay.csv"
 _REPLAY_PEAK_NAME = "sensor_log_replay_peak_readings.csv"
 _REPLAY_TIME_SHARE = 0.85
+# With load tracking, the per-moment replay stops here and tracking gets the rest.
+_REPLAY_TIME_SHARE_WITH_TRACKING = 0.5
+_TRACK_CSV_NAME = "sensor_log_tracking.csv"
 
 _FACE_LIST: dict[str, Any] = {
     "type": "array",
@@ -422,6 +425,331 @@ def _calibration_summary(
     )
 
 
+def _track_log(
+    *,
+    args: Mapping[str, Any],
+    frames: Sequence[Mapping[str, Any]],
+    hypotheses: Sequence[Any],
+    models: Sequence[Any],
+    operator: Any,
+    plans: Sequence[Any],
+    log: Any,
+    settings: Any,
+    summary: Mapping[str, Any],
+    references: Sequence[Any],
+    deadline: float,
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], Any]:
+    """Track the loads of the whole window with the explanation the twin chose most.
+
+    Returns the tracking document, its frames at the replayed moments, the
+    reference comparison on the smoothed loads, and the full result (or
+    ``None`` when tracking was refused) for the CSV.
+    """
+    import time
+    from collections import Counter
+
+    import numpy as np
+
+    from piginot.identify.replay import compare_references
+    from piginot.identify.response import von_mises_from_voigt
+    from piginot.identify.sensor_twin import (
+        hypothesis_design,
+        learned_rows,
+        model_error_fractions,
+    )
+    from piginot.identify.tracking import (
+        TRACKING_SCHEMA,
+        TRACKING_SCOPE,
+        TrackerModel,
+        reference_frames,
+        summarize_tracking,
+        track_loads,
+        track_rows,
+        tracking_frames,
+    )
+
+    base: dict[str, Any] = {
+        "schema": TRACKING_SCHEMA,
+        "epistemic_scope": TRACKING_SCOPE,
+    }
+    chosen = Counter(
+        str(fr["selected"])
+        for fr in frames
+        if fr["verdict"] == "IDENTIFIED" and fr.get("selected")
+    )
+    if not chosen:
+        return (
+            {
+                **base,
+                "status": "REFUSED",
+                "reason": (
+                    "no moment of the log was identified, so there is no explanation of "
+                    "the readings to track; see the per-moment reasons"
+                ),
+            },
+            [],
+            [],
+            None,
+        )
+    hyp_id, votes = chosen.most_common(1)[0]
+    h = next(x for x in hypotheses if x.hypothesis_id == hyp_id)
+    model = models[h.support_index]
+    ids = [p.reading.sensor_id for p in plans]
+    missing_noise = [p.reading.sensor_id for p in plans if p.sigma is None]
+    if missing_noise:
+        return (
+            {
+                **base,
+                "status": "REFUSED",
+                "reason": (
+                    "tracking needs the noise of every channel and these have none: "
+                    + ", ".join(missing_noise[:6])
+                    + "; state noise_sigma_microstrain or noise_sigma_mm"
+                ),
+            },
+            [],
+            [],
+            None,
+        )
+    learned = learned_rows(models, ids, h, settings)
+    g, open_part = hypothesis_design(
+        models, operator, ids, h, settings, learned=learned
+    )
+    largest = dict(summary.get("largest_load_n") or {})
+    scale = []
+    for c in h.columns:
+        force = max(float(largest.get(c.face_tag, 0.0)), 0.01 * settings.prior_force_n)
+        scale.append(
+            force if c.kind == "force" else force / model.face_area_mm2(c.face_tag)
+        )
+    tracker = TrackerModel(
+        g=g,
+        noise_sigma=np.array([float(p.sigma) for p in plans]),
+        model_error_fraction=model_error_fractions(ids, settings, learned),
+        open_part=open_part,
+        scale=np.asarray(scale, dtype=np.float64),
+        kinds=np.array([p.reading.kind for p in plans]),
+        sensor_ids=tuple(ids),
+    )
+    times = log.times_s
+    keep = np.ones(times.size, dtype=bool)
+    if args.get("start_s") is not None:
+        keep &= times >= float(args["start_s"])
+    if args.get("end_s") is not None:
+        keep &= times <= float(args["end_s"])
+    window = np.nonzero(keep)[0][:: int(args.get("every", 1))]
+    rows = track_rows(times, window)
+    y = np.stack(
+        [
+            np.asarray(log.columns[p.column], dtype=np.float64)[rows] * p.scale
+            - p.offset
+            for p in plans
+        ],
+        axis=1,
+    )
+    try:
+        result = track_loads(
+            tracker,
+            y,
+            np.asarray(times[rows], dtype=np.float64),
+            false_alarm=float(args.get("fault_false_alarm", 1.0e-3)),
+            deadline=deadline,
+            clock=time.monotonic,
+        )
+    except TimeoutError:
+        return (
+            {
+                **base,
+                "status": "STOPPED",
+                "reason": (
+                    "tracking stopped at the call's time limit; narrow the window, "
+                    "thin it with every, or replay fewer moments first"
+                ),
+            },
+            [],
+            [],
+            None,
+        )
+    s_basis = np.stack([model.response(c)[1] for c in h.columns], axis=0)
+
+    def peak_of(theta: Any) -> float:
+        return float(von_mises_from_voigt(np.einsum("p,pnk->nk", theta, s_basis)).max())
+
+    # Report at the replayed moments, so both answers line up on one time axis.
+    pos = {int(r): k for k, r in enumerate(rows)}
+    at = [pos[int(fr["row"])] for fr in frames if int(fr["row"]) in pos]
+    sub = type(result)(
+        times_s=result.times_s[at],
+        filtered_mean=result.filtered_mean[at],
+        filtered_cov=result.filtered_cov[at],
+        smoothed_mean=result.smoothed_mean[at],
+        smoothed_cov=result.smoothed_cov[at],
+        steps=tuple(result.steps[k] for k in at),
+        rate_share=result.rate_share,
+        rate_per_step=result.rate_per_step,
+        log_likelihood=result.log_likelihood,
+        rate_grid=result.rate_grid,
+        false_alarm=result.false_alarm,
+        standardized_innovation=result.standardized_innovation[at],
+    )
+    t_frames = tracking_frames(
+        sub,
+        [int(rows[k]) for k in at],
+        h.columns,
+        model.face_area_mm2,
+        model.face_normal,
+        ids,
+        peak_of,
+    )
+    track_summary = summarize_tracking(result, ids)
+    for item in track_summary["consistency"]["biased_channels"]:
+        item["sensor_id"] = ids[int(item["channel"])]
+    if t_frames:
+        worst = max(t_frames, key=lambda fr: fr["peak_von_mises_mpa"] or 0.0)
+        k = t_frames.index(worst)
+        rng = np.random.default_rng(int(args.get("seed", 0)))
+        draws = rng.multivariate_normal(
+            sub.smoothed_mean[k], sub.smoothed_cov[k], size=100, method="cholesky"
+        )
+        peaks = von_mises_from_voigt(np.einsum("dp,pnk->dnk", draws, s_basis)).max(
+            axis=1
+        )
+        p05, p95 = (float(v) for v in np.percentile(peaks, [5.0, 95.0]))
+        track_summary["highest_peak_von_mises"] = {
+            "row": worst["row"],
+            "t_s": worst["t_s"],
+            "mean": worst["peak_von_mises_mpa"],
+            "p05": p05,
+            "p95": p95,
+        }
+    comparison = compare_references(reference_frames(t_frames), log, references)
+    consistent = bool(track_summary["consistency"]["consistent"])
+    doc = {
+        **base,
+        "status": "TRACKED" if consistent else "INCONSISTENT",
+        "reason": None
+        if consistent
+        else (
+            "the readings disagree with the stated noise and the random-walk load model "
+            "more often than they should (see consistency); the bands are too narrow "
+            "or a channel or the model is off"
+        ),
+        "explanation": {
+            "hypothesis_id": h.hypothesis_id,
+            "label": h.label(),
+            "moments_choosing_it": int(votes),
+            "moments_identified": int(sum(chosen.values())),
+        },
+        "rows_tracked": int(rows.size),
+        "rows_in_window": int(window.size),
+        "summary": track_summary,
+        "references": comparison,
+    }
+    return doc, t_frames, comparison, result
+
+
+def _tracking_csv(
+    result: Any,
+    tracking: Mapping[str, Any],
+    models: Sequence[Any],
+    hypotheses: Sequence[Any],
+    plans: Sequence[Any],
+) -> str:
+    """Every tracked row: verdict, left-out sensors, smoothed load with its band, filtered load."""
+    import csv
+    import io
+
+    from piginot.identify.tracking import face_loads
+
+    hyp_id = tracking["explanation"]["hypothesis_id"]
+    h = next(x for x in hypotheses if x.hypothesis_id == hyp_id)
+    model = models[h.support_index]
+    ids = [p.reading.sensor_id for p in plans]
+    faces = list(dict.fromkeys(c.face_tag for c in h.columns))
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    head = ["t_s", "verdict", "left_out"]
+    for f in faces:
+        head += [
+            f"{f}_magnitude_n",
+            f"{f}_magnitude_p05_n",
+            f"{f}_magnitude_p95_n",
+            f"{f}_filtered_magnitude_n",
+        ]
+    w.writerow(head)
+    for k, st in enumerate(result.steps):
+        sm = {
+            ld["face_tag"]: ld
+            for ld in face_loads(
+                h.columns,
+                result.smoothed_mean[k],
+                result.smoothed_cov[k],
+                model.face_area_mm2,
+                model.face_normal,
+            )
+        }
+        fi = {
+            ld["face_tag"]: ld
+            for ld in face_loads(
+                h.columns,
+                result.filtered_mean[k],
+                result.filtered_cov[k],
+                model.face_area_mm2,
+                model.face_normal,
+            )
+        }
+        line: list[Any] = [
+            f"{float(result.times_s[k]):.9g}",
+            st.verdict,
+            " ".join(ids[j] for j in st.excluded),
+        ]
+        for f in faces:
+            lo, hi = sm[f]["magnitude_90_n"]
+            line += [
+                f"{sm[f]['magnitude_n']:.6g}",
+                f"{lo:.6g}",
+                f"{hi:.6g}",
+                f"{fi[f]['magnitude_n']:.6g}",
+            ]
+        w.writerow(line)
+    return buf.getvalue()
+
+
+def _tracking_note(tracking: Mapping[str, Any]) -> str:
+    status = tracking["status"]
+    if status in ("REFUSED", "STOPPED"):
+        return f"Load tracking was not done: {tracking['reason']}."
+    s = tracking["summary"]
+    counts = s["verdicts"]
+    faults = s["channel_faults"]
+    text = (
+        f"Load tracking over {tracking['rows_tracked']} rows: "
+        f"{counts.get('TRACKED', 0) + counts.get('TRACKED_WITHOUT', 0)} tracked, "
+        f"{counts.get('REFUSED', 0)} refused."
+    )
+    if faults:
+        text += (
+            " Sensors left out: "
+            + ", ".join(
+                f"{f['sensor_id']} ({f['moments_left_out']} moments"
+                + (", from then on" if f["persistent"] else "")
+                + ")"
+                for f in faults[:4]
+            )
+            + "."
+        )
+    if status == "INCONSISTENT":
+        text += " " + str(tracking["reason"]).capitalize() + "."
+    biased = s["consistency"]["biased_channels"]
+    if biased:
+        text += (
+            " Systematic offset against the model on "
+            + ", ".join(str(b.get("sensor_id")) for b in biased[:4])
+            + "; a calibration with known loads would measure it."
+        )
+    return text
+
+
 def _register(reg: CapabilityRegistry) -> None:
     def _reconstruct(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.contracts import canonical_json_bytes
@@ -673,14 +1001,33 @@ def _register(reg: CapabilityRegistry) -> None:
                 settings=settings,
             ).report
 
-        deadline = started + _REPLAY_TIME_SHARE * float(
-            ctx.harness.budget.max_call_wall_time_s
+        track = bool(args.get("track_loads", False))
+        limit_s = float(ctx.harness.budget.max_call_wall_time_s)
+        deadline = started + limit_s * (
+            _REPLAY_TIME_SHARE_WITH_TRACKING if track else _REPLAY_TIME_SHARE
         )
         frames, stopped = replay(
             plans, log, [int(r) for r in rows], _one, deadline=deadline
         )
         summary = summarize(frames)
         comparison = compare_references(frames, log, references)
+        tracking: dict[str, Any] | None = None
+        track_result: Any = None
+        if track:
+            tracking, tracking_frames_, _, track_result = _track_log(
+                args=args,
+                frames=frames,
+                hypotheses=hypotheses,
+                models=models,
+                operator=operator,
+                plans=plans,
+                log=log,
+                settings=settings,
+                summary=summary,
+                references=references,
+                deadline=started + _REPLAY_TIME_SHARE * limit_s,
+            )
+            tracking["frames"] = tracking_frames_
 
         out_dir = ws.root / "identification"
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -761,6 +1108,8 @@ def _register(reg: CapabilityRegistry) -> None:
             "epistemic_scope": REPLAY_SCOPE,
             "experimental_validation": False,
         }
+        if tracking is not None:
+            doc["tracking"] = tracking
         doc["receipt_sha256"] = identification_receipt(doc)
         json_path = out_dir / _REPLAY_NAME
         json_path.write_bytes(canonical_json_bytes(doc) + b"\n")
@@ -800,6 +1149,15 @@ def _register(reg: CapabilityRegistry) -> None:
         csv_path = out_dir / _REPLAY_CSV_NAME
         csv_path.write_text(buf.getvalue(), encoding="utf-8")
         ctx.record_artifact(csv_path)
+        track_csv_path = None
+        if track_result is not None and tracking is not None:
+            track_csv_path = out_dir / _TRACK_CSV_NAME
+            track_csv_path.write_text(
+                _tracking_csv(track_result, tracking, models, hypotheses, plans),
+                encoding="utf-8",
+            )
+            ctx.record_artifact(track_csv_path)
+            tracking["csv_path"] = ctx.relative_path(track_csv_path)
 
         ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
         ctx.set_receipt(str(doc["receipt_sha256"]))
@@ -811,6 +1169,8 @@ def _register(reg: CapabilityRegistry) -> None:
                 f" The call stopped at its time limit after {len(frames)} of {len(rows)} "
                 "moments; narrow the window or lower max_frames to replay the rest."
             )
+        if tracking is not None:
+            note += " " + _tracking_note(tracking)
         if peak_path is not None:
             note += (
                 f" The highest stress was at {when}. To see that moment's "
@@ -871,6 +1231,27 @@ def _register(reg: CapabilityRegistry) -> None:
                 "maximum": _REPLAY_MAX_FRAMES,
                 "default": 200,
                 "description": "Moments to replay at most; a longer window is thinned evenly.",
+            },
+            "track_loads": {
+                "type": "boolean",
+                "default": False,
+                "description": (
+                    "Also track the loads across the whole log with a Kalman filter and "
+                    "smoother: neighbouring moments inform each other, the load-change "
+                    "rate is fitted to the log, and a sensor that disagrees with the "
+                    "others is left out for that moment and flagged. Uses the "
+                    "explanation the per-moment twin chose most often."
+                ),
+            },
+            "fault_false_alarm": {
+                "type": "number",
+                "minimum": 1.0e-6,
+                "maximum": 0.1,
+                "default": 0.001,
+                "description": (
+                    "With track_loads: the chance that a healthy moment is taken for a "
+                    "disagreement (the chi-square test's level)."
+                ),
             },
             "reference_loads": {
                 "type": "array",
@@ -939,7 +1320,10 @@ def _register(reg: CapabilityRegistry) -> None:
                 "AMBIGUOUS or REFUSED with the reason, the peak stress over time, and an "
                 "optional comparison with load-cell columns the twin never saw. Writes a "
                 "JSON report, a CSV of the loads over time and the readings of the "
-                "highest-stress moment, ready for identify.reconstruct_from_sensors_3d."
+                "highest-stress moment, ready for identify.reconstruct_from_sensors_3d. "
+                "With track_loads, also reads the whole log together (Kalman filter and "
+                "smoother with a fitted load-change rate), leaves out a sensor that "
+                "disagrees with the others and names it, and checks the noise model."
             ),
             input_schema=_schema,
             cost_class=CostClass.SOLVER_ORACLE,

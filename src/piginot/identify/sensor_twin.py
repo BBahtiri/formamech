@@ -330,7 +330,6 @@ def reconstruct(
     values = np.array([r.value for r in obs.readings])
     kinds = np.array([r.kind for r in obs.readings])
     groups = [r.group for r in obs.readings]
-    h_mat = operator.matrix
 
     # Responses of every hypothesis, reused across folds.
     scale = float(cfg.response_scale)
@@ -342,44 +341,14 @@ def reconstruct(
 
     ids = [r.sensor_id for r in obs.readings]
 
-    def learned_rows(h: Hypothesis) -> NDArray[np.bool_]:
-        # A reading follows the learned influence only if every load of ``h`` has a
-        # factor for its sensor; otherwise it follows the model, with its error.
-        maps = [
-            cfg.influence.get(influence_key(models[h.support_index].clamped_faces, c))
-            for c in h.columns
-        ]
-        if not maps or any(mp is None for mp in maps):
-            return np.zeros(m, dtype=bool)
-        return np.array(
-            [
-                all(sid in mp for mp in maps if mp is not None)
-                and sid in cfg.influence_error_by_sensor
-                for sid in ids
-            ]
-        )
-
-    learned = {h.hypothesis_id: learned_rows(h) for h in hypotheses}
+    learned = {h.hypothesis_id: learned_rows(models, ids, h, cfg) for h in hypotheses}
 
     coef_sd: dict[str, FloatArray] = {}
-
-    def design(h: Hypothesis) -> FloatArray:
-        model = models[h.support_index]
-        u_cols = np.stack([model.response(c)[0] for c in h.columns], axis=1)
-        g = np.asarray(scale * (h_mat @ u_cols), dtype=np.float64)
-        rows_l = learned[h.hypothesis_id]
-        open_part = np.zeros_like(g)
-        if np.any(rows_l):
-            for j, c in enumerate(h.columns):
-                mp = cfg.influence[influence_key(model.clamped_faces, c)]
-                for i in np.nonzero(rows_l)[0]:
-                    factor, factor_sd = mp[ids[i]]
-                    open_part[i, j] = g[i, j] * float(factor_sd)
-                    g[i, j] *= float(factor)
-        coef_sd[h.hypothesis_id] = open_part
-        return g
-
-    designs = {h.hypothesis_id: design(h) for h in hypotheses}
+    designs: dict[str, FloatArray] = {}
+    for h in hypotheses:
+        designs[h.hypothesis_id], coef_sd[h.hypothesis_id] = hypothesis_design(
+            models, operator, ids, h, cfg, learned=learned[h.hypothesis_id]
+        )
 
     sigma, sources, need = _noise(obs, cfg)
     if np.any(need):
@@ -403,24 +372,10 @@ def reconstruct(
             )
 
     noise_sigma = sigma.copy()
-    scale_w = np.zeros(m)
-    for kind in ("strain", "displacement"):
-        sel = kinds == kind
-        if np.any(sel):
-            floor = 0.1 * float(np.sqrt(np.mean(values[sel] ** 2)))
-            scale_w[sel] = np.maximum(np.abs(values[sel]), floor)
-    model_fraction = np.array(
-        [
-            float(cfg.model_error_by_sensor.get(sid, cfg.model_error_fraction))
-            for sid in ids
-        ]
-    )
-    learned_fraction = np.array(
-        [float(cfg.influence_error_by_sensor.get(sid, 0.0)) for sid in ids]
-    )
+    scale_w = reading_scale(values, kinds)
 
     def sigma_of(h: Hypothesis) -> FloatArray:
-        frac = np.where(learned[h.hypothesis_id], learned_fraction, model_fraction)
+        frac = model_error_fractions(ids, cfg, learned[h.hypothesis_id])
         return np.asarray(
             np.sqrt(noise_sigma**2 + (frac * scale_w) ** 2), dtype=np.float64
         )
@@ -1315,6 +1270,98 @@ def simulate_readings(
 ) -> FloatArray:
     """Noise-free readings of the load ``sum(amplitude * unit load)``."""
     return operator.apply(combined_response(model, columns, amplitudes)[0])
+
+
+def learned_rows(
+    models: Sequence[LinearPartModel],
+    sensor_ids: Sequence[str],
+    h: Hypothesis,
+    cfg: TwinSettings,
+) -> NDArray[np.bool_]:
+    """Readings that follow the influence learned from a known-load test.
+
+    A reading follows it only if every load of ``h`` has a factor for its sensor;
+    otherwise it follows the model, with the model's error.
+    """
+    maps = [
+        cfg.influence.get(influence_key(models[h.support_index].clamped_faces, c))
+        for c in h.columns
+    ]
+    if not maps or any(mp is None for mp in maps):
+        return np.zeros(len(sensor_ids), dtype=bool)
+    return np.array(
+        [
+            all(sid in mp for mp in maps if mp is not None)
+            and sid in cfg.influence_error_by_sensor
+            for sid in sensor_ids
+        ]
+    )
+
+
+def hypothesis_design(
+    models: Sequence[LinearPartModel],
+    operator: SensorOperator,
+    sensor_ids: Sequence[str],
+    h: Hypothesis,
+    cfg: TwinSettings,
+    *,
+    learned: NDArray[np.bool_] | None = None,
+) -> tuple[FloatArray, FloatArray]:
+    """Readings per unit of each unknown of ``h`` and what calibration left open.
+
+    Returns ``(g, open_part)``: ``g[i, j]`` is reading ``i`` for a unit value of
+    unknown ``j`` (scaled by the calibrated response scale and learned
+    influence factors), ``open_part[i, j]`` its standard deviation from the
+    learned factors (zero where a reading follows the model).
+    """
+    rows_l = learned_rows(models, sensor_ids, h, cfg) if learned is None else learned
+    model = models[h.support_index]
+    u_cols = np.stack([model.response(c)[0] for c in h.columns], axis=1)
+    g = np.asarray(
+        float(cfg.response_scale) * (operator.matrix @ u_cols), dtype=np.float64
+    )
+    open_part = np.zeros_like(g)
+    if np.any(rows_l):
+        for j, c in enumerate(h.columns):
+            mp = cfg.influence[influence_key(model.clamped_faces, c)]
+            for i in np.nonzero(rows_l)[0]:
+                factor, factor_sd = mp[sensor_ids[i]]
+                open_part[i, j] = g[i, j] * float(factor_sd)
+                g[i, j] *= float(factor)
+    return g, open_part
+
+
+def model_error_fractions(
+    sensor_ids: Sequence[str], cfg: TwinSettings, learned: NDArray[np.bool_]
+) -> FloatArray:
+    """Model error of each reading, as a share of the reading."""
+    model_fraction = np.array(
+        [
+            float(cfg.model_error_by_sensor.get(sid, cfg.model_error_fraction))
+            for sid in sensor_ids
+        ]
+    )
+    learned_fraction = np.array(
+        [float(cfg.influence_error_by_sensor.get(sid, 0.0)) for sid in sensor_ids]
+    )
+    return np.asarray(
+        np.where(learned, learned_fraction, model_fraction), dtype=np.float64
+    )
+
+
+def reading_scale(values: FloatArray, kinds: NDArray[Any]) -> FloatArray:
+    """The size each reading's model error is a share of: the reading, with a floor.
+
+    The floor is a tenth of the RMS reading of the same kind, so a reading near
+    zero still carries some model error.
+    """
+    out = np.zeros(values.size)
+    for kind in ("strain", "displacement"):
+        sel = kinds == kind
+        if np.any(sel):
+            floor = 0.1 * float(np.sqrt(np.mean(values[sel] ** 2)))
+            out[sel] = np.maximum(np.abs(values[sel]), floor)
+    return out
 
 
 def _surface_candidates(
