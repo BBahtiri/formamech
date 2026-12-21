@@ -50,57 +50,64 @@ class DynamicsUnavailableError(ValueError):
     """The robot's mass properties cannot support a dynamics result."""
 
 
+# _SKEW_MAP @ v lists the nine entries of the cross-product matrix of v, row by row.
+_SKEW_MAP: Final = torch.tensor(
+    [
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+    ],
+    dtype=DTYPE,
+)
+
+
 def _skew(v: Tensor) -> Tensor:
     """Batched cross-product matrix: ``(..., 3) -> (..., 3, 3)``."""
-    x, y, z = v.unbind(-1)
-    zero = torch.zeros_like(x)
-    return torch.stack(
-        (
-            torch.stack((zero, -z, y), -1),
-            torch.stack((z, zero, -x), -1),
-            torch.stack((-y, x, zero), -1),
-        ),
-        -2,
-    )
+    lift = _SKEW_MAP.to(dtype=v.dtype, device=v.device)
+    return (v @ lift.T).reshape(*v.shape[:-1], 3, 3)
 
 
-def _rodrigues(axis: Tensor, angle: Tensor) -> Tensor:
-    """Rotation about a fixed unit ``axis (3,)`` by ``angle (B,)`` -> ``(B, 3, 3)``."""
-    k = _skew(axis).expand(angle.shape[0], 3, 3)
-    s = torch.sin(angle)[:, None, None]
-    c = torch.cos(angle)[:, None, None]
-    eye = torch.eye(3, dtype=angle.dtype, device=angle.device).expand_as(k)
-    return eye + s * k + (1.0 - c) * (k @ k)
+def _cross(a: Tensor, b: Tensor) -> Tensor:
+    """Batched 3D cross product ``a x b`` over the last axis."""
+    return torch.cross(a, b, dim=-1)
 
 
 def _plucker(rot: Tensor, pos: Tensor) -> Tensor:
     """Motion transform from a parent frame to a child frame at ``(rot, pos)`` in the parent.
 
-    ``rot (B, 3, 3)`` maps child coordinates to parent coordinates and ``pos (B, 3)`` is the child
-    origin in the parent. Returns ``X (B, 6, 6)`` with ``v_child = X @ v_parent``.
+    ``rot (..., 3, 3)`` maps child coordinates to parent coordinates and ``pos (..., 3)`` is the
+    child origin in the parent. Returns ``X (..., 6, 6)`` with ``v_child = X @ v_parent``.
     """
     rt = rot.transpose(-1, -2)
-    out = torch.zeros(rot.shape[0], 6, 6, dtype=rot.dtype, device=rot.device)
-    out[:, :3, :3] = rt
-    out[:, 3:, 3:] = rt
-    out[:, 3:, :3] = -rt @ _skew(pos)
-    return out
+    zero = torch.zeros_like(rt)
+    top = torch.cat((rt, zero), -1)
+    bottom = torch.cat((-rt @ _skew(pos), rt), -1)
+    return torch.cat((top, bottom), -2)
+
+
+def _crm_map() -> Tensor:
+    """``(36, 6)`` map from a motion vector to the entries of its cross-product matrix."""
+    out = torch.zeros(6, 6, 6, dtype=DTYPE)
+    skew = _SKEW_MAP.reshape(3, 3, 3)
+    out[:3, :3, :3] = skew
+    out[3:, :3, 3:] = skew
+    out[3:, 3:, :3] = skew
+    return out.reshape(36, 6)
+
+
+_CRM_MAP: Final = _crm_map()
 
 
 def _crm(v: Tensor) -> Tensor:
-    """Spatial motion cross-product matrix ``v x`` for ``v (B, 6)``."""
-    w = _skew(v[:, :3])
-    u = _skew(v[:, 3:])
-    out = torch.zeros(v.shape[0], 6, 6, dtype=v.dtype, device=v.device)
-    out[:, :3, :3] = w
-    out[:, 3:, :3] = u
-    out[:, 3:, 3:] = w
-    return out
-
-
-def _crf(v: Tensor) -> Tensor:
-    """Spatial force cross-product matrix ``v x*`` (= ``-crm(v)^T``)."""
-    return -_crm(v).transpose(-1, -2)
+    """Spatial motion cross-product matrix ``v x`` for ``v (..., 6)``: ``[[w x, 0], [u x, w x]]``."""
+    lift = _CRM_MAP.to(dtype=v.dtype, device=v.device)
+    return (v @ lift.T).reshape(*v.shape[:-1], 6, 6)
 
 
 def spatial_inertia(inertial: Inertial) -> FloatArray:
@@ -183,6 +190,50 @@ class KinematicTree:
             else:
                 s[k, :3] = j.axis
         self._s = torch.tensor(s, dtype=DTYPE, device=self.device)
+        # Joint motion precomputed for all joints at once: a hinge turns by Rodrigues' formula
+        # about its axis (k, k^2 the axis cross-product matrix and its square), a slider moves
+        # along its axis in the parent body frame.
+        hinge = np.array([not p for p in self._prismatic], dtype=np.float64)
+        self._hinge = torch.tensor(hinge, dtype=DTYPE, device=self.device)
+        self._slide = 1.0 - self._hinge
+        k_axis = _skew(self._axis)
+        self._k_axis = k_axis
+        self._k_axis2 = k_axis @ k_axis
+        self._slide_dir = (self._tree_r @ self._axis[:, :, None])[..., 0]
+        self._eye3 = torch.eye(3, dtype=DTYPE, device=self.device)
+        self._prismatic_mask = torch.tensor(
+            self._prismatic, dtype=torch.bool, device=self.device
+        )
+        # Where the CRBA's entries go in the flattened mass matrix, in the order it makes them:
+        # bodies from the last to the first, each with its own subtree (itself first, then its
+        # children's subtrees in the order they were carried up). Off-diagonal entries also go
+        # to their mirror image.
+        subtree: list[list[int]] = [[k] for k in range(self.n)]
+        flat: list[int] = []
+        mirror: list[int] = []
+        pick: list[int] = []
+        for k in range(self.n - 1, -1, -1):
+            for d in subtree[k]:
+                if d != k:
+                    pick.append(len(flat))
+                    mirror.append(k * self.n + d)
+                flat.append(d * self.n + k)
+            if parent[k] >= 0:
+                subtree[parent[k]] = subtree[parent[k]] + subtree[k]
+        self._mass_index = torch.tensor(flat, dtype=torch.long, device=self.device)
+        self._mass_mirror_index = torch.tensor(
+            mirror, dtype=torch.long, device=self.device
+        )
+        self._mass_mirror_pick = torch.tensor(
+            pick, dtype=torch.long, device=self.device
+        )
+        self._poses_memo: tuple[Tensor, Tensor, Tensor] | None = None
+        # Body index, offset in the body, ancestor mask and "on the fixed base" flag per point
+        # set, so repeated Jacobians of the same points (feet, CoMs) skip the set-up.
+        self._points_cache: dict[
+            tuple[tuple[str, tuple[float, float, float]], ...],
+            tuple[Tensor, Tensor, Tensor, Tensor],
+        ] = {}
         self._inertia6 = torch.tensor(
             np.array([spatial_inertia(b) for b in body_inertia]).reshape(self.n, 6, 6),
             dtype=DTYPE,
@@ -274,41 +325,58 @@ class KinematicTree:
     def joint_transforms(self, q: Tensor | FloatArray) -> tuple[Tensor, Tensor]:
         """Pose of each body frame in its parent body frame: ``R (B, n, 3, 3)``, ``p (B, n, 3)``."""
         qb = self._batch(q)
-        rots, poss = [], []
-        for k in range(self.n):
-            rt, pt = self._tree_r[k], self._tree_p[k]
-            if self._prismatic[k]:
-                rot = rt.expand(qb.shape[0], 3, 3)
-                pos = pt + (rt @ self._axis[k])[None, :] * qb[:, k : k + 1]
-            else:
-                rot = rt @ _rodrigues(self._axis[k], qb[:, k])
-                pos = pt.expand(qb.shape[0], 3)
-            rots.append(rot)
-            poss.append(pos)
-        return torch.stack(rots, 1), torch.stack(poss, 1)
+        # All joints at once: a slider's angle is taken as zero (no turn) and a hinge's travel
+        # as zero (no slide).
+        angle = (qb * self._hinge)[..., None, None]
+        travel = (qb * self._slide)[..., None]
+        turn = (
+            self._eye3
+            + torch.sin(angle) * self._k_axis
+            + (1.0 - torch.cos(angle)) * self._k_axis2
+        )
+        return self._tree_r @ turn, self._tree_p + self._slide_dir * travel
 
     # ------------------------------------------------------------------------------------------
     # kinematics
     # ------------------------------------------------------------------------------------------
 
     def body_poses(self, q: Tensor | FloatArray) -> tuple[Tensor, Tensor]:
-        """World pose of each moving body frame: ``R (B, n, 3, 3)``, ``p (B, n, 3)``."""
-        rel_r, rel_p = self.joint_transforms(q)
-        base = self.frames[self.model.base_link].offset
+        """World pose of each moving body frame: ``R (B, n, 3, 3)``, ``p (B, n, 3)``.
+
+        The last result is remembered for its configuration: a controller asks for the poses
+        of the same state several times a step (contact points, CoM, feet), and only the first
+        call walks the tree. A configuration that needs gradients is always computed afresh.
+        The returned tensors may be shared with later calls, so do not change them in place.
+        """
+        qb = self._batch(q)
+        memo = self._poses_memo
+        if (
+            memo is not None
+            and not qb.requires_grad
+            and memo[0].shape == qb.shape
+            and bool(torch.equal(memo[0], qb))
+        ):
+            return memo[1], memo[2]
+        rel_r, rel_p = self.joint_transforms(qb)
         b = rel_r.shape[0]
+        if self.n == 0:
+            return rel_r, rel_p
+        base = self.frames[self.model.base_link].offset
         r0 = torch.tensor(base.r, dtype=DTYPE, device=self.device).expand(b, 3, 3)
         p0 = torch.tensor(base.p, dtype=DTYPE, device=self.device).expand(b, 3)
+        rel_rs = rel_r.unbind(1)
+        rel_ps = rel_p[..., None].unbind(1)
         world_r: list[Tensor] = []
         world_p: list[Tensor] = []
         for k in range(self.n):
             par = self.parent[k]
             pr, pp = (r0, p0) if par < 0 else (world_r[par], world_p[par])
-            world_r.append(pr @ rel_r[:, k])
-            world_p.append(pp + (pr @ rel_p[:, k, :, None])[..., 0])
-        if self.n == 0:
-            empty_r = torch.zeros(b, 0, 3, 3, dtype=DTYPE, device=self.device)
-            return empty_r, torch.zeros(b, 0, 3, dtype=DTYPE, device=self.device)
-        return torch.stack(world_r, 1), torch.stack(world_p, 1)
+            world_r.append(pr @ rel_rs[k])
+            world_p.append(pp + (pr @ rel_ps[k])[..., 0])
+        out_r, out_p = torch.stack(world_r, 1), torch.stack(world_p, 1)
+        if not qb.requires_grad:
+            self._poses_memo = (qb.clone(), out_r, out_p)
+        return out_r, out_p
 
     def link_poses(
         self, q: Tensor | FloatArray, links: tuple[str, ...] | None = None
@@ -317,19 +385,29 @@ class KinematicTree:
         names = tuple(lk.name for lk in self.model.links) if links is None else links
         body_r, body_p = self.body_poses(q)
         b = body_r.shape[0]
-        rs, ps = [], []
-        for name in names:
-            frame = self.frames[name]
-            off_r = torch.tensor(frame.offset.r, dtype=DTYPE, device=self.device)
-            off_p = torch.tensor(frame.offset.p, dtype=DTYPE, device=self.device)
-            if frame.body < 0:
-                rs.append(off_r.expand(b, 3, 3))
-                ps.append(off_p.expand(b, 3))
-            else:
-                br, bp = body_r[:, frame.body], body_p[:, frame.body]
-                rs.append(br @ off_r)
-                ps.append(bp + (br @ off_p[:, None])[..., 0])
-        return torch.stack(rs, 1), torch.stack(ps, 1)
+        frames = [self.frames[name] for name in names]
+        off_r = torch.tensor(
+            np.array([f.offset.r for f in frames], dtype=np.float64).reshape(-1, 3, 3),
+            dtype=DTYPE,
+            device=self.device,
+        )
+        off_p = torch.tensor(
+            np.array([f.offset.p for f in frames], dtype=np.float64).reshape(-1, 3),
+            dtype=DTYPE,
+            device=self.device,
+        )
+        on_base = [f.body < 0 for f in frames]
+        if all(on_base):
+            return off_r.expand(b, -1, 3, 3), off_p.expand(b, -1, 3)
+        idx = torch.tensor([max(f.body, 0) for f in frames], device=self.device)
+        br, bp = body_r[:, idx], body_p[:, idx]
+        rs = br @ off_r
+        ps = bp + (br @ off_p[:, :, None])[..., 0]
+        if any(on_base):
+            base = torch.tensor(on_base, dtype=torch.bool, device=self.device)
+            rs = torch.where(base[None, :, None, None], off_r, rs)
+            ps = torch.where(base[None, :, None], off_p, ps)
+        return rs, ps
 
     def point_jacobian(
         self,
@@ -371,6 +449,41 @@ class KinematicTree:
         ang = torch.stack(ang_cols, -1) * mask
         return point, lin, ang
 
+    def _points_setup(
+        self, points: tuple[tuple[str, tuple[float, float, float]], ...]
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        """Body index, offset in the body, ancestor mask and on-the-base flag per point."""
+        cached = self._points_cache.get(points)
+        if cached is not None:
+            return cached
+        bodies: list[int] = []
+        offsets: list[FloatArray] = []
+        for link, local in points:
+            frame = self.frames[link]
+            bodies.append(frame.body)
+            offsets.append(
+                frame.offset.r @ np.asarray(local, dtype=np.float64) + frame.offset.p
+            )
+        on_base = torch.tensor(
+            [k < 0 for k in bodies], dtype=torch.bool, device=self.device
+        )
+        idx = torch.tensor(
+            [max(k, 0) for k in bodies], dtype=torch.long, device=self.device
+        )
+        off = torch.tensor(
+            np.array(offsets, dtype=np.float64).reshape(-1, 3),
+            dtype=DTYPE,
+            device=self.device,
+        )
+        if self.n:
+            mask = self._ancestors[idx].to(DTYPE) * (~on_base).to(DTYPE)[:, None]
+        else:
+            mask = torch.zeros(len(bodies), 0, dtype=DTYPE, device=self.device)
+        setup = (idx, off, mask, on_base)
+        if len(self._points_cache) < 64:
+            self._points_cache[points] = setup
+        return setup
+
     def points_jacobian(
         self,
         q: Tensor | FloatArray,
@@ -378,35 +491,25 @@ class KinematicTree:
     ) -> tuple[Tensor, Tensor]:
         """Positions ``(B, P, 3)`` and linear Jacobians ``(B, P, 3, n)`` of several link points.
 
-        Same as calling :meth:`point_jacobian` per point, with one forward-kinematics pass.
+        Same as calling :meth:`point_jacobian` per point, with one forward-kinematics pass and
+        all points at once.
         """
+        idx, off, mask, on_base = self._points_setup(points)
         body_r, body_p = self.body_poses(q)
-        b = body_r.shape[0] if self.n else self._batch(q).shape[0]
-        z = torch.einsum("bkij,kj->bki", body_r, self._axis) if self.n else body_r
-        pos_out, jac_out = [], []
-        prismatic = torch.tensor(self._prismatic, dtype=torch.bool, device=self.device)
-        for link, local in points:
-            frame = self.frames[link]
-            off_np = (
-                frame.offset.r @ np.asarray(local, dtype=np.float64) + frame.offset.p
+        b = body_r.shape[0]
+        if self.n == 0:
+            return off.expand(b, -1, 3), torch.zeros(
+                b, off.shape[0], 3, 0, dtype=DTYPE, device=self.device
             )
-            off_p = torch.tensor(off_np, dtype=DTYPE, device=self.device)
-            if frame.body < 0:
-                pos_out.append(off_p.expand(b, 3))
-                jac_out.append(
-                    torch.zeros(b, 3, self.n, dtype=DTYPE, device=self.device)
-                )
-                continue
-            point = (
-                body_p[:, frame.body] + (body_r[:, frame.body] @ off_p[:, None])[..., 0]
-            )
-            mask = self._ancestors[frame.body].to(DTYPE)
-            # Column k: the joint axis for a slider, axis x (point - joint origin) for a hinge.
-            cross = torch.cross(z, point[:, None, :] - body_p, dim=-1)
-            cols = torch.where(prismatic[None, :, None], z, cross)
-            pos_out.append(point)
-            jac_out.append(cols.transpose(1, 2) * mask)
-        return torch.stack(pos_out, 1), torch.stack(jac_out, 1)
+        point = body_p[:, idx] + (body_r[:, idx] @ off[:, :, None])[..., 0]
+        point = torch.where(on_base[None, :, None], off, point)
+        z = torch.einsum(
+            "bkij,kj->bki", body_r, self._axis
+        )  # world joint axes (B, n, 3)
+        # Column k: the joint axis for a slider, axis x (point - joint origin) for a hinge.
+        cross = _cross(z[:, None], point[:, :, None, :] - body_p[:, None])
+        cols = torch.where(self._prismatic_mask[None, None, :, None], z[:, None], cross)
+        return point, cols.transpose(-1, -2) * mask[None, :, None, :]
 
     # ------------------------------------------------------------------------------------------
     # dynamics
@@ -433,46 +536,44 @@ class KinematicTree:
         qb = self._batch(q)
         qdb, qddb = self._batch(qd), self._batch(qdd)
         b = qb.shape[0]
+        if self.n == 0:
+            return torch.zeros(b, 0, dtype=DTYPE, device=self.device)
         rel_r, rel_p = self.joint_transforms(qb)
+        x_all = _plucker(rel_r, rel_p)
+        xs = x_all.unbind(1)
+        xts = x_all.transpose(-1, -2).unbind(1)
         inertias = self._inertias(b, payload_kg)
-        a0 = torch.zeros(b, 6, dtype=DTYPE, device=self.device)
-        a0[:, 3:] = -self._gravity(gravity)
-        v0 = torch.zeros(b, 6, dtype=DTYPE, device=self.device)
-        xs: list[Tensor] = []
+        # Spatial vectors are kept as (B, 6, 1) columns through the recursion.
+        a0 = torch.zeros(b, 6, 1, dtype=DTYPE, device=self.device)
+        a0[:, 3:, 0] = -self._gravity(gravity)
+        v0 = torch.zeros(b, 6, 1, dtype=DTYPE, device=self.device)
+        s_col = self._s[:, :, None]
+        vjs = (s_col * qdb[:, :, None, None]).unbind(1)
+        ajs = (s_col * qddb[:, :, None, None]).unbind(1)
+        lift = _CRM_MAP.to(dtype=DTYPE, device=self.device)
         vs: list[Tensor] = []
         accs: list[Tensor] = []
         fs: list[Tensor] = []
         for k in range(self.n):
-            x = _plucker(rel_r[:, k], rel_p[:, k])
+            x = xs[k]
             par = self.parent[k]
             vp, ap = (v0, a0) if par < 0 else (vs[par], accs[par])
-            sk = self._s[k]
-            vj = sk[None, :] * qdb[:, k : k + 1]
-            v = (x @ vp[:, :, None])[..., 0] + vj
-            a = (
-                (x @ ap[:, :, None])[..., 0]
-                + sk[None, :] * qddb[:, k : k + 1]
-                + (_crm(v) @ vj[:, :, None])[..., 0]
-            )
+            vj = vjs[k]
+            v = x @ vp + vj
+            cross = (lift @ v).reshape(b, 6, 6)  # v x
+            a = x @ ap + ajs[k] + cross @ vj
             inertia = inertias[k]
-            f = (inertia @ a[:, :, None])[..., 0] + (
-                _crf(v) @ (inertia @ v[:, :, None])
-            )[..., 0]
-            xs.append(x)
+            # v x* (I v), with the force cross product v x* = -(v x)^T.
+            f = inertia @ a - cross.transpose(-1, -2) @ (inertia @ v)
             vs.append(v)
             accs.append(a)
             fs.append(f)
-        tau = [torch.zeros(b, dtype=DTYPE, device=self.device) for _ in range(self.n)]
         for k in range(self.n - 1, -1, -1):
-            tau[k] = fs[k] @ self._s[k]
             par = self.parent[k]
             if par >= 0:
-                fs[par] = (
-                    fs[par] + (xs[k].transpose(-1, -2) @ fs[k][:, :, None])[..., 0]
-                )
-        if self.n == 0:
-            return torch.zeros(b, 0, dtype=DTYPE, device=self.device)
-        return torch.stack(tau, -1) + self.armature * qddb
+                fs[par] = fs[par] + xts[k] @ fs[k]
+        tau = (torch.stack(fs, 1)[..., 0] * self._s).sum(-1)
+        return tau + self.armature * qddb
 
     def mass_matrix(
         self,
@@ -483,23 +584,39 @@ class KinematicTree:
         """Joint-space inertia matrix ``M(q) (B, n, n)`` by the composite rigid-body algorithm."""
         qb = self._batch(q)
         b = qb.shape[0]
+        if self.n == 0:
+            return torch.zeros(b, 0, 0, dtype=DTYPE, device=self.device)
         rel_r, rel_p = self.joint_transforms(qb)
-        xs = [_plucker(rel_r[:, k], rel_p[:, k]) for k in range(self.n)]
-        ic = [i.expand(b, 6, 6).clone() for i in self._inertias(b, payload_kg)]
+        x_all = _plucker(rel_r, rel_p)
+        xs = x_all.unbind(1)
+        xts = x_all.transpose(-1, -2).unbind(1)
+        ic = [i.expand(b, 6, 6) for i in self._inertias(b, payload_kg)]
         for k in range(self.n - 1, -1, -1):
             par = self.parent[k]
             if par >= 0:
-                ic[par] = ic[par] + xs[k].transpose(-1, -2) @ ic[k] @ xs[k]
-        h = torch.zeros(b, self.n, self.n, dtype=DTYPE, device=self.device)
-        for k in range(self.n):
-            f = ic[k] @ self._s[k]  # (B, 6)
-            h[:, k, k] = f @ self._s[k]
-            j = k
-            while self.parent[j] >= 0:
-                f = (xs[j].transpose(-1, -2) @ f[:, :, None])[..., 0]
-                j = self.parent[j]
-                h[:, k, j] = f @ self._s[j]
-                h[:, j, k] = h[:, k, j]
+                ic[par] = ic[par] + xts[k] @ ic[k] @ xs[k]
+        # Each body's composite-inertia force along its own axis, carried up to every ancestor:
+        # entry (d, j) of M is the force of descendant d at body j along joint j's axis. The
+        # forces of a whole subtree travel up together, one transform per body.
+        forces = (torch.stack(ic, 1) @ self._s[:, :, None])[..., 0]  # (B, n, 6)
+        carried: list[Tensor] = list(
+            forces[:, :, None, :].unbind(1)
+        )  # (B, m, 6) per body
+        entries: list[Tensor] = []
+        for k in range(self.n - 1, -1, -1):
+            group = carried[k]
+            entries.append(group @ self._s[k])
+            par = self.parent[k]
+            if par >= 0:
+                moved = (xts[k] @ group.transpose(-1, -2)).transpose(-1, -2)
+                carried[par] = torch.cat((carried[par], moved), 1)
+        values = torch.cat(entries, -1)
+        h = (
+            torch.zeros(b, self.n * self.n, dtype=DTYPE, device=self.device)
+            .index_add(1, self._mass_index, values)
+            .index_add(1, self._mass_mirror_index, values[:, self._mass_mirror_pick])
+            .reshape(b, self.n, self.n)
+        )
         return h + torch.diag(self.armature)
 
     def bias_forces(

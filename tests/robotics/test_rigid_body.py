@@ -147,6 +147,35 @@ def test_the_point_jacobian_matches_finite_differences() -> None:
     assert np.allclose(jlin[0].numpy(), fd, atol=1e-8)
 
 
+def test_all_points_at_once_match_one_point_at_a_time() -> None:
+    tree = KinematicTree(parse_urdf(BRANCH_URDF))
+    q = np.stack(_rng_states(tree, 11))  # a batch of three configurations
+    links = tuple(lk.name for lk in tree.model.links)  # includes the fixed base
+    points = tuple((name, (0.01 * k, -0.02, 0.03)) for k, name in enumerate(links))
+    pos, jac = tree.points_jacobian(q, points)
+    assert pos.shape == (3, len(points), 3) and jac.shape == (3, len(points), 3, tree.n)
+    for i, (name, local) in enumerate(points):
+        p_one, j_one, _ = tree.point_jacobian(q, name, local)
+        assert torch.allclose(pos[:, i], p_one, atol=1e-14)
+        assert torch.allclose(jac[:, i], j_one, atol=1e-14)
+
+
+def test_remembered_poses_follow_the_configuration_and_keep_gradients() -> None:
+    tree = KinematicTree(load_builtin_robot("demo_arm_6dof"))
+    q0, _, _ = _rng_states(tree, 5)
+    q = torch.tensor(q0)
+    first = tree.body_poses(q)[1].clone()
+    q[0] += 0.3  # changed in place: the remembered poses must not be reused
+    moved = tree.body_poses(q)[1]
+    assert not torch.allclose(first, moved)
+    fresh = KinematicTree(tree.model).body_poses(q)[1]
+    assert torch.equal(moved, fresh)
+    # Same values, but now with gradients: computed afresh, so autograd reaches q.
+    q_grad = q.clone().requires_grad_(True)
+    tree.potential_energy(q_grad).sum().backward()
+    assert q_grad.grad is not None and float(q_grad.grad.abs().max()) > 0.0
+
+
 def test_a_robot_without_link_masses_refuses_dynamics_with_the_links_named() -> None:
     data = (
         b'<robot name="r"><link name="a"/><link name="b"/>'
