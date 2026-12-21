@@ -27,11 +27,17 @@ from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClas
 from piginot.harness.domains.part_brief import _MATERIAL, _workspace
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
+from piginot.identify.replay import MAX_FRAMES as _REPLAY_MAX_FRAMES
+from piginot.identify.replay import REPLAY_SCOPE as REPLAY_SCOPE_TEXT
 
 _REPORT_NAME = "sensor_twin_report.json"
 _CALIBRATION_NAME = "sensor_twin_calibration.json"
 _FIELDS_NAME = "sensor_twin_fields.npz"
 _MAX_CANDIDATE_FACES = 30
+_REPLAY_NAME = "sensor_log_replay.json"
+_REPLAY_CSV_NAME = "sensor_log_replay.csv"
+_REPLAY_PEAK_NAME = "sensor_log_replay_peak_readings.csv"
+_REPLAY_TIME_SHARE = 0.85
 
 _FACE_LIST: dict[str, Any] = {
     "type": "array",
@@ -56,6 +62,83 @@ _SUPPORT_LIST: dict[str, Any] = {
         ]
     },
     "minItems": 1,
+}
+
+
+_RECONSTRUCT_PROPERTIES: dict[str, Any] = {
+    "workspace_dir": {"type": "string"},
+    "readings_path": {
+        "type": "string",
+        "description": "Sensor file in the project: gage table, DIC points or fibre line CSV, or observation JSON.",
+    },
+    "clamped_faces": _FACE_LIST,
+    "supported_faces": {
+        **_SUPPORT_LIST,
+        "description": (
+            "Pins and rollers: faces held only in some directions, "
+            "as 'face-0051:yz' or {face_tag, fixed: ['y', 'z']}."
+        ),
+    },
+    "alternative_supports": {
+        "type": "array",
+        "items": _SUPPORT_LIST,
+        "maxItems": 3,
+        "description": (
+            "Other ways the part may be held, each a list of faces: a "
+            "plain tag is clamped, 'tag:yz' holds only y and z."
+        ),
+    },
+    "candidate_load_faces": {
+        **_FACE_LIST,
+        "maxItems": _MAX_CANDIDATE_FACES,
+    },
+    "max_loaded_faces": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 3,
+        "default": 2,
+    },
+    "material": _MATERIAL,
+    "allowable_von_mises_mpa": {"type": "number", "minimum": 0.001},
+    "noise_sigma_microstrain": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+    },
+    "noise_sigma_mm": {"type": "number", "exclusiveMinimum": 0},
+    "model_error_fraction": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 0.2,
+        "description": (
+            "Share of each reading added to its noise for the error of the FEM model "
+            "itself (mesh, geometry, clamp). Leave it out to use the error measured by "
+            "the part's calibration, or 2% without one; a value given here replaces "
+            "the measured one."
+        ),
+    },
+    "folds": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 10,
+        "default": 5,
+    },
+    "draws": {
+        "type": "integer",
+        "minimum": 20,
+        "maximum": 2000,
+        "default": 200,
+    },
+    "seed": {"type": "integer", "minimum": 0, "default": 0},
+    "use_calibration": {
+        "type": "boolean",
+        "default": True,
+        "description": (
+            "Use the calibration of this part from "
+            "identify.calibrate_sensor_twin_3d when there is one: its "
+            "response scale, and its model error unless "
+            "model_error_fraction is given."
+        ),
+    },
 }
 
 
@@ -204,119 +287,160 @@ def _known_loads(raw: Any, brief: Any, scale: float, mesh: Any) -> list[Any]:
     return out
 
 
+def _twin_setup(
+    ctx: HarnessContext,
+    args: Mapping[str, Any],
+    mesh: Any,
+    brief: Any,
+    ws: Any,
+    material: Any,
+) -> tuple[list[tuple[str, ...]], list[Any], Any, dict[str, Any] | None, float]:
+    """Supports, hypotheses, settings and calibration shared by every twin read."""
+    from piginot.identify.response import parse_support
+    from piginot.identify.sensor_twin import (
+        TwinSettings,
+        calibrated_settings,
+        enumerate_hypotheses,
+    )
+    from piginot.ui.workbench_3d.brief_3d import BriefError
+
+    brief_clamped = _brief_supports(brief)
+    brief_loaded = (
+        ()
+        if brief is None
+        else tuple(f.face_tag for f in brief.faces if f.role == "loaded")
+    )
+    if "clamped_faces" in args or "supported_faces" in args:
+        clamped = _supports(
+            [*args.get("clamped_faces", []), *args.get("supported_faces", [])],
+            "clamped_faces and supported_faces",
+            mesh,
+        )
+    elif brief_clamped:
+        clamped = brief_clamped
+        ctx.record_resolved_argument("clamped_faces", list(clamped))
+    else:
+        raise BriefError(
+            "say which faces are held: pass clamped_faces (and supported_faces for "
+            "pins and rollers) or save a design brief first"
+        )
+    supports: list[tuple[str, ...]] = [clamped]
+    for alt in args.get("alternative_supports", []) or []:
+        alt_tags = _supports(alt, "alternative_supports", mesh)
+        if alt_tags not in supports:
+            supports.append(alt_tags)
+
+    max_faces = int(args.get("max_loaded_faces", 2))
+    if "candidate_load_faces" in args:
+        candidates = _faces(args["candidate_load_faces"], "candidate_load_faces", mesh)
+    elif brief_loaded:
+        candidates = brief_loaded
+        ctx.record_resolved_argument("candidate_load_faces", list(candidates))
+    else:
+        held = {parse_support(t)[0] for s in supports for t in s}
+        candidates = tuple(sorted(t for t in mesh.semantic_face_tags if t not in held))
+        if len(candidates) > _MAX_CANDIDATE_FACES:
+            raise BriefError(
+                f"the part has {len(candidates)} free faces; name the faces that may "
+                "carry the load in candidate_load_faces"
+            )
+        if len(candidates) > 6:
+            max_faces = 1
+        ctx.record_resolved_argument("candidate_load_faces", list(candidates))
+        ctx.record_resolved_argument("max_loaded_faces", max_faces)
+    hypotheses = enumerate_hypotheses(supports, candidates, max_faces=max_faces)
+
+    allowable = float(
+        args.get("allowable_von_mises_mpa", material.allowable_von_mises_mpa)
+    )
+    settings = TwinSettings(
+        folds=int(args.get("folds", 5)),
+        draws=int(args.get("draws", 200)),
+        seed=int(args.get("seed", 0)),
+        noise_sigma_strain=(
+            None
+            if args.get("noise_sigma_microstrain") is None
+            else float(args["noise_sigma_microstrain"]) * 1.0e-6
+        ),
+        noise_sigma_mm=(
+            None
+            if args.get("noise_sigma_mm") is None
+            else float(args["noise_sigma_mm"])
+        ),
+        model_error_fraction=float(args.get("model_error_fraction", 0.02)),
+    )
+    calibration = None
+    if bool(args.get("use_calibration", True)):
+        calibration = _load_calibration(ws, material)
+    if calibration is not None and "model_error_fraction" in args:
+        # A stated model error replaces the measured ones; only the scale stays.
+        settings = dataclasses.replace(
+            settings, response_scale=float(calibration["response_scale"])
+        )
+    elif calibration is not None:
+        learned = calibrated_settings(calibration)
+        settings = dataclasses.replace(
+            settings,
+            response_scale=learned.response_scale,
+            model_error_fraction=learned.model_error_fraction,
+            model_error_by_sensor=learned.model_error_by_sensor,
+            influence=learned.influence,
+            influence_error_by_sensor=learned.influence_error_by_sensor,
+            between_test_scale=learned.between_test_scale,
+        )
+        ctx.record_resolved_argument(
+            "model_error_fraction", settings.model_error_fraction
+        )
+    return supports, list(hypotheses), settings, calibration, allowable
+
+
+def _calibration_summary(
+    ctx: HarnessContext,
+    ws: Any,
+    calibration: dict[str, Any] | None,
+    settings: Any,
+    args: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    return (
+        None
+        if calibration is None
+        else {
+            "path": ctx.relative_path(ws.root / "identification" / _CALIBRATION_NAME),
+            "receipt_sha256": calibration["receipt_sha256"],
+            "response_scale": calibration["response_scale"],
+            "model_error_fraction": calibration["model_error_fraction"],
+            "cases": calibration["cases"],
+            "tests": calibration.get("tests", 1),
+            "learned_influences": sum(
+                len(item.get("factors", {}))
+                for item in calibration.get("influence", [])
+            ),
+            "between_test_scale": settings.between_test_scale,
+            "between_test_scale_source": calibration.get("between_test_scale_source"),
+            "used_as_measured": "model_error_fraction" not in args,
+        }
+    )
+
+
 def _register(reg: CapabilityRegistry) -> None:
     def _reconstruct(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.contracts import canonical_json_bytes
         from piginot.identify.response import (
             LinearPartModel,
             build_sensor_operator,
-            parse_support,
         )
         from piginot.identify.sensor_twin import (
-            TwinSettings,
-            calibrated_settings,
-            enumerate_hypotheses,
             reconstruct,
         )
         from piginot.identify.sensors import read_sensor_file
-        from piginot.ui.workbench_3d.brief_3d import BriefError
 
         ws, mesh, brief, brief_doc = _load_context(ctx, args)
         readings_path = ctx.resolve_path(str(args["readings_path"]))
         obs = read_sensor_file(readings_path)
         material = _material(args, brief)
-
-        brief_clamped = _brief_supports(brief)
-        brief_loaded = (
-            ()
-            if brief is None
-            else tuple(f.face_tag for f in brief.faces if f.role == "loaded")
+        supports, hypotheses, settings, calibration, allowable = _twin_setup(
+            ctx, args, mesh, brief, ws, material
         )
-        if "clamped_faces" in args or "supported_faces" in args:
-            clamped = _supports(
-                [*args.get("clamped_faces", []), *args.get("supported_faces", [])],
-                "clamped_faces and supported_faces",
-                mesh,
-            )
-        elif brief_clamped:
-            clamped = brief_clamped
-            ctx.record_resolved_argument("clamped_faces", list(clamped))
-        else:
-            raise BriefError(
-                "say which faces are held: pass clamped_faces (and supported_faces for "
-                "pins and rollers) or save a design brief first"
-            )
-        supports: list[tuple[str, ...]] = [clamped]
-        for alt in args.get("alternative_supports", []) or []:
-            alt_tags = _supports(alt, "alternative_supports", mesh)
-            if alt_tags not in supports:
-                supports.append(alt_tags)
-
-        max_faces = int(args.get("max_loaded_faces", 2))
-        if "candidate_load_faces" in args:
-            candidates = _faces(
-                args["candidate_load_faces"], "candidate_load_faces", mesh
-            )
-        elif brief_loaded:
-            candidates = brief_loaded
-            ctx.record_resolved_argument("candidate_load_faces", list(candidates))
-        else:
-            held = {parse_support(t)[0] for s in supports for t in s}
-            candidates = tuple(
-                sorted(t for t in mesh.semantic_face_tags if t not in held)
-            )
-            if len(candidates) > _MAX_CANDIDATE_FACES:
-                raise BriefError(
-                    f"the part has {len(candidates)} free faces; name the faces that may "
-                    "carry the load in candidate_load_faces"
-                )
-            if len(candidates) > 6:
-                max_faces = 1
-            ctx.record_resolved_argument("candidate_load_faces", list(candidates))
-            ctx.record_resolved_argument("max_loaded_faces", max_faces)
-        hypotheses = enumerate_hypotheses(supports, candidates, max_faces=max_faces)
-
-        allowable = float(
-            args.get("allowable_von_mises_mpa", material.allowable_von_mises_mpa)
-        )
-        settings = TwinSettings(
-            folds=int(args.get("folds", 5)),
-            draws=int(args.get("draws", 200)),
-            seed=int(args.get("seed", 0)),
-            noise_sigma_strain=(
-                None
-                if args.get("noise_sigma_microstrain") is None
-                else float(args["noise_sigma_microstrain"]) * 1.0e-6
-            ),
-            noise_sigma_mm=(
-                None
-                if args.get("noise_sigma_mm") is None
-                else float(args["noise_sigma_mm"])
-            ),
-            model_error_fraction=float(args.get("model_error_fraction", 0.02)),
-        )
-        calibration = None
-        if bool(args.get("use_calibration", True)):
-            calibration = _load_calibration(ws, material)
-        if calibration is not None and "model_error_fraction" in args:
-            # A stated model error replaces the measured ones; only the scale stays.
-            settings = dataclasses.replace(
-                settings, response_scale=float(calibration["response_scale"])
-            )
-        elif calibration is not None:
-            learned = calibrated_settings(calibration)
-            settings = dataclasses.replace(
-                settings,
-                response_scale=learned.response_scale,
-                model_error_fraction=learned.model_error_fraction,
-                model_error_by_sensor=learned.model_error_by_sensor,
-                influence=learned.influence,
-                influence_error_by_sensor=learned.influence_error_by_sensor,
-                between_test_scale=learned.between_test_scale,
-            )
-            ctx.record_resolved_argument(
-                "model_error_fraction", settings.model_error_fraction
-            )
 
         ctx.check_dofs(len(mesh.nodes) * 3)
         ctx.check_mesh_3d(mesh)
@@ -348,28 +472,8 @@ def _register(reg: CapabilityRegistry) -> None:
             "nodes": len(mesh.nodes),
         }
         report["readings_path"] = ctx.relative_path(readings_path)
-        report["calibration"] = (
-            None
-            if calibration is None
-            else {
-                "path": ctx.relative_path(
-                    ws.root / "identification" / _CALIBRATION_NAME
-                ),
-                "receipt_sha256": calibration["receipt_sha256"],
-                "response_scale": calibration["response_scale"],
-                "model_error_fraction": calibration["model_error_fraction"],
-                "cases": calibration["cases"],
-                "tests": calibration.get("tests", 1),
-                "learned_influences": sum(
-                    len(item.get("factors", {}))
-                    for item in calibration.get("influence", [])
-                ),
-                "between_test_scale": settings.between_test_scale,
-                "between_test_scale_source": calibration.get(
-                    "between_test_scale_source"
-                ),
-                "used_as_measured": "model_error_fraction" not in args,
-            }
+        report["calibration"] = _calibration_summary(
+            ctx, ws, calibration, settings, args
         )
 
         out_dir = ws.root / "identification"
@@ -458,75 +562,7 @@ def _register(reg: CapabilityRegistry) -> None:
                 "type": "object",
                 "required": ["readings_path"],
                 "properties": {
-                    "workspace_dir": {"type": "string"},
-                    "readings_path": {
-                        "type": "string",
-                        "description": "Sensor file in the project: gage table, DIC points or fibre line CSV, or observation JSON.",
-                    },
-                    "clamped_faces": _FACE_LIST,
-                    "supported_faces": {
-                        **_SUPPORT_LIST,
-                        "description": (
-                            "Pins and rollers: faces held only in some directions, "
-                            "as 'face-0051:yz' or {face_tag, fixed: ['y', 'z']}."
-                        ),
-                    },
-                    "alternative_supports": {
-                        "type": "array",
-                        "items": _SUPPORT_LIST,
-                        "maxItems": 3,
-                        "description": (
-                            "Other ways the part may be held, each a list of faces: a "
-                            "plain tag is clamped, 'tag:yz' holds only y and z."
-                        ),
-                    },
-                    "candidate_load_faces": {
-                        **_FACE_LIST,
-                        "maxItems": _MAX_CANDIDATE_FACES,
-                    },
-                    "max_loaded_faces": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 3,
-                        "default": 2,
-                    },
-                    "material": _MATERIAL,
-                    "allowable_von_mises_mpa": {"type": "number", "minimum": 0.001},
-                    "noise_sigma_microstrain": {
-                        "type": "number",
-                        "exclusiveMinimum": 0,
-                    },
-                    "noise_sigma_mm": {"type": "number", "exclusiveMinimum": 0},
-                    "model_error_fraction": {
-                        "type": "number",
-                        "minimum": 0,
-                        "maximum": 0.2,
-                        "default": 0.02,
-                        "description": "Share of each reading added to its noise for the error of the FEM model itself (mesh, geometry, clamp).",
-                    },
-                    "folds": {
-                        "type": "integer",
-                        "minimum": 2,
-                        "maximum": 10,
-                        "default": 5,
-                    },
-                    "draws": {
-                        "type": "integer",
-                        "minimum": 20,
-                        "maximum": 2000,
-                        "default": 200,
-                    },
-                    "seed": {"type": "integer", "minimum": 0, "default": 0},
-                    "use_calibration": {
-                        "type": "boolean",
-                        "default": True,
-                        "description": (
-                            "Use the calibration of this part from "
-                            "identify.calibrate_sensor_twin_3d when there is one: its "
-                            "response scale, and its model error unless "
-                            "model_error_fraction is given."
-                        ),
-                    },
+                    **_RECONSTRUCT_PROPERTIES,
                 },
                 "additionalProperties": False,
             },
@@ -542,6 +578,384 @@ def _register(reg: CapabilityRegistry) -> None:
             ),
         ),
         _reconstruct,
+    )
+
+    def _replay(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        import csv
+        import io
+        import time
+
+        from piginot.contracts import canonical_json_bytes
+        from piginot.identify.contracts import identification_receipt
+        from piginot.identify.replay import (
+            REPLAY_SCHEMA,
+            REPLAY_SCOPE,
+            ReferenceLoad,
+            compare_references,
+            frame_observation,
+            plan_channels,
+            read_sensor_log,
+            replay,
+            select_frames,
+            summarize,
+        )
+        from piginot.identify.response import LinearPartModel, build_sensor_operator
+        from piginot.identify.sensor_twin import reconstruct
+        from piginot.identify.sensors import read_sensor_file, write_gage_table
+
+        started = time.monotonic()
+        ws, mesh, brief, brief_doc = _load_context(ctx, args)
+        layout_path = ctx.resolve_path(str(args["layout_path"]))
+        log_path = ctx.resolve_path(str(args["log_path"]))
+        layout = read_sensor_file(layout_path)
+        log = read_sensor_log(log_path)
+        material = _material(args, brief)
+        supports, hypotheses, settings, calibration, allowable = _twin_setup(
+            ctx,
+            {**args, "draws": int(args.get("draws", 100))},
+            mesh,
+            brief,
+            ws,
+            material,
+        )
+        references = [
+            ReferenceLoad(
+                face_tag=str(r["face_tag"]),
+                column=str(r["column"]),
+                unit=str(r.get("unit", "N")),
+                component=str(r.get("component", "magnitude")),
+            )
+            for r in args.get("reference_loads", []) or []
+        ]
+        for ref in references:
+            ref.scale_to_n()
+            _faces([ref.face_tag], "reference_loads face_tag", mesh)
+        rows, in_window = select_frames(
+            log.times_s,
+            start_s=args.get("start_s"),
+            end_s=args.get("end_s"),
+            every=int(args.get("every", 1)),
+            max_frames=int(args.get("max_frames", 200)),
+        )
+        plans = plan_channels(
+            layout,
+            log,
+            strain_unit=str(args.get("strain_unit", "microstrain")),
+            displacement_unit=str(args.get("displacement_unit", "mm")),
+            zero_at_start=bool(args.get("zero_at_start", False)),
+            noise_sigma_strain=None
+            if args.get("noise_sigma_microstrain") is None
+            else float(args["noise_sigma_microstrain"]) * 1.0e-6,
+            noise_sigma_mm=None
+            if args.get("noise_sigma_mm") is None
+            else float(args["noise_sigma_mm"]),
+        )
+
+        ctx.check_dofs(len(mesh.nodes) * 3)
+        ctx.check_mesh_3d(mesh)
+        # One factorization per support set, shared by every moment of the log.
+        ctx.consume_fem_solves(len(supports))
+        models = [
+            LinearPartModel(
+                mesh, material.youngs_modulus_mpa, material.poisson_ratio, s
+            )
+            for s in supports
+        ]
+        operator = build_sensor_operator(mesh, tuple(p.reading for p in plans))
+
+        def _one(obs: Any) -> Mapping[str, Any]:
+            return reconstruct(
+                models,
+                operator,
+                obs,
+                hypotheses,
+                allowable_von_mises_mpa=allowable,
+                settings=settings,
+            ).report
+
+        deadline = started + _REPLAY_TIME_SHARE * float(
+            ctx.harness.budget.max_call_wall_time_s
+        )
+        frames, stopped = replay(
+            plans, log, [int(r) for r in rows], _one, deadline=deadline
+        )
+        summary = summarize(frames)
+        comparison = compare_references(frames, log, references)
+
+        out_dir = ws.root / "identification"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        peak_path = None
+        peak = summary["highest_peak_von_mises"]
+        when = (
+            ""
+            if peak is None
+            else f"row {peak['row']}"
+            if log.time_column is None
+            else f"t = {peak['t_s']:g} s (row {peak['row']})"
+        )
+        if peak is not None:
+            obs = frame_observation(plans, log, int(peak["row"]))
+            if obs is not None:
+                peak_path = out_dir / _REPLAY_PEAK_NAME
+                write_gage_table(
+                    peak_path,
+                    obs.readings,
+                    comment=(
+                        f"Readings of {log.source.get('file', 'the log')} at "
+                        f"{when}, the moment of the "
+                        "highest identified stress, from identify.replay_sensor_log_3d."
+                    ),
+                )
+                ctx.record_artifact(peak_path)
+
+        doc: dict[str, Any] = {
+            "schema": REPLAY_SCHEMA,
+            "part": {
+                "workspace_dir": ctx.relative_path(ws.root),
+                "geometry_id": None if brief is None else brief.geometry_id,
+                "brief_sha256": None
+                if brief_doc is None
+                else str(brief_doc.get("brief_sha256")),
+                "material": material.document(),
+                "nodes": len(mesh.nodes),
+            },
+            "layout_path": ctx.relative_path(layout_path),
+            "log": {
+                **dict(log.source),
+                "path": ctx.relative_path(log_path),
+                "rows": log.rows,
+                "time_column": log.time_column,
+                "columns": sorted(log.columns),
+            },
+            "window": {
+                "start_s": args.get("start_s"),
+                "end_s": args.get("end_s"),
+                "every": int(args.get("every", 1)),
+                "max_frames": int(args.get("max_frames", 200)),
+                "rows_in_window": in_window,
+                "moments_selected": len(rows),
+                "moments_replayed": len(frames),
+                "stopped_at_time_limit": stopped,
+            },
+            "channels": [
+                {
+                    "sensor_id": p.reading.sensor_id,
+                    "column": p.column,
+                    "kind": p.reading.kind,
+                    "zero_offset": p.offset,
+                    "sigma": p.sigma,
+                    "sigma_source": p.sigma_source,
+                }
+                for p in plans
+            ],
+            "supports": [list(s) for s in supports],
+            "explanations_tested": len(hypotheses),
+            "allowable_von_mises_mpa": allowable,
+            "calibration": _calibration_summary(ctx, ws, calibration, settings, args),
+            "summary": summary,
+            "references": comparison,
+            "frames": frames,
+            "peak_readings_path": None
+            if peak_path is None
+            else ctx.relative_path(peak_path),
+            "epistemic_scope": REPLAY_SCOPE,
+            "experimental_validation": False,
+        }
+        doc["receipt_sha256"] = identification_receipt(doc)
+        json_path = out_dir / _REPLAY_NAME
+        json_path.write_bytes(canonical_json_bytes(doc) + b"\n")
+        ctx.record_artifact(json_path)
+
+        faces = sorted({ld["face_tag"] for fr in frames for ld in fr["loads"]})
+        buf = io.StringIO()
+        w = csv.writer(buf, lineterminator="\n")
+        head = ["t_s", "row", "verdict"]
+        for f in faces:
+            head += [f"{f}_fx_n", f"{f}_fy_n", f"{f}_fz_n", f"{f}_magnitude_n"]
+        head += [
+            "peak_von_mises_mpa",
+            "peak_von_mises_p95_mpa",
+            "safety_factor",
+            "reason",
+        ]
+        w.writerow(head)
+        for fr in frames:
+            line: list[Any] = [fr["t_s"], fr["row"], fr["verdict"]]
+            by_face = {ld["face_tag"]: ld for ld in fr["loads"]}
+            for f in faces:
+                ld = by_face.get(f)
+                vec = None if ld is None else ld.get("force_n")
+                line += ["", "", ""] if vec is None else [f"{v:.6g}" for v in vec]
+                mag = None if ld is None else ld.get("magnitude_n")
+                line.append("" if mag is None else f"{mag:.6g}")
+            pv = fr["peak_von_mises_mpa"] or {}
+            sf = fr.get("safety_factor")
+            line += [
+                "" if pv.get("mean") is None else f"{pv['mean']:.6g}",
+                "" if pv.get("p95") is None else f"{pv['p95']:.6g}",
+                "" if sf is None else f"{sf:.6g}",
+                fr.get("reason") or "",
+            ]
+            w.writerow(line)
+        csv_path = out_dir / _REPLAY_CSV_NAME
+        csv_path.write_text(buf.getvalue(), encoding="utf-8")
+        ctx.record_artifact(csv_path)
+
+        ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
+        ctx.set_receipt(str(doc["receipt_sha256"]))
+        counts = summary["verdicts"]
+        parts = [f"{n} {v.lower()}" for v, n in sorted(counts.items())]
+        note = f"{len(frames)} moments replayed: {', '.join(parts) or 'none'}."
+        if stopped:
+            note += (
+                f" The call stopped at its time limit after {len(frames)} of {len(rows)} "
+                "moments; narrow the window or lower max_frames to replay the rest."
+            )
+        if peak_path is not None:
+            note += (
+                f" The highest stress was at {when}. To see that moment's "
+                "field and check the part against it, pass peak_readings_path as "
+                "readings_path to identify.reconstruct_from_sensors_3d."
+            )
+        return {
+            **{k: v for k, v in doc.items() if k != "frames"},
+            "frames": frames,
+            "workspace_dir": ctx.relative_path(ws.root),
+            "report_path": ctx.relative_path(json_path),
+            "csv_path": ctx.relative_path(csv_path),
+            "note": note,
+        }
+
+    _schema: dict[str, Any] = {
+        "type": "object",
+        "required": ["layout_path", "log_path"],
+        "properties": {
+            "workspace_dir": {"type": "string"},
+            "layout_path": {
+                "type": "string",
+                "description": (
+                    "Sensor file in the project that says where each sensor sits (gage "
+                    "table, DIC points, fibre line or observation JSON). Its values are "
+                    "not used; the log gives them."
+                ),
+            },
+            "log_path": {
+                "type": "string",
+                "description": (
+                    "CSV in the project with one row per moment: an optional time column "
+                    "(t_s, time_s, time or t) and one column per sensor id of the layout. "
+                    "Other columns, such as load cells, may be named in reference_loads."
+                ),
+            },
+            "strain_unit": {
+                "type": "string",
+                "enum": ["microstrain", "ue", "strain", "mm/m", "%"],
+                "default": "microstrain",
+            },
+            "displacement_unit": {
+                "type": "string",
+                "enum": ["mm", "m", "um", "µm", "micron", "in"],
+                "default": "mm",
+            },
+            "zero_at_start": {
+                "type": "boolean",
+                "default": False,
+                "description": "Subtract each channel's first reading, for logs that start loaded at an offset.",
+            },
+            "start_s": {"type": "number"},
+            "end_s": {"type": "number"},
+            "every": {"type": "integer", "minimum": 1, "default": 1},
+            "max_frames": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": _REPLAY_MAX_FRAMES,
+                "default": 200,
+                "description": "Moments to replay at most; a longer window is thinned evenly.",
+            },
+            "reference_loads": {
+                "type": "array",
+                "maxItems": 6,
+                "description": (
+                    "Log columns that measured a load, such as a load cell, compared "
+                    "with the identified load on a face after the replay. The twin "
+                    "never sees them."
+                ),
+                "items": {
+                    "type": "object",
+                    "required": ["face_tag", "column"],
+                    "properties": {
+                        "face_tag": {"type": "string"},
+                        "column": {"type": "string"},
+                        "unit": {
+                            "type": "string",
+                            "enum": ["N", "kN", "MN", "lbf"],
+                            "default": "N",
+                        },
+                        "component": {
+                            "type": "string",
+                            "enum": ["magnitude", "x", "y", "z"],
+                            "default": "magnitude",
+                        },
+                    },
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "additionalProperties": False,
+    }
+    for key in (
+        "clamped_faces",
+        "supported_faces",
+        "alternative_supports",
+        "candidate_load_faces",
+        "max_loaded_faces",
+        "material",
+        "allowable_von_mises_mpa",
+        "noise_sigma_microstrain",
+        "noise_sigma_mm",
+        "model_error_fraction",
+        "folds",
+        "draws",
+        "seed",
+        "use_calibration",
+    ):
+        _schema["properties"][key] = _RECONSTRUCT_PROPERTIES[key]
+    _schema["properties"]["draws"] = {
+        **_RECONSTRUCT_PROPERTIES["draws"],
+        "default": 100,
+    }
+
+    reg.register(
+        CapabilitySpec(
+            name="identify.replay_sensor_log_3d",
+            domain=CapabilityDomain.INGEST_VALIDATE,
+            summary="Replay a sensor log over time through the Sensor Twin: the loads and stress at every moment.",
+            description=(
+                "Takes a log of the part's sensors over time (one CSV row per moment, one "
+                "column per sensor of a layout file) and reads every selected moment with "
+                "the same twin as identify.reconstruct_from_sensors_3d, on one FEM "
+                "factorization, with the calibration of the part when there is one. "
+                "Returns, for each moment, IDENTIFIED with the loads and their 90% band, "
+                "AMBIGUOUS or REFUSED with the reason, the peak stress over time, and an "
+                "optional comparison with load-cell columns the twin never saw. Writes a "
+                "JSON report, a CSV of the loads over time and the readings of the "
+                "highest-stress moment, ready for identify.reconstruct_from_sensors_3d."
+            ),
+            input_schema=_schema,
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=1,
+            tags=(
+                "identify",
+                "3d",
+                "sensors",
+                "digital-twin",
+                "inverse",
+                "time-series",
+                "monitoring",
+            ),
+            epistemic_scope=REPLAY_SCOPE_TEXT,
+        ),
+        _replay,
     )
 
     def _calibrate(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
