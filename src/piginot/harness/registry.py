@@ -102,6 +102,10 @@ class CapabilityRegistry:
     def has(self, name: str) -> bool:
         return name in self._specs
 
+    def names(self) -> list[str]:
+        """Registered capability names, sorted."""
+        return sorted(self._specs)
+
     def get(self, name: str) -> tuple[CapabilitySpec, CapabilityHandler]:
         if name not in self._specs:
             raise KeyError(

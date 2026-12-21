@@ -61,6 +61,7 @@ const PROJECT_VIEWS = [
   "red-team",
   "bundle-manifest",
   "reference-solvers",
+  "plan",
 ];
 
 /** Refresh every view that is derived from the project (new geometry, results, timings, ledger entries). */

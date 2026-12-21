@@ -36,7 +36,8 @@ assert env.ok
 ## 2. Progressive Discovery Pattern (Prevent Context Bloat)
 1. Call `discover.capabilities` (filtered by `domain` or `search`) to locate the capability name.
 2. Call `discover.describe` with `{"name": "<capability>"}` to inspect the exact `input_schema`, `cost_class`, and preconditions.
-3. Optionally pass `dry_run=True` to validate arguments and budget impact before spending FEM solves or training epochs.
+3. Optionally pass `dry_run=True` to validate arguments and budget impact before spending FEM solves or training epochs. A dry run of a declared capability also lists its input files (`result.inputs`) and says which are missing or stale.
+   For a chain of steps, call `discover.check_plan` with `{"steps": [{"capability": ..., "arguments": {...}}, ...]}`: it checks each step's inputs against the project and the earlier steps, and the FEM solves against the budget, without running anything.
 4. Execute via `invoke_capability`; inspect `ok`, `receipt_sha256`, `artifact_paths`, and `allowed_next_actions`.
 5. On `ok=False`, read `error_code` and `recovery_hint` — never blindly retry identical invalid inputs.
 

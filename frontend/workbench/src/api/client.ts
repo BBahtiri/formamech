@@ -15,6 +15,7 @@ import type {
   ReuseCurves,
   PageInfo,
   Project,
+  PlanCheck,
   ReferenceSolverList,
   ProjectFile,
   SessionInfo,
@@ -104,6 +105,9 @@ export const api = {
   project: () => request<Project>("GET", ENDPOINTS.project),
   doctor: () => request<Doctor>("GET", ENDPOINTS.doctor),
   referenceSolvers: () => request<ReferenceSolverList>("GET", ENDPOINTS.referenceSolvers),
+  /** Check a plan of capability calls against the project; read-only, nothing runs or is ledgered. */
+  checkPlan: (steps: { capability: string; arguments?: Record<string, unknown> }[]) =>
+    request<PlanCheck>("POST", ENDPOINTS.planCheck, { steps }),
   files: (suffixes: string[] = []) =>
     request<ProjectFile[]>(
       "GET",

@@ -1,5 +1,6 @@
 import { ContractSection } from "../components/ContractSection";
 import { PartCheckSection } from "../components/PartCheckSection";
+import { CertifyPlan } from "../components/CertifyPlan";
 import { LedgerPanel } from "../components/LedgerPanel";
 import { ReferenceSolverNote } from "../components/ReferenceSolverNote";
 import { ReadinessCard } from "../components/ReadinessCard";
@@ -13,6 +14,7 @@ export function CertifyPage() {
       pageId="certify"
       lead={
         <>
+          <CertifyPlan />
           <PartCheckSection />
           <ContractSection />
           <ReadinessCard here="certify" />

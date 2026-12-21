@@ -87,6 +87,15 @@ class ReuseCurvesRequest(BaseModel):
     max_queries: float = Field(default=100_000.0, gt=1)
 
 
+class PlanStep(BaseModel):
+    capability: str = Field(min_length=1)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
+class PlanRequest(BaseModel):
+    steps: list[PlanStep] = Field(min_length=1, max_length=40)
+
+
 class ProjectPatch(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
@@ -502,6 +511,18 @@ def create_app(
             )
         except (TypeError, ValueError) as exc:
             raise _error(422, "invalid_costs", str(exc)) from None
+
+    @app.post(f"{API_PREFIX}/plan/check", dependencies=[api])
+    def plan_check(body: PlanRequest) -> dict[str, Any]:
+        """Check a plan of capability calls against the project (``discover.check_plan``).
+
+        Read-only and not ledgered, so a page can show it on every visit; an
+        agent calls the capability, which is.
+        """
+        try:
+            return gate.get().check_plan([s.model_dump() for s in body.steps])
+        except (TypeError, ValueError) as exc:
+            raise _error(422, "invalid_plan", str(exc)) from None
 
     @app.get(f"{API_PREFIX}/ledger", dependencies=[api])
     def ledger(offset: int = 0, limit: int = 100, tail: bool = False) -> dict[str, Any]:

@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -254,6 +254,10 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
         "Inspect the error message and workspace artifacts before retrying.",
         ("discover.workspace_tree",),
     )
+
+
+# Next steps offered after a call: the curated ones, topped up from the graph.
+_MAX_NEXT_ACTIONS = 8
 
 
 class HarnessContext:
@@ -1032,15 +1036,7 @@ class FormaMechAgentHarness:
                 ).to_state
 
             if dry_run:
-                estimate, basis = spec.default_fem_solves, "default"
-                if spec.fem_solve_estimate is not None:
-                    # The cost of these arguments, not a typical call: a dry run
-                    # that says 0 for a search that will spend 22 solves misleads
-                    # whoever plans a budget on it.
-                    estimate, basis = (
-                        int(spec.fem_solve_estimate(ctx, args)),
-                        "arguments",
-                    )
+                estimate, basis = self.estimate_fem_solves(spec, args, ctx=ctx)
                 plan_doc: dict[str, Any] = {
                     "planned": True,
                     "capability": spec.full_descriptor(),
@@ -1053,6 +1049,19 @@ class FormaMechAgentHarness:
                         self.fem_solves_used + estimate <= self.budget.max_fem_solves
                     ),
                 }
+                from piginot.harness.plan import check_step
+
+                # What the run will read, and whether it is there: a dry run that
+                # passes while the brief is missing would only fail later.
+                inputs = check_step(
+                    self.registry,
+                    spec,
+                    args,
+                    workspace_root=self.workspace_root,
+                    session_state=self._state_kv,
+                )
+                if inputs is not None:
+                    plan_doc["inputs"] = inputs
                 dt = time.perf_counter() - t0
                 entry_sha = self._append_ledger(
                     capability=capability,
@@ -1167,8 +1176,73 @@ class FormaMechAgentHarness:
                 ledger_entry_sha256=entry_sha,
             )
 
+    def estimate_fem_solves(
+        self,
+        spec: CapabilitySpec,
+        args: Mapping[str, Any],
+        *,
+        ctx: HarnessContext | None = None,
+    ) -> tuple[int, str]:
+        """FEM solves a call with ``args`` will spend, and what the number rests on.
+
+        The cost of these arguments, not a typical call: a dry run that says 0
+        for a search that will spend 22 solves misleads whoever plans a budget on
+        it. An estimate that cannot be made (its input file does not exist yet)
+        falls back to the default and says why.
+        """
+        if spec.fem_solve_estimate is None:
+            return spec.default_fem_solves, "default"
+        if ctx is not None:
+            return int(spec.fem_solve_estimate(ctx, args)), "arguments"
+        try:
+            return int(spec.fem_solve_estimate(HarnessContext(self), args)), "arguments"
+        except Exception as exc:  # noqa: BLE001 - reported in the basis, never hidden
+            return (
+                spec.default_fem_solves,
+                f"default (the estimate for these arguments failed: {exc})",
+            )
+
+    def check_plan(self, steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """Check a plan of capability calls against the project; nothing runs."""
+        from piginot.harness.plan import check_plan
+
+        return check_plan(
+            self.registry,
+            steps,
+            workspace_root=self.workspace_root,
+            session_state=self._state_kv,
+            fem_solves_left=self.budget.max_fem_solves - self.fem_solves_used,
+            estimate=lambda spec, args: self.estimate_fem_solves(spec, args),
+        )
+
+    def _suggest_next(self, spec: CapabilitySpec) -> tuple[str, ...]:
+        """Curated next steps, then those the call's outputs make ready."""
+        curated = self._curated_next(spec)
+        derived = [n for n in self._derived_next(spec) if n not in curated]
+        merged = (*curated, *derived[: max(0, _MAX_NEXT_ACTIONS - len(curated))])
+        return merged or ("discover.capabilities",)
+
+    def _derived_next(self, spec: CapabilitySpec) -> tuple[str, ...]:
+        """Capabilities that read what ``spec`` produced and need nothing else new.
+
+        What ``spec`` read was there (it ran), so a consumer is ready when each of
+        its needs is one of those or one of the outputs.
+        """
+        if not spec.produces:
+            return ()
+        from piginot.harness.artifacts import consumers_of
+
+        made = frozenset(o.kind for o in spec.produces)
+        have = made | frozenset(n.kind for n in (spec.needs or ()))
+        return tuple(
+            name
+            for name, need in consumers_of(self.registry, made)
+            if name != spec.name
+            and all(n.kind in have or n.optional or n.when is not None for n in need)
+        )
+
     @staticmethod
-    def _suggest_next(spec: CapabilitySpec) -> tuple[str, ...]:
+    def _curated_next(spec: CapabilitySpec) -> tuple[str, ...]:
         suggestions = {
             "cad.generate_sample_3d": (
                 "cad.list_faces_3d",
@@ -1316,7 +1390,7 @@ class FormaMechAgentHarness:
                 "export.vtu_or_glb_3d",
             ),
         }
-        return suggestions.get(spec.name, ("discover.capabilities",))
+        return suggestions.get(spec.name, ())
 
     def replay_into(
         self,

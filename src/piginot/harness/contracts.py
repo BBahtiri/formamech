@@ -21,6 +21,11 @@ from piginot.contracts.state_machine import (
     TransitionSpec,
     register_state_machine,
 )
+from piginot.harness.artifacts import (
+    ArtifactNeed,
+    ArtifactOutput,
+    artifact_io_descriptor,
+)
 
 HARNESS_CAPABILITY_SCHEMA: Final = "formamech.harness-capability-v1"
 HARNESS_ENVELOPE_SCHEMA: Final = "formamech.harness-envelope-v1"
@@ -271,6 +276,11 @@ class CapabilitySpec:
     fem_solve_estimate: Callable[[Any, Mapping[str, Any]], int] | None = field(
         default=None, compare=False, repr=False
     )
+    # Project artefacts the capability reads and writes (see
+    # :mod:`piginot.harness.artifacts`). None means undeclared: a plan check
+    # reports the step as unchecked instead of assuming its inputs exist.
+    needs: tuple[ArtifactNeed, ...] | None = field(default=None, compare=False)
+    produces: tuple[ArtifactOutput, ...] | None = field(default=None, compare=False)
 
     def compact_descriptor(self) -> dict[str, Any]:
         """Minimal token-efficient listing entry for progressive discovery."""
@@ -300,6 +310,7 @@ class CapabilitySpec:
             "tags": list(self.tags),
             "input_schema": dict(self.input_schema),
             "output_schema": dict(self.output_schema),
+            "artifacts": artifact_io_descriptor(self.needs, self.produces),
         }
 
 
