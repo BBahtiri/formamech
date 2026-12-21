@@ -16,6 +16,7 @@ import argparse
 import importlib
 import json
 import math
+import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from importlib.metadata import entry_points
@@ -1336,15 +1337,73 @@ def _mcp(args: argparse.Namespace) -> int:
         return EXIT_OK
     transport = str(getattr(args, "transport", "stdio"))
     if transport == "http":
-        from piginot.mcp.http_transport import serve_mcp_http
-
-        serve_mcp_http(
-            server,
-            host=str(getattr(args, "host", "127.0.0.1")),
-            port=int(getattr(args, "port", 8765)),
-        )
-        return EXIT_OK
+        return _mcp_http(args, server)
     server.serve_stdio()
+    return EXIT_OK
+
+
+MCP_TOKEN_ENV = "FORMAMECH_MCP_TOKEN"
+
+
+def _mcp_http(args: argparse.Namespace, server: Any) -> int:
+    """Serve MCP over Streamable HTTP behind a host/origin allowlist and a bearer token."""
+    from piginot.mcp.http_transport import create_mcp_http_server
+    from piginot.workbench_api.security import new_session_token
+
+    host = str(getattr(args, "host", "127.0.0.1"))
+    port = int(getattr(args, "port", 8765))
+    no_auth = bool(getattr(args, "no_auth", False))
+    env_token = os.environ.get(MCP_TOKEN_ENV, "").strip()
+    if no_auth:
+        token = None
+    elif env_token:
+        token = env_token
+    else:
+        token = new_session_token()
+    try:
+        httpd = create_mcp_http_server(
+            server,
+            token=token,
+            host=host,
+            port=port,
+            allowed_hosts=tuple(getattr(args, "allow_host", ()) or ()),
+            allowed_origins=tuple(getattr(args, "allow_origin", ()) or ()),
+        )
+    except ValueError as exc:
+        print(f"{_program(args)} mcp: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    bound_port = int(httpd.server_address[1])
+    shown_host = "localhost" if host in ("127.0.0.1", "localhost", "::1") else host
+    url = f"http://{shown_host}:{bound_port}/mcp"
+    status: dict[str, Any] = {
+        "status": "listening",
+        "transport": "streamable-http",
+        "url": url,
+        "workspace": str(Path(args.workspace).resolve()),
+        "auth": "none" if token is None else "bearer",
+    }
+    if token is not None:
+        status["token_source"] = "env" if env_token else "generated"
+        if not env_token:
+            status["token"] = token
+    print(json.dumps(status, sort_keys=True), flush=True)
+    if token is not None:
+        shown = f"${MCP_TOKEN_ENV}" if env_token else token
+        print(
+            "connect a client with the header "
+            f"'Authorization: Bearer {shown}', for example:\n"
+            f"  claude mcp add --transport http formamech {url} "
+            f'--header "Authorization: Bearer {shown}"\n'
+            f"set {MCP_TOKEN_ENV} to keep the same token across restarts",
+            file=sys.stderr,
+            flush=True,
+        )
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        return EXIT_OK
+    finally:
+        httpd.server_close()
     return EXIT_OK
 
 
@@ -2944,6 +3003,31 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     )
     mcp_serve.add_argument("--host", type=str, default="127.0.0.1")
     mcp_serve.add_argument("--port", type=int, default=8765)
+    mcp_serve.add_argument(
+        "--allow-host",
+        action="append",
+        default=[],
+        metavar="HOST",
+        help="extra Host header name to accept over HTTP (loopback names always are)",
+    )
+    mcp_serve.add_argument(
+        "--allow-origin",
+        action="append",
+        default=[],
+        metavar="ORIGIN",
+        help=(
+            "browser origin allowed to call the HTTP server, e.g. "
+            "http://localhost:6274; requests with any other Origin get 403"
+        ),
+    )
+    mcp_serve.add_argument(
+        "--no-auth",
+        action="store_true",
+        help=(
+            "serve HTTP without the bearer token (loopback only); by default a "
+            f"token is generated, or read from {MCP_TOKEN_ENV}"
+        ),
+    )
     mcp_serve.add_argument(
         "--require-qualified",
         action="store_true",

@@ -36,7 +36,58 @@ from piginot.mcp_agent_workflows import (
     AgentWorkflowTracker,
 )
 
-MCP_PROTOCOL_VERSION: Final = "2024-11-05"
+# Protocol revisions this server speaks. "Modern" revisions (2026-07-28 on) carry
+# the version, client identity and capabilities in every request's ``_meta`` and
+# have no handshake; "legacy" revisions negotiate a version with ``initialize``.
+# The server serves both eras on the same endpoint ("dual-era" in the spec).
+MODERN_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2026-07-28",)
+LEGACY_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+)
+SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
+    *MODERN_PROTOCOL_VERSIONS,
+    *LEGACY_PROTOCOL_VERSIONS,
+)
+#: Newest revision the server implements.
+MCP_PROTOCOL_VERSION: Final = MODERN_PROTOCOL_VERSIONS[0]
+META_PROTOCOL_VERSION: Final = "io.modelcontextprotocol/protocolVersion"
+META_CLIENT_INFO: Final = "io.modelcontextprotocol/clientInfo"
+META_SERVER_INFO: Final = "io.modelcontextprotocol/serverInfo"
+#: JSON-RPC error codes the MCP specification reserves (2026-07-28).
+HEADER_MISMATCH_ERROR: Final = -32020
+UNSUPPORTED_PROTOCOL_VERSION_ERROR: Final = -32022
+# Modern list and read results say how long a client may cache them. Tool,
+# prompt and resource lists are fixed for the life of the process; resource
+# contents (session status, ledger, workspace files) change on every call.
+_LIST_CACHE_TTL_MS: Final = 300_000
+_CACHEABLE_LIST_METHODS: Final = frozenset(
+    {
+        "server/discover",
+        "tools/list",
+        "prompts/list",
+        "resources/list",
+        "resources/templates/list",
+    }
+)
+# Methods a legacy session serves only once READY (when ``strict_lifecycle``).
+_SESSION_METHODS: Final = frozenset(
+    {
+        "tools/list",
+        "tools/call",
+        "resources/list",
+        "resources/templates/list",
+        "resources/read",
+        "prompts/list",
+        "prompts/get",
+    }
+)
+# Retired by the 2026-07-28 revision; only legacy sessions use them.
+_LEGACY_ONLY_METHODS: Final = frozenset(
+    {"initialize", "notifications/initialized", "ping"}
+)
 SERVER_NAME: Final = "formamech-mcp"
 DEFAULT_MAX_DOF_LIMIT: Final = 100_000
 
@@ -77,6 +128,18 @@ def redirect_native_stdout_to_stderr() -> Iterator[None]:
     """Temporarily route OS-level FD 1 (C/C++ stdout) and ``sys.stdout`` to ``stderr``."""
     with _protocol_stdio_guard(None):
         yield
+
+
+def negotiate_legacy_protocol_version(requested: Any) -> str:
+    """Pick the ``initialize`` answer: the client's version if spoken, else the newest legacy one.
+
+    Legacy revisions say the server answers with the requested version when it
+    supports it and otherwise with another version it supports, which the
+    client may then reject.
+    """
+    if isinstance(requested, str) and requested in LEGACY_PROTOCOL_VERSIONS:
+        return requested
+    return LEGACY_PROTOCOL_VERSIONS[0]
 
 
 class McpSessionState(StrEnum):
@@ -306,8 +369,11 @@ class FormaMechMcpServer:
             )
         )
         self._harness: Any = None
-        # The MCP client's name and version from ``initialize``, for the ledger.
+        # The MCP client's name and version from ``initialize`` (or, for modern
+        # clients, the first request's ``_meta``), for the ledger.
         self._client_info: dict[str, str] = {}
+        # Version agreed in a legacy ``initialize``; modern requests name theirs.
+        self._negotiated_version: str | None = None
         if profile == "oracle":
             from piginot.mcp.oracle_profile import build_oracle_tool_specs
 
@@ -392,7 +458,8 @@ class FormaMechMcpServer:
             recommended_hint=hints[self._session_state],
             metadata={
                 "server_name": SERVER_NAME,
-                "protocol_version": MCP_PROTOCOL_VERSION,
+                "protocol_version": self._negotiated_version,
+                "supported_protocol_versions": list(SUPPORTED_PROTOCOL_VERSIONS),
                 "strict_lifecycle": self.strict_lifecycle,
                 "require_qualified": self.require_qualified,
                 "tool_count": len(self._tools),
@@ -453,6 +520,10 @@ class FormaMechMcpServer:
                 req_id, -32000, "MCP session is CLOSED and cannot process requests"
             )
 
+        meta = params.get("_meta") if isinstance(params, Mapping) else None
+        if isinstance(meta, Mapping) and META_PROTOCOL_VERSION in meta:
+            return self._handle_modern(req_id, has_id, method, params, meta)
+
         if method == "notifications/initialized":
             if self._session_state is McpSessionState.INITIALIZING:
                 self._transition(
@@ -469,12 +540,10 @@ class FormaMechMcpServer:
 
         if method == "initialize":
             info = params.get("clientInfo") if isinstance(params, Mapping) else None
-            if isinstance(info, Mapping):
-                self._client_info = {
-                    key: str(info[key])[:80]
-                    for key in ("name", "version")
-                    if isinstance(info.get(key), str) and info[key]
-                }
+            self._note_client_info(info, replace=True)
+            requested = (
+                params.get("protocolVersion") if isinstance(params, Mapping) else None
+            )
             if self._session_state in (
                 McpSessionState.UNINITIALIZED,
                 McpSessionState.INITIALIZING,
@@ -486,31 +555,20 @@ class FormaMechMcpServer:
                     -32600,
                     f"initialize not allowed in session state {self._session_state.value}",
                 )
+            self._negotiated_version = negotiate_legacy_protocol_version(requested)
             return self._result(
                 req_id,
                 {
-                    "protocolVersion": MCP_PROTOCOL_VERSION,
-                    "capabilities": {
-                        "tools": {"listChanged": False},
-                        "resources": {"listChanged": False},
-                        "prompts": {"listChanged": False},
-                    },
-                    "serverInfo": {
-                        "name": SERVER_NAME,
-                        "version": __version__,
-                    },
+                    "protocolVersion": self._negotiated_version,
+                    "capabilities": self._server_capabilities(),
+                    "serverInfo": self._server_info(),
                 },
             )
 
-        if method in (
-            "tools/list",
-            "tools/call",
-            "resources/list",
-            "resources/templates/list",
-            "resources/read",
-            "prompts/list",
-            "prompts/get",
-        ):
+        if method == "server/discover":
+            return self._dispatch(req_id, method, params, modern=False)
+
+        if method in _SESSION_METHODS:
             if (
                 self.strict_lifecycle
                 and self._session_state is not McpSessionState.READY
@@ -523,6 +581,102 @@ class FormaMechMcpServer:
                 )
             if self._session_state is McpSessionState.READY:
                 self._transition(McpSessionState.READY, trigger="serve_request")
+
+        if not has_id and method not in _SESSION_METHODS:
+            return None
+        return self._dispatch(req_id, method, params, modern=False)
+
+    def _handle_modern(
+        self,
+        req_id: Any,
+        has_id: bool,
+        method: str,
+        params: Mapping[str, Any],
+        meta: Mapping[str, Any],
+    ) -> dict[str, Any] | None:
+        """Serve one stateless request of a modern (per-request ``_meta``) revision."""
+        version = meta.get(META_PROTOCOL_VERSION)
+        if not has_id:
+            # The 2026-07-28 core defines no client notifications over HTTP and
+            # a notification can carry no error; accept and ignore it.
+            return None
+        if not isinstance(version, str) or version not in MODERN_PROTOCOL_VERSIONS:
+            return self.unsupported_version_error(req_id, version)
+        self._note_client_info(meta.get(META_CLIENT_INFO), replace=False)
+        if method in _LEGACY_ONLY_METHODS:
+            return self._error(
+                req_id,
+                -32601,
+                f"{method!r} is not part of protocol {version}; "
+                "requests carry their version in _meta instead of a handshake",
+            )
+        response = self._dispatch(req_id, method, params, modern=True)
+        result = response.get("result")
+        if isinstance(result, dict):
+            decorated = dict(result)
+            decorated["resultType"] = "complete"
+            result_meta = dict(decorated.get("_meta") or {})
+            result_meta[META_SERVER_INFO] = self._server_info()
+            decorated["_meta"] = result_meta
+            if method in _CACHEABLE_LIST_METHODS:
+                decorated["ttlMs"] = _LIST_CACHE_TTL_MS
+                decorated["cacheScope"] = "private"
+            elif method == "resources/read":
+                decorated["ttlMs"] = 0
+                decorated["cacheScope"] = "private"
+            response = {**response, "result": decorated}
+        return response
+
+    def unsupported_version_error(self, req_id: Any, requested: Any) -> dict[str, Any]:
+        """``UnsupportedProtocolVersionError`` naming every version the server speaks."""
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {
+                "code": UNSUPPORTED_PROTOCOL_VERSION_ERROR,
+                "message": "Unsupported protocol version",
+                "data": {
+                    "supported": list(SUPPORTED_PROTOCOL_VERSIONS),
+                    "requested": requested if isinstance(requested, str) else None,
+                },
+            },
+        }
+
+    def _note_client_info(self, info: Any, *, replace: bool) -> None:
+        """Keep the client's name and version for the ledger's ``client`` field."""
+        if not isinstance(info, Mapping) or (self._client_info and not replace):
+            return
+        self._client_info = {
+            key: str(info[key])[:80]
+            for key in ("name", "version")
+            if isinstance(info.get(key), str) and info[key]
+        }
+
+    @staticmethod
+    def _server_info() -> dict[str, str]:
+        return {"name": SERVER_NAME, "version": __version__}
+
+    @staticmethod
+    def _server_capabilities() -> dict[str, Any]:
+        return {
+            "tools": {"listChanged": False},
+            "resources": {"listChanged": False},
+            "prompts": {"listChanged": False},
+        }
+
+    def _dispatch(
+        self, req_id: Any, method: str, params: Any, *, modern: bool
+    ) -> dict[str, Any]:
+        """Answer one request once its era's lifecycle rules have passed."""
+        if method == "server/discover":
+            return self._result(
+                req_id,
+                {
+                    "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
+                    "capabilities": self._server_capabilities(),
+                    "_meta": {META_SERVER_INFO: self._server_info()},
+                },
+            )
 
         if method == "resources/list":
             return self._result(req_id, {"resources": self.list_resources()})
@@ -542,7 +696,8 @@ class FormaMechMcpServer:
             try:
                 contents = self.read_resource(str(params["uri"]))
             except Exception as exc:
-                return self._error(req_id, -32002, str(exc))
+                # 2026-07-28 moved "resource not found" to Invalid Params.
+                return self._error(req_id, -32602 if modern else -32002, str(exc))
             return self._result(req_id, {"contents": contents})
 
         if method == "prompts/list":
@@ -618,8 +773,6 @@ class FormaMechMcpServer:
                     ],
                 },
             )
-        if not has_id:
-            return None
         return self._error(req_id, -32601, f"unsupported method {method!r}")
 
     def serve_stdio(
@@ -1690,7 +1843,7 @@ class FormaMechMcpServer:
     # ---------------------------------------------- MCP resources & prompts
 
     def list_resources(self) -> list[dict[str, Any]]:
-        """Declare MCP 2024-11-05 read-only resources for autonomous agents."""
+        """Declare MCP read-only resources for autonomous agents."""
         return [
             {
                 "uri": "formamech://capabilities",
@@ -1725,7 +1878,7 @@ class FormaMechMcpServer:
         ]
 
     def list_resource_templates(self) -> list[dict[str, Any]]:
-        """Declare parameterized MCP 2024-11-05 resource URI templates."""
+        """Declare parameterized MCP resource URI templates."""
         return [
             {
                 "uriTemplate": "formamech://artifact/{relpath}",
@@ -1983,9 +2136,15 @@ class FormaMechMcpServer:
 __all__ = (
     "AGENT_WORKFLOW_MACHINE",
     "DEFAULT_MAX_DOF_LIMIT",
+    "HEADER_MISMATCH_ERROR",
+    "LEGACY_PROTOCOL_VERSIONS",
     "MCP_PROTOCOL_VERSION",
     "MCP_SESSION_MACHINE",
+    "META_PROTOCOL_VERSION",
+    "MODERN_PROTOCOL_VERSIONS",
     "SERVER_NAME",
+    "SUPPORTED_PROTOCOL_VERSIONS",
+    "UNSUPPORTED_PROTOCOL_VERSION_ERROR",
     "AgentBudgetSpec",
     "AgentWorkflowState",
     "AgentWorkflowTracker",
@@ -1994,5 +2153,6 @@ __all__ = (
     "McpToolSpec",
     "ResourceLimitError",
     "SandboxViolationError",
+    "negotiate_legacy_protocol_version",
     "redirect_native_stdout_to_stderr",
 )

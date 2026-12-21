@@ -70,7 +70,7 @@ def serve_mcp(
     max_dofs: int = 150_000,
     max_fem_solves: int = 32,
 ) -> int:
-    """Launch FormaMech's sandboxed MCP 2024-11-05 stdio server."""
+    """Launch FormaMech's sandboxed MCP stdio server (2026-07-28, legacy revisions negotiated)."""
     from piginot.cli import main as _cli_main
 
     return _cli_main(

@@ -11,13 +11,18 @@ from typing import Any
 from piginot.mcp.http_transport import create_mcp_http_server
 from piginot.mcp_server import FormaMechMcpServer
 
+TOKEN = "test-token"
+
 
 def _post_json(url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {TOKEN}",
+        },
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=15.0) as resp:
@@ -27,7 +32,7 @@ def _post_json(url: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
 
 def test_streamable_http_mcp_health_tools_list_and_call(tmp_path: Path) -> None:
     mcp_srv = FormaMechMcpServer(tmp_path, profile="oracle")
-    httpd = create_mcp_http_server(mcp_srv, host="127.0.0.1", port=0)
+    httpd = create_mcp_http_server(mcp_srv, token=TOKEN, host="127.0.0.1", port=0)
     port = int(httpd.server_address[1])
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()

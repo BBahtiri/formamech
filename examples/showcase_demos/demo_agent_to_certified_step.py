@@ -1,6 +1,6 @@
 """Demo 2 — Autonomous AI-Agent to Certified Watertight B-Rep STEP.
 
-Exercises FormaMech's native MCP 2024-11-05 server and sandboxed
+Exercises FormaMech's native MCP server and sandboxed
 ``FormaMechAgentHarness`` end-to-end on CPU:
 
 1. Progressive discovery (``discover.capabilities`` + ``discover.describe``)

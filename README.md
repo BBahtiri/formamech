@@ -87,7 +87,7 @@ Every animation below is driven live on CPU by **FormaMech's 3D Neural Operator 
 - **Live coupling & 1M-node CPU scaling:** Zero-copy `ctypes` C-ABI two-way simulator coupling (`LiveSimulatorCoupler` with `stop_grad_residual`), MuJoCo MJCF & ROS 2 exports, and `Surface3DEnergyOperator` scaling to **`1,000,000` surface nodes in `831.4 ms` (`454.6 MB` Peak RSS)** on CPU with `0.0` TorchScript export parity.
 
 ### 6. Autonomous AI-Agent Harness, WebGL Workbench & Open Interop
-- **Native MCP 2024-11-05 server & agent harness:** 18 tools, 6 read-only resources, 5 engineering prompts, progressive discovery (`discover` → `describe` → `dry_run` → `invoke`), workspace sandboxing, hard DOF/FEM budgets, FSM-enforced lifecycle gates, hash-chained `ledger.jsonl`, and OpenAI / Anthropic / Gemini JSON Schema tool exporters.
+- **Native MCP server (2026-07-28, with 2025-11-25 back to 2024-11-05 negotiated) & agent harness:** 18 tools, 6 read-only resources, 5 engineering prompts, progressive discovery (`discover` → `describe` → `dry_run` → `invoke`), an HTTP transport behind a host and origin allowlist and a bearer token, workspace sandboxing, hard DOF/FEM budgets, FSM-enforced lifecycle gates, hash-chained `ledger.jsonl`, and OpenAI / Anthropic / Gemini JSON Schema tool exporters.
 - **Workbench & production exports:** a React browser app (`formamech ui`) with one page per task (geometry, material, analysis, surrogate, design, validate, certify, robotics, deliver) over the same 60+ capabilities as the CLI and MCP server, a classic Streamlit interface for 2D studies (`formamech ui --legacy`), a zero-dependency HTTP serving microservice (`formamech serve-api`), plus FMI 3.0 FMU, ONNX, TorchScript, ParaView VTU/PVD, and glTF 2.0 exports.
 
 ---
