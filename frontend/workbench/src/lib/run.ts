@@ -12,6 +12,8 @@ import type { CapabilitySummary } from "../api/types";
 const SLOW_BUT_ZERO_SOLVE = new Set([
   "robotics.rollout_newton",
   "control.robot_mpc_track",
+  "control.humanoid_stand",
+  "control.humanoid_walk",
   "export.c99_edge_runtime",
   "robotics.simulate_joint_log",
   "robotics.identify_joint_drives",

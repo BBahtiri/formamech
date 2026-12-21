@@ -257,9 +257,58 @@ export interface RobotSegment {
 
 export interface RobotDrawing {
   links: Record<string, number[]>;
+  /** World rotation of each link frame, row-major 3x3 (absent in results saved before the 3D view). */
+  link_rotations?: Record<string, number[]>;
   segments: RobotSegment[];
   mounted_parts: string[];
 }
+
+/** One shape of a link in the 3D view file (robots/<name>.visual.json), in the link frame, mm. */
+export type RobotVisualShape =
+  | {
+      kind: "box" | "sphere" | "cylinder" | "capsule" | "ellipsoid";
+      source: string;
+      rotation: number[];
+      position_mm: number[];
+      /** sphere: radius; cylinder, capsule: radius and length; box: full sizes; ellipsoid: semi-axes. */
+      size_mm: number[];
+    }
+  | {
+      kind: "mesh";
+      source: string;
+      mesh_file: string;
+      source_triangles: number;
+      vertices_mm: number[];
+      triangles: number[];
+    };
+
+export interface RobotVisual {
+  schema: "formamech.robot-visual-v1";
+  robot: string;
+  links: Record<string, RobotVisualShape[]>;
+  source_triangles: number;
+  triangles: number;
+  missing_meshes: string[];
+  unreadable_meshes: string[];
+  sha256: string;
+}
+
+export interface RobotVisualSummary {
+  visual_file: string;
+  links_drawn: number;
+  triangles: number;
+  source_triangles: number;
+  missing_meshes: string[];
+  unreadable_meshes: string[];
+  sha256: string;
+}
+
+/** The 3D view file saved next to a robot file. */
+export const visualFileFor = (robotFile: string): string =>
+  `${robotFile.endsWith(".robot.json") ? robotFile.slice(0, -".robot.json".length) : robotFile}.visual.json`;
+
+export const isRobotVisual = (r: unknown): r is RobotVisual =>
+  typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === "formamech.robot-visual-v1";
 
 export interface RobotJointSummary {
   name: string;
@@ -299,6 +348,8 @@ export interface RobotImport {
   self_collision?: RobotSelfCollisionChecks;
   /** Whether torques and MPC can run: every moving joint has to carry some mass. */
   dynamics: { ready: boolean; massless_links: string[] };
+  /** The shapes the 3D view draws, saved next to the robot file. */
+  visual?: RobotVisualSummary;
 }
 
 export interface RobotLimitRow {
@@ -331,6 +382,9 @@ export interface RobotSelfCollision extends RobotSelfCollisionChecks {
 
 export interface RobotPose {
   schema: "formamech.robot-pose-v1";
+  /** The saved robot the check ran on (set by the harness). */
+  robot_file?: string;
+  robot_file_model_sha256?: string;
   robot: string;
   model_sha256: string;
   receipt_sha256: string;
@@ -363,6 +417,8 @@ export interface RobotMount {
   schema: "formamech.robot-mounted-part-v1";
   link: string;
   parent_link: string;
+  /** The 3D view file, now with the part's surface (set by the harness). */
+  visual_file?: string;
   mesh_sha256: string;
   density_kg_m3: number;
   volume_mm3: number;
@@ -543,12 +599,37 @@ export type RobotGripTactile =
       slipping_share_at_required: number | null;
       pad_margin: number | null;
       pad_holds: boolean | null;
+      /** Twist about its normal the pressed pad holds by friction over its patch (optional in older results). */
+      twist?: { patch_radius_mm: number; twist_capacity_n_mm: number; pressed_force_n: number };
       fem_solves: number;
       scope: string;
     };
 
+/** Twist about the line through a two-contact pinch: what the load needs and the pads hold. */
+export type RobotGripTwist =
+  | { checked: false; reason: string }
+  | {
+      checked: true;
+      axis: number[];
+      required_n_mm: number;
+      point_contacts_hold_n_mm: number;
+      holds_with_point_contacts: boolean;
+      pads: {
+        capacity_n_mm: number[];
+        holds_n_mm: number;
+        patch_radius_mm: number;
+        method: string;
+        normal_force_to_hold_n?: number;
+      } | null;
+      holds: boolean;
+      margin?: number | null;
+      note?: string;
+    };
+
 export interface RobotGrip {
   schema: "formamech.robot-grasp-check-v1";
+  robot_file?: string;
+  robot_file_model_sha256?: string;
   robot: string;
   model_sha256: string;
   receipt_sha256: string;
@@ -560,6 +641,7 @@ export interface RobotGrip {
     center_given: boolean;
     radius_mm: number;
     load_n: number[];
+    com_offset_mm?: number[];
   };
   grasp_force_n: number;
   friction_mu: number;
@@ -587,7 +669,322 @@ export interface RobotGrip {
   };
   drawing: RobotDrawing;
   tactile?: RobotGripTactile;
+  /** Absent in results from before the twist check. */
+  twist?: RobotGripTwist;
   locked_joints?: { joint: string; position: number; unit: string }[];
+  scope: string;
+}
+
+/** One controller run of control.humanoid_stand, on the native floor or MuJoCo's. */
+export interface HumanoidStandRun {
+  controller: "balance" | "stiff_hold";
+  plant: "native" | "mujoco";
+  stood: boolean;
+  fell: { time_s: number; reason: string } | null;
+  duration_s: number;
+  steps_run: number;
+  dt_s: number;
+  mass_kg: number;
+  base_height_start_m: number;
+  final_base_position_m: number[];
+  final_tilt_deg: number;
+  /** Lowest signed distance of the CoM inside the feet's support polygon (m); null when no foot touched. */
+  min_support_margin_m: number | null;
+  peak_slip_m: number;
+  peak_foot_tilt_deg: number;
+  peak_torque_utilisation: number;
+  qp: { mean_solve_ms: number; max_solve_ms: number; not_converged_steps: number; steps: number } | null;
+  wall_time_s: number;
+  series: {
+    time_s: number[];
+    base_position_m: number[][];
+    tilt_deg: number[];
+    com_m: number[][];
+    support_margin_m: (number | null)[];
+    foot_normal_force_n: number[][];
+    slip_m: number[];
+    foot_tilt_deg: number[];
+    torque_utilisation: (number | null)[];
+    pushing: boolean[];
+  };
+  final_drawing: RobotDrawing;
+  final_joint_positions: number[];
+  plant_info?: { mujoco_version: string; integrator: string; cone: string; contact_sphere_radius_mm: number; mjcf_sha256: string };
+  comparison?: {
+    same_verdict: boolean;
+    max_base_gap_mm: number;
+    final_base_gap_mm: number;
+    max_tilt_gap_deg: number;
+    compared_samples: number;
+  };
+}
+
+/** control.humanoid_stand: the humanoid on its own feet, balanced by the whole-body QP. */
+export interface HumanoidStand {
+  schema: "formamech.humanoid-stand-v1";
+  robot_file?: string;
+  robot_file_model_sha256?: string;
+  robot: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  feet: string[];
+  contact_points: { link: string; point_mm: number[] }[];
+  joint_names: string[];
+  joint_units: string[];
+  effort_limits: number[];
+  start_joint_positions: number[];
+  duration_s: number;
+  dt_s: number;
+  push: { link: string; force_n: number[]; point_mm: number[]; start_s: number; duration_s: number; impulse_n_s: number } | null;
+  floor: {
+    stiffness_n_per_m: number;
+    damping_n_s_per_m: number;
+    friction_mu: number;
+    smoothing_m_per_s: number;
+    /** The soft soles the robot stood on (soft_soles), or null on bare feet. */
+    sole: {
+      pad: SolePadSpec;
+      patch_mm: number[];
+      law: SoleLawDoc;
+      standing_load_n: number;
+      standing_sink_mm: number;
+      linearised: string;
+      receipt_sha256: string;
+    } | null;
+  };
+  fall_limits: { min_height_fraction: number; max_tilt_deg: number; max_slip_mm: number; max_foot_tilt_deg: number };
+  initial_drawing: RobotDrawing;
+  balance: HumanoidStandRun;
+  stiff_hold?: HumanoidStandRun;
+  stiff_hold_gains?: { kp_n_m_per_rad: number; kd_n_m_s_per_rad: number };
+  mujoco?: HumanoidStandRun;
+  locked_joints?: { joint: string; position: number; unit: string }[];
+  wall_time_s: number;
+  scope: string;
+}
+
+/** One walk of control.humanoid_walk, on the native floor or MuJoCo's. */
+export interface HumanoidWalkRun {
+  controller: "walk";
+  plant: "native" | "mujoco";
+  walked: boolean;
+  fell: { time_s: number; reason: string } | null;
+  /** The step gate held the foot down and the robot stood instead (the backup). */
+  stopped: { time_s: number; before_step: number; reason: string } | null;
+  steps_planned: number;
+  steps_completed: number;
+  landings: { step: number; foot: string; time_s: number; early_by_s: number; landing_error_mm: number; sole_height_mm: number }[];
+  distance_m: number;
+  mean_speed_m_s: number;
+  duration_s: number;
+  dt_s: number;
+  mass_kg: number;
+  final_tilt_deg: number;
+  peak_com_error_m: number;
+  peak_slip_m: number;
+  peak_foot_tilt_deg: number;
+  peak_torque_utilisation: number;
+  qp: { mean_solve_ms: number; max_solve_ms: number; not_converged_steps: number; steps: number };
+  wall_time_s: number;
+  series: {
+    time_s: number[];
+    base_position_m: number[][];
+    tilt_deg: number[];
+    com_m: number[][];
+    com_ref_m: number[][];
+    zmp_ref_m: number[][];
+    zmp_command_m: (number[] | null)[];
+    capture_point_m: number[][];
+    support_margin_m: (number | null)[];
+    foot_normal_force_n: number[][];
+    foot_height_m: number[][];
+    swing_foot: (string | null)[];
+    slip_m: number[];
+    torque_utilisation: number[];
+  };
+  final_drawing: RobotDrawing;
+  final_joint_positions: number[];
+  /** The pose at the start, at each landing and at the end. */
+  frames: { time_s: number; drawing: RobotDrawing }[];
+  plant_info?: { mujoco_version: string; integrator: string; cone: string; contact_sphere_radius_mm: number; mjcf_sha256: string };
+  comparison?: {
+    same_verdict: boolean;
+    same_steps: boolean;
+    distance_gap_mm: number;
+    max_base_gap_mm: number;
+    final_base_gap_mm: number;
+    compared_samples: number;
+  };
+}
+
+/** control.humanoid_walk: footsteps, a CoM path from the ZMP, and the walk the balance QP made of them. */
+export interface HumanoidWalk {
+  schema: "formamech.humanoid-walk-v1";
+  robot_file?: string;
+  robot_file_model_sha256?: string;
+  robot: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  feet: string[];
+  contact_points: { link: string; point_mm: number[] }[];
+  joint_names: string[];
+  joint_units: string[];
+  effort_limits: number[];
+  crouch_mm: number;
+  start_joint_positions: number[];
+  gait: {
+    steps: number;
+    step_length_mm: number;
+    single_support_s: number;
+    double_support_s: number;
+    swing_height_mm: number;
+    settle_s: number;
+    hold_s: number;
+    first_foot: string;
+  };
+  plan: {
+    footsteps: { step: number; foot: string; liftoff_s: number; touchdown_s: number; from_mm: number[]; to_mm: number[] }[];
+    com_height_m: number;
+    duration_s: number;
+    distance_mm: number;
+    preview_horizon_s: number;
+    zmp_plan_max_error_mm: number;
+  };
+  payload: { link: string; mass_kg: number; offset_mm: number[] } | null;
+  dt_s: number;
+  floor: { friction_mu: number; native: Record<string, string | number> };
+  /** The soft soles the walk stood on (soft_soles), or null on bare feet. */
+  sole: {
+    pad: SolePadSpec;
+    patch_mm: number[];
+    law: SoleLawDoc;
+    damping_n_s_per_m: number;
+    one_foot_sink_mm: number;
+    receipt_sha256: string;
+  } | null;
+  safety: { gate_mm: number; dcm_gain: number; support_margin_mm: number; backup: string };
+  fall_limits: { min_height_fraction: number; max_tilt_deg: number; max_slip_mm: number; max_foot_tilt_deg: number };
+  initial_drawing: RobotDrawing;
+  walk: HumanoidWalkRun;
+  mujoco?: HumanoidWalkRun;
+  /** What the robot's sensors read and how far its state estimate drifted (sensors), if asked. */
+  state_estimate?: StateEstimate;
+  locked_joints?: { joint: string; position: number; unit: string }[];
+  wall_time_s: number;
+  scope: string;
+}
+
+/** The ROS 2 bag a walk saved its sensor readings, estimate and truth in. */
+export interface SensorBag {
+  format: string;
+  path?: string;
+  directory: string;
+  files: string[];
+  robot: string;
+  messages: number;
+  duration_s: number;
+  topics: { name: string; type: string; messages: number }[];
+  frames: { world: string; imu: string; feet: string[] };
+}
+
+/** A run's simulated IMU, encoders and ankle force/torque sensors, and the state estimate from them. */
+export interface StateEstimate {
+  scope: string;
+  sensors: {
+    gyro_noise_deg_s: number;
+    gyro_bias_deg_s: number;
+    accel_noise_m_s2: number;
+    accel_bias_m_s2: number;
+    encoder_bits: number;
+    encoder_linear_resolution_um: number;
+    velocity_filter_hz: number;
+    ft_force_noise_n: number;
+    ft_torque_noise_nm: number;
+    contact_threshold_fraction: number;
+    attitude_gain_1_s: number;
+    bias_gain_1_s2: number;
+    accel_process_noise_m_s2: number;
+    leg_odometry_noise_mm: number;
+    seed: number;
+    rate_hz: number;
+  };
+  imu_link: string;
+  ft_links: string[];
+  drawn_bias: { gyro_deg_s: number[]; accel_m_s2: number[] };
+  orientation: {
+    peak_tilt_error_deg: number;
+    rms_tilt_error_deg: number;
+    final_yaw_error_deg: number;
+    learnt_gyro_bias_deg_s: number[];
+  };
+  position: {
+    peak_error_mm: number;
+    final_error_mm: number;
+    final_error_xy_mm: number;
+    final_error_z_mm: number;
+    true_travel_mm: number;
+    estimated_travel_mm: number;
+  };
+  velocity: { rms_error_mm_s: number; peak_error_mm_s: number };
+  contact: { threshold_n: number; agreement: number; per_foot_agreement: number[] };
+  accelerometer_gated_steps: number;
+  steps: number;
+  series: {
+    time_s: number[];
+    true_base_mm: number[][];
+    estimated_base_mm: number[][];
+    tilt_error_deg: number[];
+    position_error_mm: number[];
+    foot_force_n: number[][];
+    foot_down: boolean[][];
+  };
+  ros2_bag: SensorBag | null;
+}
+
+/** The sole pad law robotics.sole_pad measured with the contact FEM, as stand and walk report it. */
+export interface SoleLawDoc {
+  form: string;
+  a_n_per_mm: number;
+  b_n_per_mm2: number;
+  fit_max_error: number;
+  valid_to_depth_mm: number;
+  damping_n_s_per_m: number;
+}
+
+export interface SolePadSpec {
+  thickness_mm: number;
+  youngs_modulus_mpa: number;
+  poisson_ratio: number;
+  damping_ratio: number;
+}
+
+/** robotics.sole_pad: how hard a sole pad under the feet pushes back, from FEM. */
+export interface SolePad {
+  schema: "formamech.sole-pad-v1";
+  robot: string;
+  robot_file?: string;
+  model_sha256: string;
+  receipt_sha256: string;
+  sole_file: string;
+  material_source: string;
+  pad: SolePadSpec;
+  patch_mm: number[];
+  feet: string[];
+  points_per_foot: number;
+  mass_kg: number;
+  fem: {
+    capability: string;
+    element: string;
+    floor: string;
+    cases: { depth_mm: number; force_n: number; peak_von_mises_mpa: number; fem_wall_time_s: number }[];
+    fem_solves: number;
+    wall_time_s: number;
+  };
+  law: SoleLawDoc;
+  one_foot_load_n: number;
+  one_foot_sink_mm: number;
+  stiffness_at_load_n_per_mm: number;
+  confinement_factor: number;
   scope: string;
 }
 
@@ -600,6 +997,9 @@ export const isRobotMount = (r: unknown): r is RobotMount => hasSchema(r, "forma
 export const isRobotReach = (r: unknown): r is RobotReach => hasSchema(r, "formamech.robot-reach-run-v1");
 export const isRobotMpc = (r: unknown): r is RobotMpc => hasSchema(r, "formamech.robot-mpc-run-v1");
 export const isRobotGrip = (r: unknown): r is RobotGrip => hasSchema(r, "formamech.robot-grasp-check-v1");
+export const isHumanoidStand = (r: unknown): r is HumanoidStand => hasSchema(r, "formamech.humanoid-stand-v1");
+export const isHumanoidWalk = (r: unknown): r is HumanoidWalk => hasSchema(r, "formamech.humanoid-walk-v1");
+export const isSolePad = (r: unknown): r is SolePad => hasSchema(r, "formamech.sole-pad-v1");
 
 /** The robot's joint segments projected onto one plane: pairs of 2D points per segment. */
 export function projectSegments(drawing: RobotDrawing, a: number, b: number): [number, number][][] {

@@ -3,6 +3,7 @@ import { formatNumber } from "../lib/run";
 import {
   type RobotDrawing,
   type RobotGrip,
+  type RobotGripTwist,
   type RobotImport,
   type RobotLoop,
   type RobotMount,
@@ -16,6 +17,7 @@ import {
   viewBounds,
 } from "../lib/robotics";
 import { MultiLineChart } from "./MultiLineChart";
+import { RobotLinkPicker, RobotScene } from "./RobotScene";
 
 const JOINT_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)", "var(--ink-muted)"];
 const jointColor = (k: number) => JOINT_COLORS[k % JOINT_COLORS.length] ?? "var(--ink-muted)";
@@ -185,7 +187,7 @@ export function RobotImportView({ result }: { result: RobotImport }) {
             />
           ) : null}
         </div>
-        <RobotFigure layers={[{ drawing: result.home_drawing, style: "pose" }]} label="the robot at its home pose" />
+        <RobotLinkPicker result={result} />
         <table className="table" aria-label="Joints of the robot">
           <thead>
             <tr>
@@ -305,7 +307,12 @@ export function RobotPoseView({ result }: { result: RobotPose }) {
           />
           <SelfCollisionStat sc={result.self_collision} />
         </div>
-        <RobotFigure layers={[{ drawing: result.drawing, style: "pose" }]} label="the robot at this pose" />
+        <RobotScene
+          drawing={result.drawing}
+          robotFile={result.robot_file}
+          modelSha={result.robot_file_model_sha256 ?? result.model_sha256}
+          label="the robot at this pose"
+        />
         <table className="table" aria-label="Joints at this pose">
           <thead>
             <tr>
@@ -761,6 +768,27 @@ function GripPadView({ grip }: { grip: RobotGrip }) {
 }
 
 /** Will the robot hold the object: friction at every contact, the squeeze needed, joint torques. */
+/** The twist an off-centre object puts on a two-contact pinch, against what the fingertip pads hold. */
+function TwistStat({ twist }: { twist: Extract<RobotGripTwist, { checked: true }> }) {
+  const pads = twist.pads;
+  const value = pads
+    ? `${formatNumber(twist.required_n_mm)} of ${formatNumber(pads.holds_n_mm)} N mm the pads hold`
+    : `${formatNumber(twist.required_n_mm)} N mm, point contacts hold none`;
+  const hint = pads
+    ? `friction over a ${formatNumber(pads.patch_radius_mm)} mm patch on each fingertip (FEM)${
+        !twist.holds && pads.normal_force_to_hold_n !== undefined
+          ? `; about ${formatNumber(pads.normal_force_to_hold_n)} N per pad would hold it`
+          : ""
+      }`
+    : (twist.note ?? "");
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <Stat label="Twist about the line between the fingers" value={<span className="mono">{value}</span>} hint={hint} />
+      <StatusBadge tone={twist.holds ? "ok" : "refused"}>{twist.holds ? "the pinch holds the twist" : "the object swivels"}</StatusBadge>
+    </div>
+  );
+}
+
 export function RobotGripView({ grip }: { grip: RobotGrip }) {
   const jt = grip.joint_torques;
   const worst = grip.contacts[grip.worst_contact];
@@ -819,9 +847,14 @@ export function RobotGripView({ grip }: { grip: RobotGrip }) {
               hint="the contacts do not face each other exactly; the rest pushes the object"
             />
           ) : null}
+          {grip.twist?.checked && grip.twist.required_n_mm > 1e-9 ? <TwistStat twist={grip.twist} /> : null}
         </div>
-        <RobotFigure
-          layers={[{ drawing: grip.drawing, style: "pose" }]}
+        <RobotScene
+          drawing={grip.drawing}
+          robotFile={grip.robot_file}
+          modelSha={grip.robot_file_model_sha256 ?? grip.model_sha256}
+          roles={Object.fromEntries(grip.contacts.map((c) => [c.link, "contact" as const]))}
+          markers={grip.contacts.map((c) => c.position_mm)}
           sphere={{ center_mm: grip.object.center_mm, radius_mm: grip.object.radius_mm }}
           label="the robot and the object it holds"
         />

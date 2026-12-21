@@ -26,6 +26,14 @@ def _harness(tmp_path: Path) -> FormaMechAgentHarness:
     return FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=8))
 
 
+def _walk_harness(tmp_path: Path) -> FormaMechAgentHarness:
+    # One humanoid walk takes about a minute on a free machine and can pass the default
+    # 120 s per-call ceiling on a busy shared CI runner; these tests check the walk, not it.
+    return FormaMechAgentHarness(
+        tmp_path, budget=HarnessBudget(max_fem_solves=8, max_call_wall_time_s=600.0)
+    )
+
+
 def _ok(env: Any) -> dict[str, Any]:
     assert env.ok, env.document().get("error_message")
     assert env.result is not None
@@ -51,6 +59,11 @@ def test_an_imported_robot_is_saved_once_and_every_later_step_uses_it(
     assert saved["model_sha256"] == imported["model_sha256"]
     assert imported["summary"]["dof"] == 6
     assert len(imported["home_drawing"]["segments"]) == 7
+    view = imported["visual"]
+    assert view["visual_file"] == "robots/formamech_demo_arm.visual.json"
+    saved_view = json.loads((tmp_path / view["visual_file"]).read_text())
+    assert saved_view["schema"] == "formamech.robot-visual-v1"
+    assert saved_view["sha256"] == view["sha256"] and view["links_drawn"] == 7
 
     pose = _ok(h.invoke("robotics.robot_pose", {"payload_kg": 1.0}))
     assert pose["model_sha256"] == imported["model_sha256"]
@@ -109,6 +122,19 @@ def test_the_meshed_part_is_mounted_with_its_mass_and_kept_in_the_robot_file(
     pose = _ok(h.invoke("robotics.robot_pose", {}))
     assert pose["drawing"]["mounted_parts"] == ["formamech_part"]
     assert pose["model_sha256"] == mounted["model_sha256"]
+    # The 3D view file gets the part's own surface, in place of the box the model keeps for it.
+    assert mounted["visual_file"] == "robots/formamech_demo_arm.visual.json"
+    visual = json.loads((tmp_path / mounted["visual_file"]).read_text(encoding="utf-8"))
+    part = visual["links"]["formamech_part"][0]
+    assert part["source"] == "mounted part" and part["kind"] == "mesh"
+    corners = [
+        part["vertices_mm"][i : i + 3] for i in range(0, len(part["vertices_mm"]), 3)
+    ]
+    assert max(c[0] for c in corners) - min(c[0] for c in corners) == pytest.approx(
+        100.0
+    )
+    assert "base_link" in visual["links"]
+    assert set(pose["drawing"]["link_rotations"]) == set(pose["drawing"]["links"])
 
 
 def test_mounting_without_a_meshed_part_points_to_the_geometry_page(
@@ -245,6 +271,10 @@ def test_collision_meshes_uploaded_with_the_robot_are_read_and_the_mpc_keeps_it_
     base = next(lk for lk in saved["links"] if lk["name"] == "base")
     assert base["collision"][0]["kind"] == "capsule"
     assert base["collision"][0]["mesh_file"] == "meshes/post.stl"
+    # The 3D view draws the post from the mesh file itself, thinned only if it is large.
+    view = json.loads((tmp_path / imported["visual"]["visual_file"]).read_text())
+    assert imported["visual"]["missing_meshes"] == []
+    assert any(sh["kind"] == "mesh" for sh in view["links"]["base"])
     pose = _ok(h.invoke("robotics.robot_pose", {"joint_positions": [0, -150]}))
     assert pose["self_collision"]["in_collision"] is True
     args = {
@@ -314,6 +344,138 @@ def test_a_grip_is_checked_on_the_saved_robot_and_the_pad_spends_fem_solves(
     small = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=4))
     refused = small.invoke("robotics.robot_grasp_check", {**args, "tactile": True})
     assert not refused.ok and refused.error_code is not None
+
+
+def test_a_humanoid_stands_through_a_push_on_its_own_feet(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+    imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_biped_12dof"}))
+    assert "control.humanoid_stand" in imported["next_steps"]
+    assert page_for("control.humanoid_stand") == "robotics"
+    doc = _ok(
+        h.invoke(
+            "control.humanoid_stand",
+            {
+                "duration_s": 0.3,
+                "push": {"force_n": [80, 0, 0], "start_s": 0.1, "duration_s": 0.05},
+                "compare_stiff_hold": False,
+            },
+        )
+    )
+    assert doc["schema"] == "formamech.humanoid-stand-v1"
+    assert doc["robot_file"] == "robots/formamech_demo_biped.robot.json"
+    assert doc["balance"]["stood"] is True
+    assert doc["push"]["link"] == "pelvis"
+    assert doc["feet"] == ["left_ankle_roll_link", "right_ankle_roll_link"]
+    assert "locked_joints" not in doc  # every joint of the biped is a leg joint
+    assert h.fem_solves_used == 0
+
+    # Holding a joint makes it part of the receipt, against the saved robot's hash.
+    held = _ok(
+        h.invoke(
+            "control.humanoid_stand",
+            {
+                "duration_s": 0.1,
+                "locked_joints": {"left_hip_yaw_joint": 0, "right_hip_yaw_joint": 0},
+                "compare_stiff_hold": False,
+            },
+        )
+    )
+    assert [j["joint"] for j in held["locked_joints"]] == [
+        "left_hip_yaw_joint",
+        "right_hip_yaw_joint",
+    ]
+    assert len(held["joint_names"]) == 10
+    assert held["robot_file_model_sha256"] == imported["model_sha256"]
+
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    arm = h.invoke("control.humanoid_stand", {"duration_s": 0.1})
+    assert not arm.ok and "feet" in (arm.error_message or "")
+
+
+def test_a_humanoid_walks_its_steps_and_the_gait_is_checked_first(
+    tmp_path: Path,
+) -> None:
+    h = _walk_harness(tmp_path)
+    imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_biped_12dof"}))
+    assert "control.humanoid_walk" in imported["next_steps"]
+    assert page_for("control.humanoid_walk") == "robotics"
+    doc = _ok(h.invoke("control.humanoid_walk", {"steps": 2, "step_length_mm": 50}))
+    assert doc["schema"] == "formamech.humanoid-walk-v1"
+    assert doc["robot_file"] == "robots/formamech_demo_biped.robot.json"
+    assert doc["walk"]["walked"] is True
+    assert doc["walk"]["steps_completed"] == 2
+    assert doc["walk"]["distance_m"] == pytest.approx(0.05, abs=0.005)
+    assert doc["gait"]["step_length_mm"] == pytest.approx(50.0)
+    assert doc["safety"]["gate_mm"] == pytest.approx(20.0)
+    assert h.fem_solves_used == 0
+
+    too_deep = h.invoke("control.humanoid_walk", {"steps": 2, "crouch_mm": 400})
+    assert not too_deep.ok and "crouch" in (too_deep.error_message or "")
+    assert too_deep.error_code is not None
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    arm = h.invoke("control.humanoid_walk", {"steps": 2})
+    assert not arm.ok and "feet" in (arm.error_message or "")
+
+
+def test_soft_soles_are_measured_once_and_used_by_the_stand_and_the_walk(
+    tmp_path: Path,
+) -> None:
+    h = _walk_harness(tmp_path)
+    imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_biped_12dof"}))
+    assert "robotics.sole_pad" in imported["next_steps"]
+    assert page_for("robotics.sole_pad") == "robotics"
+    missing = h.invoke(
+        "control.humanoid_stand", {"duration_s": 0.1, "soft_soles": True}
+    )
+    assert not missing.ok and "robotics.sole_pad" in (missing.error_message or "")
+
+    sole = _ok(
+        h.invoke("robotics.sole_pad", {"thickness_mm": 8, "youngs_modulus_mpa": 0.5})
+    )
+    assert sole["schema"] == "formamech.sole-pad-v1"
+    assert sole["sole_file"] == "robots/formamech_demo_biped.sole.json"
+    assert (tmp_path / sole["sole_file"]).is_file()
+    assert sole["material_source"] == "arguments"
+    assert h.fem_solves_used == 4
+
+    stand = _ok(
+        h.invoke(
+            "control.humanoid_stand",
+            {"duration_s": 0.1, "soft_soles": True, "compare_stiff_hold": False},
+        )
+    )
+    assert stand["floor"]["sole"]["receipt_sha256"] == sole["receipt_sha256"]
+    refused = h.invoke(
+        "control.humanoid_walk",
+        {"steps": 2, "sensors": True, "sensor_settings": {"encoder_bits": 4}},
+    )
+    assert not refused.ok
+    walk = _ok(
+        h.invoke(
+            "control.humanoid_walk",
+            {
+                "steps": 2,
+                "soft_soles": True,
+                "sensors": True,
+                "sensor_settings": {"seed": 3},
+            },
+        )
+    )
+    assert walk["walk"]["walked"] is True
+    # The robot's own sensors read the walk; the bag is saved beside the robot.
+    est = walk["state_estimate"]
+    assert est["sensors"]["seed"] == 3
+    assert est["position"]["peak_error_mm"] < 15.0
+    bag = est["ros2_bag"]
+    assert bag["path"] == "robots/formamech_demo_biped.walk_bag"
+    for name in bag["files"]:
+        assert (tmp_path / bag["path"] / name).is_file()
+    assert walk["sole"]["receipt_sha256"] == sole["receipt_sha256"]
+    assert (
+        walk["floor"]["native"]["normal"]
+        == "sole pad law from FEM, as a soft constraint"
+    )
+    assert h.fem_solves_used == 4  # stand and walk reuse the saved law
 
 
 def test_the_soft_finger_self_check_writes_its_run_and_self_model_to_the_project(

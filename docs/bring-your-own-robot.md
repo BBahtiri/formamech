@@ -7,17 +7,20 @@ kinematics, masses and limits, and with the part you designed in FormaMech mount
 
 ## The steps
 
-All six are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
+All nine are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
 CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same code.
 
 | Capability | What it does |
 |---|---|
-| `robotics.import_robot` | Reads a URDF or MJCF file from the project (or the built-in `demo_arm_6dof`) and saves it as `robots/<name>.robot.json` with a SHA-256 hash. |
+| `robotics.import_robot` | Reads a URDF or MJCF file from the project (or the built-in `demo_arm_6dof` or `demo_biped_12dof`) and saves it as `robots/<name>.robot.json` with a SHA-256 hash. |
 | `robotics.robot_pose` | At given joint positions: tool position and orientation, joint limits, singular values of the position Jacobian, the torque each joint needs to hold the arm and a payload against gravity, and the heaviest payload the arm can hold there. |
 | `robotics.mount_part_on_robot` | Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, centre of mass and inertia at the density of the design brief's material (or one you give), and fixes it to a link (default: the tool). The robot file is saved again with the part. With `compliant`, the part's springs from `robotics.part_interface_stiffness` are recorded for the exports. |
 | `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
 | `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. |
 | `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
+| `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
+| `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
+| `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. See [Walking a humanoid](#walking-a-humanoid) and [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it). |
 
 To hand the robot and the part on to MuJoCo, Isaac Sim, Newton or ROS 2 (URDF, MJCF and USD with
 the part's stiffness, and a generated ROS 2 safety node), see
@@ -164,6 +167,26 @@ Change a link's mass in the file MuJoCo reads by a fifth and the paths part by m
 degree, so the check notices a robot computed differently. Agreement is numerical evidence that
 both compute the robot file's dynamics the same way, not a check against the real robot.
 
+## Seeing the robot in 3D and picking links
+
+The import also saves `robots/<name>.visual.json` next to the robot file: each link's drawing
+shapes (box, sphere, cylinder, capsule, ellipsoid) in mm, and each mesh read from beside the robot
+file, inside the project, thinned by vertex clustering to about 60,000 triangles for the whole
+robot (the G1's 383,000 become about 46,000 in under 3 s). A link whose meshes are missing is
+drawn with its collision shapes, and the import result lists the missing files. A part mounted from
+the Geometry page is drawn with its own surface. The thinned meshes are only for looking; the
+clearance checks keep using the collision capsules.
+
+Every result that draws the robot now carries the rotation of each link (`link_rotations` in the
+`drawing`), so the Workbench shows the import, the pose check and the grip check in a 3D view you
+can turn, next to the side and top views. After an import you can pick a link in the 3D view, or in
+the list under it, and
+
+- use it as a grip contact: the grip check's `contacts` are filled in, and
+- hold the joint that moves it: the pose check, reach, MPC and grip check get `locked_joints`,
+  with the joint held at zero (or the nearest end of its range), and their joint-position lists are
+  re-ordered for the joints that still move.
+
 ## Checking a grip
 
 `robotics.robot_grasp_check` answers whether the robot, at a pose, holds an object it touches at
@@ -187,6 +210,19 @@ to tighten in time. The pad material is `pad_youngs_modulus_mpa` and `pad_poisso
 `pad_from_design_brief` the material of the design brief on the Geometry page, for a fingertip pad
 designed in the same project. The pad check spends up to 11 FEM solves and runs as a job.
 
+A pinch between two contacts can also fail by twisting. When the object's centre of mass sits off
+its centre (`object_com_offset_mm`), its weight and acceleration put a twist about the line through
+the two contacts, and point contacts hold no twist about that line at all: the result says so. Soft
+fingertips hold it by friction over their contact patch. With `tactile: true` the same FEM press
+gives each pad's twist capacity, `mu` times the pad's taxel forces at their distance from the
+centre of pressure (summed over the taxel grid, so at its resolution), scaled to each contact's
+normal force as a Hertz contact (capacity growing as `F^(4/3)`). The result compares the twist the
+load needs with what the two pads hold, and gives the normal force per pad that would hold it by
+the same scaling. On the demo arm's gripper with 20 N per finger and a 2 MPa pad, a 0.5 kg object
+whose centre of mass is 30 mm off the line between the fingers needs 147 N mm; the pads, each with
+a 3.7 mm patch, hold 69 N mm, so the object swivels unless each pad presses with about 35 N. With
+three or more contacts the forces themselves can hold a twist, and the check is not made.
+
 On the G1 with both arms forward around a 2 kg box (contacts on `left_rubber_hand` and
 `right_rubber_hand`, 40 N each, `mu` 0.6) each hand uses 41% of its friction limit; the smallest
 squeeze that holds is 16.3 N and 24.5 N is recommended. The busiest joint is the waist pitch at 54%
@@ -200,6 +236,218 @@ is the built-in 18 x 24 x 4 mm brick pressed by a sphere at fixed depth, not the
 fingertip mesh, and its normal force falls a little as it is sheared, so its margin is cautious
 for a hand that keeps its squeeze. These are model numbers from the robot file and the material
 you give, not measurements.
+
+## Standing a humanoid on its own feet
+
+`control.humanoid_stand` gives the base of a humanoid imported with `fix_floating_base` (or the
+built-in `demo_biped_12dof`) its six degrees of freedom back and stands it on the floor
+`z = 0`. The base becomes six virtual joints in front of the robot's own (slides along x, y and z,
+then yaw, pitch and roll; module `piginot.robotics.floating_base`), so the rigid-body algorithms
+run unchanged and the robot's mass is exactly that of the file. Euler angles are singular at a
+pitch of 90 degrees; a run stops as a fall long before. The feet touch the floor at the bottoms of
+their collision spheres, or the lower corners of their collision boxes (`feet` names them; by
+default the two links named like an ankle-roll or foot link). The floor is a spring and damper per
+contact point with smoothed Coulomb friction (`friction_mu`), integrated linearly implicitly with
+the joint damping, so it is stable at the default 2 ms step and a contact that would pull is
+dropped from the step. By default only the legs move: arms, waist and head are held at home, and
+`locked_joints` holds more.
+
+The balance controller (module `piginot.robotics.humanoid_balance`) solves one QP per step for
+the joint accelerations and the floor forces at the contact points, with a small ADMM solver
+(`piginot.robotics.dense_qp`, the OSQP iteration, warm-started). The base rows of the equations of
+motion hold exactly, the motor torques stay inside the effort limits and each floor force inside
+its friction pyramid. The objective keeps the centre of mass over the middle of the feet, the
+pelvis upright, the feet where they stood and the joints near their start. The torques go to the
+plant, whose floor makes its own forces, so the QP is checked against the plant at every step; the
+drives damp each joint towards the velocity the QP planned. The stiff-hold baseline holds every
+joint at its start angle with a stiff PD (300 N m/rad, 10 N m s/rad), the way a robot without a
+balance controller stands.
+
+A run reports a fall the moment the pelvis drops below 60% of its height or tilts past 45
+degrees, a foot slides more than 50 mm or rolls past 20 degrees onto an edge of its sole. Over
+time it records the pelvis position and lean, the centre of mass and how far it is inside the
+support polygon (the footprint of every sole that touches the floor; null while none does), the floor force on each foot, slip and
+torque use. `push` applies a force (N, world axes) to a link for a time window. With
+`mujoco_check` the balance controller runs again with MuJoCo as the plant: the same MJCF as
+`export.robot_model` with the base as six joints, a floor plane and a 5 mm sphere at each contact
+point, MuJoCo's `implicitfast` integrator and elliptic friction cones. The result says whether both
+plants reached the same verdict and how far the pelvis paths drift apart.
+
+On the G1 with arms and waist held (18 coordinates, 35 kg, 8 contact points), the balance
+controller holds it for 2 s with a lean of 0.01 degrees and 0.3 mm of foot slip, while the stiff hold
+leans 6 degrees in the first second because the centre of mass is not over the feet. Through a
+push of 120 N for 0.1 s on the pelvis the balance controller stays up: the lean peaks at 2.2
+degrees and is back to 0.01 degrees at 2 s. The centre of mass comes within 21 mm of the toes and
+the soles rock at most 1.1 degrees. The stiff hold rolls a foot past 20 degrees and
+falls at 1.25 s. MuJoCo reaches the same verdict, with the pelvis paths at most 8 mm apart and 1.3
+mm apart at the end; its softer floor lets the feet slide up to 12 mm where the native floor allows
+0.3 mm. One step takes about 15 ms on one CPU (the QP about 1 ms), so a 2 s run is a background job
+of about 15 s per controller.
+
+The QP leaves out the `dJ qd` terms of its tasks, which are small at standing speeds, and it plans
+with the floor forces it chooses, not the floor's spring, so the plant's forces can differ from the
+planned ones for a step; the run reports what the plant did. Only the contact points touch the
+floor, the links do not collide with each other, there is no joint friction, the native plant
+does not enforce joint ranges (MuJoCo does), and the floor is flat. These are numbers from the robot file, not a validation of the real
+robot's balance.
+
+## Soft soles
+
+A humanoid's feet rarely meet the floor bare: a pad of rubber or foam a few millimetres thick sits
+under the sole. `robotics.sole_pad` (module `piginot.robotics.soft_sole`) measures how hard that pad
+pushes back with the finite-strain contact FEM of the tactile pad (`fem.solve_sdf_contact_3d`,
+quadratic tetrahedra, compressible neo-Hookean, the pad bonded to the foot). Each sole point carries
+an equal patch of the rectangle its foot's points span; a rigid flat floor wider than the patch
+presses it at 2, 5, 10 and 20% of the pad's thickness (4 FEM solves), and `F = a d + b d^2` is
+fitted through the four forces. How stiff a pad is depends on its shape as much as on its material:
+a thin pad of nearly incompressible rubber is held at its faces and cannot bulge, so it is several
+times stiffer than `E A / h`, and the report gives that factor. It also gives how far the pad sinks
+with the robot's whole weight on one foot, and refuses a pad that would compress more than 20%
+there, past what the law is measured to. The damping is `2 zeta sqrt(k m)` for the stated
+`damping_ratio`, with `k` the pad's stiffness at that load and `m` the robot's mass shared over the
+foot's points. The pad's material can come from the design brief (`pad_from_design_brief`).
+
+The law is saved beside the robot (`robots/<name>.sole.json`), and `control.humanoid_stand` and
+`control.humanoid_walk` stand and walk on it with `soft_soles`; a law measured for other feet or
+sole points is refused. On the walk's floor each sole point's normal row becomes the pad's force at
+its depth, linearised over the step, with its damping, as a soft constraint in the impulse QP; the
+result reports how far the floor pressed into the pad at most (`peak_depth_mm`). The stand's spring
+floor takes the pad's secant stiffness at the standing load per point. Only the normal direction
+is soft: the soles grip with Coulomb friction and no tangential give, and the pad's own mass and rate
+dependence are left out. MuJoCo, when it runs, keeps its own contact softness, and its result says so.
+
+On the G1 (35 kg, four points per foot, an 85 x 30 mm patch each), a 6 mm rubber pad at 3 MPa
+sinks 0.035 mm with the whole weight on one foot, at 2489 N/mm per point, 1.9 times stiffer than
+`E A / h`. An 8 mm foam pad at 0.5 MPa sinks 0.30 mm at 302 N/mm, 1.7 times `E A / h`; the four FEM
+solves take about 11 s. On the foam pad the G1 walks the same four 60 mm steps, 180.3 mm, with
+every landing within 1.5 mm of its foothold (9.7 mm on the bare floor), the stance feet sliding 0.18
+mm and the most loaded joint at 66% of its effort limit (its limit on the bare floor); the floor
+presses at most 0.63 mm into the pad.
+
+## Walking a humanoid
+
+`control.humanoid_walk` walks the same robot as `control.humanoid_stand` (module
+`piginot.robotics.humanoid_walk`). It first bends the knees so the pelvis sits `crouch_mm` lower
+(default 8% of the hip height) with the soles flat where they stood: on straight knees the stance
+leg could not shorten to keep the centre of mass level as it passes over the foot. The robot then
+stands for `settle_s` and takes `steps` steps of `step_length_mm`: the first step is one step
+length, the middle ones two, and the last brings the feet together, so the robot ends standing
+`(steps - 1) x step_length_mm` further on. Each step spends `single_support_s` on one foot, with
+`double_support_s` on both feet between steps.
+
+The plan comes first. The zero-moment point (ZMP) reference moves from the middle of the feet to
+the stance foot in each double support and stays under it while the other foot swings. The
+centre-of-mass path that follows it comes from ZMP preview control on the linear inverted
+pendulum (Kajita's cart-table model, looking 1.6 s ahead, with the Riccati equation solved by
+doubling, no solver dependency). The result reports how far the plan's own ZMP strays from the
+reference (`zmp_plan_max_error_mm`).
+
+The balance QP of `control.humanoid_stand` then tracks the plan with three additions. The centre
+of mass is steered by its capture point (divergent component of motion): the controller asks for
+the ZMP that brings the measured capture point back onto the planned one, clipped onto the soles
+that touch the floor, so the centre of mass is only asked for what the feet can push it to. The
+swing foot rises, travels and comes down in overlapping windows of the swing (it moves forward only
+once clear of the floor and is over its foothold before it drops), aiming 0.5 mm into the floor
+so it lands even if it lags its path, and it is planted where it actually touched. A foot's share
+of the weight ramps down over the double support before it lifts and up over the one after it
+lands.
+
+Before each lift-off the step gate checks two things: that the stance sole alone could steer the
+capture point back onto the plan with the ZMP at most `gate_mm` (default 20 mm) past its edge, and
+that the stance foot is flat on the floor. If either fails, the robot does not lift the foot: it
+keeps both feet where they are and balances over them for the rest of the run, and the result says
+`stopped` with the step and the reason. A run that falls anyway is reported as a fall with the
+limits of `control.humanoid_stand`.
+
+The native floor of a walk solves the contact impulses at the sole points as one small convex QP
+per step (module `piginot.robotics.impulse_contact`): no point is pulled, every impulse is inside
+its friction pyramid, and a point in the floor comes back out at a fifth of its depth per step past
+0.2 mm. The spring floor of `control.humanoid_stand` bounces a landing foot; this one does not.
+With `mujoco_check` the same plan and controller walk again with MuJoCo as the plant, and the
+result says whether both walked the same steps and how far apart the pelvis paths are. `payload`
+adds a carried mass (kg) to a link at an offset (mm).
+
+On the built-in `demo_biped_12dof`, two steps of 60 mm walk 59.9 mm on the native floor, with each
+foot landing within 0.3 mm of its planned spot and the stance feet sliding 0.1 mm; MuJoCo walks
+the same two steps, 0.8 mm further, with its softer floor letting the stance feet slide 5.6 mm.
+One step of 2 ms takes 25 to 40 ms on one CPU (the balance QP about 8 ms of it), so a walk is a background job of
+one to three minutes per floor. On the G1 with arms and waist held, four steps of 60 mm
+(35 kg, 8 sole points, 63 mm knee bend) walk 181.6 mm on the native floor at 0.06 m/s: the centre
+of mass stays within 4 mm of its plan, the stance feet slide 0.4 mm and the worst landing is 9.7 mm
+from its planned spot. The most loaded joint reaches its effort limit; the drive damping, which is
+integrated implicitly, goes 0.6% past it for a step. MuJoCo walks the same four steps 1.2 mm
+further, with the pelvis paths at most 6.6 mm apart, landings within 1.1 mm and 21 mm of stance-foot
+slide on its softer floor. The plan's own ZMP is within 6.6 mm of its reference. A faster gait, six
+steps of 100 mm with 0.5 s on one foot and 0.15 s on both, walks 501.7 mm at 0.13 m/s on the
+native floor, with the centre of mass within 11 mm of its plan and the most loaded joint at 83% of
+its limit.
+
+The plan is fixed before the walk: the footsteps do not move when the robot is pushed, so the gate
+stops the walk where a real controller would step to catch itself. The floor is flat and rigid,
+only the sole points touch it, the links do not collide with each other, there is no joint
+friction, and the native plant does not enforce joint ranges (MuJoCo does). These are numbers
+from the robot file, not a validation of the real robot's gait.
+
+## What the robot's own sensors tell it
+
+A simulation knows exactly where the robot is. The real robot does not: it has an IMU in the
+pelvis, an encoder on each joint and, on many humanoids, a six-axis force/torque sensor at each
+ankle, and its controller works from what those read. `control.humanoid_walk` with `sensors` on
+(noise, bias and resolution in `sensor_settings`) reads them at every control step of the walk
+and estimates the robot's state from them alone (module `piginot.robotics.state_estimation`):
+
+* the **IMU** at the base link's origin reads the body angular velocity and the specific force
+  `R^T (a - g)`, with white noise and a constant bias of the given size in a random direction
+  (`seed`);
+* the **encoders** round each joint position to `2 pi / 2^encoder_bits` (prismatic joints to
+  `encoder_linear_resolution_um`), and the joint velocity is the low-pass filtered difference of
+  two readings;
+* the **ankle force/torque sensors** read the floor's push on each foot, summed over its sole
+  points, as force and moment about the foot link's origin in the foot frame, with noise.
+
+The estimator is the kind a humanoid runs on board. Its orientation is a complementary filter
+(Mahony): the gyro integrated, the tilt pulled toward the gravity the accelerometer reads, and the
+gyro bias learnt from that pull. Nothing corrects the heading, so it drifts with the gyro bias
+about the vertical. Its position and velocity come from a Kalman filter driven by the
+accelerometer and corrected by leg odometry: a foot counts as down when its ankle sensor reads
+more than `contact_threshold_fraction` of the robot's weight (default 10%), the filter notes where
+a foot lands, and while it stays down the encoders and the estimated orientation say where the
+pelvis must be relative to it. The estimate starts at the known start pose, at rest.
+
+The result's `state_estimate` reports the largest and average tilt error, the heading drift, the
+pelvis position error at most and at the end, the distance the robot thinks it walked against the
+true one, the velocity error, and how often the ankle sensors called each foot's contact right.
+The estimator is an observer: the walk's controller reads the true state, so the walk is the same
+with sensors on or off. The sensors read the walk on the native floor, not the MuJoCo one. The sensors have no delay, dropouts, temperature drift or dynamics of
+their own.
+
+The readings, the estimate and the truth are saved as a ROS 2 bag beside the robot,
+`robots/<name>.walk_bag` (rosbag2 sqlite3 storage, metadata version 5, the format ROS 2 Humble
+writes and later releases read; module `piginot.robotics.ros2_bag`, standard library only). Its
+topics are standard messages, so `ros2 bag play robots/<name>.walk_bag`, Foxglove and PlotJuggler
+open it without FormaMech:
+
+| Topic | Type | What it holds |
+|---|---|---|
+| `/imu/data` | `sensor_msgs/msg/Imu` | gyro and accelerometer in the IMU link's frame, orientation marked unknown (REP 145) |
+| `/joint_states` | `sensor_msgs/msg/JointState` | encoder positions and velocities, and the torque the drives applied |
+| `/ft/<foot link>` | `geometry_msgs/msg/WrenchStamped` | each ankle force/torque sensor in its foot frame |
+| `/odometry/estimate` | `nav_msgs/msg/Odometry` | the estimator's pelvis pose and twist, `odom` to the IMU link |
+| `/odometry/ground_truth` | `nav_msgs/msg/Odometry` | the simulation's true pelvis pose and twist |
+
+Time stamps are simulation time from 0. A bag the walk wrote before is replaced; a file of your own
+in that directory makes the walk refuse rather than delete it. The Workbench shows the errors, the
+estimate against the truth over time and where the bag is under the walk's result.
+
+With the default sensors (gyro noise 0.1 deg/s and bias 0.2 deg/s, accelerometer noise
+0.02 m/s^2 and bias 0.05 m/s^2, 14-bit encoders, 1 N of force/torque noise), the demo biped's two
+steps keep the tilt estimate within 0.25 deg and the pelvis within 3.7 mm of the truth, and the
+ankle sensors call contact right 97.7% of the time; the misses are the few steps around each
+touchdown and lift-off where the foot carries less than the threshold. On the G1 with arms and waist
+held, the four 60 mm steps keep the tilt within 0.33 deg and the pelvis within 6.3 mm; the robot
+thinks its pelvis moved 164.5 mm where it moved 167.7 mm, and its heading drifts 1.1 deg, the gyro
+bias about the vertical over the 5.7 s walk. The bag holds 17,100 messages, and an independent
+rosbag2 reader (`rosbags`, not a FormaMech dependency) reads every topic back.
 
 ## How it is computed
 

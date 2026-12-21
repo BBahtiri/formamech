@@ -2,11 +2,12 @@ import Form from "@rjsf/core";
 import type { IconButtonProps, RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../api/client";
 import type { CapabilityDoc, Envelope, Job } from "../api/types";
 import { Button, Spinner } from "../kit";
 import { useActiveJob } from "../lib/queries";
+import type { FormPatch } from "../lib/robotSelection";
 import { runsAsJob } from "../lib/run";
 import { labelledUiSchema } from "../lib/schemaLabels";
 import { ProjectFileWidget, pathUiSchema } from "./ProjectFileWidget";
@@ -41,12 +42,20 @@ export interface RunnerProps {
   /** Called with the form data just before a run starts, so a page can remember what the run was given. */
   onSubmit?: (data: Record<string, unknown>) => void;
   runLabel?: string;
+  /** A change the page asks the form to take on, applied on mount and whenever its version changes. */
+  patch?: FormPatch;
 }
 
 /** Schema-generated form with Run and Dry run, used by every capability page. */
-export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runLabel }: RunnerProps) {
+export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runLabel, patch }: RunnerProps) {
   const qc = useQueryClient();
-  const [formData, setFormData] = useState<Record<string, unknown>>(initial ?? {});
+  const [formData, setFormData] = useState<Record<string, unknown>>(() => (patch ? patch.apply(initial ?? {}) : (initial ?? {})));
+  const patchVersion = useRef(patch?.version ?? 0);
+  useEffect(() => {
+    if (!patch || patch.version === patchVersion.current) return;
+    patchVersion.current = patch.version;
+    setFormData((prev) => patch.apply(prev));
+  }, [patch]);
   const [intent, setIntent] = useState<"run" | "dry">("run");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

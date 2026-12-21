@@ -541,6 +541,7 @@
   ],
   "schema": "formamech.robot-mounted-part-v1",
   "scope": "Rigid mass properties of the meshed part at a uniform density. The part is treated as rigid on the robot; its compliance is not part of the robot dynamics. Its elastic mount (FEM interface stiffness as six springs at the elastic centre) is recorded for the URDF, MJCF and USD exports.",
+  "visual_file": "robots/formamech_demo_arm.visual.json",
   "volume_mm3": 5760.000000000001,
   "workspace_dir": "study_3d"
  },
