@@ -14,7 +14,7 @@ Every surface goes through `FormaMechAgentHarness.invoke`
 machine, the FEM-solve, training-epoch and DOF budgets and the CloakFEM mesh
 circuit breaker, runs the capability in a workspace-sandboxed context and
 appends a SHA-256 receipt to `.formamech-agent/ledger.jsonl`. The capability
-registry (`src/piginot/harness/domains/__init__.py`) holds 111 capabilities and
+registry (`src/piginot/harness/domains/__init__.py`) holds 116 capabilities and
 imports each engine package only when one of its capabilities runs. Workbench
 background jobs run `formamech agent invoke` in a child process, one at a time
 per project. Every client (the Workbench, its jobs, the MCP server, the CLI) joins
@@ -40,7 +40,7 @@ source lines behind it:
 self-contained HTML. Their sources are the `*.archify.json` files next to them,
 pinned to the commit they were traced from.
 
-## 1. Lineage from `PI-GINOT-DogBone` to FormaMech `v0.2.0.dev0`
+## 1. Lineage from `PI-GINOT-DogBone` to FormaMech `v0.4.0`
 
 FormaMech descends from the data-free geometry-informed neural operator lineage
 introduced in `PI-GINOT-DogBone` (A. Dean & B. Bahtiri, *PI-GINOT: Data-free
@@ -48,7 +48,7 @@ geometry-informed neural operator learning for finite-strain hyperelasticity on
 parametric DogBone specimens*, arXiv:2607.23299) and its companion `PI-GINOT`
 energy-form study (see [upstream sources](adr/upstream-sources.md)).
 
-| Dimension | `PI-GINOT-DogBone` Baseline | FormaMech (`v0.2.0.dev0`) |
+| Dimension | `PI-GINOT-DogBone` Baseline | FormaMech (`v0.4.0`) |
 | --- | --- | --- |
 | **Domain / Physics** | Finite-strain compressible Neo-Hookean hyperelasticity in 2D plane stress (solid mechanics; zero CFD) | Finite-strain solid mechanics (zero CFD): isotropic & fibre-reinforced hyperelasticity (Neo-Hookean, Mooney–Rivlin, Yeoh, Gent, HGO, GOH, custom symbolic strain-energy formulas) and stateful generalized-Maxwell viscoelasticity |
 | **Physics Loss** | Strong-form reference equilibrium `Div(P) = 0`, traction-free residuals `P N = 0`, symmetry residuals, `det(F)` barrier, and integral axial force consistency | Both strong/weak equilibrium (`piginot.objectives.equilibrium`) and served **Deep Ritz / total potential energy** (`piginot.objectives.energy`, `pi-ginot-energy-parametric-film-v1`) + **P1 hierarchical `M0 -> M1` energy** (`piginot.objectives.hierarchical_energy`) using redrawn stratified triangle quadrature and deterministic Dunavant rules with `relu(J_min - J)^2` barrier |

@@ -17,7 +17,7 @@ from formamech.export import (
     export_bundle_to_fmu,
 )
 from formamech.mcp_server import (
-    MCP_PROTOCOL_VERSION,
+    LEGACY_PROTOCOL_VERSIONS,
     FormaMechMcpServer,
     ResourceLimitError,
     SandboxViolationError,
@@ -88,7 +88,8 @@ def test_mcp_server_jsonrpc_tools_sandbox_and_dof_limits(tmp_path: Path) -> None
     server.serve_stdio(stdin=io.StringIO(req_lines + "\n"), stdout=out_buf)
     responses = [json.loads(line) for line in out_buf.getvalue().splitlines() if line]
     assert len(responses) == 3  # notification produces no response
-    assert responses[0]["result"]["protocolVersion"] == MCP_PROTOCOL_VERSION
+    # No version requested: the newest legacy (initialize-based) revision.
+    assert responses[0]["result"]["protocolVersion"] == LEGACY_PROTOCOL_VERSIONS[0]
     assert responses[1]["result"] == {}
     tool_names = {t["name"] for t in responses[2]["result"]["tools"]}
     assert tool_names == {

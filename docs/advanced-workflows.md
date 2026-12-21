@@ -294,6 +294,32 @@ formamech cad parametric-3d red-team runs/p3d --propose '[{"lx": 16, "ly": 10, "
 formamech cad parametric-3d predict runs/p3d --cad-params p.json --mode certified --error-tolerance 0.1
 ```
 
+- **How far can a fast answer be from FEM?** A `fast` prediction runs no FEM, so on
+  its own it says nothing about its error. `surrogate.calibrate_bands_3d` solves
+  fresh designs inside the envelope with exact FEM (19 by default, one solve each),
+  compares the surrogate's answers and fits split-conformal bands at the coverage you
+  ask (90 % by default): an interval for the peak von Mises stress (Gauss points and
+  nodes), the largest displacement and the compliance, a one-sided conservative peak,
+  and one half-width for the whole von Mises field and one for the whole
+  displacement field, as a fraction of the predicted peak, so every node of the part
+  is covered at once. Designs the surrogate refuses are skipped and replaced, since it
+  never serves them. The bands are written as `error_bands.json` beside the bundle,
+  bound to it by content hash and to their own SHA-256; from then on every `fast` or
+  checked answer of `surrogate.predict_parametric_3d` carries `error_bands`, and the
+  Workbench shows them under the result (calibrate them under **Error bands** on the
+  Surrogate page). A refused answer, an exact solve or a fallback to FEM carries none,
+  because the bands describe the surrogate's error, and a file that fails its hash is
+  ignored rather than trusted. At least `c / (1 - c)` designs are needed for coverage
+  `c` (9 at 90 %, 19 at 95 %); fewer is refused with `BANDS_NOT_CALIBRATED`. The
+  coverage is on average over designs drawn inside the envelope that the surrogate
+  answers, against the reference solver named in the file. In the tests, bands
+  calibrated on 19 designs at 90 % covered 18 of 19 fresh designs for both fields.
+  This is numerical agreement with the FEM model, not experimental validation.
+
+```text
+formamech agent invoke surrogate.calibrate_bands_3d --workspace . --args-json '{"bundle_dir": "runs/p3d", "coverage": 0.9}'
+```
+
 ## VVUQ Nonlinear Benchmark Suite (Levels 1–4)
 
 Run the backend-agnostic ASME V&V 10 / NAFEMS nonlinear benchmark suite

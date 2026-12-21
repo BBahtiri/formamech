@@ -215,6 +215,14 @@ def test_external_qualification_dossier_cli_harness_mcp_and_tamper_detection(
     assert dossier.granted_claim_level is ClaimLevel.HOLDOUT_VERIFIED
     assert dossier.amortization is not None
     assert dossier.amortization.break_even_queries is not None
+    # N* counts the holdout queries the check sends back to FEM.
+    fb = dossier.picp_holdout.fallback_rate
+    assert dossier.amortization.fem_fallback_rate == fb
+    assert dossier.amortization.break_even_queries == pytest.approx(
+        (120.0 + dossier.amortization.calibration_cases * 12.0)
+        / ((1.0 - fb) * 12.0 - 0.01),
+        rel=1e-12,
+    )
     assert (
         dossier.epistemic_assurance["6_regulatory_certification"]["certified"] is False
     )

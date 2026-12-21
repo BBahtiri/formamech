@@ -577,6 +577,13 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             None if "error_tolerance" not in args else float(args["error_tolerance"]),
             fences_unknown=fences_unknown,
         )
+        from piginot.training.parametric_3d_bands import (
+            bands_for_answer,
+            qoi_record_from,
+            read_error_bands,
+        )
+
+        bands_doc, bands_why = read_error_bands(bdir, bundle_hash=bundle.bundle_hash)
         rep = predict_parametric_3d(
             bundle,
             params,
@@ -586,6 +593,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             escalate=bool(args.get("escalate", True)),
             dwr_tolerance=tolerance,
             escalate_because=escalate_because,
+            conformal_record=None if bands_doc is None else qoi_record_from(bands_doc),
         )
         ctx.set_receipt(rep.report_hash)
         snap_stats = (
@@ -606,6 +614,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             "earned_claim_level": earned,
             "red_team_fence": fence,
             "red_team_note": red_team_note,
+            "error_bands": bands_for_answer(bands_doc, bands_why, rep),
             **(
                 {"error_tolerance_source": tolerance_source}
                 if mode == "certified"
@@ -1806,6 +1815,15 @@ def _register_run2_reuse_economics(reg: CapabilityRegistry) -> None:
                                 "type": "number",
                                 "minimum": 0,
                                 "maximum": 1,
+                            },
+                            "fem_fallback_rate": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1,
+                                "description": (
+                                    "Fraction of served predictions their check sends "
+                                    "back to FEM; each pays the prediction and one solve."
+                                ),
                             },
                         },
                         "additionalProperties": False,

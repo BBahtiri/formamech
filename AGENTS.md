@@ -4,10 +4,13 @@ FormaMech is a pure-MIT, cryptographically verified solid mechanics and physics-
 
 ## 1. Quickest Entry Points for Agents
 
-### Option A — Model Context Protocol (MCP 2024-11-05 over stdio)
+### Option A — Model Context Protocol (MCP 2026-07-28; 2025-11-25 to 2024-11-05 negotiated; stdio or HTTP)
 ```bash
 formamech mcp serve --workspace /path/to/workspace --max-dofs 150000
+# or over Streamable HTTP; prints a bearer token (or set FORMAMECH_MCP_TOKEN)
+formamech mcp serve --workspace /path/to/workspace --transport http
 ```
+- **HTTP:** send `Authorization: Bearer <token>` and `Content-Type: application/json` to `POST /mcp`; requests from an unlisted browser `Origin` or `Host` get `403`.
 - **Tools:** 18 tools including `discover_capabilities`, `describe_capability`, `invoke_capability`, `session_status`, `describe_state_machines`, plus direct CAD/FEM/optimization/verification tools.
 - **Resources:** `formamech://capabilities`, `formamech://state-machines`, `formamech://session/status`, `formamech://session/ledger`, `formamech://workspace/tree`, `formamech://artifact/{relpath}`.
 - **Prompts:** `cad-to-verified-surrogate`, `multiphysics-3d-audit`, `experimental-vv10-calibration`, `generative-lightweighting`, `diagnose-refusal-or-ood`, `red-team-surrogate` (Claude runs it through MCP in `examples/claude_red_team`), `requirements-to-closed-task` (a requirement contract that closes only on receipts; see `docs/requirement-contracts.md`).
