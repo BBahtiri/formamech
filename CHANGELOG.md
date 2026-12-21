@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed (the docs state what the code does)
+
+- **One capability count, read from the registry.** The README said 84 capabilities in one place and 111 in another, and the architecture page and diagram repeated both. They now say 115, the number `build_default_registry()` registers (built-in only; plugins add their own). New `scripts/sync_doc_facts.py` rewrites the count, the per-domain counts and the list of domain registrars in the README, `docs/architecture.md` and the architecture diagram (`.archify.json`, `.html`, both SVGs), and the release in the user guide and the architecture page, from the code and `pyproject.toml`. `tests/test_doc_facts.py` fails when any of them is out of date, so a new capability cannot leave the docs behind.
+- **The user guide and the architecture page name the current release.** They said `0.2.0.dev0`; they now say `0.4.0`. The guide's two section headings that named `0.2.0.dev` now say the features were added in `0.2.0.dev0`.
+- **Deformable-to-deformable and self-contact: one status everywhere.** The README called it outside the verified interface while `docs/limitations.md` listed the same IPC module as numerically verified. The limitations table now has its own row for it, *Implemented, not verified (library only)*, with what the tests check (barrier derivatives, CCD tunneling, zero interpenetration and friction on two blocks) and what is missing (no analytical comparison such as Hertz, no capability or Workbench page, no self-contact test of its own). The README says the same. Rigid-to-deformable SDF contact keeps its *Numerically Verified* row.
+- **Track IDs mapped to releases.** The README's capability map has a table of which package release first shipped each family of track IDs (`S1`–`S29`, `P1`–`P6`, `Q1`, `J2`, `V3`–`V7`, `P1-A`–`P2-D`, `Phase 0`–`Phase 3`). The V3 and V4 track guides no longer carry `(v0.3)` and `(v0.4)` in their titles, which read as package versions.
+- **Release dates.** `0.3.0` was tagged and published on 2026-12-06, not 2026-12-04. `0.4.0` keeps its tag date and notes that it reached PyPI on 2026-12-16.
 ### Fixed (a checked surrogate answer falls back to FEM)
 
 - **A `certified` 3D answer now falls back to exact FEM on its own error estimate.** `predict_parametric_3d` never passed a tolerance to its DWR estimate and never escalated by default, so a checked answer was served whatever its estimates said. Certified mode now escalates by default when any relative estimate (compliance, strain energy, smoothed peak von Mises, or the one-step displacement change) exceeds the tolerance, when the state is folded or unstable, when a regime guard fails, when the design lies inside a red-team fence, or when the bundle's `red_team.json` cannot be trusted (its fences are then unknown). A fast answer whose regime guard fails is now always refused, since it has no FEM to fall back on. The tolerance defaults to 25 % (`DEFAULT_CERTIFIED_ERROR_TOLERANCE`, the same as qualification and the red team); the harness and the CLI use the bundle's red-team tolerance when there is one (`certified_check_policy`). The report carries `error_tolerance` and `escalation_reason`, the DWR document `worst_relative_estimate` and `worst_quantity`, and the reason names the quantity over tolerance.
@@ -16,6 +23,12 @@ All notable changes to this project are recorded here. The format follows
 ### Changed (faster humanoid stand and walk)
 
 - **The humanoid walk and stand run about three times faster, with the same results.** The kinematics and dynamics of `piginot.robotics.rigid_body` now treat all joints at once: one batched Rodrigues turn for every hinge instead of one per joint, the cross-product matrices from a fixed linear map, the contact and CoM Jacobians of all points in one pass, the composite-rigid-body mass matrix carrying each subtree's forces up together, and the recursive Newton-Euler pass on column vectors. `KinematicTree.body_poses` remembers the poses of the last configuration, so the contact points, CoM and feet of one state walk the tree once (a configuration that needs gradients is always computed afresh). The ADMM solver in `piginot.robotics.dense_qp` solves with the Cholesky factor by triangular solves instead of two dense solves per iteration. On a 4-core machine the 2-step walk on `demo_biped_12dof` went from 73 to 100 s to 27 to 31 s, and `control.humanoid_stand` from about 65 s to 17 s, well inside the 120 s per-call limit. The walk's distance, landings, CoM error, slip, foot tilt and torque use are identical to the reported digits, and the kinematics and dynamics agree with the previous code to 3e-13.
+
+### Added (replay a sensor log over time)
+
+- **Read every moment of a logged run with the Sensor Twin.** New capability `identify.replay_sensor_log_3d` (module `piginot.identify.replay`) takes a log CSV (fibre interrogator, gauge amplifier) and the sensor layout already on the twin, and reads each moment on one FEM factorization with the part's calibration. Each moment is `IDENTIFIED`, `AMBIGUOUS` or `REFUSED`, with the reason; refused moments carry no loads. Outputs `identification/sensor_log_replay.json` (receipt), `sensor_log_replay.csv` (loads over time with 90% bands) and `sensor_log_replay_peak_readings.csv`, the highest-stress moment as a gauge table that `identify.reconstruct_from_sensors_3d` takes as is, and from there the design brief and the certified part check.
+- **Workbench.** Validate → Sensor readings of a part → *Have a log over time?*: load over time with its 90% band against the load-cell columns, peak von Mises with its 5–95% band, a verdict strip, refused moments with their reasons, CSV download and *Reconstruct the highest-stress moment*.
+- Scope: each moment is read on its own, with no dynamics and no smoothing; load-cell agreement is a check of the twin on that log, not experimental validation. On a simulated cantilever log (ramp to 500 N, one gap, two gauges coming loose) 38 of 41 moments are identified, the loose-gauge moment is refused and the loaded moments read 500 N within 3%. See [Replay a log over time](docs/identify-from-sensors-and-words.md#replay-a-log-over-time).
 
 ### Added (your part as a flexible body)
 
@@ -305,6 +318,8 @@ All notable changes to this project are recorded here. The format follows
 
 ## [0.4.0] - 2026-12-06
 
+Tagged 2026-12-06; published to PyPI 2026-12-16.
+
 FormaMech 2.0 architecture release delivering Phases 0–3 across all six layers (`L0–L5`): universal `.fmb` v2.0 proof-carrying containers, whole-field NFCP + 3D CRE, 5-primitive Sensitivity MCP Oracle + Streamable HTTP transport, standalone WebGPU Studio, SE(3)-invariant Canonical Region Graph + CANTO NURBS + Maxwell $H(\mathrm{div})$ stress head, unified `L0/L1/L2` Continuous Precision Dial + HINTS/FPNO + ADR-204 immutable continual loop, zero-FEM EUCLID + Bayesian PANN discovery, heap-free C99 / native FMI 3.0 / eFMI edge export, 1 kHz HOCBF + globally $C^2$ smooth contact, Federated FormaHub CLI, and optional Reduced-Basis IBP/CROWN plugin.
 
 ### Added
@@ -329,7 +344,7 @@ FormaMech 2.0 architecture release delivering Phases 0–3 across all six layers
   - Isolated optional MIT Reduced-Basis IBP/CROWN verifier plugin (`plugins/formamech-crown/`, ADR-205).
   - Reproducible dual-purpose open-data validation & showcase gates across Phases 0–3 (`benchmarks/phase_suites/phase_{0,1,2,3}/`).
 
-## [0.3.0] - 2026-12-04
+## [0.3.0] - 2026-12-06
 
 Consolidation, licensing compliance, deterministic certification, GPU FEM, and operational hardening release consolidating the `v0.3`–`v0.7` 3D/multiphysics/robotics/agent tracks, Tracks 2–4 real-world validation & stateful/IPC/Warp couplers, and Phase 1–2 strategic upgrades.
 
