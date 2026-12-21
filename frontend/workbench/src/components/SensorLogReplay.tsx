@@ -38,6 +38,55 @@ export interface ReplayReference {
   series: { t_s: number; measured_n: number | null; identified_n: number | null }[];
 }
 
+export type TrackVerdict = "TRACKED" | "TRACKED_WITHOUT" | "REFUSED" | "NO_READING";
+
+export interface TrackFrame {
+  row: number;
+  t_s: number;
+  verdict: TrackVerdict;
+  reason: string | null;
+  left_out: string[];
+  loads: ReplayLoad[];
+  filtered_magnitude_n: Record<string, number>;
+  peak_von_mises_mpa: number | null;
+}
+
+export interface ChannelFault {
+  sensor_id: string;
+  moments_left_out: number;
+  first_t_s: number;
+  last_t_s: number;
+  persistent: boolean;
+}
+
+export interface TrackingDoc {
+  schema: "formamech.sensor-load-tracking-v1";
+  status: "TRACKED" | "INCONSISTENT" | "REFUSED" | "STOPPED";
+  reason: string | null;
+  epistemic_scope: string;
+  explanation?: { hypothesis_id: string; label: string; moments_choosing_it: number; moments_identified: number };
+  rows_tracked?: number;
+  rows_in_window?: number;
+  summary?: {
+    moments: number;
+    verdicts: Partial<Record<TrackVerdict, number>>;
+    rate_share_per_step: number;
+    consistency: {
+      moments_tested: number;
+      share_above_97_5: number;
+      share_below_2_5: number;
+      consistent: boolean;
+      conservative: boolean;
+      biased_channels: { sensor_id?: string; mean_standardized_innovation: number }[];
+    };
+    channel_faults: ChannelFault[];
+    highest_peak_von_mises?: { t_s: number; mean: number; p05: number; p95: number };
+  };
+  references?: ReplayReference[];
+  frames?: TrackFrame[];
+  csv_path?: string;
+}
+
 export interface ReplayDoc {
   schema: "formamech.sensor-log-replay-v1";
   frames: ReplayFrame[];
@@ -58,6 +107,8 @@ export interface ReplayDoc {
   epistemic_scope: string;
   receipt_sha256: string;
   note: string;
+  /** Present when the replay was asked to track the loads across the log. */
+  tracking?: TrackingDoc;
 }
 
 export function isReplay(r: unknown): r is ReplayDoc {
@@ -65,13 +116,28 @@ export function isReplay(r: unknown): r is ReplayDoc {
 }
 
 const fmt = (v: number, digits = 4) => formatNumber(+v.toPrecision(digits));
+const pct = (v: number) => `${(100 * v).toFixed(1)}%`;
 
 /** Verdict colours pair with the legend text and the data table; colour alone never carries the meaning. */
-export const VERDICT_STRIP: Record<ReplayVerdict, { label: string; color: string }> = {
-  IDENTIFIED: { label: "identified", color: "var(--success)" },
+export interface StripStyle {
+  label: string;
+  color: string;
+  opacity?: number;
+}
+
+export const VERDICT_STRIP: Record<ReplayVerdict, StripStyle> = {
+  IDENTIFIED: { label: "identified", color: "var(--success)", opacity: 0.55 },
   AMBIGUOUS: { label: "ambiguous", color: "var(--warning)" },
   REFUSED: { label: "refused", color: "var(--danger)" },
   GAP: { label: "gap in the log", color: "var(--ink-subtle)" },
+};
+
+/** Verdicts of the tracked log on the same strip; colour pairs with the legend and the table. */
+export const TRACK_STRIP: Record<TrackVerdict, StripStyle> = {
+  TRACKED: { label: "tracked", color: "var(--success)", opacity: 0.55 },
+  TRACKED_WITHOUT: { label: "tracked, a gauge left out", color: "var(--warning)" },
+  REFUSED: { label: "refused", color: "var(--danger)" },
+  NO_READING: { label: "no reading", color: "var(--ink-subtle)" },
 };
 
 /** Badge for the whole log: every moment identified, some, or none. */
@@ -117,17 +183,20 @@ function TimeChart({
   t,
   series,
   verdicts,
+  strip = VERDICT_STRIP,
   xLabel,
   yLabel,
   ariaLabel,
 }: {
   t: number[];
   series: BandSeries[];
-  verdicts: ReplayVerdict[];
+  verdicts: string[];
+  strip?: Record<string, StripStyle>;
   xLabel: string;
   yLabel: string;
   ariaLabel: string;
 }) {
+  const styleOf = (v: string | undefined): StripStyle => strip[v ?? ""] ?? { label: v ?? "", color: "var(--ink-subtle)" };
   const ys = series.flatMap((s) => [...s.y, ...(s.lo ?? []), ...(s.hi ?? [])]).filter((v): v is number => v !== null);
   if (t.length < 2 || ys.length === 0) return null;
   const [lo, hi] = extent([0, ...ys]);
@@ -202,8 +271,8 @@ function TimeChart({
             y={stripY}
             width={Math.max(2 * half, 1)}
             height={STRIP}
-            fill={VERDICT_STRIP[v].color}
-            fillOpacity={v === "IDENTIFIED" ? 0.55 : 1}
+            fill={styleOf(v).color}
+            fillOpacity={styleOf(v).opacity ?? 1}
           />
         ))}
       </svg>
@@ -221,7 +290,7 @@ function TimeChart({
       <ChartData
         caption={ariaLabel}
         columns={[xLabel, "verdict", ...series.map((s) => s.label)]}
-        rows={t.map((tv, i) => [tv, VERDICT_STRIP[verdicts[i] ?? "GAP"].label, ...series.map((s) => s.y[i] ?? "")])}
+        rows={t.map((tv, i) => [tv, styleOf(verdicts[i]).label, ...series.map((s) => s.y[i] ?? "")])}
       />
     </figure>
   );
@@ -236,7 +305,7 @@ function VerdictLegend({ doc }: { doc: ReplayDoc }) {
         return (
           <span key={v} className="row" style={{ gap: 6 }}>
             <svg width="12" height="12" aria-hidden>
-              <rect width="12" height="12" fill={VERDICT_STRIP[v].color} fillOpacity={v === "IDENTIFIED" ? 0.55 : 1} />
+              <rect width="12" height="12" fill={VERDICT_STRIP[v].color} fillOpacity={VERDICT_STRIP[v].opacity ?? 1} />
             </svg>
             <span className="muted">
               {VERDICT_STRIP[v].label}: <span className="mono">{n}</span>
@@ -249,6 +318,168 @@ function VerdictLegend({ doc }: { doc: ReplayDoc }) {
 }
 
 const FACE_COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-5)"];
+
+/** Badge for the tracked log. */
+export function trackingTone(tr: TrackingDoc): { tone: Tone; label: string } {
+  if (tr.status === "TRACKED") return { tone: "heldout", label: "tracked, noise model consistent" };
+  if (tr.status === "INCONSISTENT") return { tone: "fallback", label: "tracked, readings move more than the noise allows" };
+  return { tone: "refused", label: tr.status === "STOPPED" ? "stopped at the time limit" : "not tracked" };
+}
+
+/** The loads tracked across the whole log: smoothed with bands, gauges the fault test left out, and the noise check. */
+export function TrackingResult({ tr, xLabel, faces }: { tr: TrackingDoc; xLabel: string; faces: string[] }) {
+  const [error, setError] = useState<string | null>(null);
+  const tone = trackingTone(tr);
+  const head = (
+    <div className="row spread">
+      <h3 style={{ margin: 0 }}>The loads tracked across the log</h3>
+      <StatusBadge tone={tone.tone}>{tone.label}</StatusBadge>
+    </div>
+  );
+  if (!tr.summary || !tr.frames) {
+    return (
+      <div className="stack" style={{ gap: 8 }}>
+        {head}
+        <p className="muted" style={{ margin: 0 }}>
+          {tr.reason}
+        </p>
+      </div>
+    );
+  }
+  const frames = tr.frames;
+  const s = tr.summary;
+  const t = frames.map((f) => f.t_s);
+  const shown = faces.length > 0 ? faces : [...new Set(frames.flatMap((f) => f.loads.map((l) => l.face_tag)))].slice(0, 3);
+  const series: BandSeries[] = shown.flatMap((face, k) => {
+    const of = (f: TrackFrame) => f.loads.find((l) => l.face_tag === face) ?? null;
+    const color = FACE_COLORS[k] ?? "var(--chart-1)";
+    const out: BandSeries[] = [
+      {
+        label: `${face}, tracked (smoothed)`,
+        color,
+        y: frames.map((f) => (f.verdict === "NO_READING" ? null : (of(f)?.magnitude_n ?? null))),
+        lo: frames.map((f) => of(f)?.magnitude_90_n[0] ?? null),
+        hi: frames.map((f) => of(f)?.magnitude_90_n[1] ?? null),
+      },
+    ];
+    for (const ref of (tr.references ?? []).filter((r) => r.face_tag === face)) {
+      out.push({ label: `${ref.column}, measured`, color, dash: "6 4", y: ref.series.map((p) => p.measured_n) });
+    }
+    return out;
+  });
+  const tracked = (s.verdicts.TRACKED ?? 0) + (s.verdicts.TRACKED_WITHOUT ?? 0);
+  const c = s.consistency;
+  const download = async () => {
+    setError(null);
+    try {
+      if (tr.csv_path) await api.downloadArtifact(tr.csv_path);
+    } catch (e) {
+      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e));
+    }
+  };
+  return (
+    <div className="stack" style={{ gap: 10 }}>
+      {head}
+      <p className="muted" style={{ margin: 0 }}>
+        Every row of the window ({tr.rows_tracked} rows), read together: a Kalman filter and smoother with the explanation
+        the twin chose most ({tr.explanation?.label}), the load-change rate fitted to the log, and a gauge that
+        disagrees with the others left out for that moment.
+      </p>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+        <Stat label="Rows tracked" value={`${tracked} of ${s.moments}`} hint={`${s.verdicts.REFUSED ?? 0} refused`} />
+        <Stat
+          label="Gauges left out"
+          value={`${s.channel_faults.length}`}
+          hint={`${s.verdicts.TRACKED_WITHOUT ?? 0} rows tracked without one`}
+        />
+        <Stat
+          label="Innovations above their 97.5% range"
+          value={pct(c.share_above_97_5)}
+          hint={c.conservative ? "expected 2.5%; many below too: the bands are wider than needed" : "expected 2.5%"}
+        />
+        {(tr.references ?? []).map((r) =>
+          r.rms_error_n === null ? null : (
+            <Stat
+              key={r.column}
+              label={`Tracked against ${r.column}`}
+              value={`${fmt(r.rms_error_n, 3)} N RMS`}
+              hint={`${r.inside_90_band} of ${r.moments_compared} inside the 90% band`}
+            />
+          ),
+        )}
+      </div>
+      <div className="row" style={{ gap: 16, flexWrap: "wrap" }} aria-label="Verdicts of the tracked rows">
+        {(Object.keys(TRACK_STRIP) as TrackVerdict[]).map((v) =>
+          (s.verdicts[v] ?? 0) === 0 && v !== "TRACKED" ? null : (
+            <span key={v} className="row" style={{ gap: 6 }}>
+              <svg width="12" height="12" aria-hidden>
+                <rect width="12" height="12" fill={TRACK_STRIP[v].color} fillOpacity={TRACK_STRIP[v].opacity ?? 1} />
+              </svg>
+              <span className="muted">
+                {TRACK_STRIP[v].label}: <span className="mono">{s.verdicts[v] ?? 0}</span>
+              </span>
+            </span>
+          ),
+        )}
+      </div>
+      {series.length > 0 ? (
+        <TimeChart
+          t={t}
+          series={series}
+          verdicts={frames.map((f) => f.verdict)}
+          strip={TRACK_STRIP}
+          xLabel={xLabel}
+          yLabel="load (N)"
+          ariaLabel="Tracked load over time"
+        />
+      ) : null}
+      {s.channel_faults.length > 0 ? (
+        <table className="table" aria-label="Gauges left out by the fault test">
+          <thead>
+            <tr>
+              <th>Gauge</th>
+              <th>Rows left out</th>
+              <th>First</th>
+              <th>Last</th>
+              <th>Pattern</th>
+            </tr>
+          </thead>
+          <tbody>
+            {s.channel_faults.map((f) => (
+              <tr key={f.sensor_id}>
+                <td className="mono">{f.sensor_id}</td>
+                <td className="mono">{f.moments_left_out}</td>
+                <td className="mono">{fmt(f.first_t_s)}</td>
+                <td className="mono">{fmt(f.last_t_s)}</td>
+                <td>{f.persistent ? "stays off from then on: check its bond and wiring" : "now and then"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      {c.biased_channels.length > 0 ? (
+        <p className="muted" style={{ margin: 0 }}>
+          Systematic offset against the model on{" "}
+          {c.biased_channels.map((b) => b.sensor_id ?? "?").join(", ")}: a calibration with known loads would measure it.
+        </p>
+      ) : null}
+      {tr.reason ? <p className="muted" style={{ margin: 0 }}>{tr.reason}</p> : null}
+      <div className="row">
+        {tr.csv_path ? (
+          <Button variant="secondary" onClick={() => void download()}>
+            Download the tracked loads (CSV)
+          </Button>
+        ) : null}
+        {error ? (
+          <span role="alert" style={{ color: "var(--danger)" }}>
+            {error}
+          </span>
+        ) : null}
+      </div>
+      <EpistemicBanner>{tr.epistemic_scope}</EpistemicBanner>
+    </div>
+  );
+}
 
 /** The log moment by moment: loads with their bands against the load cells, peak stress, and every refusal. */
 export function ReplayResult({ doc, onUsePeak }: { doc: ReplayDoc; onUsePeak?: (path: string) => void }) {
@@ -421,6 +652,7 @@ export function ReplayResult({ doc, onUsePeak }: { doc: ReplayDoc; onUsePeak?: (
           </table>
         </details>
         <EpistemicBanner>{doc.epistemic_scope}</EpistemicBanner>
+        {doc.tracking ? <TrackingResult tr={doc.tracking} xLabel={xLabel} faces={faces} /> : null}
       </div>
     </Card>
   );
@@ -474,6 +706,8 @@ export function SensorLogReplay({
               <>
                 Every moment is read on its own, like one set of readings: the loads with their 90% bands, the peak
                 stress, and a verdict. Refused moments say why. Name load-cell columns under reference loads to compare.
+                Switch on track loads to also read the whole log together: neighbouring moments inform each other and
+                a gauge that comes loose is left out and named.
               </>
             }
             initial={{ workspace_dir: workspace, layout_path: run.layout, log_path: run.log }}
