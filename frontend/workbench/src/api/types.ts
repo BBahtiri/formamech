@@ -39,6 +39,57 @@ export interface Envelope {
   budget: Record<string, unknown>;
 }
 
+/** One input of a planned step (``discover.check_plan``, a dry run's ``inputs``). */
+export interface PlanNeed {
+  kind: string;
+  label: string;
+  status: "present" | "planned" | "stale" | "missing";
+  path: string | null;
+  made_by: string[];
+  reason?: string;
+  from_step?: number;
+}
+
+export interface PlanOutput {
+  kind: string;
+  label: string;
+  path: string;
+}
+
+export interface PlanStepReport {
+  step: number;
+  capability: string | null;
+  status: "ready" | "blocked" | "undeclared" | "unknown_capability" | "invalid_arguments";
+  workspace_dir?: string;
+  argument_error?: string;
+  needs?: PlanNeed[];
+  produces?: PlanOutput[];
+  estimated_fem_solves?: number;
+  estimate_basis?: string;
+  cumulative_fem_solves?: number;
+  budget_ok?: boolean;
+}
+
+export interface PlanCheck {
+  schema: "formamech.plan-check-v1";
+  verdict: "READY" | "BLOCKED" | "UNCHECKED";
+  steps: PlanStepReport[];
+  problems: string[];
+  fem_solves_planned: number;
+  fem_solves_left: number;
+  budget_ok: boolean;
+  scope: string;
+}
+
+/** The ``inputs`` block of a dry run: what the run reads and whether it is there. */
+export interface StepInputs {
+  ready: boolean;
+  workspace_dir: string | null;
+  needs: PlanNeed[];
+  produces: PlanOutput[];
+  problems: string[];
+}
+
 export type JobState = "PENDING" | "RUNNING" | "SUCCEEDED" | "REFUSED" | "FAILED" | "CANCELLED";
 
 export interface Job {

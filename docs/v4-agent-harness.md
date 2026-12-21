@@ -39,6 +39,23 @@ every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
   session lock, linking to the last entry, whoever wrote it. `verify-ledger`, `session_status` and
   `governance.verify_session_ledger` list the lines where an older FormaMech
   started a new chain for a new session (`chain_restarts`).
+* **Declared inputs and outputs, and a plan check:** the capabilities of the main
+  chains (geometry, brief, contract, part check and closure, ranking and adoption,
+  3D FEM, sensors, bushing and the 3D surrogate) declare which project files they
+  read and write (`artifacts` in `discover.describe`). Three things use it:
+  * a dry run lists the step's inputs (`result.inputs`) with `present`, `stale`
+    (made for an older part) or `missing`, and names the capability that makes
+    each missing one;
+  * `discover.check_plan` (also `POST /api/v1/plan/check` in the Workbench API)
+    checks a list of steps in order, counting files the earlier steps will write,
+    and adds up the FEM solves against the budget. It returns `READY`, `BLOCKED`
+    or `UNCHECKED` (a step whose inputs are not declared) and runs nothing;
+  * `allowed_next_actions` adds the declared capabilities whose inputs the step
+    just made, after the hand-written suggestions.
+
+  The Workbench shows the check on Certify (*Before you run*) and on every dry
+  run. It checks that files exist and match the current part, not that their
+  contents are right.
 
 ## 2. Live Solver Oracles, CAD Connectors & Production Serving API (`V4-1`)
 

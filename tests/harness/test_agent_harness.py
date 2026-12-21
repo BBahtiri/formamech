@@ -343,7 +343,7 @@ def test_harness_v4_hardening_mcp_stdio_isolation_budget_self_heal_and_tamper_pr
     reg = h.registry
     for cap_entry in reg.list_capabilities():
         spec, _ = reg.get(cap_entry["name"])
-        for nxt in FormaMechAgentHarness._suggest_next(spec):
+        for nxt in h._suggest_next(spec):
             assert reg.has(nxt), f"_suggest_next recommended unknown capability {nxt!r}"
 
     # 4) dispatch_tool_call returns self-healing refusal on malformed JSON / missing capability

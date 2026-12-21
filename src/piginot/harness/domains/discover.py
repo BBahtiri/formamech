@@ -181,6 +181,60 @@ def _register_discover_capabilities(reg: CapabilityRegistry) -> None:
         _list_backends,
     )
 
+    def _check_plan(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        return ctx.harness.check_plan(list(args["steps"]))
+
+    from piginot.harness.plan import MAX_PLAN_STEPS
+
+    reg.register(
+        CapabilitySpec(
+            name="discover.check_plan",
+            domain=CapabilityDomain.DISCOVER,
+            summary="Check a plan of several capability calls before running any: inputs, arguments, FEM budget.",
+            description=(
+                "Walks the steps in order and reports, for each, whether its arguments pass "
+                "the schema, whether every input it reads (meshed part, design brief, "
+                "requirement contract, part check, sensor readings, bushing twin, surrogate "
+                "bundle and so on) is present in the project, made by an earlier step, "
+                "stale (made for another geometry) or missing, with the capabilities that "
+                "make it, and the FEM solves spent up to that step against the budget left. "
+                "Verdict READY, BLOCKED or UNCHECKED (a step's capability declares no inputs "
+                "and outputs). Solves nothing: call it before a chain such as set brief, "
+                "check part, close contract to find what would fail before paying for it."
+            ),
+            input_schema={
+                "type": "object",
+                "required": ["steps"],
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": MAX_PLAN_STEPS,
+                        "items": {
+                            "type": "object",
+                            "required": ["capability"],
+                            "properties": {
+                                "capability": {"type": "string"},
+                                "arguments": {"type": "object"},
+                            },
+                            "additionalProperties": False,
+                        },
+                        "description": "Capability calls in the order they will run.",
+                    }
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("discovery", "plan", "preflight"),
+            epistemic_scope=(
+                "A check of inputs, arguments and budget only. A READY plan can still be "
+                "refused at run time for what only a run finds, such as a mesh the "
+                "circuit breaker rejects or a solve that does not converge."
+            ),
+        ),
+        _check_plan,
+    )
+
 
 def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all discover capabilities into ``reg``."""

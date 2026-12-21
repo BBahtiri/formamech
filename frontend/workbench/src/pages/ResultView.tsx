@@ -4,11 +4,13 @@ import { api } from "../api/client";
 import type { Envelope } from "../api/types";
 import { Button, Card, ReceiptChip, StatusBadge } from "../kit";
 import { capabilityHref, capabilityLabel } from "../lib/labels";
+import { PlanCheckView, StepInputsView, stepInputsOf } from "../components/PlanCheck";
+import type { PlanCheck } from "../api/types";
 
 /** The one status word of a run: a converged solve says so, everything else completes or is refused. */
 export function outcomeLabel(env: Envelope): string {
   if (!env.ok) return "refused";
-  if (env.dry_run) return "dry run passed";
+  if (env.dry_run) return stepInputsOf(env.result)?.ready === false ? "dry run: inputs missing" : "dry run passed";
   const r = env.result as { converged?: unknown } | null;
   if (r?.converged === false) return "did not converge";
   return r?.converged === true ? "converged" : "completed";
@@ -17,6 +19,16 @@ export function outcomeLabel(env: Envelope): string {
 /** A run that ended without a solution: it is not refused, but nothing downstream should build on it. */
 export function noSolution(env: Envelope): boolean {
   return env.ok && (env.result as { converged?: unknown } | null)?.converged === false;
+}
+
+/** A dry run whose arguments pass but whose inputs are not all in the project. */
+function inputsMissing(env: Envelope): boolean {
+  return env.ok && env.dry_run && stepInputsOf(env.result)?.ready === false;
+}
+
+function planOf(env: Envelope): PlanCheck | null {
+  const r = env.result as Partial<PlanCheck> | null;
+  return env.ok && !env.dry_run && r?.schema === "formamech.plan-check-v1" ? (r as PlanCheck) : null;
 }
 
 /**
@@ -38,7 +50,9 @@ export function ResultView({
       <div className="stack">
         <div className="row spread">
           <div className="row">
-            <StatusBadge tone={!env.ok ? "refused" : noSolution(env) ? "fallback" : "ok"}>{outcomeLabel(env)}</StatusBadge>
+            <StatusBadge tone={!env.ok ? "refused" : noSolution(env) || inputsMissing(env) ? "fallback" : "ok"}>
+              {outcomeLabel(env)}
+            </StatusBadge>
             <span>{capabilityLabel(env.capability)}</span>
             <span className="muted mono">{env.capability}</span>
             <ReceiptChip sha={env.receipt_sha256} />
@@ -65,6 +79,9 @@ export function ResultView({
             ) : null}
           </div>
         ) : null}
+
+        {env.dry_run && stepInputsOf(env.result) ? <StepInputsView inputs={stepInputsOf(env.result)!} /> : null}
+        {planOf(env) ? <PlanCheckView plan={planOf(env)!} /> : null}
 
         {children}
 
