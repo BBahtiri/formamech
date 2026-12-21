@@ -655,7 +655,7 @@ def _tracking_csv(
     hypotheses: Sequence[Any],
     plans: Sequence[Any],
 ) -> str:
-    """Every tracked row: verdict, left-out gauges, smoothed load with its band, filtered load."""
+    """Every tracked row: verdict, left-out sensors, smoothed load with its band, filtered load."""
     import csv
     import io
 
@@ -729,7 +729,7 @@ def _tracking_note(tracking: Mapping[str, Any]) -> str:
     )
     if faults:
         text += (
-            " Gauges left out: "
+            " Sensors left out: "
             + ", ".join(
                 f"{f['sensor_id']} ({f['moments_left_out']} moments"
                 + (", from then on" if f["persistent"] else "")
@@ -1238,7 +1238,7 @@ def _register(reg: CapabilityRegistry) -> None:
                 "description": (
                     "Also track the loads across the whole log with a Kalman filter and "
                     "smoother: neighbouring moments inform each other, the load-change "
-                    "rate is fitted to the log, and a gauge that disagrees with the "
+                    "rate is fitted to the log, and a sensor that disagrees with the "
                     "others is left out for that moment and flagged. Uses the "
                     "explanation the per-moment twin chose most often."
                 ),
@@ -1322,7 +1322,7 @@ def _register(reg: CapabilityRegistry) -> None:
                 "JSON report, a CSV of the loads over time and the readings of the "
                 "highest-stress moment, ready for identify.reconstruct_from_sensors_3d. "
                 "With track_loads, also reads the whole log together (Kalman filter and "
-                "smoother with a fitted load-change rate), leaves out a gauge that "
+                "smoother with a fitted load-change rate), leaves out a sensor that "
                 "disagrees with the others and names it, and checks the noise model."
             ),
             input_schema=_schema,

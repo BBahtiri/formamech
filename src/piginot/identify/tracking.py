@@ -1,8 +1,8 @@
-"""Track the loads of a sensor log over time: Kalman filter, RTS smoother, gauge faults.
+"""Track the loads of a sensor log over time: Kalman filter, RTS smoother, sensor faults.
 
 The per-moment replay (:mod:`piginot.identify.replay`) reads every moment of a
 log on its own. Real logs carry more than that: the load at one moment is close
-to the load at the next, so neighbouring moments inform each other, and a gauge
+to the load at the next, so neighbouring moments inform each other, and a sensor
 that comes loose shows up as a reading that suddenly disagrees with what the
 others predict. This module uses both.
 
@@ -59,7 +59,7 @@ TRACKING_SCOPE: Final = (
     "quasi-statically (no inertia), which holds when the loads change slowly compared "
     "with the part's first natural frequency. Smoothed loads use the whole log, before "
     "and after each moment; filtered loads use only the moments up to it. A refused "
-    "moment or a flagged gauge is a disagreement with the model, not a diagnosis of the "
+    "moment or a flagged sensor is a disagreement with the model, not a diagnosis of the "
     "sensor. Comparing with load cells is a check of the twin on this log, not an "
     "experimental validation."
 )
@@ -503,7 +503,7 @@ def channel_faults(
                 "last_t_s": float(result.times_s[hits[-1]]),
                 "share_after_first": share_after,
                 # Left out at most moments since it first was: it stays off, as a
-                # loose or broken gauge does, rather than one spike.
+                # loose or broken sensor does, rather than one spike.
                 "persistent": share_after >= 0.5 and len(hits) >= 3,
             }
         )
