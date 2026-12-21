@@ -22,6 +22,15 @@ export interface CapabilityDoc extends CapabilitySummary {
   idempotent: boolean;
   version: string;
   input_schema: Record<string, unknown>;
+  /** Unit of each numeric argument by dotted path, from the harness's unit registry. */
+  units?: Record<string, ArgumentUnit>;
+}
+
+export interface ArgumentUnit {
+  unit: string;
+  dimension: string;
+  /** QUDT unit IRI, or null where QUDT has no entry for the unit. */
+  qudt: string | null;
 }
 
 export interface Envelope {

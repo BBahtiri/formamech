@@ -371,6 +371,8 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
                 "the torques to N mm, hashes the file, and returns the duration and the peak force and "
                 "torque with the force and torque magnitudes over time (thinned to 400 points)."
             ),
+            # A dimensionless factor, whatever its name ends in.
+            units={"torque_unit_scale_to_n_mm": None},
             input_schema={
                 "type": "object",
                 "required": ["input_path"],

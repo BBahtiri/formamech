@@ -34,6 +34,7 @@ from piginot.harness.artifacts import (
     producers_of,
 )
 from piginot.harness.registry import validate_json_schema_args
+from piginot.harness.units import coerce_quantities
 
 if TYPE_CHECKING:
     from piginot.harness.contracts import CapabilitySpec
@@ -270,6 +271,9 @@ def check_plan(
             continue
         spec, _ = reg.get(name)
         try:
+            args, _conversions = coerce_quantities(
+                name, spec.input_schema, args, spec.argument_units()
+            )
             validate_json_schema_args(name, spec.input_schema, args)
         except (TypeError, ValueError) as exc:
             report["status"] = "invalid_arguments"

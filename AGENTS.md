@@ -41,7 +41,7 @@ assert env.ok
 2. Call `discover.describe` with `{"name": "<capability>"}` to inspect the exact `input_schema`, `cost_class`, and preconditions.
 3. Optionally pass `dry_run=True` to validate arguments and budget impact before spending FEM solves or training epochs. A dry run of a declared capability also lists its input files (`result.inputs`) and says which are missing or stale.
    For a chain of steps, call `discover.check_plan` with `{"steps": [{"capability": ..., "arguments": {...}}, ...]}`: it checks each step's inputs against the project and the earlier steps, and the FEM solves against the budget, without running anything.
-4. Execute via `invoke_capability`; inspect `ok`, `receipt_sha256`, `artifact_paths`, and `allowed_next_actions`.
+4. Execute via `invoke_capability`; inspect `ok`, `receipt_sha256`, `artifact_paths`, and `allowed_next_actions`. A numeric argument takes a number in the unit its name ends in (`load_n` in N), or a quantity `{"value": 2.5, "unit": "kN"}` that the harness converts; `discover.describe` lists every argument's unit under `units`, and a quantity of the wrong dimension is refused with `UNIT_MISMATCH` before anything runs.
 5. On `ok=False`, read `error_code` and `recovery_hint` — never blindly retry identical invalid inputs.
 
 ## 3. Non-Negotiable Engineering & Repository Invariants

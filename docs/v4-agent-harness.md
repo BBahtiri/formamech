@@ -39,6 +39,19 @@ every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
   session lock, linking to the last entry, whoever wrote it. `verify-ledger`, `session_status` and
   `governance.verify_session_ledger` list the lines where an older FormaMech
   started a new chain for a new session (`chain_restarts`).
+* **Units at the boundary:** every numeric argument has a unit, read from the
+  suffix of its name (`_mm`, `_mpa`, `_n`, `_s`, `_kg`, `_hz`, `_deg`,
+  `_g_per_cm3`, `_n_per_mm` and the others in `piginot.harness.units`) or from the
+  capability's own `units` map, against the registry in `piginot.contracts.units`
+  (now also time, mass, frequency, density and stiffness). `discover.describe`
+  lists them under `units` with the dimension and the QUDT unit IRI. A caller may
+  pass `{"value": 0.06, "unit": "m"}` for `length_mm`: the harness converts it
+  (60.0) before any check reads it and records the conversion in the ledger
+  (`resolved_arguments.unit_conversions`). A quantity of another dimension, or an
+  unknown unit, is refused with `UNIT_MISMATCH` before anything runs; a plan
+  check reports it as invalid arguments. Names with a unit the registry does not
+  list (`speed_mm_s`, `damping_n_s_per_mm`) or an ambiguous suffix (`_k`, `_nm`,
+  `_min`) get no unit, and a plain number keeps meaning the argument's own unit.
 * **File hashes and lineage:** each run's ledger entry records the SHA-256 of the
   files it read (`used_files`, hashed before it ran) and wrote (`generated_files`,
   after it ran; a folder is hashed as the sorted list of its files). Entries

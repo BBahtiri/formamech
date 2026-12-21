@@ -26,6 +26,11 @@ class Dimension(Enum):
     MOMENT = "moment"
     ENERGY = "energy"
     ANGLE = "angle"
+    TIME = "time"
+    MASS = "mass"
+    FREQUENCY = "frequency"
+    DENSITY = "density"
+    STIFFNESS = "stiffness"
 
 
 class Unit(Enum):
@@ -45,6 +50,21 @@ class Unit(Enum):
     N_M = "N·m"
     J = "J"
     DEG = "deg"
+    RAD = "rad"
+    S = "s"
+    MS = "ms"
+    MIN = "min"
+    H = "h"
+    KG = "kg"
+    G = "g"
+    T = "t"
+    HZ = "Hz"
+    KHZ = "kHz"
+    MHZ = "MHz"
+    KG_PER_M3 = "kg/m³"
+    G_PER_CM3 = "g/cm³"
+    N_PER_MM = "N/mm"
+    N_PER_M = "N/m"
 
     @property
     def dimension(self) -> Dimension:
@@ -81,6 +101,21 @@ _UNIT_DEFINITIONS: Final[dict[Unit, tuple[Dimension, Unit, float]]] = {
     Unit.N_M: (Dimension.MOMENT, Unit.N_MM, 1000.0),
     Unit.J: (Dimension.ENERGY, Unit.N_MM, 1000.0),
     Unit.DEG: (Dimension.ANGLE, Unit.DEG, 1.0),
+    Unit.RAD: (Dimension.ANGLE, Unit.DEG, 180.0 / math.pi),
+    Unit.S: (Dimension.TIME, Unit.S, 1.0),
+    Unit.MS: (Dimension.TIME, Unit.S, 1e-3),
+    Unit.MIN: (Dimension.TIME, Unit.S, 60.0),
+    Unit.H: (Dimension.TIME, Unit.S, 3600.0),
+    Unit.KG: (Dimension.MASS, Unit.KG, 1.0),
+    Unit.G: (Dimension.MASS, Unit.KG, 1e-3),
+    Unit.T: (Dimension.MASS, Unit.KG, 1000.0),
+    Unit.HZ: (Dimension.FREQUENCY, Unit.HZ, 1.0),
+    Unit.KHZ: (Dimension.FREQUENCY, Unit.HZ, 1e3),
+    Unit.MHZ: (Dimension.FREQUENCY, Unit.HZ, 1e6),
+    Unit.KG_PER_M3: (Dimension.DENSITY, Unit.KG_PER_M3, 1.0),
+    Unit.G_PER_CM3: (Dimension.DENSITY, Unit.KG_PER_M3, 1000.0),
+    Unit.N_PER_MM: (Dimension.STIFFNESS, Unit.N_PER_MM, 1.0),
+    Unit.N_PER_M: (Dimension.STIFFNESS, Unit.N_PER_MM, 1e-3),
 }
 
 _UNIT_DIMENSIONS: Final[dict[Unit, frozenset[Dimension]]] = {
@@ -152,10 +187,33 @@ class Quantity:
             )
         object.__setattr__(self, "dimension", dimension)
 
+    def to_unit(self, target: Unit) -> float:
+        """This quantity's value in ``target``, a unit of the same dimension."""
+        return convert(self.value, self.unit, target)
+
     def to_canonical(
         self, *, expected_dimension: Dimension | None = None
     ) -> CanonicalQuantity:
         return to_canonical(self, expected_dimension=expected_dimension)
+
+
+def convert(value: float, source: Unit, target: Unit) -> float:
+    """``value`` in ``source`` expressed in ``target``; both must share a dimension."""
+    shared = _UNIT_DIMENSIONS[source] & _UNIT_DIMENSIONS[target]
+    if not shared:
+        raise UnitMismatchError(
+            f"cannot convert {source.value!r} "
+            f"({', '.join(sorted(d.value for d in _UNIT_DIMENSIONS[source]))}) to "
+            f"{target.value!r} "
+            f"({', '.join(sorted(d.value for d in _UNIT_DIMENSIONS[target]))})"
+        )
+    number = _validated_number(value)
+    if source is target:
+        return number
+    factor = Decimal(str(source.canonical_factor)) / Decimal(
+        str(target.canonical_factor)
+    )
+    return float(Decimal(str(number)) * factor)
 
 
 def to_canonical(

@@ -72,9 +72,15 @@ export function unitOf(name: string): { base: string; unit: string | null } {
   return { base: name, unit: null };
 }
 
+/** How a registry unit symbol reads in a label. */
+const DISPLAY: Record<string, string> = { deg: "°" };
+
 /** `youngs_modulus_mpa` → `Young's modulus (MPa)`; `poisson_ratio` → `Poisson's ratio`. */
-export function fieldLabel(name: string, title?: string): string {
-  const { base, unit } = unitOf(name);
+export function fieldLabel(name: string, title?: string, serverUnit?: string): string {
+  const parsed = unitOf(name);
+  const base = parsed.base;
+  // The harness's unit for the argument wins over the guess from its name.
+  const unit = serverUnit !== undefined ? (DISPLAY[serverUnit] ?? serverUnit) : parsed.unit;
   let label: string;
   if (title && title.trim() && title !== name) label = title.trim();
   else {
@@ -117,7 +123,11 @@ function itemLabels(name: string, def: PropDef): string[] | null {
  * as the placeholder, so an empty field says what it will use. Merges over `base` (for example the
  * project file picker).
  */
-export function labelledUiSchema(schema: Record<string, unknown>, base: UiSchema = {}): UiSchema {
+export function labelledUiSchema(
+  schema: Record<string, unknown>,
+  base: UiSchema = {},
+  units: Record<string, { unit: string }> = {},
+): UiSchema {
   const props = (schema["properties"] ?? {}) as Record<string, PropDef>;
   const ui: UiSchema = { ...base };
   for (const [name, def] of Object.entries(props)) {
@@ -126,14 +136,15 @@ export function labelledUiSchema(schema: Record<string, unknown>, base: UiSchema
       ui[name] = { ...own, "ui:widget": "hidden" };
       continue;
     }
-    const entry: Record<string, unknown> = { ...own, "ui:title": fieldLabel(name, def.title) };
+    const serverUnit = units[name]?.unit;
+    const entry: Record<string, unknown> = { ...own, "ui:title": fieldLabel(name, def.title, serverUnit) };
     const shown = formatDefault(def.default);
     if (shown !== null && def.type !== "boolean" && !def.enum && own["ui:placeholder"] === undefined)
       entry["ui:placeholder"] = `Default: ${shown}`;
     const types = Array.isArray(def.type) ? def.type : [def.type];
     if (types.includes("array")) {
       const labels = itemLabels(name, def);
-      const { unit } = unitOf(name);
+      const unit = serverUnit !== undefined ? (DISPLAY[serverUnit] ?? serverUnit) : unitOf(name).unit;
       entry["ui:options"] = { orderable: false };
       entry["items"] = (_item: unknown, index: number) => ({
         "ui:title": `${labels?.[index] ?? `Value ${index + 1}`}${unit ? ` (${unit})` : ""}`,

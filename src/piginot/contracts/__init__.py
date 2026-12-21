@@ -40,6 +40,7 @@ from piginot.contracts.units import (
     Dimension,
     Quantity,
     Unit,
+    convert,
     to_canonical,
 )
 
@@ -83,5 +84,6 @@ __all__ = (
     "register_state_machine",
     "registered_state_machines",
     "strict_json_loads",
+    "convert",
     "to_canonical",
 )

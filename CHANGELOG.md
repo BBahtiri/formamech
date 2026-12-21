@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (units checked where a call enters the harness)
+
+- **Every numeric capability argument has a known unit.** New module `piginot.harness.units` reads the unit from the argument's name (`youngs_modulus_mpa`, `load_n`, `duration_s`, `density_g_per_cm3`, `k1_n_per_mm` and the rest) against the in-house unit registry, with an explicit `units` map on `CapabilitySpec` for names that mislead (`torque_unit_scale_to_n_mm` is a plain factor). Compound units the registry does not list (`speed_mm_s`, `damping_n_s_per_mm`) and ambiguous suffixes (`_k`, `_nm`, `_min`) get no unit rather than a wrong one. `discover.describe` lists them under `units` with the dimension and the QUDT unit IRI.
+- **Pass a quantity, get it converted.** `invoke_capability` (and `discover.check_plan`) accept `{"value": 2.5, "unit": "kN"}` for an argument in N, also inside nested objects and for lists. It is converted in decimal arithmetic before the circuit breaker or the schema check reads it; the ledger keeps the converted arguments and, under `resolved_arguments.unit_conversions`, what was given. An integer argument takes only a whole number after conversion.
+- **Wrong units are refused before a solve.** A quantity of another dimension (a force for a length) or an unknown unit returns `UNIT_MISMATCH` with a hint that names the argument, its unit and dimension. Unit symbols are matched exactly (`MPa` is not `mPa`), with a short list of aliases (`N*mm`, `kg/m3`, `sec`).
+- **Unit registry.** `piginot.contracts.units` adds the dimensions time, mass, frequency, density and stiffness, the units rad, s, ms, min, h, kg, g, t, Hz, kHz, MHz, kg/m³, g/cm³, N/mm and N/m, and `convert` / `Quantity.to_unit` between units of one dimension.
+- **Workbench.** Capability forms label each field with the unit the harness lists, falling back to the name.
+- A plain number keeps meaning the argument's own unit, so existing calls are unchanged.
+
 ### Added (which run made each file, and is it still that file)
 
 - **Ledger entries record file hashes.** Each run's session-ledger entry now carries `used_files` (the SHA-256 and size of each declared input, hashed before the call) and `generated_files` (each file the call recorded and each declared output that changed, hashed after it). A folder, such as a surrogate bundle, is hashed as the sorted list of its files with their hashes. Files over 1 GiB, or past 2 GiB in one call, are listed with `not_hashed` and no hash. The fields are part of the hashed entry, so the chain covers them; older entries have none and still verify. New module `piginot.harness.file_hashes`.

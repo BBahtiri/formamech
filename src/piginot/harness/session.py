@@ -22,6 +22,7 @@ from piginot.certify.requirement_contract import (
     OpenContractError,
 )
 from piginot.contracts.canonical import canonical_json_bytes
+from piginot.contracts.errors import UnitMismatchError, UnsupportedUnitError
 from piginot.contracts.state_machine import (
     InvalidTransitionError,
     StateSnapshot,
@@ -48,6 +49,7 @@ from piginot.harness.contracts import (
 )
 from piginot.harness.file_hashes import changed_rows, hash_project_paths
 from piginot.harness.registry import CapabilityRegistry, validate_json_schema_args
+from piginot.harness.units import UNIT_MISMATCH_HINT, coerce_quantities
 from piginot.mcp_server import ResourceLimitError, SandboxViolationError
 from piginot.reference_solvers import ReferenceSolverUnavailableError
 
@@ -254,6 +256,8 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "Check workspace files with discover.workspace_tree or generate/import required inputs first.",
             ("discover.workspace_tree", "cad.generate_sample_3d"),
         )
+    if isinstance(exc, (UnitMismatchError, UnsupportedUnitError)):
+        return ("UNIT_MISMATCH", UNIT_MISMATCH_HINT, ("discover.describe",))
     if isinstance(exc, (TypeError, ValueError)):
         return (
             "INVALID_ARGUMENTS",
@@ -1032,6 +1036,13 @@ class FormaMechAgentHarness:
                     f"max_wall_time_s={self.budget.max_wall_time_s:.1f}s"
                 )
 
+            # A {"value", "unit"} quantity becomes a number in the argument's own
+            # unit before any check reads it; a wrong dimension is refused here.
+            args, conversions = coerce_quantities(
+                spec.name, spec.input_schema, args, spec.argument_units()
+            )
+            if conversions:
+                ctx.record_resolved_argument("unit_conversions", conversions)
             self.circuit_breaker.check_arguments(capability, args)
             reuse_gate = args.pop("reuse_gate", None)
             self.circuit_breaker.check_break_even(

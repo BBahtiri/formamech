@@ -53,7 +53,10 @@ def _progressive_meta_tools() -> list[dict[str, Any]]:
             "name": "formamech_invoke_capability",
             "description": (
                 "Execute (or dry-run) any registered FormaMech capability inside the "
-                "sandboxed, budget-governed, hash-chained session harness."
+                "sandboxed, budget-governed, hash-chained session harness. "
+                "A numeric argument takes a number in the unit its name ends in "
+                '(load_n: N), or {"value": 2.5, "unit": "kN"}, converted '
+                "for you; formamech_describe_capability lists each unit."
             ),
             "parameters": {
                 "type": "object",
