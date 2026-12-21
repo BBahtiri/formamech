@@ -194,6 +194,7 @@ def _register_v5_capabilities(reg: CapabilityRegistry) -> None:
             lora_target_solves=int(args.get("lora_target_solves", 30)),
             lora_adapt_s=float(args.get("lora_adapt_s", 60.0)),
             archive_already_paid=bool(args.get("archive_already_paid", True)),
+            fem_fallback_rate=float(args.get("fem_fallback_rate", 0.0)),
         )
         return comp.document()
 
@@ -215,6 +216,16 @@ def _register_v5_capabilities(reg: CapabilityRegistry) -> None:
                     "lora_target_solves": {"type": "integer", "minimum": 1},
                     "lora_adapt_s": {"type": "number", "minimum": 0.0},
                     "archive_already_paid": {"type": "boolean"},
+                    "fem_fallback_rate": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1.0,
+                        "description": (
+                            "Fraction of queries the checked surrogate sends back to "
+                            "FEM (each pays the prediction and one solve); 0 assumes "
+                            "every prediction is served."
+                        ),
+                    },
                 },
                 "additionalProperties": False,
             },

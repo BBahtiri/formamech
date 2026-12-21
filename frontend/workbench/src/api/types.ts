@@ -137,6 +137,8 @@ export interface ReuseCosts {
   retrain_seconds: number;
   recalibration_cases: number;
   lora_rollback_probability: number;
+  /** Fraction of served predictions their check sends back to FEM (0 to 1). */
+  fem_fallback_rate: number;
 }
 
 export interface ReuseDecision {

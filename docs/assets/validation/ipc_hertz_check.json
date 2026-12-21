@@ -1,0 +1,274 @@
+{
+  "mesh_study": [
+    {
+      "all_converged": true,
+      "config": {
+        "barrier_stiffness": 500.0,
+        "block_cells": 6,
+        "block_depth_mm": 15.0,
+        "block_half_width_mm": 15.0,
+        "d_hat_mm": 0.03,
+        "elastic_modulus_mpa": 10.0,
+        "gap_mm": 0.05,
+        "grading": 1.7,
+        "indenter_cells": 4,
+        "indenter_stiffness_ratio": 1000.0,
+        "load_steps": 8,
+        "max_newton_iterations": 60,
+        "poisson_ratio": 0.3,
+        "radius_mm": 20.0,
+        "residual_tol": 1e-06
+      },
+      "effective_modulus_mpa": 10.989010989010989,
+      "fitted_exponent": null,
+      "hertz_exponent": 1.5,
+      "max_force_error": 0.4196979357610562,
+      "points": [
+        {
+          "applied_mm": 0.1,
+          "converged": true,
+          "force_n": 4.332783381943026,
+          "force_ratio": 1.4196979357610562,
+          "hertz_contact_radius_mm": 1.6090438972276881,
+          "hertz_force_n": 3.0519051079836603,
+          "indentation_mm": 0.12945111316028335,
+          "min_surface_distance_mm": 0.02835584625154302,
+          "newton_iterations": 46,
+          "reason": "converged"
+        }
+      ],
+      "receipt_sha256": "94d0eb968bb01dbd11e36bfd0ce180539d0fc323cbd0d3a74d9da73dcc80826a",
+      "schema": "formamech.ipc-hertz-check-v1",
+      "scope": "Numerical check of the IPC contact solver against Hertz's elastic half-space solution for a near-rigid paraboloid indenter on a finite block meshed with linear tetrahedra. Not experimental validation."
+    },
+    {
+      "all_converged": true,
+      "config": {
+        "barrier_stiffness": 500.0,
+        "block_cells": 8,
+        "block_depth_mm": 15.0,
+        "block_half_width_mm": 15.0,
+        "d_hat_mm": 0.03,
+        "elastic_modulus_mpa": 10.0,
+        "gap_mm": 0.05,
+        "grading": 1.7,
+        "indenter_cells": 5,
+        "indenter_stiffness_ratio": 1000.0,
+        "load_steps": 8,
+        "max_newton_iterations": 60,
+        "poisson_ratio": 0.3,
+        "radius_mm": 20.0,
+        "residual_tol": 1e-06
+      },
+      "effective_modulus_mpa": 10.989010989010989,
+      "fitted_exponent": null,
+      "hertz_exponent": 1.5,
+      "max_force_error": 0.1982642392051217,
+      "points": [
+        {
+          "applied_mm": 0.1,
+          "converged": true,
+          "force_n": 3.6647002425320054,
+          "force_ratio": 1.1982642392051217,
+          "hertz_contact_radius_mm": 1.6101740998432135,
+          "hertz_force_n": 3.0583406586205175,
+          "indentation_mm": 0.12963303159029513,
+          "min_surface_distance_mm": 0.028049794800922716,
+          "newton_iterations": 50,
+          "reason": "converged"
+        }
+      ],
+      "receipt_sha256": "576da1c69610801996e98b01dcde8d8e86944b88ea4e73b298e6645ede3a5adc",
+      "schema": "formamech.ipc-hertz-check-v1",
+      "scope": "Numerical check of the IPC contact solver against Hertz's elastic half-space solution for a near-rigid paraboloid indenter on a finite block meshed with linear tetrahedra. Not experimental validation."
+    },
+    {
+      "all_converged": true,
+      "config": {
+        "barrier_stiffness": 500.0,
+        "block_cells": 10,
+        "block_depth_mm": 15.0,
+        "block_half_width_mm": 15.0,
+        "d_hat_mm": 0.03,
+        "elastic_modulus_mpa": 10.0,
+        "gap_mm": 0.05,
+        "grading": 1.7,
+        "indenter_cells": 6,
+        "indenter_stiffness_ratio": 1000.0,
+        "load_steps": 8,
+        "max_newton_iterations": 60,
+        "poisson_ratio": 0.3,
+        "radius_mm": 20.0,
+        "residual_tol": 1e-06
+      },
+      "effective_modulus_mpa": 10.989010989010989,
+      "fitted_exponent": null,
+      "hertz_exponent": 1.5,
+      "max_force_error": 0.21969003103914542,
+      "points": [
+        {
+          "applied_mm": 0.1,
+          "converged": true,
+          "force_n": 3.7340257091124167,
+          "force_ratio": 1.2196900310391454,
+          "hertz_contact_radius_mm": 1.6107204044686434,
+          "hertz_force_n": 3.0614546434647174,
+          "indentation_mm": 0.1297210110685815,
+          "min_surface_distance_mm": 0.028490643703699647,
+          "newton_iterations": 55,
+          "reason": "converged"
+        }
+      ],
+      "receipt_sha256": "2da61371d9dd18a10db564a6ef5aef5bbd27cd05788b6f59042ccc852d8f96d6",
+      "schema": "formamech.ipc-hertz-check-v1",
+      "scope": "Numerical check of the IPC contact solver against Hertz's elastic half-space solution for a near-rigid paraboloid indenter on a finite block meshed with linear tetrahedra. Not experimental validation."
+    },
+    {
+      "all_converged": true,
+      "config": {
+        "barrier_stiffness": 500.0,
+        "block_cells": 14,
+        "block_depth_mm": 15.0,
+        "block_half_width_mm": 15.0,
+        "d_hat_mm": 0.03,
+        "elastic_modulus_mpa": 10.0,
+        "gap_mm": 0.05,
+        "grading": 1.7,
+        "indenter_cells": 8,
+        "indenter_stiffness_ratio": 1000.0,
+        "load_steps": 8,
+        "max_newton_iterations": 60,
+        "poisson_ratio": 0.3,
+        "radius_mm": 20.0,
+        "residual_tol": 1e-06
+      },
+      "effective_modulus_mpa": 10.989010989010989,
+      "fitted_exponent": null,
+      "hertz_exponent": 1.5,
+      "max_force_error": 0.14288303010732473,
+      "points": [
+        {
+          "applied_mm": 0.1,
+          "converged": true,
+          "force_n": 3.502018031859076,
+          "force_ratio": 1.1428830301073247,
+          "hertz_contact_radius_mm": 1.6112010949968072,
+          "hertz_force_n": 3.064196369710916,
+          "indentation_mm": 0.1297984484259455,
+          "min_surface_distance_mm": 0.027887517095496365,
+          "newton_iterations": 59,
+          "reason": "converged"
+        }
+      ],
+      "receipt_sha256": "42888cb880f60725cc33202f0d7f34125a49fb122579235a8bbe9140efb4b340",
+      "schema": "formamech.ipc-hertz-check-v1",
+      "scope": "Numerical check of the IPC contact solver against Hertz's elastic half-space solution for a near-rigid paraboloid indenter on a finite block meshed with linear tetrahedra. Not experimental validation."
+    },
+    {
+      "all_converged": true,
+      "config": {
+        "barrier_stiffness": 500.0,
+        "block_cells": 20,
+        "block_depth_mm": 15.0,
+        "block_half_width_mm": 15.0,
+        "d_hat_mm": 0.03,
+        "elastic_modulus_mpa": 10.0,
+        "gap_mm": 0.05,
+        "grading": 1.7,
+        "indenter_cells": 10,
+        "indenter_stiffness_ratio": 1000.0,
+        "load_steps": 8,
+        "max_newton_iterations": 60,
+        "poisson_ratio": 0.3,
+        "radius_mm": 20.0,
+        "residual_tol": 1e-06
+      },
+      "effective_modulus_mpa": 10.989010989010989,
+      "fitted_exponent": null,
+      "hertz_exponent": 1.5,
+      "max_force_error": 0.11884182882075867,
+      "points": [
+        {
+          "applied_mm": 0.1,
+          "converged": true,
+          "force_n": 3.429884786030135,
+          "force_ratio": 1.1188418288207587,
+          "hertz_contact_radius_mm": 1.6114413228541618,
+          "hertz_force_n": 3.0655671764123964,
+          "indentation_mm": 0.12983715685009853,
+          "min_surface_distance_mm": 0.028703423129825444,
+          "newton_iterations": 62,
+          "reason": "converged"
+        }
+      ],
+      "receipt_sha256": "901d1d5cfa6097a5cf2ba502cb2a655f87b6f095bc97e44717be6ee9201b5128",
+      "schema": "formamech.ipc-hertz-check-v1",
+      "scope": "Numerical check of the IPC contact solver against Hertz's elastic half-space solution for a near-rigid paraboloid indenter on a finite block meshed with linear tetrahedra. Not experimental validation."
+    }
+  ],
+  "sweep": {
+    "all_converged": true,
+    "config": {
+      "barrier_stiffness": 500.0,
+      "block_cells": 14,
+      "block_depth_mm": 15.0,
+      "block_half_width_mm": 15.0,
+      "d_hat_mm": 0.03,
+      "elastic_modulus_mpa": 10.0,
+      "gap_mm": 0.05,
+      "grading": 1.7,
+      "indenter_cells": 8,
+      "indenter_stiffness_ratio": 1000.0,
+      "load_steps": 8,
+      "max_newton_iterations": 60,
+      "poisson_ratio": 0.3,
+      "radius_mm": 20.0,
+      "residual_tol": 1e-06
+    },
+    "effective_modulus_mpa": 10.989010989010989,
+    "fitted_exponent": 1.495876555107012,
+    "hertz_exponent": 1.5,
+    "max_force_error": 0.1950378018910348,
+    "points": [
+      {
+        "applied_mm": 0.05,
+        "converged": true,
+        "force_n": 1.7668819843995975,
+        "force_ratio": 1.1950378018910348,
+        "hertz_contact_radius_mm": 1.2637257946760412,
+        "hertz_force_n": 1.4785155595945778,
+        "indentation_mm": 0.0798501442064796,
+        "min_surface_distance_mm": 0.028416822393966475,
+        "newton_iterations": 50,
+        "reason": "converged"
+      },
+      {
+        "applied_mm": 0.1,
+        "converged": true,
+        "force_n": 3.502018031859076,
+        "force_ratio": 1.1428830301073247,
+        "hertz_contact_radius_mm": 1.6112010949968072,
+        "hertz_force_n": 3.064196369710916,
+        "indentation_mm": 0.1297984484259455,
+        "min_surface_distance_mm": 0.027887517095496365,
+        "newton_iterations": 59,
+        "reason": "converged"
+      },
+      {
+        "applied_mm": 0.2,
+        "converged": true,
+        "force_n": 8.56445410327076,
+        "force_ratio": 1.1871967873300575,
+        "hertz_contact_radius_mm": 2.143399910977849,
+        "hertz_force_n": 7.214013880994205,
+        "indentation_mm": 0.22970815891899263,
+        "min_surface_distance_mm": 0.027635722881701106,
+        "newton_iterations": 61,
+        "reason": "converged"
+      }
+    ],
+    "receipt_sha256": "592fc11f7a9292eda5d7d6bccd57078a38fd26f9184bf51e0e3e960d70f21113",
+    "schema": "formamech.ipc-hertz-check-v1",
+    "scope": "Numerical check of the IPC contact solver against Hertz's elastic half-space solution for a near-rigid paraboloid indenter on a finite block meshed with linear tetrahedra. Not experimental validation."
+  }
+}

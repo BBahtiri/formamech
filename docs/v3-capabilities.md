@@ -1,6 +1,6 @@
-# Industrial 3D Scaling, Interoperability, Multiphysics & Copilot (v0.3)
+# FormaMech track V3 — Industrial 3D Scaling, Interoperability, Multiphysics & Copilot
 
-This guide summarizes the five v0.3 engineering pillars implemented across FormaMech's MIT-licensed core.
+This guide summarizes the five track V3 engineering pillars (shipped in 0.3.0) implemented across FormaMech's MIT-licensed core.
 
 > **Epistemic scope (ASME V&V 10):** Numerical verification (`ClaimLevel`, capped at `HOLDOUT_VERIFIED` in the byte-frozen S14 status module) proves discrete agreement with converged FEM only. Physical experimental validation is tracked strictly orthogonally via `ExperimentalValidationTier` (`UNVALIDATED` / `COUPON_CALIBRATED` / `HOLDOUT_EXPERIMENTALLY_VALIDATED`).
 
