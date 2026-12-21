@@ -1807,6 +1807,15 @@ def _register_run2_reuse_economics(reg: CapabilityRegistry) -> None:
                                 "minimum": 0,
                                 "maximum": 1,
                             },
+                            "fem_fallback_rate": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1,
+                                "description": (
+                                    "Fraction of served predictions their check sends "
+                                    "back to FEM; each pays the prediction and one solve."
+                                ),
+                            },
                         },
                         "additionalProperties": False,
                     },

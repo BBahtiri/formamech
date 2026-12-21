@@ -43,8 +43,8 @@ nav:
       - Design brief and certified part check: design-brief-and-part-check.md
       - Requirement contracts: requirement-contracts.md
       - Loads from sensors, and a brief from words: identify-from-sensors-and-words.md
-      - Industrial 3D scaling & copilot (v0.3): v3-capabilities.md
-      - AI-Ready Agent Harness & 3D Production Suite (v0.4): v4-agent-harness.md
+      - Track V3 — industrial 3D scaling & copilot: v3-capabilities.md
+      - Track V4 — AI-ready agent harness & 3D production suite: v4-agent-harness.md
       - Production Trust, Hybrid Grounding & ETM Multiphysics (V5): v5-production-gap.md
       - Real-world experimental validation (V&V 10): real-world-validation.md
       - Open-source 3D PI-GINOT studies (Studies 1-4): open-source-3d-studies.md
