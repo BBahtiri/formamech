@@ -161,7 +161,7 @@ def stale_files(root: Path = ROOT, facts: DocFacts | None = None) -> list[str]:
     """Files whose stated facts differ from the code (relative paths)."""
     facts = facts or read_facts(root)
     return [
-        str(path.relative_to(root))
+        path.relative_to(root).as_posix()
         for path, old, new in _plan(root, facts)
         if old != new
     ]
@@ -181,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
         if old == new:
             continue
         changed += 1
-        rel = path.relative_to(ROOT)
+        rel = path.relative_to(ROOT).as_posix()
         if args.check:
             print(f"stale: {rel}")
         else:
