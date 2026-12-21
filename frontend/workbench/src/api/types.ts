@@ -719,6 +719,34 @@ export interface ParametricPrediction {
   earned_claim_level?: string;
   /** The red-team fence that holds this design, when one does. */
   red_team_fence?: RedTeamFence | null;
+  /** Certified mode: the answer's own linearised error estimates (one DWR adjoint per quantity). */
+  dwr_3d?: DwrCheck3D;
+  /** Certified mode: the relative error an estimate may reach before the answer falls back to FEM. */
+  error_tolerance?: number;
+  /** Where the tolerance came from: set for this call, the bundle's red team, or the shared default. */
+  error_tolerance_source?: "argument" | "red_team" | "default";
+  /** Why the checked answer needed FEM (present even when the fallback was switched off). */
+  escalation_reason?: string;
+}
+
+export interface DwrEstimate3D {
+  qoi_name: string;
+  unit: string;
+  verdict: string;
+  qoi_value: number | null;
+  relative_dwr_estimate: number | null;
+  corrected_qoi_value: number | null;
+}
+
+export interface DwrCheck3D {
+  verdict: string;
+  one_step_disp_rel_l2: number | null;
+  estimates: DwrEstimate3D[];
+  should_escalate: boolean;
+  escalation_tolerance: number | null;
+  worst_relative_estimate?: number | null;
+  worst_quantity?: string | null;
+  reason: string;
 }
 
 export interface MaterialIdentification {
