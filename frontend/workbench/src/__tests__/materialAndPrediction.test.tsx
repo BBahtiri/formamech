@@ -112,6 +112,76 @@ describe("PredictionResult", () => {
     expect(servingTone(p("exact", "snap_newton_3d"))).toBe("ok");
     expect(servingTone(p("certified", "operator+dwr_3d", true, true))).toBe("fallback");
     expect(servingLabel(p("exact", "snap_newton_3d"))).toBe("exact FEM solve");
+    expect(servingLabel(p("certified", "warm_newton_3d", true, true))).toBe("fell back to a FEM solve");
+    // A fallback that did not converge serves the surrogate unchecked, and says so.
+    expect(servingTone(p("certified", "solve_failed", true, true))).toBe("unverified");
+    expect(servingLabel(p("certified", "solve_failed", true, true))).toMatch(/did not converge/);
+  });
+
+  const checked = (over: Record<string, unknown>) => ({
+    ...refused,
+    accepted: true,
+    mode: "certified",
+    serving_path: "operator+dwr_3d",
+    reason: "accepted",
+    ood_report: { ...refused.ood_report, accepted: true, mahalanobis_distance: 0.2 },
+    max_displacement_mm: 0.61,
+    displacement_rel_l2_error: 0.0325,
+    error_tolerance: 0.25,
+    error_tolerance_source: "default",
+    dwr_3d: {
+      verdict: "OK",
+      one_step_disp_rel_l2: 0.0325,
+      should_escalate: false,
+      escalation_tolerance: 0.25,
+      reason: "3D linear DWR certified",
+      estimates: [
+        { qoi_name: "compliance", unit: "mJ", verdict: "OK", qoi_value: 17.1, relative_dwr_estimate: 0.0024, corrected_qoi_value: 17.13 },
+        { qoi_name: "smoothed_peak_von_mises_3d", unit: "MPa", verdict: "OK", qoi_value: 0.53, relative_dwr_estimate: 0.052, corrected_qoi_value: 0.505 },
+      ],
+    },
+    ...over,
+  });
+
+  const renderResult = (result: Record<string, unknown>) =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PredictionResult env={{ ...base, result }} claim="HOLDOUT_VERIFIED" />
+      </QueryClientProvider>,
+    );
+
+  it("shows a checked answer's estimates against its tolerance", () => {
+    renderResult(checked({}));
+    expect(screen.getByText("Error check")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Peak von Mises \(smoothed\): 5.2 %, tolerance 25 %/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Displacement field: 3.25 %/ })).toBeInTheDocument();
+    expect(screen.getByText(/surrogate answer stands/)).toBeInTheDocument();
+    expect(screen.getByText(/default that qualification and the red team also use/)).toBeInTheDocument();
+    expect(screen.getByText("estimated from one linearised FEM step")).toBeInTheDocument();
+    expect(screen.queryByText("Why FEM")).not.toBeInTheDocument();
+  });
+
+  it("says why a checked answer fell back to FEM", () => {
+    const reason = "the peak von Mises stress (smoothed) error estimate is 31.0%, above the 25.0% tolerance";
+    renderResult(
+      checked({
+        escalated: true,
+        serving_path: "warm_newton_3d",
+        escalation_reason: reason,
+        red_team_fence: { counterexample_id: "cx-02", score: 1.2 },
+      }),
+    );
+    expect(screen.getByText("fell back to a FEM solve")).toBeInTheDocument();
+    expect(screen.getByText("Why FEM")).toBeInTheDocument();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.getByText(/numbers above are FEM's/)).toBeInTheDocument();
+    // The answer is FEM's now, so the red-team advice to use Exact is not repeated.
+    expect(screen.queryByTestId("red-team-fence")).not.toBeInTheDocument();
+  });
+
+  it("shows no error check on a fast answer", () => {
+    renderResult(checked({ mode: "fast", serving_path: "operator", dwr_3d: undefined, error_tolerance: undefined }));
+    expect(screen.queryByTestId("error-check")).not.toBeInTheDocument();
   });
 
   it("explains a refusal and shows only the quantities that exist", () => {

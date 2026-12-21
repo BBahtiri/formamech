@@ -1,5 +1,5 @@
 import type { Envelope, ParametricPrediction } from "../api/types";
-import { Card, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
+import { Bar, Card, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
 import { formatNumber } from "../lib/run";
 import { solverName } from "../lib/referenceSolver";
 import { ReceiptVerify } from "./ReceiptVerify";
@@ -11,6 +11,8 @@ import { ReceiptVerify } from "./ReceiptVerify";
  */
 export function servingTone(p: Pick<ParametricPrediction, "mode" | "accepted" | "escalated" | "serving_path">): Tone {
   if (!p.accepted || p.serving_path === "refused") return "refused";
+  // The FEM fallback ran but did not converge: the number is the surrogate's, unchecked.
+  if (p.escalated && p.serving_path === "solve_failed") return "unverified";
   if (p.escalated) return "fallback";
   switch (p.mode) {
     case "exact":
@@ -26,7 +28,8 @@ export function servingTone(p: Pick<ParametricPrediction, "mode" | "accepted" | 
 
 export function servingLabel(p: Pick<ParametricPrediction, "mode" | "accepted" | "escalated" | "serving_path">): string {
   if (!p.accepted || p.serving_path === "refused") return "refused, outside the training range";
-  if (p.escalated) return "escalated to a FEM solve";
+  if (p.escalated && p.serving_path === "solve_failed") return "FEM fallback did not converge, not verified";
+  if (p.escalated) return "fell back to a FEM solve";
   switch (p.mode) {
     case "exact":
       return "exact FEM solve";
@@ -57,6 +60,82 @@ const QOIS: { key: keyof ParametricPrediction; label: string; unit: string; perc
   { key: "min_det_f", label: "Min det F", unit: "" },
   { key: "displacement_rel_l2_error", label: "Surrogate error vs FEM", unit: "%", percent: true },
 ];
+
+const CHECK_LABELS: Record<string, string> = {
+  displacement_field_rel_l2: "Displacement field",
+  compliance: "Compliance",
+  total_strain_energy: "Strain energy",
+  smoothed_peak_von_mises_3d: "Peak von Mises (smoothed)",
+};
+
+const TOLERANCE_SOURCE: Record<string, string> = {
+  argument: "set for this prediction",
+  red_team: "the tightest tolerance of this surrogate's red team",
+  default: "the default that qualification and the red team also use",
+};
+
+const pct = (v: number) => `${formatNumber(v * 100)} %`;
+
+/**
+ * What a checked answer checked: each of its linearised error estimates against the tolerance, and what happened
+ * when one was too large. Shown for certified predictions only, so the badge above can be read for what it is.
+ */
+export function ErrorCheck({ p }: { p: ParametricPrediction }) {
+  const dwr = p.dwr_3d;
+  if (p.mode !== "certified" || !dwr) return null;
+  const tol = p.error_tolerance ?? dwr.escalation_tolerance;
+  const rows: { key: string; value: number | null }[] = [
+    { key: "displacement_field_rel_l2", value: dwr.one_step_disp_rel_l2 },
+    ...dwr.estimates.map((e) => ({ key: e.qoi_name, value: e.relative_dwr_estimate })),
+  ];
+  const failed = p.escalated && p.serving_path === "solve_failed";
+  let outcome: string;
+  if (failed) {
+    outcome =
+      "FEM was asked to solve this design but did not converge, so the numbers above are the surrogate's, unchecked. Try Exact, or a finer load stepping.";
+  } else if (p.escalated) {
+    outcome = "The surrogate answer was not served: FEM solved this design, and the numbers above are FEM's.";
+  } else if (p.escalation_reason) {
+    outcome = "The fallback to FEM was switched off for this prediction, so the surrogate answer is shown unchecked.";
+  } else {
+    outcome = "Every estimate is within the tolerance, so the surrogate answer stands.";
+  }
+  return (
+    <div className="stack" style={{ gap: 6 }} data-testid="error-check">
+      <h4 style={{ margin: 0 }}>Error check</h4>
+      {p.escalation_reason ? (
+        <div className={`banner${failed ? " banner-danger" : ""}`} role="note">
+          <span className="eyebrow">Why FEM</span>
+          <span>{p.escalation_reason}</span>
+        </div>
+      ) : null}
+      {tol != null
+        ? rows.map((r) => (
+            <Bar
+              key={r.key}
+              label={CHECK_LABELS[r.key] ?? r.key}
+              value={r.value ?? 0}
+              max={2 * tol}
+              tone={r.value == null ? "bad" : r.value <= tol ? "ok" : "bad"}
+              display={r.value == null ? "no estimate" : pct(r.value)}
+              marker={{ at: tol, label: `tolerance ${pct(tol)}` }}
+            />
+          ))
+        : null}
+      <span className="muted">
+        {outcome}
+        {tol != null ? (
+          <>
+            {" "}
+            The tick is the {pct(tol)} tolerance
+            {p.error_tolerance_source ? `, ${TOLERANCE_SOURCE[p.error_tolerance_source] ?? p.error_tolerance_source}` : ""}.
+          </>
+        ) : null}{" "}
+        The estimates are linearised at the surrogate's field, so they are estimates of its error, not bounds.
+      </span>
+    </div>
+  );
+}
 
 /** Distance to the training distribution as a bar against its acceptance threshold. */
 export function OodGauge({ distance, threshold }: { distance: number; threshold: number }) {
@@ -132,7 +211,7 @@ export function PredictionResult({ env, claim }: { env: Envelope; claim?: string
             </p>
           </div>
         ) : null}
-        {fence && p.accepted && p.mode !== "exact" ? (
+        {fence && p.accepted && p.mode !== "exact" && !p.escalated ? (
           <div className="banner" role="note" data-testid="red-team-fence">
             <span className="eyebrow">Red team</span>
             <span>
@@ -158,12 +237,17 @@ export function PredictionResult({ env, claim }: { env: Envelope; claim?: string
                 <Stat
                   label={`${q.label}${q.unit ? ` (${q.unit})` : ""}`}
                   value={q.percent ? formatNumber((p[q.key] as number) * 100) : formatNumber(p[q.key] as number)}
-                  hint={q.hint}
+                  hint={
+                    q.key === "displacement_rel_l2_error" && p.mode === "certified" && !p.escalated
+                      ? "estimated from one linearised FEM step"
+                      : q.hint
+                  }
                 />
               </Card>
             ))}
           </div>
         ) : null}
+        {p.accepted ? <ErrorCheck p={p} /> : null}
       </div>
     </Card>
   );
