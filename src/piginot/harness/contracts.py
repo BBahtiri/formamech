@@ -21,11 +21,13 @@ from piginot.contracts.state_machine import (
     TransitionSpec,
     register_state_machine,
 )
+from piginot.contracts.units import Unit
 from piginot.harness.artifacts import (
     ArtifactNeed,
     ArtifactOutput,
     artifact_io_descriptor,
 )
+from piginot.harness.units import argument_units, units_descriptor
 
 HARNESS_CAPABILITY_SCHEMA: Final = "formamech.harness-capability-v1"
 HARNESS_ENVELOPE_SCHEMA: Final = "formamech.harness-envelope-v1"
@@ -281,6 +283,10 @@ class CapabilitySpec:
     # reports the step as unchecked instead of assuming its inputs exist.
     needs: tuple[ArtifactNeed, ...] | None = field(default=None, compare=False)
     produces: tuple[ArtifactOutput, ...] | None = field(default=None, compare=False)
+    # Units of arguments whose name does not say it, or says it wrongly (a
+    # dimensionless scale named ``..._to_n_mm``): dotted path -> unit symbol, or
+    # None for no unit. Every other numeric argument takes the unit its name ends in.
+    units: Mapping[str, str | None] | None = field(default=None, compare=False)
 
     def compact_descriptor(self) -> dict[str, Any]:
         """Minimal token-efficient listing entry for progressive discovery."""
@@ -311,7 +317,12 @@ class CapabilitySpec:
             "input_schema": dict(self.input_schema),
             "output_schema": dict(self.output_schema),
             "artifacts": artifact_io_descriptor(self.needs, self.produces),
+            "units": units_descriptor(self.argument_units()),
         }
+
+    def argument_units(self) -> dict[str, Unit]:
+        """Unit of each numeric argument, by dotted path; see :mod:`piginot.harness.units`."""
+        return argument_units(self.input_schema, self.units)
 
 
 @dataclass(frozen=True, slots=True)

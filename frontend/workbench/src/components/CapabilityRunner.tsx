@@ -63,7 +63,10 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runL
   // A background job keeps running after it is submitted: the buttons stay off until it ends, so the
   // same solve or meshing run is not started twice.
   const running = useActiveJob([cap.name]) && asJob;
-  const uiSchema = useMemo(() => labelledUiSchema(cap.input_schema, pathUiSchema(cap.input_schema)), [cap.input_schema]);
+  const uiSchema = useMemo(
+    () => labelledUiSchema(cap.input_schema, pathUiSchema(cap.input_schema), cap.units),
+    [cap.input_schema, cap.units],
+  );
 
   const submit = async () => {
     setBusy(true);

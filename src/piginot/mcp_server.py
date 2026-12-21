@@ -1141,7 +1141,10 @@ class FormaMechMcpServer:
                 name="invoke_capability",
                 description=(
                     "Invoke (or dry-run) any registered FormaMech capability through the "
-                    "sandboxed, budget-governed, hash-chained Agent Harness."
+                    "sandboxed, budget-governed, hash-chained Agent Harness. "
+                    "A numeric argument takes a number in the unit its name ends in "
+                    '(load_n: N), or {"value": 2.5, "unit": "kN"}, converted '
+                    "for you; describe_capability lists each unit."
                 ),
                 input_schema={
                     "type": "object",

@@ -75,6 +75,31 @@ describe("schema labels", () => {
     });
   });
 
+  it("labels with the harness's unit when the capability lists one", () => {
+    const ui = labelledUiSchema(
+      {
+        type: "object",
+        properties: {
+          void_half_angle_deg: { type: "number" },
+          torque_unit_scale_to_n_mm: { type: "number" },
+          target_frequencies_hz: { type: "array", items: { type: "number" } },
+        },
+      },
+      {},
+      {
+        void_half_angle_deg: { unit: "deg" },
+        target_frequencies_hz: { unit: "Hz" },
+      },
+    );
+    expect(ui.void_half_angle_deg).toMatchObject({ "ui:title": "Void half angle (°)" });
+    expect((ui.target_frequencies_hz as { items: (u: unknown, i: number) => unknown }).items(null, 0)).toEqual({
+      "ui:title": "Value 1 (Hz)",
+    });
+    // Without a server unit the label falls back to the name.
+    expect(ui.torque_unit_scale_to_n_mm).toMatchObject({ "ui:title": fieldLabel("torque_unit_scale_to_n_mm") });
+    expect(fieldLabel("load_n", undefined, "kN")).toBe("Load (kN)");
+  });
+
   it("names result fields in words with their unit", () => {
     expect(fieldTitle("nodal_von_mises_mpa")).toEqual({ label: "Von Mises stress", unit: "MPa" });
     expect(fieldTitle("nodal_displacement")).toEqual({ label: "Displacement magnitude", unit: "mm" });
