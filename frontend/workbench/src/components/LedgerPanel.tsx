@@ -1,10 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { ApiError, api } from "../api/client";
-import { Button, Card, EmptyState, ReceiptChip, Spinner, StatusBadge } from "../kit";
+import { Button, Card, EmptyState, ReceiptChip, Spinner, StatusBadge, Tabs } from "../kit";
 import type { RunOrigin } from "../api/types";
 import { useLedger } from "../lib/queries";
 import { originBadge, originText } from "../lib/runs";
+import { LineageView } from "./LineageView";
+
+const VIEWS = [
+  { id: "runs", label: "Runs" },
+  { id: "lineage", label: "File lineage" },
+] as const;
+type View = (typeof VIEWS)[number]["id"];
 
 /** A ledger entry's client kind, as the runs API names its origin. */
 const ORIGIN_OF: Record<string, RunOrigin> = { mcp: "agent", cli: "cli", workbench: "workbench" };
@@ -28,6 +35,7 @@ export function LedgerPanel() {
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<View>("runs");
 
   const entries = [...(data?.entries ?? [])].reverse();
   const shown = entries.filter(
@@ -88,76 +96,84 @@ export function LedgerPanel() {
             {error}
           </div>
         ) : null}
-        <div className="row">
-          <input
-            aria-label="Filter by capability"
-            placeholder="Filter by capability"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            style={{ width: 260 }}
-          />
-          <label className="row muted" style={{ gap: 6 }}>
-            <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} /> Only
-            refusals and failures
-          </label>
-          <span className="muted">
-            {shown.length} of {entries.length} shown
-            {data.total > entries.length ? ` (latest ${entries.length} of ${data.total})` : ""}
-          </span>
-        </div>
-        <table className="table">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>Capability</th>
-              <th>Outcome</th>
-              <th>Time</th>
-              <th>Receipt</th>
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((e) => (
-              <Fragment key={e.entry_sha256}>
-                <tr onClick={() => setOpen(open === e.entry_sha256 ? null : e.entry_sha256)} style={{ cursor: "pointer" }}>
-                  <td className="muted mono">{e.index}</td>
-                  <td className="mono">
-                    {e.capability}
-                    {e.client && e.client.kind !== "workbench" ? (
-                      <span className="muted" title={`Run by ${originText(ORIGIN_OF[e.client.kind] ?? "unrecorded", e.client)}`}>
-                        {" "}
-                        · {originBadge(ORIGIN_OF[e.client.kind] ?? "unrecorded", e.client)}
-                      </span>
-                    ) : null}
-                    {typeof e.resolved_arguments?.reference_solver === "string" ? (
-                      <span className="muted" title="The reference solver this call used">
-                        {" "}
-                        · {e.resolved_arguments.reference_solver}
-                      </span>
-                    ) : null}
-                  </td>
-                  <td>
-                    <StatusBadge tone={e.ok ? "ok" : "refused"}>
-                      {e.ok ? (e.dry_run ? "dry run" : "ok") : (e.error_code ?? "failed").toLowerCase()}
-                    </StatusBadge>
-                  </td>
-                  <td className="muted mono">
-                    {e.timestamp_utc.replace("T", " ").replace("Z", "")} · {e.wall_time_s.toFixed(2)} s
-                  </td>
-                  <td>
-                    <ReceiptChip sha={e.receipt_sha256} />
-                  </td>
-                </tr>
-                {open === e.entry_sha256 ? (
+        <Tabs label="Ledger view" tabs={VIEWS} value={view} onChange={setView}>
+          {view === "lineage" ? (
+            <LineageView />
+          ) : (
+            <>
+              <div className="row">
+                <input
+                  aria-label="Filter by capability"
+                  placeholder="Filter by capability"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  style={{ width: 260 }}
+                />
+                <label className="row muted" style={{ gap: 6 }}>
+                  <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} /> Only
+                  refusals and failures
+                </label>
+                <span className="muted">
+                  {shown.length} of {entries.length} shown
+                  {data.total > entries.length ? ` (latest ${entries.length} of ${data.total})` : ""}
+                </span>
+              </div>
+              <table className="table">
+                <thead>
                   <tr>
-                    <td colSpan={5}>
-                      <pre className="json">{JSON.stringify({ arguments: e.arguments, resolved_arguments: e.resolved_arguments, artifacts: e.artifact_paths, entry_sha256: e.entry_sha256 }, null, 2)}</pre>
-                    </td>
+                    <th>#</th>
+                    <th>Capability</th>
+                    <th>Outcome</th>
+                    <th>Time</th>
+                    <th>Receipt</th>
                   </tr>
-                ) : null}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
+                </thead>
+                <tbody>
+                  {shown.map((e) => (
+                    <Fragment key={e.entry_sha256}>
+                      <tr onClick={() => setOpen(open === e.entry_sha256 ? null : e.entry_sha256)} style={{ cursor: "pointer" }}>
+                        <td className="muted mono">{e.index}</td>
+                        <td className="mono">
+                          {e.capability}
+                          {e.client && e.client.kind !== "workbench" ? (
+                            <span className="muted" title={`Run by ${originText(ORIGIN_OF[e.client.kind] ?? "unrecorded", e.client)}`}>
+                              {" "}
+                              · {originBadge(ORIGIN_OF[e.client.kind] ?? "unrecorded", e.client)}
+                            </span>
+                          ) : null}
+                          {typeof e.resolved_arguments?.reference_solver === "string" ? (
+                            <span className="muted" title="The reference solver this call used">
+                              {" "}
+                              · {e.resolved_arguments.reference_solver}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td>
+                          <StatusBadge tone={e.ok ? "ok" : "refused"}>
+                            {e.ok ? (e.dry_run ? "dry run" : "ok") : (e.error_code ?? "failed").toLowerCase()}
+                          </StatusBadge>
+                        </td>
+                        <td className="muted mono">
+                          {e.timestamp_utc.replace("T", " ").replace("Z", "")} · {e.wall_time_s.toFixed(2)} s
+                        </td>
+                        <td>
+                          <ReceiptChip sha={e.receipt_sha256} />
+                        </td>
+                      </tr>
+                      {open === e.entry_sha256 ? (
+                        <tr>
+                          <td colSpan={5}>
+                            <pre className="json">{JSON.stringify({ arguments: e.arguments, resolved_arguments: e.resolved_arguments, artifacts: e.artifact_paths, used_files: e.used_files, generated_files: e.generated_files, entry_sha256: e.entry_sha256 }, null, 2)}</pre>
+                          </td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+        </Tabs>
       </div>
     </Card>
   );

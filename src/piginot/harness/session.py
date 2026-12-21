@@ -46,6 +46,7 @@ from piginot.harness.contracts import (
     HarnessEnvelope,
     HarnessSessionState,
 )
+from piginot.harness.file_hashes import changed_rows, hash_project_paths
 from piginot.harness.registry import CapabilityRegistry, validate_json_schema_args
 from piginot.mcp_server import ResourceLimitError, SandboxViolationError
 from piginot.reference_solvers import ReferenceSolverUnavailableError
@@ -758,6 +759,8 @@ class FormaMechAgentHarness:
         wall_time_s: float,
         resolved_arguments: Mapping[str, Any] | None = None,
         result_sha256: str | None = None,
+        used_files: list[dict[str, Any]] | None = None,
+        generated_files: list[dict[str, Any]] | None = None,
     ) -> str:
         body = {
             "schema": HARNESS_LEDGER_ENTRY_SCHEMA,
@@ -780,6 +783,11 @@ class FormaMechAgentHarness:
             body["client"] = dict(self.client)
         if result_sha256:
             body["result_sha256"] = result_sha256
+        # Additive: entries written before file hashes still verify unchanged.
+        if used_files is not None:
+            body["used_files"] = used_files
+        if generated_files is not None:
+            body["generated_files"] = generated_files
         entry_sha = _sha256_doc(body)
         record = {**body, "entry_sha256": entry_sha}
         with self.ledger_file.open("a", encoding="utf-8") as fh:
@@ -992,6 +1000,9 @@ class FormaMechAgentHarness:
         ctx = HarnessContext(self)
 
         spec: CapabilitySpec | None = None
+        used_files: list[dict[str, Any]] | None = None
+        declared_out: list[tuple[str, str | None]] = []
+        outputs_before: dict[str, str | None] = {}
         try:
             spec, handler = self.registry.get(capability)
             if self.state in (
@@ -1101,6 +1112,12 @@ class FormaMechAgentHarness:
                     ledger_entry_sha256=entry_sha,
                 )
 
+            declared_in, declared_out = self._declared_files(spec, args)
+            used_files = hash_project_paths(self.workspace_root, declared_in)
+            outputs_before = {
+                str(r["path"]): r.get("sha256")
+                for r in hash_project_paths(self.workspace_root, declared_out)
+            }
             result = dict(
                 self.circuit_breaker.execute_guarded(
                     capability, lambda: handler(ctx, args)
@@ -1131,6 +1148,10 @@ class FormaMechAgentHarness:
                 wall_time_s=dt,
                 resolved_arguments=ctx.resolved_arguments,
                 result_sha256=self._store_result(result),
+                used_files=used_files,
+                generated_files=self._generated_files(
+                    ctx.emitted_artifacts, declared_out, outputs_before
+                ),
             )
             self._persist_session()
             return HarnessEnvelope(
@@ -1166,6 +1187,14 @@ class FormaMechAgentHarness:
                 artifact_paths=ctx.emitted_artifacts,
                 wall_time_s=dt,
                 resolved_arguments=ctx.resolved_arguments,
+                used_files=used_files,
+                generated_files=(
+                    None
+                    if used_files is None
+                    else self._generated_files(
+                        ctx.emitted_artifacts, declared_out, outputs_before
+                    )
+                ),
             )
             self._persist_session()
             return HarnessEnvelope(
@@ -1185,6 +1214,49 @@ class FormaMechAgentHarness:
                 wall_time_s=dt,
                 ledger_entry_sha256=entry_sha,
             )
+
+    def _declared_files(
+        self, spec: CapabilitySpec, args: Mapping[str, Any]
+    ) -> tuple[list[tuple[str, str | None]], list[tuple[str, str | None]]]:
+        """Project paths a call reads and may write, from its declarations."""
+        from piginot.harness.plan import check_step
+
+        report = check_step(
+            self.registry,
+            spec,
+            args,
+            workspace_root=self.workspace_root,
+            session_state=self._state_kv,
+        )
+        if report is None:
+            return [], []
+        reads: list[tuple[str, str | None]] = [
+            (str(r["path"]), str(r["kind"]))
+            for r in report["needs"]
+            if r.get("path") and r.get("status") in ("present", "stale")
+        ]
+        writes: list[tuple[str, str | None]] = [
+            (str(r["path"]), str(r["kind"]))
+            for r in report["produces"]
+            if r.get("path")
+        ]
+        return reads, writes
+
+    def _generated_files(
+        self,
+        emitted: Sequence[str],
+        declared_out: Sequence[tuple[str, str | None]],
+        before: Mapping[str, str | None],
+    ) -> list[dict[str, Any]]:
+        """Files the call wrote: those it recorded, and declared outputs that changed."""
+        kinds = dict(declared_out)
+        rows = hash_project_paths(
+            self.workspace_root,
+            [*((p, kinds.get(p)) for p in emitted), *declared_out],
+        )
+        recorded = set(emitted)
+        changed = {str(r["path"]) for r in changed_rows(before, rows)}
+        return [r for r in rows if r["path"] in recorded or r["path"] in changed]
 
     def estimate_fem_solves(
         self,

@@ -1107,6 +1107,72 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         _verify_ledger,
     )
 
+    def _export_lineage(
+        ctx: HarnessContext, args: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        from piginot.governance.lineage import build_lineage, lineage_jsonld_bytes
+
+        ledgers = args.get("audit_ledgers")
+        doc = build_lineage(
+            ctx.workspace_root,
+            ctx.harness.read_ledger(),
+            harness_chain=ctx.harness.verify_ledger(),
+            audit_ledgers=None if ledgers is None else [str(x) for x in ledgers],
+        )
+        out = ctx.resolve_path(str(args.get("output_path", "lineage/prov.jsonld")))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(lineage_jsonld_bytes(doc))
+        ctx.record_artifact(out)
+        return {
+            "schema": doc["schema"],
+            "jsonld_path": ctx.relative_path(out),
+            "summary": doc["summary"],
+            "ledgers": doc["ledgers"],
+            "files": doc["files"][:50],
+            "scope": doc["scope"],
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="governance.export_lineage",
+            domain=CapabilityDomain.GOVERNANCE,
+            summary="Where each project file came from, as W3C PROV-O JSON-LD.",
+            description=(
+                "Reads the session ledger and the serving and sign-off ledgers "
+                "(audit-ledger.jsonl, hitl-audit-ledger.jsonl) and writes a PROV-O "
+                "graph: each run is a prov:Activity, each file version a prov:Entity "
+                "named by its SHA-256, with wasGeneratedBy, used, wasDerivedFrom and "
+                "wasRevisionOf; sign-offs point at the file version they approve. "
+                "The result lists each file's versions and whether the file on disk "
+                "is still the one the ledger last recorded. Runs from before file "
+                "hashes were recorded are listed as unhashed."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "output_path": {
+                        "type": "string",
+                        "description": "Project path of the JSON-LD file.",
+                        "default": "lineage/prov.jsonld",
+                    },
+                    "audit_ledgers": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 16,
+                        "description": (
+                            "Project paths of serving or sign-off ledgers; defaults "
+                            "to audit-ledger.jsonl and hitl-audit-ledger.jsonl."
+                        ),
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=("governance", "ledger", "lineage", "prov", "audit"),
+        ),
+        _export_lineage,
+    )
+
     def _run_bench(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.benchmarks import run_benchmark_suite_3d
 

@@ -536,6 +536,22 @@ def create_app(
             "entries": entries[start : start + limit],
         }
 
+    @app.get(f"{API_PREFIX}/ledger/lineage", dependencies=[api])
+    def ledger_lineage() -> dict[str, Any]:
+        """Where each project file came from, from both ledgers (PROV-O JSON-LD).
+
+        Read-only and not ledgered, so the Ledger panel can show it on every
+        visit; ``governance.export_lineage`` writes the same graph to the project.
+        """
+        from piginot.governance.lineage import build_lineage
+
+        harness = gate.get()
+        return build_lineage(
+            harness.workspace_root,
+            harness.read_ledger(),
+            harness_chain=harness.verify_ledger(),
+        )
+
     @app.get(f"{API_PREFIX}/runs", dependencies=[api])
     def runs(
         capability: str | None = None,

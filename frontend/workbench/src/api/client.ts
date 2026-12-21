@@ -8,6 +8,7 @@ import type {
   Job,
   LedgerPage,
   LedgerVerify,
+  Lineage,
   Measurements,
   ReuseCosts,
   RunDetail,
@@ -115,6 +116,8 @@ export const api = {
     ),
   ledger: (limit = 200) => request<LedgerPage>("GET", `${ENDPOINTS.ledger}?limit=${limit}&tail=true`),
   verifyLedger: () => request<LedgerVerify>("POST", ENDPOINTS.ledgerVerify),
+  /** Where each project file came from, from the session, serving and sign-off ledgers; read-only. */
+  lineage: () => request<Lineage>("GET", ENDPOINTS.ledgerLineage),
   /** Successful runs of the project from every client, newest first. */
   runs: (limit = 200) => request<RunList>("GET", `${ENDPOINTS.runs}?limit=${limit}`),
   run: (entrySha256: string) =>

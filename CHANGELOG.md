@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (which run made each file, and is it still that file)
+
+- **Ledger entries record file hashes.** Each run's session-ledger entry now carries `used_files` (the SHA-256 and size of each declared input, hashed before the call) and `generated_files` (each file the call recorded and each declared output that changed, hashed after it). A folder, such as a surrogate bundle, is hashed as the sorted list of its files with their hashes. Files over 1 GiB, or past 2 GiB in one call, are listed with `not_hashed` and no hash. The fields are part of the hashed entry, so the chain covers them; older entries have none and still verify. New module `piginot.harness.file_hashes`.
+- **`governance.export_lineage`: W3C PROV-O lineage from both ledgers.** New module `piginot.governance.lineage` reads the session ledger and the serving and sign-off ledgers (`audit-ledger.jsonl`, `hitl-audit-ledger.jsonl`, or the ones named) and writes `lineage/prov.jsonld`: runs and serving events as `prov:Activity`, each file version as a `prov:Entity` named by its hash with `wasGeneratedBy`, `used`, `wasDerivedFrom` and `wasRevisionOf`, clients and reviewers as `prov:Agent`, and each sign-off using the file version it approves. The terms sit under `https://formamech.dev/schemas/`, the domain of the Credibility Passport's context. The result lists each file's versions and whether the file on disk is `current`, an `older_version`, `changed_outside_a_run`, `missing`, or `unhashed` (named only by runs from before file hashes, never matched by guess). Also served read-only at `GET /api/v1/ledger/lineage`.
+- **Workbench.** The ledger panel on Certify has a *File lineage* tab: each file with its state on disk, its versions newest first with the run that made each one, the input versions it was made from, the runs that read it and its sign-offs; *Download PROV (JSON-LD)* and *Save to project*.
+- Scope: lineage shows which bytes a run, receipt or sign-off refers to. It does not show that they are right.
+
 ### Added (check a plan before running it)
 
 - **Capabilities declare the project files they read and write.** New module `piginot.harness.artifacts` names 19 kinds of project file (meshed part, CAD file, design brief, requirement contract, part check, contract closure, ranking, 3D FEM result, sensor readings and twin, bushing twin and design, 3D surrogate bundle, and others) and declares, for 27 capabilities of the main chains, which of them each needs and writes. `discover.describe` shows them under `artifacts`.
