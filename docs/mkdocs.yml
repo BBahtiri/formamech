@@ -40,6 +40,7 @@ nav:
       - Bushing for a target hysteresis (behaviour to part): bushing-design-for-hysteresis.md
       - Parametric CAD exploration: parametric_cad.md
       - 3D CAD and nonlinear FEM: workflow_3d.md
+      - 3D deformable contact checked against Hertz: contact-hertz-check.md
       - Design brief and certified part check: design-brief-and-part-check.md
       - Requirement contracts: requirement-contracts.md
       - Loads from sensors, and a brief from words: identify-from-sensors-and-words.md
