@@ -89,6 +89,7 @@ const OTHER_TITLES: Record<string, string> = {
   "robotics.rollout_newton": "Co-simulate with Newton",
   "robotics.simulate_joint_log": "Simulate a joint log with known drives",
   "surrogate.adapt_foundation_lora_3d": "Adapt the foundation surrogate",
+  "surrogate.calibrate_bands_3d": "Calibrate the surrogate's error bands",
   "surrogate.check_discretization_3d": "Check surrogate mesh sensitivity",
   "surrogate.red_team_3d": "Try to break the surrogate (red team)",
   "surrogate.check_regime_guards_3d": "Check regime guards",

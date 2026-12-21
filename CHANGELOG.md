@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (error bands for 3D surrogate answers)
+
+- **`surrogate.calibrate_bands_3d`: how far a fast 3D answer may be from FEM, over the whole part.** New module `piginot.training.parametric_3d_bands` solves fresh designs inside the envelope with exact FEM and fits split-conformal bands at the asked coverage: an interval for the peak von Mises stress, the largest displacement and the compliance (`Conformal3DCalibrator`, which `predict_parametric_3d` could already use but no caller fed), and one whole-field half-width for von Mises stress and for displacement as a fraction of the predicted peak (`calibrate_functional_band`, scores taken per design, so meshes of different sizes can be pooled). Refused designs are skipped and replaced. Stored as `error_bands.json` beside the bundle, bound by content hash and its own SHA-256; a file that fails a check is ignored. `surrogate.predict_parametric_3d` now returns `error_bands` with every fast or checked answer (and why there are none for a refused, exact or FEM-fallback answer). The Workbench Surrogate page gets an **Error bands** section to calibrate them and shows the bands under each prediction. Fewer designs than the coverage needs is refused with `BANDS_NOT_CALIBRATED`. Numerical agreement with FEM, not experimental validation.
+
 ### Fixed (3D deformable contact checked against Hertz)
 
 - **The 3D IPC contact solver no longer misses contact next to large surface triangles.** The broad phase of `piginot.fem.ipc_contact_3d` put any triangle whose box covered more than 512 hash cells into one cell, so a vertex near it was never paired with it: the barrier energy jumped, Newton failed with `line_search_failed`, and the collision filter let a body pass through a large face. Large triangles and edges are now checked against every candidate, and the hash cell is sized to the typical triangle. The line search also no longer stalls when the predicted energy drop is below the rounding error of the energy: inside that floor a step is taken only if it lowers the residual.
