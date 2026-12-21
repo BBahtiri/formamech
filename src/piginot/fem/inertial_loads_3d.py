@@ -1,6 +1,6 @@
 """Stress in a part that rides on a moving robot link: twelve unit load cases, one factorisation.
 
-A part fixed to a robot link (a bracket, a sensor mount, a gripper finger) is loaded by its own
+A part fixed to a robot link (a bracket, a sensor mount, an end-effector finger) is loaded by its own
 inertia and weight and by whatever it carries. When the part is stiff next to how fast the load
 changes (see :attr:`InertialStressBasis.first_frequency_hz`), it moves with the link as a rigid
 body, and every material point at ``x`` (part frame, mm) feels the same field
