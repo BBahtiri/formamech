@@ -1,6 +1,6 @@
-# AI-Ready Agent Harness & Production 3D Suite (v0.4)
+# FormaMech track V4 — AI-Ready Agent Harness & Production 3D Suite
 
-FormaMech v0.4 turns the entire pure-MIT solid mechanics and physics-AI stack into
+FormaMech track V4 (shipped in 0.3.0) turns the entire pure-MIT solid mechanics and physics-AI stack into
 an **AI-agent-native engineering platform** while closing the remaining production
 physics, generative design, serving, and continual-qualification gaps.
 
@@ -10,7 +10,7 @@ Autonomous AI agents get uniform, sandboxed, budget-guarded, hash-chained access
 every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
 `multiphysics`, `surrogate`, `optimize`, `ingest_validate`, `export`, `governance`):
 
-* **MCP 2024-11-05 Server (`formamech mcp serve`):** 18 tools (including progressive
+* **MCP Server (`formamech mcp serve`):** 18 tools (including progressive
   discovery `discover_capabilities`, `describe_capability`, `invoke_capability`,
   `session_status`, `describe_state_machines`), 6 read-only resources
   (`formamech://capabilities`, `formamech://state-machines`,
@@ -18,7 +18,8 @@ every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
   `formamech://workspace/tree`, `formamech://artifact/{relpath}`), and 5
   engineering prompts (`cad-to-verified-surrogate`, `multiphysics-3d-audit`,
   `experimental-vv10-calibration`, `generative-lightweighting`,
-  `diagnose-refusal-or-ood`).
+  `diagnose-refusal-or-ood`). See [Connecting an agent](#connecting-an-agent)
+  for protocol versions and the HTTP transport.
 * **Machine-Readable CLI (`formamech agent`):**
   ```bash
   formamech agent capabilities --domain optimize
@@ -110,3 +111,48 @@ every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
   replay-protected adaptation batch, evaluates isolated shadow checkpoints against
   frozen blind `HOLDOUT` cases, and atomically promotes only on zero regression
   (otherwise rolling back deterministically).
+
+## Connecting an agent
+
+`formamech mcp serve` speaks MCP revision **2026-07-28** and the older
+revisions **2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05**, on stdio and
+on HTTP alike:
+
+* A client on 2026-07-28 sends its version, name and capabilities in every
+  request's `_meta` and needs no handshake. `server/discover` lists the
+  versions above; a version the server does not speak gets
+  `UnsupportedProtocolVersionError` (`-32022`) with that list. Results carry
+  `resultType`, the server's name in `_meta`, and `ttlMs`/`cacheScope` on lists.
+* A client on an older revision sends `initialize`; the server answers with the
+  version the client asked for, or 2025-11-25 if it does not speak that one.
+  `formamech://session/status` shows the agreed version.
+* The ledger's `client` field names the agent from `clientInfo` in either case.
+
+### Over HTTP
+
+```bash
+formamech mcp serve --workspace ./study --transport http          # 127.0.0.1:8765
+claude mcp add --transport http formamech http://localhost:8765/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+The server prints a fresh token at start-up. Set `FORMAMECH_MCP_TOKEN` to keep
+one token across restarts, so the client configuration does not change. The
+HTTP server refuses, before any tool runs:
+
+| Request | Answer | Why |
+|---|---|---|
+| No or wrong `Authorization: Bearer` token on `POST /mcp` | `401` | Only clients you configured can call tools |
+| `Origin` header not in `--allow-origin` | `403` | Stops a web page in your browser from calling the server ([MCP transport security](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#security-%26-endpoint)) |
+| `Host` not a loopback name or `--allow-host` | `403` | Stops DNS rebinding |
+| `Content-Type` other than `application/json` | `415` | A browser can send `text/plain` without a CORS preflight |
+| 2026-07-28 request whose `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` header does not match the body | `400`, `HeaderMismatch` (`-32020`) | Required by the 2026-07-28 transport |
+| `GET` or `DELETE` on `/mcp` | `405` | The server is stateless: no SSE stream, no sessions |
+
+Desktop and command-line clients send no `Origin` and are not affected by the
+origin list; add `--allow-origin http://localhost:6274` (for example) only for a
+browser-based tool such as an MCP inspector. `GET /health` needs no token and
+reports `"auth": "bearer"`. `--no-auth` turns the token off and is only allowed on
+a loopback address; binding another address (`--host 0.0.0.0`) always needs the
+token.
+

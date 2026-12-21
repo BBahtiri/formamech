@@ -67,6 +67,7 @@ describe("mergeMeasured", () => {
         retrain_seconds: 3600,
         recalibration_cases: 0,
         lora_rollback_probability: 0,
+        fem_fallback_rate: 0,
       },
       MEASURED,
     );
@@ -103,6 +104,27 @@ describe("ReuseGate", () => {
     };
     expect(sent.arguments.costs.fem_seconds).toBe(42.5);
     expect(sent.arguments.revision).toBe("parameter_shift");
+  });
+
+  it("sends the share of predictions sent back to FEM as a fraction", async () => {
+    const fetchMock = mockFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ReuseGate />
+      </QueryClientProvider>,
+    );
+    const rate = await screen.findByLabelText("Sent back to FEM (%)");
+    await userEvent.clear(rate);
+    await userEvent.type(rate, "25");
+    await userEvent.click(screen.getByRole("button", { name: "Record this decision" }));
+    expect(await screen.findByText("recorded")).toBeInTheDocument();
+    const call = fetchMock.mock.calls.find(([u]) => String(u).includes("governance.decide_reuse/invoke"));
+    const sent = JSON.parse(String((call?.[1] as RequestInit).body)) as {
+      arguments: { costs: { fem_fallback_rate: number } };
+    };
+    expect(sent.arguments.costs.fem_fallback_rate).toBeCloseTo(0.25, 12);
   });
 
   it("marks an edited field as user-provided", async () => {

@@ -166,7 +166,52 @@ against the readings shown above and plots the load with its band against the lo
 of verdicts, with **Reconstruct the highest-stress moment**.
 
 Each moment is read on its own: no dynamics and no smoothing between moments. Agreement with a load cell is a check of
-the twin on that log, not an experimental validation of the model.
+the twin on that log, not an experimental validation of the model. To read the log as a whole, add `track_loads`.
+
+### Track the loads across the log
+
+With `track_loads: true` the replay also reads every row of the window together (up to 20,000 rows, thinned evenly
+beyond), with the explanation the per-moment twin chose most often (where the part is held and which faces are
+loaded). Neighbouring moments inform each other, so the loads are steadier than moment by moment, and a gauge that
+starts to disagree with the others is caught at the moment it does.
+
+How it works (module `piginot.identify.tracking`):
+
+- **Model.** The loads of the explanation follow a random walk, `theta_k = theta_(k-1) + w_k`, with a variance that grows
+  with the time step. The readings are the part's exact linear FEM response to those loads, `y_k = G theta_k + v_k`, with
+  the same channel noise, model error and calibration as the per-moment twin. The part responds quasi-statically: its
+  inertia is left out, which holds when the loads change slowly compared with the part's first natural frequency (a
+  test rig, a structure in service under slowly varying loads), not for impacts or resonance.
+- **Rate.** The load-change rate is not guessed. It is the value on a grid (from 1e-4 to 3 times each load's size per
+  sample step) under which the log is most likely, with each moment's term capped so a fault cannot drive the choice.
+- **Filter and smoother.** A Kalman filter runs forward over the rows, and a Rauch-Tung-Striebel smoother runs back, so
+  each moment's smoothed load uses the whole log. A gap in a channel only removes that channel for the moment; a row with
+  no reading carries the prediction over, and its band widens.
+- **Faults.** Each moment's innovation (the readings minus what the loads so far predict) is tested against its
+  covariance: above the `1 - fault_false_alarm` quantile (0.001 by default) of the chi-square law, the readings disagree
+  with the prediction more than the noise allows. The gauge with the largest standardized innovation is left out and the
+  test repeated; when the rest agree, the moment is `TRACKED_WITHOUT` that gauge. When they still disagree, the moment is
+  `REFUSED` and the loads carry over. A gauge left out at most moments since it first was is reported as staying off
+  from then on, as a loose or broken gauge does.
+- **Noise check.** For a consistent tracker about 2.5% of the moments fall above the 97.5% range of their chi-square law.
+  More than that (beyond sampling spread) makes the status `INCONSISTENT`: the bands are too narrow, or a gauge or the
+  model is off. Many below the 2.5% range mean the stated noise or model error is larger than the log shows, so the bands
+  are wider than needed (`conservative`). A gauge whose standardized innovations average far from zero has a systematic
+  offset against the model, which a calibration with known loads would measure.
+
+What comes out: a `tracking` section in `sensor_log_replay.json` (status, the explanation tracked, the fitted rate, the
+noise check, every gauge left out with when and how often, smoothed loads with 90% bands and filtered loads at the
+replayed moments, the peak von Mises stress, and the reference columns compared with the smoothed loads), and
+`sensor_log_tracking.csv` with every tracked row. On the Workbench, switch on *track loads* in the replay form; the
+result shows the tracked load against the load cells over a strip of verdicts, the table of gauges left out and the
+noise check, beside the per-moment answer.
+
+Checked on simulated truth: on a random-walk load with known rate, the smoothed loads have about 25% less RMS error than
+per-moment least squares and their error stays inside its own covariance (normalized estimation error squared within
+the 95% band); every 8-sigma gauge fault injected at 40 moments is caught and the right gauge left out, with no false
+alarm in the 340 healthy moments (smaller faults are caught less often: about half at 5 sigma). On the simulated
+cantilever log a gauge that debonds at 3 s is left out from that moment on and the held 500 N reads within 3%. These
+are numerical checks of the tracker on simulated data; a physical log is not yet part of them.
 
 ### No readings yet
 

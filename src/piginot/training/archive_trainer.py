@@ -639,8 +639,13 @@ def estimate_archive_breakeven(
     lora_target_solves: int,
     lora_adapt_s: float,
     archive_already_paid: bool = True,
+    fem_fallback_rate: float = 0.0,
 ) -> ArchiveBreakEvenComparison:
-    """Pre-flight N* economics gate preventing negative-ROI surrogate campaigns."""
+    """Pre-flight N* economics gate preventing negative-ROI surrogate campaigns.
+
+    ``fem_fallback_rate`` is the expected fraction of queries the checked
+    surrogate sends back to FEM; each of those pays the prediction and a solve.
+    """
     if expected_queries < 1:
         raise ValueError("expected_queries must be >= 1")
     scratch_sum = amortized_break_even_queries(
@@ -648,6 +653,7 @@ def estimate_archive_breakeven(
         calibration_cases=from_scratch_solves,
         fem_seconds=fem_seconds_per_solve,
         inference_seconds=inference_seconds,
+        fem_fallback_rate=fem_fallback_rate,
     )
     lora_sum = amortized_break_even_queries(
         training_wall_seconds=lora_adapt_s,
@@ -656,18 +662,20 @@ def estimate_archive_breakeven(
         else from_scratch_solves,
         fem_seconds=fem_seconds_per_solve,
         inference_seconds=inference_seconds,
+        fem_fallback_rate=fem_fallback_rate,
     )
+    served_per_query = inference_seconds + fem_fallback_rate * fem_seconds_per_solve
     direct_cost = expected_queries * fem_seconds_per_solve
     scratch_cost = (
         from_scratch_train_s
         + from_scratch_solves * fem_seconds_per_solve
-        + expected_queries * inference_seconds
+        + expected_queries * served_per_query
     )
     lora_cost = (
         lora_adapt_s
         + (lora_target_solves if archive_already_paid else from_scratch_solves)
         * fem_seconds_per_solve
-        + expected_queries * inference_seconds
+        + expected_queries * served_per_query
     )
     costs = {
         "direct_fem": direct_cost,

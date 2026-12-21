@@ -63,6 +63,8 @@ from piginot.physics import consistent_tangent, energy_density, first_piola
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
 IPC_CONTACT_3D_SCHEMA: Final = "formamech.ipc-contact-3d-v1"
+# Relative rounding error of a sum of element energies in float64, with margin.
+_ENERGY_ROUNDING: Final = 1.0e-11
 
 
 def _sha256_doc(document: object) -> str:
@@ -385,17 +387,27 @@ def _broadphase_candidates(
     """Spatial-hash AABB broad phase returning candidate ``(v_idx, tri_idx)`` & ``(e1, e2)``."""
     x_lo = np.minimum(x_start, x_end)
     x_hi = np.maximum(x_start, x_end)
-    cell_h = max(float(pad) * 2.0, 1.0e-3)
+    tris = topo.surface_triangles
+    tri_min = np.min(x_lo[tris], axis=1) - pad
+    tri_max = np.max(x_hi[tris], axis=1) + pad
+    # Size the hash cells to the typical padded triangle box, so a mesh with large
+    # surface triangles does not need thousands of cells per triangle.
+    typical = float(np.median(np.max(tri_max - tri_min, axis=1))) if len(tris) else 0.0
+    cell_h = max(float(pad) * 2.0, typical, 1.0e-3)
     inv_h = 1.0 / cell_h
 
     def _cells_for_box(
         bmin: FloatArray, bmax: FloatArray
-    ) -> list[tuple[int, int, int]]:
+    ) -> list[tuple[int, int, int]] | None:
+        """Hash cells a box covers, or None for a box too large to hash.
+
+        A box that is too large is checked against every candidate instead of
+        being dropped, so no pair within ``pad`` is ever missed.
+        """
         ix0, iy0, iz0 = (int(math.floor(v * inv_h)) for v in bmin)
         ix1, iy1, iz1 = (int(math.floor(v * inv_h)) for v in bmax)
-        # Guard against huge single-box flooding
         if (ix1 - ix0 + 1) * (iy1 - iy0 + 1) * (iz1 - iz0 + 1) > 512:
-            return [(ix0, iy0, iz0)]
+            return None
         return [
             (ix, iy, iz)
             for ix in range(ix0, ix1 + 1)
@@ -405,12 +417,15 @@ def _broadphase_candidates(
 
     # Vertex-Triangle candidates
     tri_grid: dict[tuple[int, int, int], list[int]] = defaultdict(list)
-    tris = topo.surface_triangles
-    tri_min = np.min(x_lo[tris], axis=1) - pad
-    tri_max = np.max(x_hi[tris], axis=1) + pad
+    big_tris: list[int] = []
     for tid in range(len(tris)):
-        for key in _cells_for_box(tri_min[tid], tri_max[tid]):
+        cells = _cells_for_box(tri_min[tid], tri_max[tid])
+        if cells is None:
+            big_tris.append(tid)
+            continue
+        for key in cells:
             tri_grid[key].append(tid)
+    all_tris = range(len(tris))
 
     pt_pairs: list[tuple[int, int]] = []
     pt_seen: set[tuple[int, int]] = set()
@@ -419,8 +434,14 @@ def _broadphase_candidates(
         vp = int(topo.vertex_part_id[vid])
         vmin = x_lo[vid]
         vmax = x_hi[vid]
-        for key in _cells_for_box(vmin, vmax):
-            for tid in tri_grid.get(key, ()):
+        v_cells = _cells_for_box(vmin, vmax)
+        buckets: list[Sequence[int]] = (
+            [all_tris]
+            if v_cells is None
+            else [*(tri_grid.get(key, ()) for key in v_cells), big_tris]
+        )
+        for bucket in buckets:
+            for tid in bucket:
                 if not enable_self_contact and int(topo.triangle_part_id[tid]) == vp:
                     continue
                 t = tris[tid]
@@ -440,30 +461,44 @@ def _broadphase_candidates(
         e_min = np.min(x_lo[edges], axis=1) - 0.5 * pad
         e_max = np.max(x_hi[edges], axis=1) + 0.5 * pad
         e_grid: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+        big_edges: list[int] = []
         for eid in range(len(edges)):
-            for key in _cells_for_box(e_min[eid], e_max[eid]):
+            cells = _cells_for_box(e_min[eid], e_max[eid])
+            if cells is None:
+                big_edges.append(eid)
+                continue
+            for key in cells:
                 e_grid[key].append(eid)
         ee_seen: set[tuple[int, int]] = set()
+
+        def _try_ee(e1: int, e2: int) -> None:
+            if e1 == e2:
+                return
+            if not enable_self_contact and int(topo.edge_part_id[e2]) == int(
+                topo.edge_part_id[e1]
+            ):
+                return
+            a0, a1 = int(edges[e1, 0]), int(edges[e1, 1])
+            b0, b1 = int(edges[e2, 0]), int(edges[e2, 1])
+            if a0 == b0 or a0 == b1 or a1 == b0 or a1 == b1:
+                return
+            pair = (e1, e2) if e1 < e2 else (e2, e1)
+            if pair in ee_seen:
+                return
+            if np.any(e_max[e1] < e_min[e2]) or np.any(e_min[e1] > e_max[e2]):
+                return
+            ee_seen.add(pair)
+            ee_pairs.append(pair)
+
         for bucket in e_grid.values():
             nb = len(bucket)
             for ii in range(nb):
-                e1 = bucket[ii]
-                a0, a1 = int(edges[e1, 0]), int(edges[e1, 1])
-                p1 = int(topo.edge_part_id[e1])
                 for jj in range(ii + 1, nb):
-                    e2 = bucket[jj]
-                    if not enable_self_contact and int(topo.edge_part_id[e2]) == p1:
-                        continue
-                    b0, b1 = int(edges[e2, 0]), int(edges[e2, 1])
-                    if a0 == b0 or a0 == b1 or a1 == b0 or a1 == b1:
-                        continue
-                    pair = (e1, e2) if e1 < e2 else (e2, e1)
-                    if pair in ee_seen:
-                        continue
-                    if np.any(e_max[e1] < e_min[e2]) or np.any(e_min[e1] > e_max[e2]):
-                        continue
-                    ee_seen.add(pair)
-                    ee_pairs.append(pair)
+                    _try_ee(bucket[ii], bucket[jj])
+        # An edge too large to hash is checked against every edge.
+        for e1 in big_edges:
+            for e2 in range(len(edges)):
+                _try_ee(e1, e2)
 
     return pt_pairs, ee_pairs
 
@@ -1189,12 +1224,17 @@ def solve_ipc_deformable_contact_3d(
             # Armijo backtracking inside (0, alpha_ccd] checking det(F) > 0 AND energy descent
             alpha = alpha_ccd
             accepted = False
+            # Near convergence the predicted energy drop falls below the rounding
+            # error of the summed element energies, so Armijo cannot tell a good
+            # step from a bad one. Inside that floor a step is taken only if it
+            # lowers the residual norm.
+            energy_floor = _ENERGY_ROUNDING * max(abs(e_el) + abs(e_bar), 1.0)
             for _ls in range(cfg.max_line_search):
                 u_try = u + alpha * du_full
                 x_try = nodes_ref + u_try.reshape(n_nodes, 3)
-                e_el_t, _, _, min_det_t, _ = _assemble_elastic(u_try)
+                e_el_t, f_int_t, _, min_det_t, _ = _assemble_elastic(u_try)
                 if math.isfinite(e_el_t) and min_det_t > 1.0e-6:
-                    e_bar_t, _, _, min_d_t, _, _, _ = assemble_ipc_contact_3d(
+                    e_bar_t, g_bar_t, _, min_d_t, _, _, _ = assemble_ipc_contact_3d(
                         x_try,
                         x_prev_step,
                         topo,
@@ -1204,14 +1244,17 @@ def solve_ipc_deformable_contact_3d(
                         else None,
                     )
                     pi_try = e_el_t + e_bar_t - float(np.dot(f_ext_step, u_try))
-                    if (
-                        math.isfinite(pi_try)
-                        and min_d_t > 0.0
-                        and pi_try <= pi_cur + 1.0e-4 * alpha * dir_deriv
-                    ):
-                        u = u_try
-                        accepted = True
-                        break
+                    if math.isfinite(pi_try) and min_d_t > 0.0:
+                        if pi_try <= pi_cur + 1.0e-4 * alpha * dir_deriv:
+                            u = u_try
+                            accepted = True
+                            break
+                        if abs(pi_try - pi_cur) <= energy_floor:
+                            res_try = (f_int_t + g_bar_t - f_ext_step)[free_dofs]
+                            if float(np.linalg.norm(res_try)) < res_norm:
+                                u = u_try
+                                accepted = True
+                                break
                 alpha *= 0.5
 
             if not accepted:
