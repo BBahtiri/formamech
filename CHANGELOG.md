@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (the GitHub Release follows PyPI)
+
+- **A tagged release now also creates its GitHub Release.** `release.yml` built, published to PyPI and smoke-tested a `v*` tag, but never made a GitHub Release, so 0.4.0 reached PyPI while the Releases page still showed v0.3.0 as Latest. A new `github-release` job runs after all nine smoke tests pass: it takes the version's section of this changelog as the notes, attaches the wheel and sdist, and marks the release Latest. It leaves an existing release for the tag untouched, and fails if the changelog has no section for the version.
+
 ### Added (error bands for 3D surrogate answers)
 
 - **`surrogate.calibrate_bands_3d`: how far a fast 3D answer may be from FEM, over the whole part.** New module `piginot.training.parametric_3d_bands` solves fresh designs inside the envelope with exact FEM and fits split-conformal bands at the asked coverage: an interval for the peak von Mises stress, the largest displacement and the compliance (`Conformal3DCalibrator`, which `predict_parametric_3d` could already use but no caller fed), and one whole-field half-width for von Mises stress and for displacement as a fraction of the predicted peak (`calibrate_functional_band`, scores taken per design, so meshes of different sizes can be pooled). Refused designs are skipped and replaced. Stored as `error_bands.json` beside the bundle, bound by content hash and its own SHA-256; a file that fails a check is ignored. `surrogate.predict_parametric_3d` now returns `error_bands` with every fast or checked answer (and why there are none for a refused, exact or FEM-fallback answer). The Workbench Surrogate page gets an **Error bands** section to calibrate them and shows the bands under each prediction. Fewer designs than the coverage needs is refused with `BANDS_NOT_CALIBRATED`. Numerical agreement with FEM, not experimental validation.
