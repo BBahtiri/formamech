@@ -384,12 +384,52 @@ def make_brick_tet10_mesh(
     )
 
 
+TET10_EDGE_PAIRS: Final = ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))
+"""Corner pair of each TET10 mid-edge node 4..9, in the order cells list them."""
+
+
+def elevate_to_tet10(mesh: CanonicalMesh3D) -> CanonicalMesh3D:
+    """The same TET4 mesh with a node at the middle of every edge: straight-sided TET10.
+
+    Corner nodes keep their indices, so a corner of the TET4 mesh is the same node in the
+    TET10 mesh; the surface triangles and face tags (corner triples) carry over unchanged.
+    """
+    if mesh.cell_type is not CellType3D.TET4:
+        raise ValueError(
+            f"only a TET4 mesh can be elevated, got {mesh.cell_type.value}"
+        )
+    import numpy as np
+
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    cells = np.asarray(mesh.cells, dtype=np.int64)
+    pairs = np.concatenate(
+        [np.sort(cells[:, [a, b]], axis=1) for a, b in TET10_EDGE_PAIRS]
+    )
+    edges, inverse = np.unique(pairs, axis=0, return_inverse=True)
+    mid = 0.5 * (nodes[edges[:, 0]] + nodes[edges[:, 1]])
+    mid_id = (len(nodes) + inverse.reshape(len(TET10_EDGE_PAIRS), -1)).T
+    tet10 = np.hstack((cells, mid_id))
+    return CanonicalMesh3D(
+        nodes=tuple(
+            (float(p[0]), float(p[1]), float(p[2])) for p in np.vstack((nodes, mid))
+        ),
+        cells=tuple(tuple(int(v) for v in c) for c in tet10),
+        cell_type=CellType3D.TET10,
+        surface_triangles=mesh.surface_triangles,
+        semantic_face_tags=dict(mesh.semantic_face_tags),
+        unit=mesh.unit,
+        metadata={**dict(mesh.metadata), "elevated_from": mesh.mesh_id},
+    )
+
+
 __all__ = (
     "MESH3D_SCHEMA",
+    "TET10_EDGE_PAIRS",
     "TET4_LOCKING_POISSON_LIMIT",
     "CanonicalMesh3D",
     "CellType3D",
     "VolumetricLockingError",
+    "elevate_to_tet10",
     "make_brick_hex8_mesh",
     "make_brick_tet4_mesh",
     "make_brick_tet10_mesh",

@@ -31,7 +31,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 import torch
@@ -63,6 +63,9 @@ from piginot.robotics.rigid_body import DTYPE, STANDARD_GRAVITY_M_S2, KinematicT
 from piginot.robotics.robot_model import RobotModel
 from piginot.robotics.soft_sole import SoleLaw
 from piginot.robotics.state_estimation import SensorSpec, sense_and_estimate
+
+if TYPE_CHECKING:
+    from piginot.robotics.part_health import PartHealthModel, PartStressGate
 
 FloatArray = NDArray[np.float64]
 
@@ -517,6 +520,9 @@ class WalkTracker:
     landed_at: dict[int, float] = field(default_factory=dict)
     landings: list[dict[str, Any]] = field(default_factory=list)
     swing: Footstep | None = None  # the step swinging at the last reference, if any
+    part_gate: PartStressGate | None = (
+        None  # stops the walk when a mounted part is overstressed
+    )
 
     def _touch_down(self, t: float, positions_m: FloatArray) -> None:
         """Land a swinging foot once its sole meets the floor, or at its planned touch-down.
@@ -640,6 +646,9 @@ class WalkTracker:
                     i for i, c in enumerate(self.points) if c.link == step.stance_foot
                 ]
                 down = int(np.sum(positions_m[stance, 2] <= CONTACT_GAP_M))
+                part_reason = (
+                    None if self.part_gate is None else self.part_gate.refusal()
+                )
                 reason = None
                 if outside > self.gate_m:
                     reason = (
@@ -649,6 +658,9 @@ class WalkTracker:
                     )
                 elif down < 3:
                     reason = "the stance foot was not flat on the floor"
+                elif part_reason is not None and self.part_gate is not None:
+                    reason = part_reason
+                    self.part_gate.tripped = self.part_gate.last_refusal
                 if reason is not None:
                     self.stopped = {
                         "time_s": round(t, 4),
@@ -773,11 +785,14 @@ def simulate_walk(
     gains: BalanceGains = WALK_GAINS,
     trace: list[tuple[float, FloatArray, FloatArray, FloatArray, FloatArray]]
     | None = None,
+    part_gate: PartStressGate | None = None,
 ) -> dict[str, Any]:
     """Walk ``plan`` on ``plant`` from ``q0`` and return the time series and the verdict.
 
     With ``trace`` (a list), every step appends ``(t, q, qd, applied torque, contact forces)``
     for the robot's sensors to read afterwards (:mod:`piginot.robotics.state_estimation`).
+    With ``part_gate``, every step's motion loads the mounted part, and the step gate also keeps
+    the foot down when the part went over its stress limit during the step before.
     """
     tree, points, ground = plant.tree, plant.points, plant.ground
     n = tree.n
@@ -796,7 +811,11 @@ def simulate_walk(
         gains=gains,
     )
     tracker = WalkTracker(
-        plan=plan, points=tuple(points), footholds_m=pos0.numpy().copy(), gate_m=gate_m
+        plan=plan,
+        points=tuple(points),
+        footholds_m=pos0.numpy().copy(),
+        gate_m=gate_m,
+        part_gate=part_gate,
     )
     kp, kd = drive_gains(n, "balance")
     drive = (kp, kd, q.clone())
@@ -875,6 +894,7 @@ def simulate_walk(
         drive_velocity = qd + torch.as_tensor(step_dv, dtype=DTYPE)
         solve_ms.append(out.solve_ms)
         not_converged += 0 if out.converged else 1
+        q_prev, qd_prev = q, qd
         q, qd, state = plant.step(
             q,
             qd,
@@ -885,6 +905,9 @@ def simulate_walk(
             dynamics=(m, bias, pos, vel, jac),
         )
         applied = tau + kp * (drive[2] - q) - kd * qd + kd * drive_velocity
+        if part_gate is not None:
+            # The acceleration over the step, as the plant integrated it (impulses included).
+            part_gate.observe(t, q_prev, qd_prev, (qd - qd_prev) / dt_s)
         util = float(np.max(np.abs(applied.numpy()[6:]) / effort_act))
         peak_util = max(peak_util, util)
         t_next = t + dt_s
@@ -1091,13 +1114,16 @@ def walk_run(
     sole: Mapping[str, Any] | None = None,
     sensors: SensorSpec | None = None,
     ros2_bag_dir: Path | None = None,
+    part_health: PartHealthModel | None = None,
 ) -> dict[str, Any]:
     """Walk ``model`` (its base pinned, as imported) ``gait.steps`` steps on a flat floor.
 
     The legs first bend so the base sits ``crouch_m`` lower (default: 8% of the hip height
     above the floor; 0 keeps the start pose) with the soles flat where they stood. ``payload``
     is carried the whole walk. With ``mujoco_check`` the same walk also runs with MuJoCo as the
-    plant (optional extra sim-mujoco) and the report says how far the two land apart.
+    plant (optional extra sim-mujoco) and the report says how far the two land apart. With
+    ``part_health`` (the part mounted with ``robotics.mount_part_on_robot``), the step gate also
+    watches the part's stress, and the report gains the part's peak stress, fatigue and verdict.
     """
     from piginot.robotics.impulse_contact import ImpulseContactPlant, impulse_plant_info
     from piginot.robotics.robot_runs import to_display
@@ -1105,6 +1131,8 @@ def walk_run(
     if not (0.0 < dt_s <= 0.005):
         raise ValueError("dt_s must be in (0, 0.005] s: a walk needs a small step")
     gait.check()
+    if part_health is not None:
+        _check_part_payload(model, part_health, payload)
     if payload is not None:
         from piginot.robotics.mujoco_replay import with_payload
 
@@ -1160,6 +1188,12 @@ def walk_run(
     samples: (
         list[tuple[float, FloatArray, FloatArray, FloatArray, FloatArray]] | None
     ) = None if sensors is None and ros2_bag_dir is None else []
+    part_gate = None
+    if part_health is not None:
+        from piginot.robotics.part_health import PartStressGate
+        from piginot.robotics.robot_runs import PART_LINK_NAME
+
+        part_gate = PartStressGate(model=part_health, tree=tree, link=PART_LINK_NAME)
     run = simulate_walk(
         plant,
         q0,
@@ -1169,6 +1203,7 @@ def walk_run(
         gate_m=gate_m,
         fall=fall,
         trace=samples,
+        part_gate=part_gate,
     )
     native_info = impulse_plant_info(plant)
     free = robot.free
@@ -1275,6 +1310,12 @@ def walk_run(
             gate_m,
             fall,
         )
+    if part_gate is not None and part_health is not None:
+        doc["part_health"] = _part_health_doc(part_health, part_gate, run, dt_s)
+        if mujoco_check:
+            doc["part_health"]["warnings"].append(
+                "The part is checked on the native walk only, not on the MuJoCo walk."
+            )
     doc["wall_time_s"] = round(time.perf_counter() - t0, 3)
     doc["scope"] = (
         "Rigid-body simulation of the robot with a free-floating base walking on a flat floor. "
@@ -1288,6 +1329,50 @@ def walk_run(
     )
     doc["receipt_sha256"] = _sha(doc)
     return doc
+
+
+def _check_part_payload(
+    model: RobotModel, part: PartHealthModel, payload: Payload | None
+) -> None:
+    """The mass the part carries in its stress is the walk's payload on the part, if any."""
+    from piginot.robotics.robot_runs import PART_LINK_NAME
+
+    if not any(p.link == PART_LINK_NAME for p in model.mounted_parts):
+        raise ValueError(
+            "the part health check needs a part on the robot: mount the meshed part with "
+            "robotics.mount_part_on_robot first"
+        )
+    on_part = payload is not None and payload.link == PART_LINK_NAME
+    carried_kg = part.basis.payload_t * 1000.0
+    walk_kg = payload.mass_kg if on_part and payload is not None else 0.0
+    if not math.isclose(carried_kg, walk_kg, rel_tol=1.0e-9, abs_tol=1.0e-12):
+        raise ValueError(
+            f"the part's stress model carries {carried_kg:g} kg on its tool faces but the walk "
+            f"carries {walk_kg:g} kg on the part: give the same payload to both"
+        )
+
+
+def _part_health_doc(
+    part: PartHealthModel, gate: PartStressGate, run: Mapping[str, Any], dt_s: float
+) -> dict[str, Any]:
+    from piginot.robotics.part_health import part_health_report
+
+    tripped = gate.tripped is not None
+    return part_health_report(
+        part,
+        gate.coefficients(),
+        gate.times_s,
+        dt_s=dt_s,
+        steps_completed=int(run["steps_completed"]),
+        gate={
+            "stop_when_overstressed": part.spec.stop_when_overstressed,
+            "stopped_the_walk": tripped,
+            "stopped_at": gate.tripped if tripped else None,
+            "peak_utilisation": round(gate.peak_utilisation, 6),
+            "nodes_watched": int(part.evaluated.sum()),
+            "steps_observed": len(gate.history),
+        },
+    )
 
 
 def _mujoco_walk(

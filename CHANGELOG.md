@@ -14,6 +14,18 @@ All notable changes to this project are recorded here. The format follows
 - **`allowed_next_actions` follows the declarations.** After the hand-written suggestions, a step now suggests the declared capabilities whose inputs it just wrote (up to 8 in all).
 - **Workbench.** Certify shows *Before you run*: the part check, contract check and closure of the current brief, checked together, with each missing input linked to the capability that makes it. Every dry run shows *What this run needs*, and a dry run with missing inputs reads *dry run: inputs missing* instead of passed.
 - Scope: the check looks at which files exist and whether they match the current part, not at what is in them. Capabilities outside the main chains are reported as not declared and are never shown as ready.
+### Added (the part on a walking robot)
+
+- **`control.humanoid_walk` checks the part mounted on the robot (`part_health`).** The part from the Geometry page, mounted with `robotics.mount_part_on_robot`, is held at its brief's clamped and supported faces and loaded by its own inertia and weight and by a payload the walk carries on it, from the motion of its link at every control step. The stress is a sum of twelve unit fields solved once (new module `piginot.fem.inertial_loads_3d`; `KinematicTree.link_motion` gives the link's angular velocity, angular acceleration and specific force; TET4 meshes are raised to TET10 by `elevate_to_tet10`). The walk's step gate stands the robot before the part goes over its limit (allowable von Mises over the brief's safety factor). After the walk, a rainflow count on 13 planes with Basquin, Goodman and Miner gives the damage over `service_steps`; the brief's material presets get a median S-N estimate (`FATIGUE_PRESETS`). The verdict is `REFUSED` when the part's first frequency is under five times its load band, when the stress jumps by more than 15 % at the hotspot, or when no step was completed; the stress near the mount and tool faces is reported but left out of the verdict. No energy bound is claimed: the Prager-Synge certificate does not cover body forces. One FEM solve, shown by the dry run. New module `piginot.robotics.part_health`.
+- **Workbench.** *Walk a humanoid* on the Robotics page has a part check switch and a card with the verdict, the peak against the limit, the fatigue life, the evidence, whether the gate stopped the walk and the stress at the hotspot over time. See [The part on a walking robot](docs/bring-your-own-robot.md#the-part-on-a-walking-robot).
+
+### Fixed (control timing claims)
+
+- **The README no longer says kHz control across the board.** The sub-millisecond QP and the 1,015 Hz CLIK are timings on the reference plants; the humanoid stand and walk and the filtered MPC on an imported robot are offline simulations, and the README now says so.
+
+### Fixed (the GitHub Release follows PyPI)
+
+- **A tagged release now also creates its GitHub Release.** `release.yml` built, published to PyPI and smoke-tested a `v*` tag, but never made a GitHub Release, so 0.4.0 reached PyPI while the Releases page still showed v0.3.0 as Latest. A new `github-release` job runs after all nine smoke tests pass: it takes the version's section of this changelog as the notes, attaches the wheel and sdist, and marks the release Latest. It leaves an existing release for the tag untouched, and fails if the changelog has no section for the version.
 
 ### Security (MCP over HTTP)
 

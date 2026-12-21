@@ -40,7 +40,7 @@ flowchart LR
     A["CAD / SimOps / Lab Data<br/>2D/3D STEP · DXF · .inp/.cdb/.bdf/.k · DIC/FOS"] --> B["Physics & Dual Nonlinear FEM<br/>TET10 · ETM · Visco · J2 · Contact · Cosserat"]
     B --> C["Variational Neural Operators<br/>PI-GINOT · Multi-Topology · PANN · 3D LoRA"]
     C --> D["Fail-Closed Verification Funnel<br/>OOD Gate · DWR Adjoint · Conformal Bounds · SNAP · Exact FEM"]
-    D --> E["Certified Outputs<br/>RFC 8785 Receipts · Watertight STEP · kHz Control · MCP / FMU / ROS 2"]
+    D --> E["Certified Outputs<br/>RFC 8785 Receipts · Watertight STEP · Sub-ms QP Control · MCP / FMU / ROS 2"]
 ```
 
 ![FormaMech Robotics Physics AI 5-in-1 Showcase: real-data studies spanning tactile fingertip contact, continuum surgical robots, safe soft-arm MPC/CBF control, human brain tissue palpation, and NIST robotic assembly co-design](docs/assets/studies_robotics/linkedin/linkedin_hero_5in1.gif)
@@ -83,7 +83,7 @@ Every animation below is driven live on CPU by **FormaMech's 3D Neural Operator 
 
 ### 5. Real-Time Certified Robotics & Surgical Physics AI (`V6`–`V7`)
 - **Soft, tactile & continuum mechanics:** 3D `TET10` SDF contact (`SPHERE`, `FLAT_PUNCH`, `BOX`, `WEDGE_EDGE`) with Coulomb friction & DiffMJX straight-through gradients, exact finite-rotation `SE(3)` Cosserat & solid Capstan tendon solvers, and 3D Nanson follower-pressure bellows FEM.
-- **kHz CPU certified control & online ID:** Strictly passive `PortHamiltonianSurrogate`, `< 1 ms` `CondensedQpMpcController`, online Adaptive Conformal Quantile CBF (`ACP-CQR`), `1,015 Hz` infinite-dimensional `OperatorClikController`, `0.46 ms` 2-probe `PanoConstitutiveIdentifier` for patient-specific tissue moduli, and Port-Hamiltonian power-residual jamming/slip estimators.
+- **Fast CPU control on reference plants & online ID:** Strictly passive `PortHamiltonianSurrogate`, `< 1 ms` `CondensedQpMpcController`, online Adaptive Conformal Quantile CBF (`ACP-CQR`), `1,015 Hz` infinite-dimensional `OperatorClikController`, `0.46 ms` 2-probe `PanoConstitutiveIdentifier` for patient-specific tissue moduli, and Port-Hamiltonian power-residual jamming/slip estimators. These timings are for the reference plants; humanoid stand and walk runs and the filtered MPC on an imported robot are offline simulations (a 2 ms humanoid control step takes 10 to 15 ms of CPU, the filtered MPC about 0.3 s per step).
 - **Live coupling & 1M-node CPU scaling:** Zero-copy `ctypes` C-ABI two-way simulator coupling (`LiveSimulatorCoupler` with `stop_grad_residual`), MuJoCo MJCF & ROS 2 exports, and `Surface3DEnergyOperator` scaling to **`1,000,000` surface nodes in `831.4 ms` (`454.6 MB` Peak RSS)** on CPU with `0.0` TorchScript export parity.
 
 ### 6. Autonomous AI-Agent Harness, WebGL Workbench & Open Interop

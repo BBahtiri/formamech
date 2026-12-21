@@ -2,7 +2,9 @@ name: Release (PyPI & TestPyPI with SLSA Provenance)
 
 # Tag pushes (v*) build deterministic wheels/sdists, attest SLSA Build Level 2/3
 # provenance via GitHub OIDC, publish to production PyPI via Trusted Publishing,
-# and smoke-test clean installs across Linux, macOS, and Windows on Python 3.11-3.13.
+# smoke-test clean installs across Linux, macOS, and Windows on Python 3.11-3.13,
+# and then create the GitHub Release for the tag, so the Releases page and its
+# "Latest" label follow PyPI.
 # Manual workflow_dispatch defaults to TestPyPI for pre-release dry runs.
 
 on:
@@ -174,3 +176,63 @@ jobs:
           cp scripts/release_smoke.py "$RUNNER_TEMP/release_smoke.py"
           cd "$RUNNER_TEMP"
           "$RELEASE_PYTHON" -I release_smoke.py --expect-version "$VERSION"
+
+  github-release:
+    name: Create the GitHub Release
+    needs: [build, install]
+    # Only for a tag that reached PyPI and passed every smoke test. always()
+    # keeps the skipped TestPyPI job, an ancestor through install, from
+    # skipping this one, as for install itself.
+    if: ${{ always() && github.ref_type == 'tag' && needs.build.result == 'success' && needs.build.outputs.target == 'pypi' && needs.install.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the changelog
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - name: Download distributions
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: formamech-dist
+          path: dist/
+      - name: Write the release notes from the changelog
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          {
+            echo "- **PyPI:** https://pypi.org/project/formamech/$VERSION/"
+            echo "- **Release run:** $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo '```bash'
+            echo "pip install formamech==$VERSION"
+            echo '```'
+            echo
+          } > notes.md
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > section.md
+          if ! grep -q '[^[:space:]]' section.md; then
+            echo "CHANGELOG.md has no section for $VERSION" >&2
+            exit 1
+          fi
+          cat section.md >> notes.md
+      - name: Create the release and mark it Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "A GitHub Release for $GITHUB_REF_NAME already exists; leaving it as it is."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "FormaMech v$VERSION" \
+            --notes-file notes.md \
+            --latest

@@ -3,6 +3,7 @@ import { Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge } from ".
 import { formatNumber } from "../lib/run";
 import { type HumanoidWalk, type HumanoidWalkRun, downloadText, toCsv } from "../lib/robotics";
 import { MultiLineChart } from "./MultiLineChart";
+import { PartHealthView } from "./PartHealthView";
 import { RobotScene } from "./RobotScene";
 import { soleLine } from "./SolePadView";
 import { StateEstimateView } from "./StateEstimateView";
@@ -253,6 +254,7 @@ export function HumanoidWalkView({ walk }: { walk: HumanoidWalk }) {
           refs={[{ y: run.mass_kg * 9.80665, label: "weight", color: "var(--ink-subtle)" }]}
         />
         {walk.state_estimate ? <StateEstimateView estimate={walk.state_estimate} feet={walk.feet} /> : null}
+        {walk.part_health ? <PartHealthView health={walk.part_health} /> : null}
         <p className="muted">
           Before each lift-off the step gate checks that the stance sole alone can steer the capture point back onto the plan,
           allowing the ZMP {formatNumber(walk.safety.gate_mm)} mm past the sole&apos;s edge; if not, the robot keeps the foot
