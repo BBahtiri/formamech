@@ -9,6 +9,13 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed (the GitHub Release follows PyPI)
 
 - **A tagged release now also creates its GitHub Release.** `release.yml` built, published to PyPI and smoke-tested a `v*` tag, but never made a GitHub Release, so 0.4.0 reached PyPI while the Releases page still showed v0.3.0 as Latest. A new `github-release` job runs after all nine smoke tests pass: it takes the version's section of this changelog as the notes, attaches the wheel and sdist, and marks the release Latest. It leaves an existing release for the tag untouched, and fails if the changelog has no section for the version.
+### Security (MCP over HTTP)
+
+- **A web page can no longer drive the MCP HTTP server.** `formamech mcp serve --transport http` had no `Origin` check, no `Host` allowlist and no authentication, and parsed any body as JSON, so a page open in the browser could post `tools/call` to `127.0.0.1:8765/mcp` as a CORS simple request (`text/plain`) and spend the FEM budget, write workspace files and append to the ledger. The server now refuses an unlisted `Origin` or `Host` with `403`, needs `Authorization: Bearer <token>` on `POST /mcp` (`401` otherwise), takes only `application/json` (`415`), and answers `GET`/`DELETE` on `/mcp` with `405`. A token is generated at start-up and printed, or read from `FORMAMECH_MCP_TOKEN`; `--allow-origin` and `--allow-host` add entries; `--no-auth` is refused unless the bind address is loopback. The guards reuse the Workbench API's token helpers (`piginot.workbench_api.security`).
+
+### Changed (MCP protocol 2026-07-28)
+
+- **The MCP server speaks revision 2026-07-28 and negotiates the older ones.** It was fixed at 2024-11-05 while serving Streamable HTTP, which only exists from 2025-03-26. Requests that carry `io.modelcontextprotocol/protocolVersion` in `_meta` are served statelessly with no handshake, results carry `resultType`, the server's name in `_meta` and `ttlMs`/`cacheScope` on lists, `server/discover` lists the supported versions, an unknown version gets `UnsupportedProtocolVersionError` (`-32022`), and over HTTP the `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers must match the body (`HeaderMismatch`, `-32020`). `initialize` still works and now answers with the version the client asked for among 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05 (2025-11-25 otherwise). Checked against the official MCP Python SDK 2.4.0 in both its modern and legacy modes. See [Connecting an agent](docs/v4-agent-harness.md#connecting-an-agent).
 
 ### Added (error bands for 3D surrogate answers)
 
