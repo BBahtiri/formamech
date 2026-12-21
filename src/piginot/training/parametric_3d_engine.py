@@ -113,6 +113,11 @@ FloatArray = NDArray[np.float64]
 PARAMETRIC_3D_BUNDLE_SCHEMA: Final = "formamech.parametric-3d-bundle-v1"
 PARAMETRIC_3D_PREDICTION_SCHEMA: Final = "formamech.parametric-3d-prediction-v1"
 PARAMETRIC_3D_QUALIFICATION_SCHEMA: Final = "formamech.parametric-3d-qualification-v1"
+# The relative error a ``certified`` answer may carry before it falls back to an
+# exact FEM solve, when the caller names none. It is the same 25% that qualification
+# (``max_mean_displacement_rel_l2``) and the red team (``RedTeamConfig``) use by
+# default, so a checked answer is judged by the limit the bundle was judged by.
+DEFAULT_CERTIFIED_ERROR_TOLERANCE: Final = 0.25
 PredictMode3D = Literal["fast", "certified", "exact"]
 
 
@@ -1061,6 +1066,10 @@ class Parametric3DPredictionReport:
     serving_path: str = "operator"
     trust_receipt: Mapping[str, Any] | None = None
     trust_receipt_sha256: str | None = None
+    # Certified mode: the relative error the answer's own estimates were judged
+    # against, and why it fell back to FEM (None when it did not need to).
+    error_tolerance: float | None = None
+    escalation_reason: str | None = None
 
     @property
     def report_hash(self) -> str:
@@ -1097,6 +1106,10 @@ class Parametric3DPredictionReport:
             doc["regime_verdict"] = self.regime_verdict.document()
         if self.dwr_3d is not None:
             doc["dwr_3d"] = self.dwr_3d.document()
+        if self.error_tolerance is not None:
+            doc["error_tolerance"] = float(self.error_tolerance)
+        if self.escalation_reason is not None:
+            doc["escalation_reason"] = self.escalation_reason
         if self.trust_receipt is not None:
             doc["trust_receipt"] = dict(self.trust_receipt)
             doc["trust_receipt_sha256"] = self.trust_receipt_sha256
@@ -1138,7 +1151,14 @@ def _build_3d_trust_receipt(
     dwr_3d: Dwr3DCertificationResult | None,
     fem_res: FemResult3D | None,
     reason: str,
+    needs_fem: bool = False,
 ) -> tuple[dict[str, Any], str]:
+    """Build the 3D Trust Receipt.
+
+    ``needs_fem``: the answer's own checks asked for an exact FEM solve (an error
+    estimate above tolerance, a regime guard, a red-team fence). Without a converged
+    solve the answer is then not DWR-bounded, whatever the DWR verdict says.
+    """
     tier0_doc: dict[str, Any] | None = None
     if accepted and min_det_f is not None:
         tier0_doc = {
@@ -1153,6 +1173,10 @@ def _build_3d_trust_receipt(
             "verdict": dwr_3d.verdict.value,
             "eta_energy": dwr_3d.eta_energy,
             "one_step_disp_rel_l2": dwr_3d.one_step_disp_rel_l2,
+            "escalation_tolerance": dwr_3d.escalation_tolerance,
+            "worst_relative_estimate": dwr_3d.worst_relative_estimate,
+            "worst_quantity": dwr_3d.worst_quantity,
+            "within_tolerance": not dwr_3d.should_escalate,
         }
     )
     tier2_doc: dict[str, Any] | None = (
@@ -1176,7 +1200,7 @@ def _build_3d_trust_receipt(
         tier = VerificationTier.REFUSED
     elif fem_res is not None and fem_res.converged:
         tier = VerificationTier.DISCRETE_FEM_VERIFIED
-    elif dwr_doc is not None and dwr_doc.get("verdict") == "OK":
+    elif dwr_doc is not None and dwr_doc.get("verdict") == "OK" and not needs_fem:
         tier = VerificationTier.DWR_BOUNDED
     elif (
         tier0_doc is not None
@@ -1219,8 +1243,9 @@ def predict_parametric_3d(
     linear_solver: LinearSolverConfig | None = None,
     conformal_record: Conformal3DCalibrationRecord | None = None,
     regime_guard: PhysicsRegimeGuard3D | None = None,
-    escalate: bool = False,
+    escalate: bool = True,
     dwr_tolerance: float | None = None,
+    escalate_because: str | None = None,
     snap_mode: str = "auto",
     snap_config: Any | None = None,
     emit_receipt: bool = True,
@@ -1234,10 +1259,23 @@ def predict_parametric_3d(
 
     * ``fast``: zero-FEM 3D operator + unsmoothed element hotspots + <1% conformal
       UQ / draft ARP6983/ED-324 shifts + physics-regime guards + RFC 8785 Trust Receipt.
-    * ``certified``: fast path + single-linearization 3D DWR adjoint (no nonlinear
-      FEM solve unless ``escalate=True`` and a DWR/regime guard triggers).
+    * ``certified``: fast path + single-linearization 3D DWR adjoint. The answer
+      falls back to a warm-started exact FEM solve when its own error estimate
+      (any QoI's relative DWR estimate, or the one-step field change) exceeds
+      ``dwr_tolerance`` (default :data:`DEFAULT_CERTIFIED_ERROR_TOLERANCE`), when the
+      linearization is folded or unstable, when a regime guard fails, or when the
+      caller names a reason in ``escalate_because`` (a red-team fence, say). With
+      ``escalate=False`` the operator answer is served instead and its receipt is
+      not DWR-bounded.
     * ``exact``: warm-started 3D nonlinear FEM verification solve.
     """
+    tolerance = (
+        DEFAULT_CERTIFIED_ERROR_TOLERANCE
+        if dwr_tolerance is None
+        else float(dwr_tolerance)
+    )
+    if not (math.isfinite(tolerance) and tolerance > 0.0):
+        raise ValueError("dwr_tolerance must be finite and positive")
     t0 = time.perf_counter()
     guard = TopologyStabilityGuard3D(bundle.spec)
     try:
@@ -1466,7 +1504,8 @@ def predict_parametric_3d(
             dirichlet_bcs=req_tmp.dirichlet_bcs,
             traction_bcs=req_tmp.traction_bcs,
         )
-        if not regime_verdict.passed and not escalate and mode == "fast":
+        # A fast answer has no FEM to fall back on; certified escalates below.
+        if not regime_verdict.passed and mode == "fast":
             reason = f"physics-regime guard refused: {regime_verdict.reason}"
             rc_doc, rc_sha = (
                 _build_3d_trust_receipt(
@@ -1559,20 +1598,27 @@ def predict_parametric_3d(
         res = solver_inst.solve(fem_req, initial_displacement=u_pred)
         return res, ("warm_newton_3d" if res.converged else "solve_failed")
 
+    escalation_reason: str | None = None
+    fallback_failed = False
     if mode == "certified":
         req = _build_fem_request(inst, bundle.physics, linear_solver=linear_solver)
         dwr_3d = estimate_qoi_dwr_3d(
             req,
             u_pred,
             linear_solver=linear_solver,
-            escalation_tolerance=dwr_tolerance,
+            escalation_tolerance=tolerance,
         )
         disp_err = dwr_3d.one_step_disp_rel_l2
         serving_path = "operator+dwr_3d"
-        need_escalation = dwr_3d.should_escalate or (
-            regime_verdict is not None and not regime_verdict.passed
-        )
-        if escalate and need_escalation:
+        why: list[str] = []
+        if dwr_3d.should_escalate:
+            why.append(dwr_3d.reason)
+        if regime_verdict is not None and not regime_verdict.passed:
+            why.append(f"physics-regime guard: {regime_verdict.reason}")
+        if escalate_because:
+            why.append(str(escalate_because))
+        escalation_reason = "; ".join(why) if why else None
+        if escalate and escalation_reason is not None:
             solver = TorchFemBackend3D() if backend is None else backend
             fem_res, serving_path = _solve_exact_with_policy(solver, req)
             escalated = True
@@ -1588,6 +1634,8 @@ def predict_parametric_3d(
                 final_elem_vm, final_quad_vm = _solver_hotspots(
                     fem_res, final_elem_vm, final_quad_vm
                 )
+            else:
+                fallback_failed = True
     elif mode == "exact":
         solver = TorchFemBackend3D() if backend is None else backend
         req = _build_fem_request(inst, bundle.physics, linear_solver=linear_solver)
@@ -1605,7 +1653,19 @@ def predict_parametric_3d(
                 fem_res, final_elem_vm, final_quad_vm
             )
 
-    reason_ok = "escalated to exact 3D FEM" if escalated else "accepted"
+    if fallback_failed:
+        reason_ok = (
+            f"fell back to exact 3D FEM ({escalation_reason}), but the solve did not "
+            "converge: the surrogate answer is served unchecked"
+        )
+    elif escalated:
+        reason_ok = f"escalated to exact 3D FEM: {escalation_reason}"
+    elif escalation_reason is not None:
+        reason_ok = (
+            f"accepted without the FEM fallback (escalate=False): {escalation_reason}"
+        )
+    else:
+        reason_ok = "accepted"
     rc_doc, rc_sha = (
         _build_3d_trust_receipt(
             bundle=bundle,
@@ -1618,6 +1678,7 @@ def predict_parametric_3d(
             dwr_3d=dwr_3d,
             fem_res=fem_res,
             reason=reason_ok,
+            needs_fem=escalation_reason is not None,
         )
         if emit_receipt
         else (None, None)
@@ -1648,6 +1709,8 @@ def predict_parametric_3d(
         serving_path=serving_path,
         trust_receipt=rc_doc,
         trust_receipt_sha256=rc_sha,
+        error_tolerance=tolerance if mode == "certified" else None,
+        escalation_reason=escalation_reason,
     )
 
 

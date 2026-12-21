@@ -310,6 +310,12 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
 
     if action == "predict":
         from piginot.reference_solvers import resolve_reference_solver
+        from piginot.training.parametric_3d_bundle_info import (
+            RedTeamReportInvalid,
+            certified_check_policy,
+            fence_containing,
+            read_red_team,
+        )
 
         bundle = load_parametric_3d_bundle(Path(args.bundle))
         raw = json.loads(Path(args.cad_params).read_text(encoding="utf-8"))
@@ -322,15 +328,46 @@ def _run_cad_parametric_3d(args: argparse.Namespace) -> tuple[dict[str, Any], in
         )
         if reference is not None:
             reference.require_material_model(bundle.physics.material_model)
+        error_tolerance = getattr(args, "error_tolerance", None)
+        no_escalate = bool(getattr(args, "no_escalate", False))
+        if args.mode != "certified" and (error_tolerance is not None or no_escalate):
+            raise ValueError(
+                "--error-tolerance and --no-escalate apply to --mode certified only"
+            )
+        tolerance: float | None = None
+        tolerance_source: str | None = None
+        escalate_because: str | None = None
+        if args.mode == "certified":
+            # The same rule as the harness: the caller's tolerance, else the red
+            # team's, else the default; a design inside a red-team fence goes to FEM.
+            fences_unknown = False
+            try:
+                red_team, _ = read_red_team(
+                    Path(args.bundle), bundle_hash=bundle.bundle_hash
+                )
+            except RedTeamReportInvalid:
+                red_team, fences_unknown = None, True
+            fence = fence_containing(red_team, params)
+            tolerance, tolerance_source, escalate_because = certified_check_policy(
+                red_team, fence, error_tolerance, fences_unknown=fences_unknown
+            )
         rep = predict_parametric_3d(
             bundle,
             params,
             mode=args.mode,
             snap_mode=str(getattr(args, "snap", "auto")),
             backend=None if reference is None else reference.backend,
+            escalate=not no_escalate,
+            dwr_tolerance=tolerance,
+            escalate_because=escalate_because,
         )
         doc = {
             **rep.document(),
+            **(
+                {}
+                if tolerance_source is None
+                else {"error_tolerance_source": tolerance_source}
+            ),
             "material_model": bundle.physics.material_model,
             "snap_stats": (
                 None
