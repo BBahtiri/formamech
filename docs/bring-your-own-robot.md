@@ -495,29 +495,45 @@ from the robot file, not a validation of the real robot's gait.
 
 ## How it runs in real time
 
-A balance controller on a robot has to answer once per step, every step. Each run of
+A controller for a real robot has to finish each step before the next one is due. Every run of
 `control.humanoid_stand` and `control.humanoid_walk` measures whether it could: `real_time` gives
 the simulated time over the computing time (`factor`, 1 is real time), the mean, 99th percentile and
 longest step in milliseconds against the step's length, and how many steps took longer than they
-simulate (`late_steps`). A step is all of it: the robot's state, the balance QP, the floor and the
-record that the charts are drawn from. The Workbench shows it as *Speed of the run*.
+simulate (`late_steps`). A step is the robot's state, the balance QP and the simulated floor. The
+Workbench shows it as *Speed of the run*.
 
-On one core of a shared 2.1 GHz Xeon, with the default 2 ms step and the native floor, two runs of
-each:
+For steps that stay on time, install the optional compiler [Numba](https://numba.pydata.org)
+(BSD-2-Clause):
 
-| Run | Mean step | 99 of 100 steps within | Slowest step | Real time |
+```bash
+pip install 'formamech[realtime]'
+```
+
+Nothing else changes: the same code runs compiled and gives the same results. The first run on a
+computer takes about half a minute longer while it compiles, and later runs load the outcome from disk
+(`warm_up_s` says how long a run took to get ready). Without Numba a step still fits on average, but
+not at every foot strike.
+
+On one core of a shared 2.1 GHz Xeon, with the default 2 ms step and the native floor, five runs of
+each with Numba, and five without it right after:
+
+| Run | Mean step | Hardest step | Steps over 2 ms per run | Without Numba: hardest step, steps over 2 ms |
 |---|---|---|---|---|
-| Demo biped, two steps | 0.9 to 1.0 ms | 1.3 to 1.8 ms | 3.4 ms | 2.1x to 2.3x |
-| G1, legs only, four steps | 0.9 to 1.1 ms | 1.4 to 2.0 ms | 4.8 ms | 1.9x to 2.2x |
-| G1, all 29 joints, four steps | 1.0 to 1.3 ms | 1.6 to 2.1 ms | 3.1 ms | 1.5x to 1.9x |
-| G1, legs only, standing through a push | 0.8 ms | 1.2 ms | 1.9 ms | 2.6x to 2.7x |
+| Demo biped, two steps (2,050 control steps) | 0.7 to 0.8 ms | 1.0 ms | 0 to 2 | 2.0 ms, 3 to 25 late |
+| G1, legs only, four steps (2,850) | 0.7 to 0.8 ms | 1.1 ms | 0 to 7 | 2.3 ms, 4 to 390 late |
+| G1, all 29 joints, four steps (2,850) | 0.8 to 0.9 ms | 1.1 ms | 0 to 19 | 2.3 ms, 11 to 1,660 late |
+| G1, legs only, four steps with joint friction (2,850) | 0.8 to 1.0 ms | 1.2 ms | 3 to 17 | 2.5 ms, 12 to 1,012 late |
+| G1, legs only, standing through a push (1,000) | 0.6 ms | 1.0 ms | 0 to 3 | 2.1 ms, 3 to 42 late |
 
-On average a step fits its 2 ms with room to spare, but a walk still has between 1 and 53 steps that
-do not. This is Python on a general-purpose operating system, which can pause a program at any time:
-fast enough to try gaits quickly and to run beside another simulator, not a hard real-time
-controller. On a walk, the balance controller itself takes about a quarter of the step.
+*Hardest step* is the control step that took longest in the best of its five runs, which leaves out
+what the computer did beside it. It fits every time, so no step is late because of its own work: the
+late ones fall on other steps in every run. They are this computer pausing or slowing the program,
+which a general-purpose operating system may do at any time. `paused_steps` counts the late steps
+whose own computing time did fit (not on Windows, which does not measure it finely enough). So this
+is a controller that is fast enough for every step, not a guarantee that a desktop computer lets it
+run: a real robot needs a computer with a real-time operating system for that.
 
-Three things make a step this short:
+What makes a step this short:
 
 * **The state in one pass** (`piginot.robotics.tree_state`). The mass matrix, the bias forces, the
   sole points and the centre of mass with their Jacobians and drifts share most of their work and are
@@ -528,8 +544,15 @@ Three things make a step this short:
   forces that push at one step are nearly always those of the step before, so one linear solve is
   usually the whole work, and the answer is exact to rounding. The floor's impulses and the joint
   friction are solved the same way.
-* **No pauses.** Python's garbage collector stays off during a run: a full collection takes about
-  100 ms, 50 steps' worth.
+* **An end to the work.** A foot strike, a push or a slip changes which forces push and needs more
+  linear solves, up to 25 in the runs tried. The balance QP stops after 30 and the floor's after 24;
+  a step that ends there uses the last answer and is counted (`not_converged_steps`). Stopped after
+  only 2, the demo biped still walks and lands in the same places.
+* **Compiled inner loops** (`piginot.robotics.compiled`). Python spends about a microsecond on every
+  small array operation, and a step has hundreds of them.
+* **No pauses of its own.** Everything is compiled and loaded before the first step, the charts are
+  drawn up after the last one, and Python's garbage collector stays off in between: a full
+  collection takes about 100 ms, 50 steps' worth.
 
 ## What the robot's own sensors tell it
 

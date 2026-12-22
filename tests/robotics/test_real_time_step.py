@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 import torch
 
+from piginot.robotics.compiled import COMPILED
 from piginot.robotics.dense_qp import DenseQp, QpResult
 from piginot.robotics.floating_base import GroundContact, NativeContactPlant
 from piginot.robotics.humanoid_balance import (
@@ -237,6 +238,10 @@ def test_a_run_reports_its_speed_and_leaves_the_garbage_collector_as_it_was() ->
         assert speed["p99_step_ms"] <= speed["max_step_ms"]
         assert speed["factor"] == pytest.approx(2.0 / speed["mean_step_ms"], rel=1e-2)
         assert 0 <= speed["late_steps"] <= run["steps_run"]
+        assert speed["paused_steps"] is None or (
+            0 <= speed["paused_steps"] <= speed["late_steps"]
+        )
+        assert speed["compiled"] is COMPILED and speed["warm_up_s"] >= 0.0
     with pytest.raises(RuntimeError), steady_steps():
         assert not gc.isenabled()
         raise RuntimeError
@@ -245,13 +250,20 @@ def test_a_run_reports_its_speed_and_leaves_the_garbage_collector_as_it_was() ->
 
 def test_the_clock_counts_the_steps_that_took_longer_than_they_simulate() -> None:
     clock = StepClock(0.002)
-    clock._ms = [1.0, 1.0, 1.0, 5.0]
+    clock._ms = [1.0, 1.0, 1.0, 1.0, 3.0, 5.0]
+    # The computer paused the run during the last but one; the last was late by its own work.
+    clock._own_ms = [1.0, 1.0, 1.0, 1.0, 1.2, 4.9]
     assert clock.summary() == {
         "factor": 1.0,
         "step_budget_ms": 2.0,
         "mean_step_ms": 2.0,
-        "p99_step_ms": 4.88,
+        "p99_step_ms": 4.9,
         "max_step_ms": 5.0,
-        "late_steps": 1,
+        "late_steps": 2,
+        "paused_steps": 1,
+        "compiled": COMPILED,
+        "warm_up_s": 0.0,
     }
-    assert clock.wall_s == pytest.approx(0.008)
+    assert clock.wall_s == pytest.approx(0.012)
+    clock._own_ms = None  # Windows cannot tell
+    assert clock.summary()["paused_steps"] is None

@@ -31,7 +31,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 import numpy as np
 import torch
@@ -57,8 +57,12 @@ from piginot.robotics.humanoid_balance import (
     _drawing,
     _report,
     _sha,
+    broke_down,
     drive_gains,
+    finite,
+    footprint_margin_m,
     free_robot,
+    rounded,
     steady_steps,
     support_margin_m,
 )
@@ -775,6 +779,24 @@ class WalkTracker:
         return miss
 
 
+class _WalkStep(NamedTuple):
+    """What a walk keeps of a step, for the charts and peaks worked out after it."""
+
+    time_s: float
+    q: FloatArray
+    com_m: FloatArray
+    com_velocity_m_s: FloatArray
+    stand_com_m: FloatArray | None  # where the CoM goes once the walk has stopped
+    zmp_command_m: FloatArray | None
+    positions_m: FloatArray
+    forces_n: FloatArray
+    applied: FloatArray
+    swing_foot: str | None
+    tilt_deg: float
+    foot_tilt_deg: float
+    slip_m: float
+
+
 @steady_steps()
 def simulate_walk(
     plant: StandPlant,
@@ -798,6 +820,7 @@ def simulate_walk(
     With ``part_gate``, every step's motion loads the mounted part, and the step gate also keeps
     the foot down when the part went over its stress limit during the step before.
     """
+    began = time.perf_counter()
     tree, points, ground = plant.tree, plant.points, plant.ground
     n = tree.n
     q = np.array(q0, dtype=np.float64)
@@ -827,29 +850,14 @@ def simulate_walk(
     steps = max(1, int(round(plan.duration_s / dt_s)))
     feet = plan.feet
     watch = FeetWatch(tree, points, feet, state)
-    keys = (
-        "time_s",
-        "base_position_m",
-        "tilt_deg",
-        "com_m",
-        "com_ref_m",
-        "zmp_ref_m",
-        "zmp_command_m",
-        "capture_point_m",
-        "support_margin_m",
-        "foot_normal_force_n",
-        "foot_height_m",
-        "swing_foot",
-        "slip_m",
-        "torque_utilisation",
-    )
-    series: dict[str, list[Any]] = {k: [] for k in keys}
+    log: list[_WalkStep] = []
     solve_ms: list[float] = []
     not_converged = 0
-    peak_util = peak_slip = peak_foot_tilt = peak_com_err = 0.0
     fell: dict[str, Any] | None = None
     frames: list[tuple[float, FloatArray]] = [(0.0, q.copy())]
-    clock = StepClock(dt_s)
+    ctrl.warm_up(state)
+    plant.warm_up(state, dt_s)
+    clock = StepClock(dt_s, began=began)
     k = 0
     for k in range(steps):
         t = k * dt_s
@@ -874,85 +882,106 @@ def simulate_walk(
         q, qd, contact = plant.step(
             before, out.tau, dt_s, drive=drive, drive_velocity=drive_velocity
         )
+        t_next = t + dt_s
+        fell = broke_down(qd, t_next, first=k == 0)
+        if fell is not None:
+            clock.tick()
+            break
         applied = out.tau + kp * (drive[2] - q) - kd * qd + kd * drive_velocity
         if part_gate is not None:
             # The acceleration over the step, as the plant integrated it (impulses included).
             part_gate.observe(t, before, (qd - before.qd) / dt_s)
-        util = float(np.max(np.abs(applied[6:]) / effort_act))
-        peak_util = max(peak_util, util)
-        t_next = t + dt_s
         if trace is not None:
             trace.append(
                 (t_next, q.copy(), qd.copy(), applied.copy(), contact.forces_n.copy())
             )
         state = plant.evaluate(q, qd)
-        com = state.com_m
         positions = contact.positions_m
         swing = tracker.swing
-        slid = np.sqrt(((positions[:, :2] - tracker.footholds_m[:, :2]) ** 2).sum(1))
+        moved = positions[:, :2] - tracker.footholds_m[:, :2]
+        slid = (moved * moved).sum(axis=1)
         if swing is not None:
             slid = slid[~watch.on_foot[feet.index(swing.foot)]]
-        slip = float(slid.max())
-        peak_slip = max(peak_slip, slip)
-        margin = support_margin_m(positions[watch.footprint(positions), :2], com[:2])
-        x_ref, v_ref, _ = plan.com_at(t_next)
-        if tracker.stopped is not None and tracker.stand_com_m is not None:
-            x_ref = tracker.stand_com_m[:2]
-        com_err = math.hypot(com[0] - x_ref[0], com[1] - x_ref[1])
-        peak_com_err = max(peak_com_err, com_err)
-        dcm = com[:2] + state.com_velocity_m_s[:2] / plan.omega_1_s
+        slip = math.sqrt(float(slid.max()))
         tilt = tilt_deg(q)
-        peak_foot_tilt = max(peak_foot_tilt, watch.tilt_deg(state))
-        if fell is None:
-            reason = None
-            if q[2] < fall.min_height_fraction * base_height0:
-                reason = (
-                    "the base dropped below "
-                    f"{fall.min_height_fraction:.0%} of its standing height"
-                )
-            elif tilt > fall.max_tilt_deg:
-                reason = f"the base tilted past {fall.max_tilt_deg:g} degrees"
-            elif slip > fall.max_slip_m:
-                reason = (
-                    f"a stance foot slid more than {MM_PER_M * fall.max_slip_m:g} mm"
-                )
-            elif not np.all(np.isfinite(q)):
-                reason = "the state became non-finite"
-            if reason is not None:
-                fell = {"time_s": round(t_next, 4), "reason": reason}
+        log.append(
+            _WalkStep(
+                time_s=t_next,
+                q=q,
+                com_m=state.com_m,
+                com_velocity_m_s=state.com_velocity_m_s,
+                stand_com_m=None if tracker.stopped is None else tracker.stand_com_m,
+                zmp_command_m=tracker.zmp_command_m,
+                positions_m=positions,
+                forces_n=contact.forces_n,
+                applied=applied,
+                swing_foot=None if swing is None else swing.foot,
+                tilt_deg=tilt,
+                foot_tilt_deg=watch.tilt_deg(state),
+                slip_m=slip,
+            )
+        )
+        reason = None
+        if q[2] < fall.min_height_fraction * base_height0:
+            reason = (
+                "the base dropped below "
+                f"{fall.min_height_fraction:.0%} of its standing height"
+            )
+        elif tilt > fall.max_tilt_deg:
+            reason = f"the base tilted past {fall.max_tilt_deg:g} degrees"
+        elif slip > fall.max_slip_m:
+            reason = f"a stance foot slid more than {MM_PER_M * fall.max_slip_m:g} mm"
         if len(tracker.landings) + 1 > len(frames):
             frames.append((t_next, q.copy()))
-        if k % record_every == 0 or k == steps - 1 or fell is not None:
-            per_foot = watch.on_foot @ contact.forces_n[:, 2]
-            heights = [float(positions[on, 2].min()) for on in watch.on_foot]
-            series["time_s"].append(round(t_next, 4))
-            series["base_position_m"].append([round(float(v), 6) for v in q[:3]])
-            series["tilt_deg"].append(round(tilt, 4))
-            series["com_m"].append([round(float(v), 6) for v in com])
-            series["com_ref_m"].append([round(float(v), 6) for v in x_ref])
-            series["zmp_ref_m"].append(
-                [round(float(v), 6) for v in plan.zmp_at(t_next)]
-            )
-            series["capture_point_m"].append([round(float(v), 6) for v in dcm])
-            zc_ = tracker.zmp_command_m
-            series["zmp_command_m"].append(
-                None if zc_ is None else [round(float(v), 6) for v in zc_]
-            )
-            series["support_margin_m"].append(
-                round(margin, 6) if math.isfinite(margin) else None
-            )
-            series["foot_normal_force_n"].append([round(float(v), 3) for v in per_foot])
-            series["foot_height_m"].append([round(v, 6) for v in heights])
-            series["swing_foot"].append(None if swing is None else swing.foot)
-            series["slip_m"].append(round(slip, 6))
-            series["torque_utilisation"].append(round(util, 4))
         clock.tick()
-        if fell is not None:
+        if reason is not None:
+            fell = {"time_s": round(t_next, 4), "reason": reason}
             break
-    final_q = q.copy()
+    final_q = log[-1].q.copy()
+    # What the charts show, worked out from the record once the run is over.
+    com_refs = [
+        plan.com_at(s.time_s)[0] if s.stand_com_m is None else s.stand_com_m[:2]
+        for s in log
+    ]
+    utils = [float(np.max(np.abs(s.applied[6:]) / effort_act)) for s in log]
+    shown = [i for i in range(len(log)) if i % record_every == 0 or i == len(log) - 1]
+    kept = [log[i] for i in shown]
+    series: dict[str, list[Any]] = {
+        "time_s": [round(s.time_s, 4) for s in kept],
+        "base_position_m": [rounded(s.q[:3], 6) for s in kept],
+        "tilt_deg": [round(s.tilt_deg, 4) for s in kept],
+        "com_m": [rounded(s.com_m, 6) for s in kept],
+        "com_ref_m": [rounded(com_refs[i], 6) for i in shown],
+        "zmp_ref_m": [rounded(plan.zmp_at(s.time_s), 6) for s in kept],
+        "zmp_command_m": [
+            None if s.zmp_command_m is None else rounded(s.zmp_command_m, 6)
+            for s in kept
+        ],
+        "capture_point_m": [
+            rounded(s.com_m[:2] + s.com_velocity_m_s[:2] / plan.omega_1_s, 6)
+            for s in kept
+        ],
+        "support_margin_m": [
+            finite(footprint_margin_m(watch, s.positions_m, s.com_m), 6) for s in kept
+        ],
+        "foot_normal_force_n": [
+            rounded(watch.on_foot @ s.forces_n[:, 2], 3) for s in kept
+        ],
+        "foot_height_m": [
+            [round(float(s.positions_m[on, 2].min()), 6) for on in watch.on_foot]
+            for s in kept
+        ],
+        "swing_foot": [s.swing_foot for s in kept],
+        "slip_m": [round(s.slip_m, 6) for s in kept],
+        "torque_utilisation": [round(utils[i], 4) for i in shown],
+    }
+    peak_com_err = max(
+        math.hypot(s.com_m[0] - ref[0], s.com_m[1] - ref[1])
+        for s, ref in zip(log, com_refs, strict=True)
+    )
     frames.append((round((k + 1) * dt_s, 4), final_q.copy()))
     centres0 = _foot_centres(points, pos0, feet)
-    centres1 = _foot_centres(points, contact.positions_m, feet)
+    centres1 = _foot_centres(points, log[-1].positions_m, feet)
     advance = float(np.mean([centres1[f][0] - centres0[f][0] for f in feet]))
     landings = tracker.landings
     completed = len(landings)
@@ -982,9 +1011,9 @@ def simulate_walk(
         "final_base_position_m": [round(float(v), 6) for v in final_q[:3]],
         "final_tilt_deg": round(tilt_deg(final_q), 4),
         "peak_com_error_m": round(peak_com_err, 6),
-        "peak_slip_m": round(peak_slip, 6),
-        "peak_foot_tilt_deg": round(peak_foot_tilt, 4),
-        "peak_torque_utilisation": round(peak_util, 4),
+        "peak_slip_m": round(max(s.slip_m for s in log), 6),
+        "peak_foot_tilt_deg": round(max(s.foot_tilt_deg for s in log), 4),
+        "peak_torque_utilisation": round(max(utils), 4),
         "qp": {
             "mean_solve_ms": round(float(np.mean(solve_ms)), 3),
             "max_solve_ms": round(float(np.max(solve_ms)), 3),

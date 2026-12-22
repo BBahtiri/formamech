@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { HumanoidStandView } from "../components/HumanoidStandView";
 import { capabilityLabel } from "../lib/labels";
-import { type HumanoidStand, type RobotDrawing, isHumanoidStand } from "../lib/robotics";
+import { type HumanoidStand, type RobotDrawing, type RunSpeed, isHumanoidStand } from "../lib/robotics";
 import { runsAsJob } from "../lib/run";
 // A real control.humanoid_stand output on the demo biped (tests/robotics/test_humanoid_stand.py keeps it current).
 import fixture from "./humanoidStand.fixture.json";
@@ -70,6 +70,26 @@ describe("humanoid stand", () => {
     unmount();
     wrap(<HumanoidStandView stand={{ ...stand, balance: { ...stand.balance, real_time: undefined } }} />);
     expect(screen.queryByText("Speed of the run")).not.toBeInTheDocument();
+  });
+
+  it("says whether late steps were pauses of the computer, and how to keep steps on time", () => {
+    const run = { factor: 2.1, step_budget_ms: 2, mean_step_ms: 0.95, p99_step_ms: 1.4, max_step_ms: 3.2 };
+    const speeds: [Partial<RunSpeed>, RegExp, boolean][] = [
+      [{ late_steps: 0, paused_steps: 0, compiled: true }, /slowest 3.2 ms, none of 150 steps over 2 ms$/, false],
+      [{ late_steps: 3, paused_steps: 3, compiled: true }, /3 of 150 steps over 2 ms, because the computer paused the run$/, false],
+      [{ late_steps: 5, paused_steps: 4, compiled: true }, /5 of 150 steps over 2 ms, 4 of them because the computer paused the run$/, false],
+      [{ late_steps: 5, paused_steps: 0, compiled: false }, /5 of 150 steps over 2 ms\. For steps that stay on time, compile them:/, true],
+      [{ paused_steps: 0, compiled: true, warm_up_s: 58.4 }, /over 2 ms\. Before it, compiling the step took 58 s, once on a computer$/, false],
+      // Windows cannot tell a pause from the step's own work.
+      [{ late_steps: 5, paused_steps: null, compiled: true }, /5 of 150 steps over 2 ms$/, false],
+    ];
+    for (const [speed, says, offersInstall] of speeds) {
+      const real_time = { ...run, late_steps: 0, ...speed };
+      const { unmount } = wrap(<HumanoidStandView stand={{ ...stand, balance: { ...stand.balance, real_time } }} />);
+      expect(screen.getByText(says)).toBeInTheDocument();
+      expect(screen.queryAllByText("pip install 'formamech[realtime]'").length).toBe(offersInstall ? 1 : 0);
+      unmount();
+    }
   });
 
   it("says when and why a run fell, and that no polygon exists while both feet are off the floor", () => {
