@@ -22,6 +22,6 @@ The bundle claims `NOT_VERIFIED`: the example does not run the S14 protocol
 (FEM reference error terms, DEVELOPMENT and a one-time HOLDOUT). The two
 campaigns in `campaigns/` show that protocol end to end.
 
-CI runs the example on every push (`.github/workflows/ci.yml`, job
+CI runs the example on every pull request and on `main` (`.github/workflows/ci.yml`, job
 `example1`) with a ten-minute limit; it prints `summary.json`, which records
 the held-out errors and the time of each stage.
