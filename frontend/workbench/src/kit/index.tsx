@@ -39,7 +39,7 @@ export function StatusBadge({ tone = "neutral", children }: { tone?: Tone; child
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 
-export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
+export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {
   return (
     <div className="stat">
       <span className="stat-value">{value}</span>

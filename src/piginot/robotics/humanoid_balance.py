@@ -30,17 +30,19 @@ from __future__ import annotations
 
 import gc
 import math
+import sys
 import time
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Final, Literal, Protocol
+from typing import Any, Final, Literal, NamedTuple, Protocol
 
 import numpy as np
 import torch
 from numpy.typing import NDArray
 
-from piginot.robotics.dense_qp import DenseQp
+from piginot.robotics.compiled import COMPILED, compiled
+from piginot.robotics.dense_qp import solve_qp
 from piginot.robotics.floating_base import (
     FREE_BASE_JOINTS,
     GROUND_LINK,
@@ -112,7 +114,10 @@ class BalanceGains:
     # Include the dJ/dt qd terms of the CoM and contact-point tasks. Standing leaves them out;
     # walking, with the swing leg moving fast, needs them.
     velocity_terms: bool = False
-    qp_max_iter: int = 60
+    # The most Newton steps of one QP, so that a step's work has an end. Nearly all need 1; a push,
+    # a slip or a sudden stop has needed up to 25. A step that stops here uses the last iterate and
+    # is counted; walks stopped after 2 land in the same places.
+    qp_max_iter: int = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +228,77 @@ def _hull(points: Sequence[Sequence[float]]) -> list[tuple[float, float]]:
     return chain(pts) + chain(reversed(pts))
 
 
+@compiled
+def _internal_forces(
+    points_m: FloatArray, com_m: FloatArray, on_floor: NDArray[np.bool_]
+) -> FloatArray:
+    """Projector ``(3P, 3P)`` onto the forces on the loaded points that cancel out."""
+    p = on_floor.size
+    # Moments about the CoM, over a length that makes them comparable with the forces. A point
+    # that carries nothing keeps its column at zero, and its row and column of the result too.
+    held = on_floor.astype(np.float64)
+    arm = (points_m - com_m) / 0.1 * held.reshape(-1, 1)
+    x, y, z = arm[:, 0], arm[:, 1], arm[:, 2]
+    # Sum and moment of the forces, a column per point and axis.
+    wrench = np.zeros((6, p, 3))
+    wrench[0, :, 0] = held
+    wrench[1, :, 1] = held
+    wrench[2, :, 2] = held
+    wrench[3, :, 1] = -z
+    wrench[3, :, 2] = y
+    wrench[4, :, 0] = z
+    wrench[4, :, 2] = -x
+    wrench[5, :, 0] = -y
+    wrench[5, :, 1] = x
+    flat = wrench.reshape(6, 3 * p)
+    # Points on one line cannot make a moment about it: the small term keeps the solve regular.
+    gram = flat @ flat.T + 1.0e-6 * np.eye(6)
+    return np.diag(np.repeat(held, 3)) - flat.T @ np.linalg.solve(gram, flat)
+
+
+@compiled
+def _problem(
+    mass: FloatArray,
+    h: FloatArray,
+    jc: FloatArray,
+    jcom: FloatArray,
+    a_com: FloatArray,
+    a_feet: FloatArray,
+    a_joints: FloatArray,
+    com_weight: float,
+    feet_weight: float,
+    internal: FloatArray,
+    diagonal: FloatArray,
+    force_pull: FloatArray,
+    rows: FloatArray,
+    lo: FloatArray,
+    hi: FloatArray,
+    effort: FloatArray,
+    scale: float,
+) -> tuple[FloatArray, FloatArray]:
+    """One step's QP over the accelerations and the floor forces over ``scale``: ``(hess, lin)``.
+
+    ``a_com``, ``a_feet`` and ``a_joints`` (times its weights) are what the tasks ask for,
+    ``internal`` the extra Hessian of the floor forces. The first ``n`` rows and bounds are filled
+    in place.
+    """
+    n = h.size
+    jcom_t, jc_t = jcom.T.copy(), jc.T.copy()
+    hess = diagonal.copy()
+    hess[:n, :n] += 2.0 * (com_weight * (jcom_t @ jcom) + feet_weight * (jc_t @ jc))
+    hess[n:, n:] += internal
+    pull = com_weight * (jcom_t @ a_com) + feet_weight * (jc_t @ a_feet) + a_joints
+    # The equations of motion, M qdd - J^T f = tau - h: no motor on the base, and each motor
+    # inside its effort limit.
+    rows[:n, :n] = mass
+    rows[:n, n:] = -scale * jc_t
+    lo[:n] = -effort - h
+    hi[:n] = effort - h
+    lo[:6] = -h[:6]
+    hi[:6] = -h[:6]
+    return hess, np.concatenate((-2.0 * pull, force_pull))
+
+
 class BalanceController:
     """The whole-body balance QP for a free-base robot standing on contact points."""
 
@@ -243,12 +319,11 @@ class BalanceController:
         self.gains = gains
         self.n = tree.n
         self.p = len(self.points)
-        self.effort = np.asarray(effort_limits, dtype=np.float64)
-        self.q_posture = np.asarray(q_posture, dtype=np.float64)
-        self.com_target = np.asarray(com_target_m, dtype=np.float64)
+        self.effort = np.array(effort_limits, dtype=np.float64)
+        self.q_posture = np.array(q_posture, dtype=np.float64)
+        self.com_target = np.array(com_target_m, dtype=np.float64)
         self.mass_kg = sum(float(b.mass_kg) for b in tree.body_inertia)
         self.weight_n = self.mass_kg * abs(STANDARD_GRAVITY_M_S2[2])
-        self._force_scale = self.weight_n / self.p
         self.anchor: FloatArray | None = (
             None  # where the contact points should stay (world, m)
         )
@@ -256,9 +331,14 @@ class BalanceController:
         self.friction = (
             FrictionCompensator(tree.friction.numpy()) if tree.has_friction else None
         )
-        self.qp = DenseQp(max_iter=gains.qp_max_iter)
         self._damping = tree.damping.numpy()
+        self._force_scale = self.weight_n / self.p
         self._set_up()
+        # The last step's solution, which the next one starts from.
+        self._last: tuple[FloatArray, FloatArray] = (
+            np.zeros(self.n + 3 * self.p),
+            np.zeros(self._lo.size),
+        )
 
     def _set_up(self) -> None:
         """The parts of the QP that stay the same from step to step."""
@@ -289,36 +369,13 @@ class BalanceController:
         self._hi = np.concatenate(
             [np.zeros(n), np.tile([0.0, np.inf, 0.0, np.inf, 0.0], p), np.zeros(band)]
         )
+        self._no_internal = np.zeros((3 * p, 3 * p))
 
-    def _internal_forces(
-        self, state: TreeState, on_floor: NDArray[np.bool_]
-    ) -> FloatArray:
-        """Projector ``(3P, 3P)`` onto the forces on the loaded points that cancel out."""
-        # Moments about the CoM, over a length that makes them comparable with the forces.
-        arm = (state.points_m - state.com_m)[on_floor] / 0.1
-        k = arm.shape[0]
-        x, y, z = arm.T
-        # Sum and moment of the forces, a column per point and axis.
-        wrench = np.zeros((6, k, 3))
-        wrench[0, :, 0] = wrench[1, :, 1] = wrench[2, :, 2] = 1.0
-        wrench[3, :, 1], wrench[3, :, 2] = -z, y
-        wrench[4, :, 0], wrench[4, :, 2] = z, -x
-        wrench[5, :, 0], wrench[5, :, 1] = -y, x
-        flat = wrench.reshape(6, 3 * k)
-        # Points on one line cannot make a moment about it: the small term keeps the solve regular.
-        gram = flat @ flat.T + 1.0e-6 * np.eye(6)
-        inner = np.eye(3 * k) - flat.T @ np.linalg.solve(gram, flat)
-        loaded = np.flatnonzero(np.repeat(on_floor, 3))
-        out = np.zeros((3 * self.p, 3 * self.p))
-        out[np.ix_(loaded, loaded)] = inner
-        return out
-
-    def _cost(
-        self, state: TreeState, ref: MotionReference, on_floor: NDArray[np.bool_]
-    ) -> tuple[FloatArray, FloatArray]:
-        """Hessian and linear term of the weighted tasks over ``(qdd, scaled forces)``."""
-        g, n = self.gains, self.n
-        q, qd = state.q, state.qd
+    def _tasks(
+        self, state: TreeState, ref: MotionReference
+    ) -> tuple[FloatArray, FloatArray, FloatArray]:
+        """The accelerations the tasks ask for: CoM, contact points and weighted joints."""
+        g, q, qd = self.gains, state.q, state.qd
         a_com = (
             ref.com_acceleration_m_s2
             + g.com_kp * (ref.com_m - state.com_m)
@@ -332,32 +389,43 @@ class BalanceController:
         if g.velocity_terms:
             a_com = a_com - state.com_drift_m_s2
             a_feet = a_feet - state.points_drift_m_s2
-        wanted = np.zeros(n)
+        wanted = g.posture_kp * (self.q_posture - q) - g.posture_kd * qd
+        wanted[:3] = 0.0
         wanted[3:6] = g.base_kp * (self.q_posture[3:6] - q[3:6]) - g.base_kd * qd[3:6]
         if ref.base_yaw_rad is not None:
             wanted[3] += g.base_kp * (ref.base_yaw_rad - self.q_posture[3])
-        wanted[6:] = g.posture_kp * (self.q_posture[6:] - q[6:]) - g.posture_kd * qd[6:]
-        jcom, jc = state.com_jacobian, state.points_jacobian
-        hess = self._diagonal.copy()
-        hess[:n, :n] += 2.0 * (
-            g.com_weight * (jcom.T @ jcom) + g.feet_weight * (jc.T @ jc)
+        return a_com, a_feet, self._task_weight * wanted
+
+    def _bound_points(
+        self,
+        state: TreeState,
+        on_floor: NDArray[np.bool_],
+        force_cap: FloatArray | None,
+    ) -> None:
+        """Fill the rows of the contact points: how hard each may push, and the band."""
+        n, p, g = self.n, self.p, self.gains
+        # In scaled units; nothing while a point is off the floor.
+        cap = (
+            np.ones(p)
+            if force_cap is None
+            else np.minimum(np.maximum(force_cap, 0.0), 1.0)
         )
-        if g.internal_force_weight > 0.0 and on_floor.any():
-            hess[n:, n:] += (2.0 * g.internal_force_weight) * self._internal_forces(
-                state, on_floor
-            )
-        lin = np.concatenate(
-            [
-                -2.0
-                * (
-                    g.com_weight * (jcom.T @ a_com)
-                    + g.feet_weight * (jc.T @ a_feet)
-                    + self._task_weight * wanted
-                ),
-                self._force_pull,
-            ]
-        )
-        return hess, lin
+        most = 3.0 * self.weight_n / self._force_scale
+        self._hi[n + 4 : n + 5 * p : 5] = np.where(on_floor, most * cap, 0.0)
+        if g.contact_band_m_s2 is None:
+            return
+        # A row for every point, free for those not loaded, so the problem keeps its shape
+        # from step to step and the solver's warm start carries over.
+        # The constraint is the velocity part only, -dJ qd - kd v: a rigid sole's points
+        # agree on it, so the rows stay consistent; the position part stays in the task.
+        loaded = np.repeat(on_floor & (cap >= 0.999), 3)
+        hold = -g.feet_kd * state.points_velocity_m_s.ravel()
+        if g.velocity_terms:
+            hold = hold - state.points_drift_m_s2
+        band = g.contact_band_m_s2
+        self._rows[n + 5 * p :, :n] = state.points_jacobian
+        self._lo[n + 5 * p :] = np.where(loaded, hold - band, -np.inf)
+        self._hi[n + 5 * p :] = np.where(loaded, hold + band, np.inf)
 
     def step(
         self,
@@ -376,72 +444,89 @@ class BalanceController:
         """
         t0 = time.perf_counter()
         n, pc = self.n, self.p
-        qd, m, jc = state.qd, state.mass_matrix, state.points_jacobian
-        h = state.bias + self._damping * qd
+        h = state.bias + self._damping * state.qd
         if self.friction is not None:
-            h = h + self.friction.torque(qd)
-        if reference is None:
-            if self.anchor is None:
-                self.anchor = state.points_m.ravel().copy()
-            zeros3 = np.zeros(3)
-            zeros_p = np.zeros(3 * pc)
-            reference = MotionReference(
-                com_m=self.com_target,
-                com_velocity_m_s=zeros3,
-                com_acceleration_m_s2=zeros3,
-                points_m=self.anchor,
-                points_velocity_m_s=zeros_p,
-                points_acceleration_m_s2=zeros_p,
-                support=np.ones(pc, dtype=bool),
+            h = h + self.friction.torque(state.qd)
+        ref = self._stand(state) if reference is None else reference
+        on_floor = (state.points_m[:, 2] <= CONTACT_GAP_M) & ref.support
+        self._bound_points(state, on_floor, ref.force_cap)
+        a_com, a_feet, a_joints = self._tasks(state, ref)
+        g = self.gains
+        internal: FloatArray = self._no_internal
+        if g.internal_force_weight > 0.0 and on_floor.any():
+            internal = (2.0 * g.internal_force_weight) * _internal_forces(
+                state.points_m, state.com_m, on_floor
             )
-        on_floor = (state.points_m[:, 2] <= CONTACT_GAP_M) & reference.support
-        hess, lin = self._cost(state, reference, on_floor)
-        s = self._force_scale
-        rows, lo, hi = self._rows, self._lo, self._hi
-        # The equations of motion, M qdd - J^T f = tau - h: no motor on the base, and each motor
-        # inside its effort limit.
-        rows[:n, :n] = m
-        rows[:n, n:] = -s * jc.T
-        lo[:n] = -self.effort - h
-        hi[:n] = self.effort - h
-        lo[:6] = hi[:6] = -h[:6]
-        # The most each point may push (in scaled units): nothing while it is off the floor.
-        cap = (
-            np.ones(pc)
-            if reference.force_cap is None
-            else np.minimum(np.maximum(reference.force_cap, 0.0), 1.0)
+        hess, lin = _problem(
+            state.mass_matrix,
+            h,
+            state.points_jacobian,
+            state.com_jacobian,
+            a_com,
+            a_feet,
+            a_joints,
+            g.com_weight,
+            g.feet_weight,
+            internal,
+            self._diagonal,
+            self._force_pull,
+            self._rows,
+            self._lo,
+            self._hi,
+            self.effort,
+            self._force_scale,
         )
-        hi[n + 4 : n + 5 * pc : 5] = np.where(
-            on_floor, 3.0 * self.weight_n / s * cap, 0.0
+        x, y, converged, iterations, _, _ = solve_qp(
+            hess,
+            lin,
+            self._rows,
+            self._lo,
+            self._hi,
+            *self._last,
+            1.0e-6,
+            1.0e-9,
+            g.qp_max_iter,
         )
-        band = self.gains.contact_band_m_s2
-        if band is not None:
-            # A row for every point, free for those not loaded, so the problem keeps its shape
-            # from step to step and the solver's warm start carries over.
-            # The constraint is the velocity part only, -dJ qd - kd v: a rigid sole's points
-            # agree on it, so the rows stay consistent; the position part stays in the task.
-            loaded = np.repeat(on_floor & (cap >= 0.999), 3)
-            hold = -self.gains.feet_kd * state.points_velocity_m_s.ravel()
-            if self.gains.velocity_terms:
-                hold = hold - state.points_drift_m_s2
-            rows[n + 5 * pc :, :n] = jc
-            lo[n + 5 * pc :] = np.where(loaded, hold - band, -np.inf)
-            hi[n + 5 * pc :] = np.where(loaded, hold + band, np.inf)
-        result = self.qp.solve(hess, lin, rows, lo, hi)
-        qdd = result.x[:n]
-        if self.friction is not None and dt_s is not None:
-            self.friction.plan(qd, dt_s * qdd, dt_s)
-        f = result.x[n:] * s
-        tau = m @ qdd + h - jc.T @ f
+        self._last = (x, y)
+        qdd, forces = x[:n].copy(), self._force_scale * x[n:]
+        tau = state.mass_matrix @ qdd + h - state.points_jacobian.T @ forces
         tau[:6] = 0.0
         tau[6:] = np.minimum(np.maximum(tau[6:], -self.effort[6:]), self.effort[6:])
+        if self.friction is not None and dt_s is not None:
+            self.friction.plan(state.qd, dt_s * qdd, dt_s)
         return BalanceStep(
             tau=tau,
             qdd=qdd,
-            planned_forces_n=f.reshape(pc, 3),
-            converged=result.converged,
-            iterations=result.iterations,
+            planned_forces_n=forces.reshape(pc, 3),
+            converged=converged,
+            iterations=iterations,
             solve_ms=1000.0 * (time.perf_counter() - t0),
+        )
+
+    def warm_up(self, state: TreeState) -> None:
+        """Run a step and forget it, so that the first one of a run is as quick as the others.
+
+        It loads what a step needs, compiled code above all, which takes seconds the first time.
+        """
+        anchor, last, friction = self.anchor, self._last, self.friction
+        self.friction = None
+        self.step(state)
+        _internal_forces(state.points_m, state.com_m, np.ones(self.p, dtype=bool))
+        self.anchor, self._last, self.friction = anchor, last, friction
+
+    def _stand(self, state: TreeState) -> MotionReference:
+        """Stand: the CoM over its target and the contact points where they were at first."""
+        if self.anchor is None:
+            self.anchor = state.points_m.ravel().copy()
+        still, still_points = np.zeros(3), np.zeros(3 * self.p)
+        return MotionReference(
+            com_m=self.com_target,
+            com_velocity_m_s=still,
+            com_acceleration_m_s2=still,
+            points_m=self.anchor,
+            points_velocity_m_s=still_points,
+            points_acceleration_m_s2=still_points,
+            support=np.ones(self.p, dtype=bool),
         )
 
 
@@ -499,6 +584,8 @@ class StandPlant(Protocol):
 
     @property
     def evaluate(self) -> TreeStateEvaluator: ...
+
+    def warm_up(self, state: TreeState, dt_s: float) -> None: ...
 
     def step(
         self,
@@ -575,33 +662,105 @@ def steady_steps() -> Iterator[None]:
 class StepClock:
     """How long the steps of a run took to compute, against the time they simulate."""
 
-    def __init__(self, dt_s: float) -> None:
+    def __init__(self, dt_s: float, *, began: float | None = None) -> None:
+        """``began`` is the ``time.perf_counter()`` at which the run started to get ready."""
         self.dt_s = dt_s
         self._ms: list[float] = []
-        self._last = time.perf_counter()
+        # The time this thread computed for: less than the time that passed when the computer
+        # paused it for something else. Windows counts it in steps far longer than one of ours.
+        self._own_ms: list[float] | None = None if sys.platform == "win32" else []
+        self._last, self._own_last = time.perf_counter(), time.thread_time()
+        self.warm_up_s = 0.0 if began is None else self._last - began
 
     def tick(self) -> None:
         """One step is done, its record included."""
-        now = time.perf_counter()
+        now, own = time.perf_counter(), time.thread_time()
         self._ms.append(1000.0 * (now - self._last))
-        self._last = now
+        if self._own_ms is not None:
+            self._own_ms.append(1000.0 * (own - self._own_last))
+        self._last, self._own_last = now, own
 
     @property
     def wall_s(self) -> float:
         return sum(self._ms) / 1000.0
 
     def summary(self) -> dict[str, Any]:
-        """The run's speed: ``factor`` is simulated time over computing time (1 = real time)."""
+        """The run's speed: ``factor`` is simulated time over computing time (1 = real time).
+
+        ``late_steps`` took longer than they simulate. ``paused_steps`` are those of them whose own
+        computing would have fitted: the computer paused the run (None where it cannot tell).
+        ``warm_up_s`` passed before the first step, most of it the first time on a computer, when
+        the step is compiled.
+        """
         ms = np.array(self._ms)
         budget = 1000.0 * self.dt_s
+        late = ms > budget
         return {
             "factor": round(budget * ms.size / float(ms.sum()), 3),
             "step_budget_ms": round(budget, 6),
             "mean_step_ms": round(float(ms.mean()), 3),
             "p99_step_ms": round(float(np.percentile(ms, 99.0)), 3),
             "max_step_ms": round(float(ms.max()), 3),
-            "late_steps": int((ms > budget).sum()),
+            "late_steps": int(late.sum()),
+            "paused_steps": (
+                None
+                if self._own_ms is None
+                else int((late & (np.array(self._own_ms) <= budget)).sum())
+            ),
+            "compiled": COMPILED,
+            "warm_up_s": round(self.warm_up_s, 2),
         }
+
+
+RUNAWAY_SPEED: Final = 1.0e6
+"""A joint faster than this (rad/s or m/s) means that the simulation broke down, not the robot."""
+
+
+def broke_down(qd: FloatArray, time_s: float, *, first: bool) -> dict[str, Any] | None:
+    """What ended a run whose numbers ran away in this step, or None while they are sound.
+
+    The step is not kept: a run ends at the last one that means something. If there is none,
+    the inputs are at fault and a ``ValueError`` says so.
+    """
+    if bool(np.all(np.abs(qd) < RUNAWAY_SPEED)):  # false for NaN too
+        return None
+    if first:
+        raise ValueError(
+            "the simulation broke down in its first step: check the robot's masses, its effort "
+            "limits and the push"
+        )
+    reason = "the simulation became unstable; try a shorter time step"
+    return {"time_s": round(time_s, 4), "reason": reason}
+
+
+class _StandStep(NamedTuple):
+    """What a stand run keeps of a step, for the charts and peaks worked out after it."""
+
+    time_s: float
+    q: FloatArray
+    com_m: FloatArray
+    positions_m: FloatArray
+    forces_n: FloatArray
+    applied: FloatArray
+    tilt_deg: float
+    foot_tilt_deg: float
+    slip_m: float
+    pushing: bool
+
+
+def rounded(values: FloatArray, digits: int) -> list[float]:
+    return [round(float(v), digits) for v in values]
+
+
+def finite(value: float, digits: int) -> float | None:
+    return round(value, digits) if math.isfinite(value) else None
+
+
+def footprint_margin_m(
+    watch: FeetWatch, positions_m: FloatArray, com_m: FloatArray
+) -> float:
+    """How far the CoM is inside the footprint of the soles that touch the floor (m)."""
+    return support_margin_m(positions_m[watch.footprint(positions_m), :2], com_m[:2])
 
 
 @steady_steps()
@@ -628,6 +787,7 @@ def simulate_stand(
     With ``joint_trace`` (a list), every step appends the time, the joints' positions and the
     torques their drives applied.
     """
+    began = time.perf_counter()
     tree, points, ground = plant.tree, plant.points, plant.ground
     n = tree.n
     q = np.array(q0, dtype=np.float64)
@@ -658,31 +818,16 @@ def simulate_stand(
     watch = FeetWatch(
         tree, points, tuple(dict.fromkeys(feet or [c.link for c in points])), state
     )
-    series: dict[str, list[Any]] = {
-        k: []
-        for k in (
-            "time_s",
-            "base_position_m",
-            "tilt_deg",
-            "com_m",
-            "support_margin_m",
-            "foot_normal_force_n",
-            "slip_m",
-            "foot_tilt_deg",
-            "torque_utilisation",
-            "pushing",
-        )
-    }
+    log: list[_StandStep] = []
     solve_ms: list[float] = []
     not_converged = 0
-    peak_util = 0.0
-    peak_slip = 0.0
-    peak_foot_tilt = 0.0
-    min_margin = math.inf
     fell: dict[str, Any] | None = None
     start_xy = pos0[:, :2].copy()
     effort_act = np.asarray(effort_limits, dtype=np.float64)[6:]
-    clock = StepClock(dt_s)
+    if controller == "balance":
+        ctrl.warm_up(state)
+    plant.warm_up(state, dt_s)
+    clock = StepClock(dt_s, began=began)
     for k in range(steps):
         t = k * dt_s
         drive_velocity = None
@@ -707,58 +852,70 @@ def simulate_stand(
             drive=drive,
             drive_velocity=drive_velocity,
         )
+        fell = broke_down(qd, t + dt_s, first=k == 0)
+        if fell is not None:
+            clock.tick()
+            break
         applied = tau + kp * (drive[2] - q) - kd * qd
         if drive_velocity is not None:
             applied = applied + kd * drive_velocity
-        util = float(np.max(np.abs(applied[6:]) / effort_act))
         if joint_trace is not None:
             joint_trace.append((t + dt_s, q[6:].copy(), applied[6:].copy()))
         state = plant.evaluate(q, qd)
-        com = state.com_m
-        positions = contact.positions_m
-        margin = support_margin_m(positions[watch.footprint(positions), :2], com[:2])
-        slip = float(np.sqrt(((positions[:, :2] - start_xy) ** 2).sum(1).max()))
-        peak_util = max(peak_util, util) if math.isfinite(util) else peak_util
-        peak_slip = max(peak_slip, slip)
-        min_margin = min(min_margin, margin)
+        moved = contact.positions_m[:, :2] - start_xy
+        slip = math.sqrt(float((moved * moved).sum(axis=1).max()))
         tilt = tilt_deg(q)
         foot_tilt = watch.tilt_deg(state)
-        peak_foot_tilt = max(peak_foot_tilt, foot_tilt)
-        if fell is None:
-            reason = None
-            if q[2] < fall.min_height_fraction * base_height0:
-                reason = "the base dropped below "
-                reason += f"{fall.min_height_fraction:.0%} of its standing height"
-            elif tilt > fall.max_tilt_deg:
-                reason = f"the base tilted past {fall.max_tilt_deg:g} degrees"
-            elif foot_tilt > fall.max_foot_tilt_deg:
-                reason = f"a foot rolled past {fall.max_foot_tilt_deg:g} degrees onto its edge"
-            elif slip > fall.max_slip_m:
-                reason = f"a foot slid more than {1000 * fall.max_slip_m:g} mm"
-            elif not np.all(np.isfinite(q)):
-                reason = "the state became non-finite"
-            if reason is not None:
-                fell = {"time_s": round(t + dt_s, 4), "reason": reason}
-        if k % record_every == 0 or k == steps - 1 or fell is not None:
-            per_foot = watch.on_foot @ contact.forces_n[:, 2]
-            series["time_s"].append(round(t + dt_s, 4))
-            series["base_position_m"].append([round(float(v), 6) for v in q[:3]])
-            series["tilt_deg"].append(round(tilt, 4))
-            series["com_m"].append([round(float(v), 6) for v in com])
-            series["support_margin_m"].append(
-                round(margin, 6) if math.isfinite(margin) else None
+        log.append(
+            _StandStep(
+                time_s=t + dt_s,
+                q=q,
+                com_m=state.com_m,
+                positions_m=contact.positions_m,
+                forces_n=contact.forces_n,
+                applied=applied,
+                tilt_deg=tilt,
+                foot_tilt_deg=foot_tilt,
+                slip_m=slip,
+                pushing=pushing,
             )
-            series["foot_normal_force_n"].append([round(float(v), 3) for v in per_foot])
-            series["slip_m"].append(round(slip, 6))
-            series["foot_tilt_deg"].append(round(foot_tilt, 4))
-            series["torque_utilisation"].append(
-                round(util, 4) if math.isfinite(util) else None
+        )
+        reason = None
+        if q[2] < fall.min_height_fraction * base_height0:
+            reason = "the base dropped below "
+            reason += f"{fall.min_height_fraction:.0%} of its standing height"
+        elif tilt > fall.max_tilt_deg:
+            reason = f"the base tilted past {fall.max_tilt_deg:g} degrees"
+        elif foot_tilt > fall.max_foot_tilt_deg:
+            reason = (
+                f"a foot rolled past {fall.max_foot_tilt_deg:g} degrees onto its edge"
             )
-            series["pushing"].append(bool(pushing))
+        elif slip > fall.max_slip_m:
+            reason = f"a foot slid more than {1000 * fall.max_slip_m:g} mm"
         clock.tick()
-        if fell is not None:
+        if reason is not None:
+            fell = {"time_s": round(t + dt_s, 4), "reason": reason}
             break
-    final_q = q.copy()
+    final_q = log[-1].q.copy()
+    # What the charts show, worked out from the record once the run is over.
+    margins = [footprint_margin_m(watch, s.positions_m, s.com_m) for s in log]
+    utils = [float(np.max(np.abs(s.applied[6:]) / effort_act)) for s in log]
+    min_margin = min(margins)
+    shown = [i for i in range(len(log)) if i % record_every == 0 or i == len(log) - 1]
+    series: dict[str, list[Any]] = {
+        "time_s": [round(log[i].time_s, 4) for i in shown],
+        "base_position_m": [rounded(log[i].q[:3], 6) for i in shown],
+        "tilt_deg": [round(log[i].tilt_deg, 4) for i in shown],
+        "com_m": [rounded(log[i].com_m, 6) for i in shown],
+        "support_margin_m": [finite(margins[i], 6) for i in shown],
+        "foot_normal_force_n": [
+            rounded(watch.on_foot @ log[i].forces_n[:, 2], 3) for i in shown
+        ],
+        "slip_m": [round(log[i].slip_m, 6) for i in shown],
+        "foot_tilt_deg": [round(log[i].foot_tilt_deg, 4) for i in shown],
+        "torque_utilisation": [finite(utils[i], 4) for i in shown],
+        "pushing": [log[i].pushing for i in shown],
+    }
     return {
         "controller": controller,
         "plant": plant.name,
@@ -771,12 +928,12 @@ def simulate_stand(
         "base_height_start_m": round(base_height0, 6),
         "final_base_position_m": [round(float(v), 6) for v in final_q[:3]],
         "final_tilt_deg": round(tilt_deg(final_q), 4),
-        "min_support_margin_m": round(min_margin, 6)
-        if math.isfinite(min_margin)
-        else None,
-        "peak_slip_m": round(peak_slip, 6),
-        "peak_foot_tilt_deg": round(peak_foot_tilt, 4),
-        "peak_torque_utilisation": round(peak_util, 4),
+        "min_support_margin_m": finite(min_margin, 6),
+        "peak_slip_m": round(max(s.slip_m for s in log), 6),
+        "peak_foot_tilt_deg": round(max(s.foot_tilt_deg for s in log), 4),
+        "peak_torque_utilisation": round(
+            max((u for u in utils if math.isfinite(u)), default=0.0), 4
+        ),
         "qp": (
             {
                 "mean_solve_ms": round(float(np.mean(solve_ms)), 3),

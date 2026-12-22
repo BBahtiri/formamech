@@ -120,6 +120,11 @@ class DryFrictionStep:
         self._rows = np.eye(self._rubbing.size)
         self._qp = DenseQp(eps_abs=1.0e-9, eps_rel=1.0e-9)
 
+    def warm_up(self) -> None:
+        """Load the solver, which takes seconds the first time it is compiled."""
+        one = np.ones(1)
+        DenseQp().solve(np.eye(1), one, np.eye(1), -one, one)
+
     def velocities(self, a: FloatArray, r: FloatArray, dt_s: float) -> FloatArray:
         """Velocities ``(n,)`` at the end of the step for ``A v + p = r``."""
         if self._rubbing.size == 0:

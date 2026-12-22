@@ -230,6 +230,7 @@ formamech doctor --check-mesher
 | `formamech[cad-occ]` | OpenCASCADE STEP B-Rep CAD & Canonical Region Graph NURBS extraction (`build123d` / OCP) | Apache-2.0 / LGPL |
 | `formamech[gpu-fem]` | Optional `torch-sla` CUDA/AMG sparse acceleration for device-resident `torch-sla-3d` backend ([GPU FEM guide](docs/gpu-fem-backend.md)) | Apache-2.0 |
 | `formamech[trust-sign]` | Optional Sigstore OIDC keyless DSSE bundle signing (`model-signing>=1.1.1`) | Apache-2.0 |
+| `formamech[realtime]` | Compiles the humanoid's control step so that it keeps up with a 2 ms loop (`numba`); see [How it runs in real time](docs/bring-your-own-robot.md#how-it-runs-in-real-time) | Permissive |
 | `formamech[workbench]` | Browser Workbench served by `formamech ui` (`fastapi`, `uvicorn`); install it together with `verify` or `all-mit` | Permissive |
 | `formamech[ui]` | Classic Streamlit interface for 2D studies, `formamech ui --legacy` (`streamlit`, `plotly`) | Permissive |
 | `formamech[cad-gpl]` | **Explicit opt-in** in-process Python `gmsh` OpenCASCADE bindings (GPLv2+ with exception; isolated from `[cad]` and `[all-mit]`) | GPLv2+ (opt-in) |
