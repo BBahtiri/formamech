@@ -20,6 +20,11 @@ import torch
 from numpy.typing import NDArray
 from scipy.sparse import coo_matrix  # type: ignore[import-untyped]
 
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem.backend_3d import (
     DirichletBC3D,
     TorchFemBackend3D,
@@ -96,7 +101,11 @@ class StepEnergySnapshot:
 
 @dataclass(frozen=True, slots=True)
 class Stateful3DTrajectory:
-    """Immutable trajectory result with per-step BLAKE2b state digests."""
+    """Immutable trajectory result with per-step BLAKE2b state digests.
+
+    A step that does not converge ends the trajectory: it is the last record, marked as
+    not converged, and ``final_state`` is the material state of the step before it.
+    """
 
     mesh_id: str
     model_id: str
@@ -106,11 +115,22 @@ class Stateful3DTrajectory:
     # Present only when the run asked for it (``record_energy`` or a step observer), so
     # the document of an ordinary run is exactly what it was.
     energy_ledger: EnergyLedger | None = None
+    convergence: ConvergenceReport | None = None
+
+    @property
+    def converged(self) -> bool:
+        return all(s.converged for s in self.steps)
+
+    @property
+    def solved_steps(self) -> tuple[StatefulStep3DRecord, ...]:
+        return tuple(s for s in self.steps if s.converged)
 
     def document(self) -> dict[str, Any]:
         doc = self._base_document()
         if self.energy_ledger is not None:
             doc["energy_audit"] = self.energy_ledger.document()
+        if self.convergence is not None:
+            doc["convergence"] = self.convergence.document()
         return doc
 
     def _base_document(self) -> dict[str, Any]:
@@ -170,10 +190,13 @@ def solve_incremental_fem_3d_trajectory(
     ``temperature_provider`` is called before each step and returns the temperature the
     law sees: a number, an ``(E, Q)`` array of quadrature-point values, or ``None``;
     without it the step's own ``temperature_k`` is used. ``step_observer`` is called
-    after each step with a :class:`StepEnergySnapshot`; it is how a thermal solve takes
+    after each converged step with a :class:`StepEnergySnapshot`; it is how a thermal solve takes
     the step's dissipation as a heat source and updates the temperature for the next
     step. Either hook, or ``record_energy=True``, adds an energy ledger to the result
     (see :mod:`piginot.stateful.energy_audit`); without them the run is unchanged.
+
+    The run ends at the first step that does not converge: a path-dependent material can
+    not go on from a state that was never in equilibrium.
     """
     t0 = time.perf_counter()
     n_nodes = len(mesh.nodes)
@@ -324,7 +347,9 @@ def solve_incremental_fem_3d_trajectory(
             config=energy_config,
         )
 
-    for step in load_steps:
+    trace = ConvergenceRecorder("stateful-3d")
+    for position, step in enumerate(load_steps, start=1):
+        trace.start(position / len(load_steps))
         step_temp: float | FloatArray | None = (
             temperature_provider(step)
             if temperature_provider is not None
@@ -365,6 +390,8 @@ def solve_incremental_fem_3d_trajectory(
             res_s = float(np.linalg.norm((f_int_s - f_ext)[free_dofs]))
             if adm_s and res_s <= guard_residual_threshold:
                 used_fallback = False
+                trace.residual(res_s, guard_residual_threshold)
+                trace.accept()
                 u_sol = u_cand
                 if want_energy:
                     _observe_step(step, u_sol, step_temp, True)
@@ -430,12 +457,15 @@ def solve_incremental_fem_3d_trajectory(
                         break
 
         converged = False
+        # Set where the loop gives up; still None when the iterations ran out.
+        failure: str | None = None
         n_iters = 0
-        f_int, k_mat, last_state, last_diss, last_det, _ = _eval_step_state(
+        f_int, k_mat, last_state, last_diss, last_det, admissible = _eval_step_state(
             u_sol, step.dt_s, step_temp
         )
         res_free = (f_int - f_ext)[free_dofs]
         last_res = float(np.linalg.norm(res_free))
+        trace.residual(last_res, solver_tolerance)
         if last_res <= solver_tolerance:
             converged = True
         else:
@@ -448,6 +478,7 @@ def solve_incremental_fem_3d_trajectory(
                     is_symmetric=None,
                 )
                 if not lin_rep.converged or not np.all(np.isfinite(du_free)):
+                    failure = f"linear solve failed ({lin_rep.reason})"
                     break
                 accepted = False
                 best_cand: (
@@ -459,13 +490,14 @@ def solve_incremental_fem_3d_trajectory(
                         float,
                         float,
                         float,
+                        bool,
                     ]
                     | None
                 ) = None
                 for alpha in (1.0, 0.5, 0.25, 0.125, 0.0625):
                     u_ls = u_sol.copy()
                     u_ls[free_dofs] += alpha * du_free
-                    f_c, k_c, st_c, diss_c, det_c, _ = _eval_step_state(
+                    f_c, k_c, st_c, diss_c, det_c, adm_c = _eval_step_state(
                         u_ls, step.dt_s, step_temp
                     )
                     res_c_vec = (f_c - f_ext)[free_dofs]
@@ -480,6 +512,7 @@ def solve_incremental_fem_3d_trajectory(
                                 diss_c,
                                 det_c,
                                 res_c,
+                                adm_c,
                             )
                         if (
                             res_c < (1.0 - 1.0e-4 * alpha) * last_res
@@ -493,9 +526,11 @@ def solve_incremental_fem_3d_trajectory(
                             last_diss = diss_c
                             last_det = det_c
                             last_res = res_c
+                            admissible = adm_c
                             break
                 if not accepted:
                     if best_cand is None:
+                        failure = "line search found no step with det(F) > 0"
                         break
                     (
                         u_sol,
@@ -505,10 +540,44 @@ def solve_incremental_fem_3d_trajectory(
                         last_diss,
                         last_det,
                         last_res,
+                        admissible,
                     ) = best_cand
+                trace.residual(last_res, solver_tolerance)
+                trace.change(float(np.linalg.norm(du_free)))
                 if last_res <= solver_tolerance:
                     converged = True
                     break
+
+        if converged and not admissible:
+            broken = sorted(k for k, ok in last_update[0].guards.items() if not ok)
+            converged = False
+            failure = "the material update is not admissible: " + ", ".join(broken)
+        if not converged:
+            trace.stop(
+                StopCause.MAX_ITER if failure is None else StopCause.DIVERGED,
+                f"step {step.step_index} did not converge (res={last_res:.3e})"
+                + ("" if failure is None else f": {failure}"),
+            )
+            boundary_returned = False
+            records.append(
+                StatefulStep3DRecord(
+                    step_index=step.step_index,
+                    time_s=step.time_s,
+                    used_fem_fallback=used_fallback,
+                    converged=False,
+                    residual_norm=last_res,
+                    newton_iterations=n_iters,
+                    dissipation_total=last_diss,
+                    min_det_f=last_det,
+                    max_displacement_mm=float(
+                        np.max(np.linalg.norm(u_sol.reshape(n_nodes, 3), axis=1))
+                    ),
+                    state_blake2b=_hash_state_dict(state_curr),
+                    nodal_displacement=u_sol.reshape(n_nodes, 3).copy(),
+                )
+            )
+            break
+        trace.accept()
 
         if want_energy:
             _observe_step(step, u_sol, step_temp, converged)
@@ -552,6 +621,9 @@ def solve_incremental_fem_3d_trajectory(
             )
             if want_energy
             else None
+        ),
+        convergence=(
+            trace.report(returns_last_solved_state=True) if load_steps else None
         ),
     )
 

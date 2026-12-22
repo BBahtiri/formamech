@@ -81,7 +81,6 @@ def test_phase_field_at2_tension_growth_and_zero_compression_damage() -> None:
         fracture_toughness_gc_n_per_mm=0.2,
         length_scale_lc_mm=2.5,
         load_steps=6,
-        staggered_iters=4,
     )
 
     # 1) Pure laterally-confined compression (all principal strains <= 0 => psi^+ = 0):

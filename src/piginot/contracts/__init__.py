@@ -1,6 +1,13 @@
 """Immutable, unit-safe PI-GINOT specification vocabulary."""
 
 from piginot.contracts.canonical import canonical_json_bytes, strict_json_loads
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    SolveNotConvergedError,
+    SolveStatus,
+    StopCause,
+)
 from piginot.contracts.expressions import DerivedExpression
 from piginot.contracts.hashing import HASH_DOMAINS, HashDomain, hash_spec
 from piginot.contracts.problem_spec import ProblemSpec, ProblemSpecError
@@ -51,6 +58,8 @@ __all__ = (
     "STATE_SNAPSHOT_SCHEMA",
     "BoundaryConditionSpec",
     "CampaignPlan",
+    "ConvergenceRecorder",
+    "ConvergenceReport",
     "CanonicalMesh",
     "CanonicalQuantity",
     "CheckStatus",
@@ -71,8 +80,11 @@ __all__ = (
     "ProblemSpecError",
     "QoISpec",
     "Quantity",
+    "SolveNotConvergedError",
+    "SolveStatus",
     "StateMachineSpec",
     "StateSnapshot",
+    "StopCause",
     "ToleranceSpec",
     "TransitionRecord",
     "TransitionSpec",

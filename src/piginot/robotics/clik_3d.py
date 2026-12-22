@@ -26,9 +26,11 @@ import torch
 from numpy.typing import NDArray
 
 from piginot.contracts.canonical import canonical_json_bytes
+from piginot.contracts.convergence import SolveNotConvergedError
 from piginot.export.onnx_export_3d import FrozenSurface3DRuntimeModule
 from piginot.fem.tendon_3d import (
     CosseratBackboneSpec,
+    CosseratTendonResult,
     solve_3d_tendon_continuum_backbone,
 )
 from piginot.robotics.adaptive_cbf import AdaptiveConformalCbfFilter
@@ -154,28 +156,37 @@ def make_cosserat_backbone_shape_model(
     fd_eps: float = 2.0e-2,
     tolerance: float = 1.0e-7,
 ) -> ShapeAndJacobianFn:
-    """Wrap :func:`solve_3d_tendon_continuum_backbone` with forward-difference shape Jacobian."""
+    """Wrap :func:`solve_3d_tendon_continuum_backbone` with forward-difference shape Jacobian.
 
-    def _eval(q_act: FloatArray) -> tuple[FloatArray, FloatArray]:
-        t0 = np.maximum(np.asarray(q_act, dtype=np.float64).reshape(-1), 0.0)
-        res0 = solve_3d_tendon_continuum_backbone(
+    Raises :class:`~piginot.contracts.convergence.SolveNotConvergedError` when the backbone
+    is not in equilibrium: the controller must not steer by a shape that was never solved.
+    """
+
+    def _solve(tensions: FloatArray) -> CosseratTendonResult:
+        res = solve_3d_tendon_continuum_backbone(
             spec,
-            tuple(float(v) for v in t0),
+            tuple(float(v) for v in tensions),
             external_forces_n=external_forces_n,
             tolerance=tolerance,
         )
+        if not res.converged:
+            raise SolveNotConvergedError(
+                "the backbone shape did not converge at tendon tensions "
+                f"{[round(float(v), 3) for v in tensions]} N",
+                res.convergence,
+            )
+        return res
+
+    def _eval(q_act: FloatArray) -> tuple[FloatArray, FloatArray]:
+        t0 = np.maximum(np.asarray(q_act, dtype=np.float64).reshape(-1), 0.0)
+        res0 = _solve(t0)
         pts0 = res0.disk_positions_mm  # (N_disks + 1, 3)
         q_n, m = pts0.shape[0], int(t0.size)
         jac = np.zeros((q_n, 3, m), dtype=np.float64)
         for j in range(m):
             tp = t0.copy()
             tp[j] += fd_eps
-            rp = solve_3d_tendon_continuum_backbone(
-                spec,
-                tuple(float(v) for v in tp),
-                external_forces_n=external_forces_n,
-                tolerance=tolerance,
-            )
+            rp = _solve(tp)
             jac[:, :, j] = (rp.disk_positions_mm - pts0) / fd_eps
         return pts0, jac
 

@@ -129,7 +129,7 @@ def _build_bcs_from_args(
 
 def build_oracle_tool_specs(server: FormaMechMcpServer) -> tuple[McpToolSpec, ...]:
     """Construct the 5 composable Sensitivity MCP Oracle tool specs bound to ``server``."""
-    from piginot.mcp_server import McpToolSpec, ResourceLimitError
+    from piginot.mcp_server import McpToolSpec, ProblemTooLargeError
 
     def _tool_verify_cad_physics(args: Mapping[str, Any]) -> dict[str, Any]:
         from piginot.certify.hypercircle_3d_bridge import certify_3d_elasticity_cre
@@ -156,7 +156,7 @@ def build_oracle_tool_specs(server: FormaMechMcpServer) -> tuple[McpToolSpec, ..
 
         dofs = len(mesh.nodes) * 3
         if dofs > server.max_dof_limit:
-            raise ResourceLimitError(
+            raise ProblemTooLargeError(
                 f"3D CAD mesh requires {dofs} DOFs, exceeding max_dof_limit={server.max_dof_limit}"
             )
         # CloakFEM pre-assembly mesh pathology audit
@@ -264,7 +264,7 @@ def build_oracle_tool_specs(server: FormaMechMcpServer) -> tuple[McpToolSpec, ..
         mesh, _, groups = _load_or_build_mesh_3d(server, args)
         dofs = len(mesh.nodes) * 3
         if dofs > server.max_dof_limit:
-            raise ResourceLimitError(
+            raise ProblemTooLargeError(
                 f"3D CAD mesh requires {dofs} DOFs, exceeding max_dof_limit={server.max_dof_limit}"
             )
         audit_mesh_3d_pathology(mesh.nodes, mesh.cells)

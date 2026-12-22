@@ -1,10 +1,11 @@
 import { type ReactNode, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
-import type { Envelope } from "../api/types";
-import { Card, Spinner, StatusBadge } from "../kit";
+import { Link, useNavigate } from "react-router-dom";
+import type { Envelope, Job } from "../api/types";
+import { Card, Spinner } from "../kit";
 import { isTerminal, refreshProjectViews, useJob } from "../lib/queries";
-import { jobTone } from "../pages/Jobs";
+import { useJobRetry } from "../lib/retry";
+import { JobBadge } from "../pages/Jobs";
 import { ResultView } from "../pages/ResultView";
 import { capabilityLabel } from "../lib/labels";
 
@@ -12,12 +13,17 @@ import { capabilityLabel } from "../lib/labels";
 export function JobCard({
   jobId,
   renderResult,
+  onRetry,
 }: {
   jobId: string;
   renderResult?: (env: Envelope) => ReactNode;
+  /** Takes over a run started again from a stopped solve; without it the job's own page opens. */
+  onRetry?: (job: Job, suggested: Record<string, unknown>) => void;
 }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const { data: job } = useJob(jobId);
+  const retry = useJobRetry(job, onRetry ?? ((next) => navigate(`/jobs/${next.id}`)));
   const done = job !== undefined && isTerminal(job.state);
   // A finished job changed the project; refresh what is derived from it right away.
   useEffect(() => {
@@ -28,7 +34,7 @@ export function JobCard({
   // (or for a job that ended without a result).
   if (done && job.result) {
     return (
-      <ResultView env={job.result} logHref={`/jobs/${job.id}`}>
+      <ResultView env={job.result} logHref={`/jobs/${job.id}`} onRetry={retry}>
         {renderResult?.(job.result)}
       </ResultView>
     );
@@ -38,7 +44,7 @@ export function JobCard({
       <div className="row spread">
         <div className="row">
           <span>{capabilityLabel(job.capability)}</span>
-          <StatusBadge tone={jobTone(job.state)}>{job.state.toLowerCase()}</StatusBadge>
+          <JobBadge job={job} />
           {!done ? <Spinner label="Working" /> : null}
         </div>
         <Link to={`/jobs/${job.id}`} className="muted">

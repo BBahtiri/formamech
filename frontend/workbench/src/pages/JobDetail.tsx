@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { api, streamJob } from "../api/client";
-import { Button, Card, EmptyState, Spinner, StatusBadge } from "../kit";
-import { jobTone } from "./Jobs";
+import { Button, Card, EmptyState, Spinner } from "../kit";
+import { useJobRetry } from "../lib/retry";
+import { JobBadge } from "./Jobs";
 import { ResultView } from "./ResultView";
 
 export default function JobDetail() {
@@ -18,6 +19,8 @@ export default function JobDetail() {
         : 1500,
   });
   const [log, setLog] = useState("");
+  const navigate = useNavigate();
+  const retry = useJobRetry(job, (next) => navigate(`/jobs/${next.id}`));
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -40,7 +43,7 @@ export default function JobDetail() {
           {job.capability}
         </h1>
         <div className="row">
-          <StatusBadge tone={jobTone(job.state)}>{job.state.toLowerCase()}</StatusBadge>
+          <JobBadge job={job} />
           {active ? (
             <Button
               onClick={() =>
@@ -51,9 +54,9 @@ export default function JobDetail() {
             </Button>
           ) : null}
         </div>
-        {job.error ? <p className="muted">{job.error}</p> : null}
+        {job.error && !job.result ? <p className="muted">{job.error}</p> : null}
       </div>
-      {job.result ? <ResultView env={job.result} /> : null}
+      {job.result ? <ResultView env={job.result} onRetry={retry} /> : null}
       <Card>
         <div className="stack">
           <span className="eyebrow">Log</span>

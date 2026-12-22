@@ -26,6 +26,7 @@ from piginot.bounds.conformal_3d import (
     Conformal3DDevSample,
 )
 from piginot.contracts import MaterialSpec, Quantity, Unit, canonical_json_bytes
+from piginot.contracts.convergence import ConvergenceReport, SolveNotConvergedError
 from piginot.fem.backend_3d import DirichletBC3D
 from piginot.fem.diff_contact_3d import (
     RigidSdfIndenter3D,
@@ -127,6 +128,7 @@ class TactileProbeSample:
     max_slip_ratio: float
     peak_von_mises_mpa: float
     fem_wall_time_s: float
+    convergence: ConvergenceReport | None = None
 
 
 def project_contact_to_taxel_grid(
@@ -206,12 +208,15 @@ def simulate_tactile_probe_fem(
         ),
         indenter=ind,
         load_steps=load_steps,
-        max_al_iterations=5,
+        max_al_iterations=20,
         penetration_tol_mm=5.0e-3,
         solver_tolerance=1.0e-6,
     )
     if not res.converged:
-        raise RuntimeError(f"tactile FEM probe {case_id!r} failed: {res.reason}")
+        raise SolveNotConvergedError(
+            f"tactile FEM probe {case_id!r} failed: {res.reason}",
+            res.convergence,
+        )
     taxel_f, taxel_u, max_slip = project_contact_to_taxel_grid(spec, m, res)
     fx, fy, fz = res.total_contact_force_n
     tx, ty, tz = res.total_contact_moment_n_mm
@@ -230,6 +235,7 @@ def simulate_tactile_probe_fem(
         max_slip_ratio=max_slip,
         peak_von_mises_mpa=float(res.quadrature_peak_von_mises_mpa),
         fem_wall_time_s=res.wall_time_s,
+        convergence=res.convergence,
     )
 
 

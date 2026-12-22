@@ -102,10 +102,10 @@ def run_stateful_3d_cyclic_preview(
     )
     summary = CyclicPathSummary(
         model_kind=model_kind,
-        all_converged=all(s.converged for s in traj.steps),
-        total_dissipation=float(sum(s.dissipation_total for s in traj.steps)),
+        all_converged=traj.converged,
+        total_dissipation=float(sum(s.dissipation_total for s in traj.solved_steps)),
         min_dissipation=float(
-            min((s.dissipation_total for s in traj.steps), default=0.0)
+            min((s.dissipation_total for s in traj.solved_steps), default=0.0)
         ),
         step_table=rows,
     )

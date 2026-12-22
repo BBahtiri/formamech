@@ -19,11 +19,15 @@ Implements two production durability & damage modules:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import time
+import zipfile
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
@@ -31,6 +35,14 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csr_matrix, diags  # type: ignore[import-untyped]
 from scipy.sparse.linalg import spsolve  # type: ignore[import-untyped]
 
+from piginot.contracts.canonical import canonical_json_bytes
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    IncrementRecord,
+    SolveStatus,
+    StopCause,
+)
 from piginot.fem.backend_3d import (
     DirichletBC3D,
     _tet_shape_grads_ref,
@@ -43,6 +55,14 @@ IntArray = NDArray[np.int64]
 
 FATIGUE_RESULT_SCHEMA: Final = "formamech.fatigue-life-v1"
 PHASE_FIELD_RESULT_SCHEMA: Final = "formamech.phase-field-fracture-v1"
+PHASE_FIELD_STATE_SCHEMA: Final = "formamech.phase-field-state-v1"
+
+# Displacement half of a phase-field step: what Newton aims for, and what still counts as
+# in equilibrium where rounding stops it short of that.
+_MECHANICS_ITERATIONS: Final = 25
+_MECHANICS_TARGET: Final = 1.0e-10
+_MECHANICS_TOLERANCE: Final = 1.0e-7
+_ACTIVE_SET_ITERATIONS: Final = 50
 
 
 class MeanStressModel(StrEnum):
@@ -430,7 +450,9 @@ class PhaseFieldConfig:
     length_scale_lc_mm: float = 2.0
     residual_stiffness_k: float = 1.0e-6
     load_steps: int = 8
-    staggered_iters: int = 4
+    # The most passes between displacement and damage in one load step. A step in which
+    # a crack runs needs many; a step that has not settled by then ends the solve.
+    staggered_iters: int = 400
     tolerance: float = 1.0e-4
 
     def __post_init__(self) -> None:
@@ -469,7 +491,13 @@ PhaseFieldWarmStartPredictor = Callable[
 
 @dataclass(frozen=True, slots=True)
 class PhaseFieldFractureResult:
-    """Auditable staggered AT2 phase-field fracture history & fields."""
+    """Auditable staggered AT2 phase-field fracture history & fields.
+
+    Holds the load steps that were solved and nothing else: the solve ends at the first
+    step that does not settle, ``convergence`` says why, and the final fields are those
+    of the last solved step. Pass the result to :func:`solve_phase_field_fracture` as
+    ``resume_from`` to go on from there.
+    """
 
     mesh_id: str
     load_factors: tuple[float, ...]
@@ -486,10 +514,28 @@ class PhaseFieldFractureResult:
     reaction_force_history_n: tuple[float, ...] = ()
     damage_snapshots: tuple[FloatArray, ...] = ()
     displacement_snapshots: tuple[FloatArray, ...] = ()
+    # Largest tensile energy density each element has seen (MPa): what drives the crack
+    # and what keeps it from healing.
+    history_energy_mpa: FloatArray | None = None  # (N_elements,)
+    external_work_mj: float = 0.0
+    initial_crack_surface_energy_mj: float = 0.0  # of a crack given at the start
+    convergence: ConvergenceReport | None = None
+
+    @property
+    def converged(self) -> bool:
+        return self.convergence is not None and self.convergence.converged
+
+    @property
+    def reason(self) -> str:
+        if self.convergence is None:
+            return "the solver did not report how it ended"
+        return self.convergence.reason
 
     def document(self) -> dict[str, Any]:
         return {
             "schema": PHASE_FIELD_RESULT_SCHEMA,
+            "converged": self.converged,
+            "reason": self.reason,
             "mesh_id": self.mesh_id,
             "load_steps": len(self.load_factors),
             "max_damage": float(self.max_damage_history[-1])
@@ -502,6 +548,9 @@ class PhaseFieldFractureResult:
             "total_newton_iterations": int(self.total_newton_iterations),
             "total_staggered_iterations": int(self.total_staggered_iterations),
             "wall_time_s": float(self.wall_time_s),
+            "convergence": (
+                None if self.convergence is None else self.convergence.document()
+            ),
         }
 
 
@@ -624,6 +673,7 @@ def solve_phase_field_fracture(
     warm_start_predictor: PhaseFieldWarmStartPredictor | None = None,
     record_history: bool = False,
     cold_start_each_step: bool = False,
+    resume_from: PhaseFieldFractureResult | None = None,
 ) -> PhaseFieldFractureResult:
     """Solve quasi-static staggered AT2 brittle phase-field fracture on a 3D ``TET4`` mesh.
 
@@ -631,6 +681,14 @@ def solve_phase_field_fracture(
     so compressed regions retain full elastic stiffness and pre-cracks degrade
     tensile resistance immediately, coupled to a lumped-mass AT2 phase-field
     problem with primal-dual active-set irreversibility ``d >= d_prev``.
+
+    A load step counts as solved when the damage no longer changes between two passes
+    and the displacement is in equilibrium with it. The first step that does not get
+    there within ``config.staggered_iters`` ends the solve, because everything after it
+    would grow from a crack that was never settled.
+
+    ``resume_from`` is an earlier result on the same mesh and loads: its solved steps are
+    kept and the solve goes on with the steps of ``config`` beyond them.
     """
     t0 = time.perf_counter()
     if mesh.cell_type is not CellType3D.TET4:
@@ -733,7 +791,35 @@ def solve_phase_field_fracture(
     per_step_staggered: list[int] = []
     damage_snaps: list[FloatArray] = []
     disp_snaps: list[FloatArray] = []
-    monotone = True
+    violations = 0
+    external_work = 0.0
+    total_newton = 0
+    total_staggered = 0
+    if resume_from is not None:
+        if resume_from.mesh_id != mesh.mesh_id:
+            raise ValueError("resume_from was solved on another mesh")
+        if resume_from.history_energy_mpa is None or resume_from.convergence is None:
+            raise ValueError("resume_from does not hold the state to go on from")
+        d_nodal = resume_from.final_damage_nodal.copy()
+        u_full = resume_from.final_displacement_mm.reshape(-1).copy()
+        hist_h = resume_from.history_energy_mpa.copy()
+        load_factors = list(resume_from.load_factors)
+        max_d_hist = list(resume_from.max_damage_history)
+        crack_e_hist = list(resume_from.crack_surface_energy_mj)
+        reaction_hist = list(resume_from.reaction_force_history_n)
+        per_step_newton = list(resume_from.per_step_newton_iterations)
+        per_step_staggered = list(resume_from.per_step_staggered_iterations)
+        damage_snaps = list(resume_from.damage_snapshots)
+        disp_snaps = list(resume_from.displacement_snapshots)
+        violations = resume_from.convergence.irreversibility_violations or 0
+        external_work = float(resume_from.external_work_mj)
+        total_newton = resume_from.total_newton_iterations
+        total_staggered = resume_from.total_staggered_iterations
+    trace = ConvergenceRecorder(
+        "phase-field-at2",
+        resume_from=None if resume_from is None else resume_from.convergence,
+    )
+    solved_factor = load_factors[-1] if load_factors else 0.0
 
     loaded_dofs = np.nonzero(np.abs(u_target) > 1.0e-15)[0]
     loaded_signs = np.sign(u_target[loaded_dofs])
@@ -756,8 +842,28 @@ def solve_phase_field_fracture(
         total_psi = float(np.sum(vols * psi_tot))
         return f_int, k_u, psi_p, total_psi
 
+    def _crack_energy(d_vec: FloatArray) -> float:
+        """AT2 crack surface energy: integral G_c (d^2 / (2 lc) + lc/2 |grad d|^2) dV."""
+        return 0.5 * (
+            float(d_vec @ (k_d_grad_mat @ d_vec))
+            + (gc / lc) * float(np.sum(m_d_lump * d_vec * d_vec))
+        )
+
+    initial_crack_e = (
+        _crack_energy(d_nodal)
+        if resume_from is None
+        else resume_from.initial_crack_surface_energy_mj
+    )
+    f_int_solved, _, _, stored_energy = _assemble_mechanics(
+        u_full, (1.0 - np.mean(d_nodal[cells], axis=1)) ** 2 + k_res
+    )
+
     for step in range(1, cfg.load_steps + 1):
         lam_load = step / float(cfg.load_steps)
+        if lam_load <= solved_factor + 1.0e-12:
+            continue
+        trace.start(lam_load)
+        u_solved = u_full.copy()
         u_pres = lam_load * u_target
         d_prev_step = d_nodal.copy()
         hist_h_prev = hist_h.copy()
@@ -792,6 +898,9 @@ def solve_phase_field_fracture(
 
         step_staggered = 0
         step_newton = 0
+        step_conv = False
+        # Set where the step gives up; still None when the passes ran out.
+        failure: str | None = None
         for _st in range(cfg.staggered_iters):
             step_staggered += 1
             d_old = d_nodal.copy()
@@ -800,12 +909,14 @@ def solve_phase_field_fracture(
             g_deg = (1.0 - d_elem) ** 2 + k_res
             psi_p: FloatArray = np.zeros(n_elem, dtype=np.float64)
 
-            for _n_it in range(15):
+            unbalance = float("inf")  # force out of balance over the force applied
+            for _n_it in range(_MECHANICS_ITERATIONS):
                 f_int, k_u, psi_p, total_psi = _assemble_mechanics(u_full, g_deg)
                 res_free = f_int[free_u]
                 res_norm = float(np.linalg.norm(res_free))
                 f_scale = max(float(np.linalg.norm(f_int)), 1.0)
-                if res_norm <= 1.0e-10 * f_scale:
+                unbalance = res_norm / f_scale
+                if unbalance <= _MECHANICS_TARGET:
                     break
                 step_newton += 1
                 du_f = np.asarray(
@@ -813,9 +924,8 @@ def solve_phase_field_fracture(
                     dtype=np.float64,
                 )
                 if not np.all(np.isfinite(du_f)):
-                    raise RuntimeError(
-                        "non-finite Newton step in phase-field mechanics"
-                    )
+                    failure = "the displacement solve is singular"
+                    break
                 # Convex potential-energy backtracking guarantees global convergence
                 alpha = 1.0
                 for _ls in range(10):
@@ -832,7 +942,11 @@ def solve_phase_field_fracture(
                         break
                     alpha *= 0.5
                 else:
-                    u_full[free_u] += alpha * du_f
+                    # No step lowers the energy any further: this is as close as the
+                    # rounding of the energy allows, and the check below decides.
+                    break
+            if failure is not None:
+                break
 
             # Re-evaluate tensile energy at converged u_full for history trial
             eps_v_fin = np.einsum("eij,ej->ei", b_all, u_full[elem_u_dofs])
@@ -851,10 +965,12 @@ def solve_phase_field_fracture(
 
             active = np.zeros(n_nodes, dtype=bool)
             d_cand = d_prev_step.copy()
-            for _as in range(6):
+            active_settled = False
+            for _as in range(_ACTIVE_SET_ITERATIONS):
                 free_d = np.nonzero(~active)[0]
                 if free_d.size == 0:
                     d_cand = d_prev_step.copy()
+                    active_settled = True
                     break
                 rhs_free = rhs_d[free_d] - (
                     k_d[free_d][:, active] @ d_prev_step[active]
@@ -871,14 +987,49 @@ def solve_phase_field_fracture(
                 )
                 d_cand = d_next
                 if np.array_equal(new_active, active):
+                    active_settled = True
                     break
                 active = new_active
 
-            if np.any(d_cand < d_prev_step - 1.0e-9):
-                monotone = False
-            d_nodal = np.clip(np.maximum(d_cand, d_prev_step), 0.0, 1.0)
-            if float(np.max(np.abs(d_nodal - d_old))) <= cfg.tolerance:
+            if not np.all(np.isfinite(d_cand)):
+                failure = "the damage solve is singular"
                 break
+            healed = int(np.count_nonzero(d_cand < d_prev_step - 1.0e-9))
+            d_nodal = np.clip(np.maximum(d_cand, d_prev_step), 0.0, 1.0)
+            damage_change = float(np.max(np.abs(d_nodal - d_old)))
+            # The step is solved when both halves are: worst of the two, over its limit.
+            trace.residual(
+                max(damage_change / cfg.tolerance, unbalance / _MECHANICS_TOLERANCE)
+                if active_settled
+                else float("inf"),
+                1.0,
+            )
+            trace.change(damage_change)
+            if (
+                damage_change <= cfg.tolerance
+                and unbalance <= _MECHANICS_TOLERANCE
+                and active_settled
+            ):
+                step_conv = True
+                violations += healed
+                break
+
+        total_newton += step_newton
+        total_staggered += step_staggered
+        if not step_conv:
+            trace.stop(
+                StopCause.MAX_ITER if failure is None else StopCause.DIVERGED,
+                f"load step {step} of {cfg.load_steps} did not settle"
+                + (
+                    f" in {cfg.staggered_iters} passes between displacement and damage"
+                    if failure is None
+                    else f": {failure}"
+                ),
+            )
+            # Nothing of the unsolved step is kept.
+            u_full, d_nodal = u_solved, d_prev_step
+            break
+        trace.accept()
 
         # Commit irreversible history ONLY after load step completes
         hist_h = hist_h_trial
@@ -886,9 +1037,10 @@ def solve_phase_field_fracture(
         d_elem_fin = np.mean(d_nodal[cells], axis=1)
         g_deg_fin = (1.0 - d_elem_fin) ** 2 + k_res
         eps_v_post = np.einsum("eij,ej->ei", b_all, u_full[elem_u_dofs])
-        sig_v_post, _, _, _ = _miehe_spectral_stress_tangent_batch(
+        sig_v_post, _, _, psi_post = _miehe_spectral_stress_tangent_batch(
             eps_v_post, g_deg_fin, lam, mu
         )
+        stored_energy = float(np.sum(vols * psi_post))
         f_elem_post = np.einsum("e,eij,ei->ej", vols, b_all, sig_v_post)
         f_int_post = np.zeros(n_dofs, dtype=np.float64)
         np.add.at(f_int_post, elem_u_dofs, f_elem_post)
@@ -898,11 +1050,14 @@ def solve_phase_field_fracture(
             else 0.0
         )
 
-        # Exact AT2 crack surface energy: integral G_c * (d^2 / (2 lc) + lc/2 |grad d|^2) dV
-        crack_e = 0.5 * (
-            float(d_nodal @ (k_d_grad_mat @ d_nodal))
-            + (gc / lc) * float(np.sum(m_d_lump * d_nodal * d_nodal))
+        external_work += 0.5 * float(
+            np.dot(
+                (f_int_solved + f_int_post)[constrained],
+                (u_full - u_solved)[constrained],
+            )
         )
+        f_int_solved = f_int_post
+        crack_e = _crack_energy(d_nodal)
         load_factors.append(float(lam_load))
         max_d_hist.append(float(np.max(d_nodal)))
         crack_e_hist.append(crack_e)
@@ -913,28 +1068,178 @@ def solve_phase_field_fracture(
             damage_snaps.append(d_nodal.copy())
             disp_snaps.append(u_full.reshape(n_nodes, 3).copy())
 
+    # Work done by the grips against what the part stores and what the crack took. A crack
+    # that jumps within one step releases more than it takes, which shows up here.
+    spent = stored_energy + (
+        crack_e_hist[-1] - initial_crack_e if crack_e_hist else 0.0
+    )
+    energy_error = (
+        abs(external_work - spent) / external_work if external_work > 0.0 else None
+    )
     return PhaseFieldFractureResult(
         mesh_id=mesh.mesh_id,
         load_factors=tuple(load_factors),
         max_damage_history=tuple(max_d_hist),
         crack_surface_energy_mj=tuple(crack_e_hist),
-        monotone_irreversible=monotone,
+        monotone_irreversible=violations == 0,
         final_damage_nodal=d_nodal,
         final_displacement_mm=u_full.reshape(n_nodes, 3),
         wall_time_s=time.perf_counter() - t0,
-        total_newton_iterations=sum(per_step_newton),
-        total_staggered_iterations=sum(per_step_staggered),
+        total_newton_iterations=total_newton,
+        total_staggered_iterations=total_staggered,
         per_step_newton_iterations=tuple(per_step_newton),
         per_step_staggered_iterations=tuple(per_step_staggered),
         reaction_force_history_n=tuple(reaction_hist),
         damage_snapshots=tuple(damage_snaps),
         displacement_snapshots=tuple(disp_snaps),
+        history_energy_mpa=hist_h,
+        external_work_mj=external_work,
+        initial_crack_surface_energy_mj=initial_crack_e,
+        convergence=trace.report(
+            returns_last_solved_state=True,
+            irreversibility_violations=violations,
+            energy_balance_error_rel=energy_error,
+        ),
+    )
+
+
+def phase_field_problem_sha256(
+    mesh: CanonicalMesh3D,
+    dirichlet_bcs: Sequence[DirichletBC3D],
+    config: PhaseFieldConfig,
+) -> str:
+    """Hash of the problem itself: mesh, loads and material, not how it is stepped."""
+    digest = hashlib.sha256()
+    digest.update(np.asarray(mesh.nodes, dtype="<f8").tobytes())
+    digest.update(np.asarray(mesh.cells, dtype="<i8").tobytes())
+    digest.update(
+        canonical_json_bytes(
+            {
+                "supports": [
+                    [list(bc.face_tags), list(bc.components), list(bc.values_mm)]
+                    for bc in dirichlet_bcs
+                ],
+                "material": [
+                    float(config.youngs_modulus_mpa),
+                    float(config.poisson_ratio),
+                    float(config.fracture_toughness_gc_n_per_mm),
+                    float(config.length_scale_lc_mm),
+                    float(config.residual_stiffness_k),
+                ],
+            }
+        )
+    )
+    return digest.hexdigest()
+
+
+def save_phase_field_state(
+    path: Path, result: PhaseFieldFractureResult, *, problem_sha256: str
+) -> None:
+    """Write the last solved step and the history before it, to go on from later.
+
+    Holds no pickled objects. Field snapshots of the steps before it are not kept.
+    """
+    if result.history_energy_mpa is None or result.convergence is None:
+        raise ValueError("the result does not hold the state to go on from")
+    head = {
+        "schema": PHASE_FIELD_STATE_SCHEMA,
+        "problem_sha256": problem_sha256,
+        "mesh_id": result.mesh_id,
+        "external_work_mj": float(result.external_work_mj),
+        "initial_crack_surface_energy_mj": float(
+            result.initial_crack_surface_energy_mj
+        ),
+        "total_newton_iterations": int(sum(result.per_step_newton_iterations)),
+        "total_staggered_iterations": int(sum(result.per_step_staggered_iterations)),
+        "irreversibility_violations": result.convergence.irreversibility_violations
+        or 0,
+        "solver": result.convergence.solver,
+        "increments": [asdict(i) for i in result.convergence.increments if i.converged],
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        path,
+        head=np.array(json.dumps(head)),
+        final_damage_nodal=result.final_damage_nodal,
+        final_displacement_mm=result.final_displacement_mm,
+        history_energy_mpa=result.history_energy_mpa,
+        load_factors=np.array(result.load_factors),
+        max_damage_history=np.array(result.max_damage_history),
+        crack_surface_energy_mj=np.array(result.crack_surface_energy_mj),
+        reaction_force_history_n=np.array(result.reaction_force_history_n),
+        per_step_newton_iterations=np.array(result.per_step_newton_iterations),
+        per_step_staggered_iterations=np.array(result.per_step_staggered_iterations),
+    )
+
+
+def load_phase_field_state(
+    path: Path, *, problem_sha256: str
+) -> PhaseFieldFractureResult:
+    """Read a state written by :func:`save_phase_field_state` for the same problem."""
+    try:
+        with np.load(path, allow_pickle=False) as data:
+            head = json.loads(str(data["head"]))
+            arrays = {name: data[name] for name in data.files if name != "head"}
+        if head["schema"] != PHASE_FIELD_STATE_SCHEMA:
+            raise ValueError(f"schema {head['schema']!r}")
+    except (KeyError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"{path.name} is not a phase-field state file") from exc
+    if head["problem_sha256"] != problem_sha256:
+        raise ValueError(
+            f"{path.name} belongs to another part, load or material: start this one "
+            "without resume_from"
+        )
+    increments = tuple(
+        IncrementRecord(
+            load_factor=float(i["load_factor"]),
+            converged=True,
+            residuals=tuple(i["residuals"]),
+            changes=tuple(i["changes"]),
+            cutbacks=int(i["cutbacks"]),
+        )
+        for i in head["increments"]
+    )
+    trace = ConvergenceReport(
+        solver=str(head["solver"]),
+        status=SolveStatus.CONVERGED,
+        reason="solved so far",
+        last_converged_load_factor=increments[-1].load_factor if increments else 0.0,
+        increments=increments,
+        irreversibility_violations=int(head["irreversibility_violations"]),
+    )
+    return PhaseFieldFractureResult(
+        mesh_id=str(head["mesh_id"]),
+        load_factors=tuple(float(v) for v in arrays["load_factors"]),
+        max_damage_history=tuple(float(v) for v in arrays["max_damage_history"]),
+        crack_surface_energy_mj=tuple(
+            float(v) for v in arrays["crack_surface_energy_mj"]
+        ),
+        monotone_irreversible=head["irreversibility_violations"] == 0,
+        final_damage_nodal=arrays["final_damage_nodal"],
+        final_displacement_mm=arrays["final_displacement_mm"],
+        wall_time_s=0.0,
+        total_newton_iterations=int(head["total_newton_iterations"]),
+        total_staggered_iterations=int(head["total_staggered_iterations"]),
+        per_step_newton_iterations=tuple(
+            int(v) for v in arrays["per_step_newton_iterations"]
+        ),
+        per_step_staggered_iterations=tuple(
+            int(v) for v in arrays["per_step_staggered_iterations"]
+        ),
+        reaction_force_history_n=tuple(
+            float(v) for v in arrays["reaction_force_history_n"]
+        ),
+        history_energy_mpa=arrays["history_energy_mpa"],
+        external_work_mj=float(head["external_work_mj"]),
+        initial_crack_surface_energy_mj=float(head["initial_crack_surface_energy_mj"]),
+        convergence=trace,
     )
 
 
 __all__ = (
     "FATIGUE_RESULT_SCHEMA",
     "PHASE_FIELD_RESULT_SCHEMA",
+    "PHASE_FIELD_STATE_SCHEMA",
     "FatigueLifeResult",
     "FatigueMaterialSpec",
     "FatigueModel",
@@ -944,6 +1249,9 @@ __all__ = (
     "PhaseFieldWarmStartPredictor",
     "RainflowCycle",
     "evaluate_fatigue_life",
+    "load_phase_field_state",
+    "phase_field_problem_sha256",
     "rainflow_count_astm_e1049",
+    "save_phase_field_state",
     "solve_phase_field_fracture",
 )

@@ -4,7 +4,7 @@ import { capabilityLabel } from "../lib/labels";
 import { useJobs, usePages, useProject } from "../lib/queries";
 import { pageStates } from "../lib/projectState";
 import { GuidedStart } from "../components/GuidedStart";
-import { jobTone } from "./Jobs";
+import { JobBadge } from "./Jobs";
 
 export function Home() {
   const project = useProject().data;
@@ -107,7 +107,7 @@ export function Home() {
             {jobs.slice(0, 5).map((j) => (
               <Link key={j.id} to={`/jobs/${j.id}`} className="card row spread">
                 <span>{capabilityLabel(j.capability)}</span>
-                <StatusBadge tone={jobTone(j.state)}>{j.state.toLowerCase()}</StatusBadge>
+                <JobBadge job={j} />
               </Link>
             ))}
           </div>

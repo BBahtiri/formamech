@@ -3,7 +3,9 @@ import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import type { Envelope } from "../api/types";
 import { Button, Card, ReceiptChip, StatusBadge } from "../kit";
+import { noSolution } from "../lib/convergence";
 import { capabilityHref, capabilityLabel } from "../lib/labels";
+import { ConvergencePanel } from "../components/ConvergencePanel";
 import { PlanCheckView, StepInputsView, stepInputsOf } from "../components/PlanCheck";
 import type { PlanCheck } from "../api/types";
 
@@ -11,14 +13,10 @@ import type { PlanCheck } from "../api/types";
 export function outcomeLabel(env: Envelope): string {
   if (!env.ok) return "refused";
   if (env.dry_run) return stepInputsOf(env.result)?.ready === false ? "dry run: inputs missing" : "dry run passed";
-  const r = env.result as { converged?: unknown } | null;
-  if (r?.converged === false) return "did not converge";
-  return r?.converged === true ? "converged" : "completed";
-}
-
-/** A run that ended without a solution: it is not refused, but nothing downstream should build on it. */
-export function noSolution(env: Envelope): boolean {
-  return env.ok && (env.result as { converged?: unknown } | null)?.converged === false;
+  if (noSolution(env)) {
+    return env.error_code === "LOAD_PATH_INCOMPLETE" ? "solved in part" : "did not converge";
+  }
+  return (env.result as { converged?: unknown } | null)?.converged === true ? "converged" : "completed";
 }
 
 /** A dry run whose arguments pass but whose inputs are not all in the project. */
@@ -38,11 +36,14 @@ function planOf(env: Envelope): PlanCheck | null {
 export function ResultView({
   env,
   logHref,
+  onRetry,
   children,
 }: {
   env: Envelope;
   /** The job log, when the run was a background job. */
   logHref?: string;
+  /** Runs the same capability again with these arguments changed, for a solve that did not converge. */
+  onRetry?: (suggested: Record<string, unknown>) => Promise<void>;
   children?: ReactNode;
 }) {
   return (
@@ -83,7 +84,9 @@ export function ResultView({
         {env.dry_run && stepInputsOf(env.result) ? <StepInputsView inputs={stepInputsOf(env.result)!} /> : null}
         {planOf(env) ? <PlanCheckView plan={planOf(env)!} /> : null}
 
+        {noSolution(env) ? <ConvergencePanel env={env} onRetry={onRetry} /> : null}
         {children}
+        {noSolution(env) ? null : <ConvergencePanel env={env} />}
 
         {env.artifact_paths.length > 0 ? (
           <div className="stack">

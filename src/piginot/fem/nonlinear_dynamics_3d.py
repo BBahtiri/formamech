@@ -27,6 +27,11 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
 
 from piginot.contracts import MaterialSpec, canonical_json_bytes
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem._similitude import resolve_similitude_material
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -104,6 +109,7 @@ class NonlinearDynamics3DResult:
     total_newton_iterations: int
     wall_time_s: float
     reason: str = "converged"
+    convergence: ConvergenceReport | None = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
@@ -125,6 +131,8 @@ class NonlinearDynamics3DResult:
             "reason": self.reason,
         }
         doc["result_hash"] = _sha256_doc(doc)
+        if self.convergence is not None:
+            doc["convergence"] = self.convergence.document()
         return doc
 
 
@@ -245,7 +253,14 @@ def solve_3d_nonlinear_dynamics(
     a_free0, rep0 = solve_linear_system(
         m_mat[free][:, free], rhs_a0, config=lin_cfg, is_symmetric=True
     )
-    if rep0.converged:
+    # Without the starting acceleration, or from a folded mesh, every later step would
+    # integrate from a state that is not the one asked for.
+    failure: str | None = None
+    if not rep0.converged:
+        failure = f"the starting acceleration was not solved ({rep0.reason})"
+    elif det_n <= 1.0e-8:
+        failure = "the starting displacement folds elements (det(F) <= 0)"
+    else:
         a_n[free] = a_free0
 
     # HHT-alpha parameters (Newmark-beta is the alpha_hht = 0 special case)
@@ -282,7 +297,19 @@ def solve_3d_nonlinear_dynamics(
     tol_eff = cfg.solver_tolerance * s_fac
 
     total_newton = 0
+    trace = ConvergenceRecorder("nonlinear-dynamics-3d")
+    # The energy of the discrete system is only constant without loads and damping.
+    conserves_energy = (
+        not traction_bcs and cfg.rayleigh_alpha == 0.0 and cfg.rayleigh_beta == 0.0
+    )
+
+    def energy_drift(energy: FloatArray) -> float:
+        if energy[0] <= 1.0e-12:
+            return 0.0
+        return float(np.max(np.abs(energy - energy[0])) / energy[0])
+
     for step in range(1, n_steps + 1):
+        trace.start(step / n_steps)
         t_next = float(times[step])
         f_ext_next = float(mult_fn(t_next)) * f_ref
         f_ext_eff = (1.0 + alpha_f) * f_ext_next - alpha_f * f_ext_n
@@ -299,7 +326,7 @@ def solve_3d_nonlinear_dynamics(
         v_cur: FloatArray = v_n
         a_cur: FloatArray = a_n
 
-        for _ in range(cfg.max_newton_iterations):
+        for _ in range(0 if failure else cfg.max_newton_iterations):
             total_newton += 1
             a_cur = a0 * (u_cur - u_n) - a2 * v_n - a3 * a_n
             v_cur = a1 * (u_cur - u_n) - a4 * v_n - a5 * a_n
@@ -308,6 +335,7 @@ def solve_3d_nonlinear_dynamics(
 
             f_int_cur, k_int, w_cur, det_cur = _assemble_internal(u_cur)
             if det_cur <= 1.0e-8:
+                failure = "non-positive det(F)"
                 break
 
             res_full = (
@@ -318,6 +346,7 @@ def solve_3d_nonlinear_dynamics(
             )
             res_free = res_full[free]
             res_norm = float(np.linalg.norm(res_free))
+            trace.residual(res_norm, tol_eff)
             if res_norm <= tol_eff:
                 step_conv = True
                 break
@@ -329,6 +358,7 @@ def solve_3d_nonlinear_dynamics(
                 k_eff[free][:, free], -res_free, config=lin_cfg, is_symmetric=True
             )
             if not rep.converged:
+                failure = f"linear solve failed ({rep.reason})"
                 break
 
             step_alpha = 1.0
@@ -342,28 +372,44 @@ def solve_3d_nonlinear_dynamics(
                     accepted = True
                     break
                 step_alpha *= 0.5
+            trace.change(step_alpha * float(np.linalg.norm(du_free)))
             if not accepted:
+                failure = "line search found no step with det(F) > 0"
                 break
 
         if not step_conv:
-            tot_e = ke_hist + se_hist
+            reason = f"nonlinear dynamics step {step} did not converge" + (
+                "" if failure is None else f": {failure}"
+            )
+            trace.stop(
+                StopCause.MAX_ITER if failure is None else StopCause.DIVERGED, reason
+            )
+            # Only the steps that were solved, not zeros for the ones that were not.
+            tot_e = (ke_hist + se_hist)[:step]
             return NonlinearDynamics3DResult(
                 converged=False,
                 mesh_id=mesh.mesh_id,
                 scheme=cfg.scheme,
                 dt_s=dt,
-                times_s=times,
-                displacement_history_mm=u_hist,
-                velocity_history_mm_s=v_hist,
-                kinetic_energy_mj=ke_hist,
-                strain_energy_mj=se_hist,
+                times_s=times[:step],
+                displacement_history_mm=u_hist[:step],
+                velocity_history_mm_s=v_hist[:step],
+                kinetic_energy_mj=ke_hist[:step],
+                strain_energy_mj=se_hist[:step],
                 total_energy_mj=tot_e,
-                min_det_f_history=det_hist,
-                energy_relative_drift=float("inf"),
+                min_det_f_history=det_hist[:step],
+                energy_relative_drift=energy_drift(tot_e),
                 total_newton_iterations=total_newton,
                 wall_time_s=time.perf_counter() - t0,
-                reason=f"nonlinear dynamics step {step} did not converge",
+                reason=reason,
+                convergence=trace.report(
+                    returns_last_solved_state=True,
+                    energy_balance_error_rel=(
+                        energy_drift(tot_e) if conserves_energy else None
+                    ),
+                ),
             )
+        trace.accept()
 
         u_n = u_cur
         v_n = v_cur
@@ -378,8 +424,7 @@ def solve_3d_nonlinear_dynamics(
         det_hist[step] = det_cur
 
     tot_e = ke_hist + se_hist
-    e0 = max(float(tot_e[0]), 1.0e-12)
-    drift = float(np.max(np.abs(tot_e - tot_e[0])) / e0) if tot_e[0] > 1.0e-12 else 0.0
+    drift = energy_drift(tot_e)
     return NonlinearDynamics3DResult(
         converged=True,
         mesh_id=mesh.mesh_id,
@@ -396,6 +441,9 @@ def solve_3d_nonlinear_dynamics(
         total_newton_iterations=total_newton,
         wall_time_s=time.perf_counter() - t0,
         reason="converged",
+        convergence=trace.report(
+            energy_balance_error_rel=drift if conserves_energy else None
+        ),
     )
 
 

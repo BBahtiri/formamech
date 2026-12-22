@@ -340,6 +340,8 @@ def create_app(
         except KeyError:
             raise _error(404, "unknown_job", job_id) from None
         job["result"] = jobs.result(job_id)
+        # What the run was given, so a page can start it again with one thing changed.
+        job["arguments"] = jobs.arguments(job_id)
         return job
 
     @app.post(f"{API_PREFIX}/jobs/{{job_id}}/cancel", dependencies=[api])
