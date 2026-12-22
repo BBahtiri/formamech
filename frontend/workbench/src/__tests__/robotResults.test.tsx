@@ -87,6 +87,45 @@ describe("bring your own robot", () => {
     expect(isRobotReach({ tip_error_mm: [1] })).toBe(false);
   });
 
+  it("shows what joint friction asks of the arm, only on a robot that has some", () => {
+    const { unmount } = wrap(<RobotPoseView result={pose} />);
+    expect(screen.queryByText("To start moving")).toBeNull();
+    unmount();
+    if (!pose.dynamics.available) throw new Error("the fixture has dynamics");
+    const rubbing: RobotPose = {
+      ...pose,
+      dynamics: {
+        ...pose.dynamics,
+        joint_friction: [15, 15, 8, 3, 3, 1],
+        starting_torques: [15, 77.7, 30.5, 4, 3, 1],
+        can_start_moving: false,
+        max_moving_payload_kg: 1.5,
+      },
+    };
+    wrap(<RobotPoseView result={rubbing} />);
+    expect(screen.getByText("Heaviest payload it can start to lift")).toBeInTheDocument();
+    expect(screen.getByText("1.5 kg")).toBeInTheDocument();
+    expect(screen.getByText("too weak to start moving")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "To start moving" })).toBeInTheDocument();
+    expect(screen.getByText("77.7 N m")).toBeInTheDocument();
+  });
+
+  it("says whether the controller pushed against the joint friction and what the filter covers", () => {
+    const { unmount } = wrap(<RobotMpcView run={mpc} />);
+    expect(screen.queryByText("Joint friction")).toBeNull();
+    unmount();
+    const run: RobotMpc = {
+      ...mpc,
+      joint_friction: { applied: true, coulomb: [7.5, 7.5, 4, 1.5, 1.5, 0.5], viscous: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5], compensated: false, filter_range: [0.7, 1.3] },
+      closed_loop: { ...mpc.closed_loop, friction_loss_j: [2, 1, 0.5, 0, 0, 0] },
+    };
+    wrap(<RobotMpcView run={run} />);
+    expect(screen.queryByText(/too fast to stop/)).toBeNull();
+    expect(screen.getByText("Joint friction")).toBeInTheDocument();
+    expect(screen.getByText("not compensated")).toBeInTheDocument();
+    expect(screen.getByText(/up to 7.5 N m; 3.5 J turned into heat; .* the filter covers 70% to 130% of it/)).toBeInTheDocument();
+  });
+
   it("shows the imported robot's joints, mass and tool link", () => {
     wrap(<RobotImportView result={imp} />);
     expect(screen.getByRole("heading", { name: "formamech_demo_arm" })).toBeInTheDocument();
@@ -195,12 +234,9 @@ describe("bring your own robot", () => {
     expect(container.querySelectorAll("rect[fill='var(--danger-tint)']")).toHaveLength(1);
   });
 
-  it("says when the filter's hold had to be softened, and stays quiet when it did not", () => {
-    wrap(<RobotMpcView run={mpc} />);
-    expect(screen.queryByText("Filter's hold softened")).not.toBeInTheDocument();
-    wrap(<RobotMpcView run={{ ...mpc, backup_gain_scale: 0.64 }} />);
-    expect(screen.getByText("Filter's hold softened")).toBeInTheDocument();
-    expect(screen.getByText("64% of the gains")).toBeInTheDocument();
+  it("says when the arm was too fast for the filter to see it stop", () => {
+    wrap(<RobotMpcView run={{ ...mpc, closed_loop: { ...mpc.closed_loop, filter_covers_braking: false } }} />);
+    expect(screen.getByText("too fast to stop within the filter's look-ahead")).toBeInTheDocument();
   });
 
   it("shows self-collision only for robots whose file has collision shapes", () => {

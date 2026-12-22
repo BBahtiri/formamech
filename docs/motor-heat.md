@@ -63,9 +63,11 @@ A cycle of the run is one exact linear map of the temperatures at its start, so 
 repeats cost no more than one, and no time step has to be chosen.
 
 A log says in its first line which friction its torque already holds. A measured drive torque holds
-all of it. FormaMech's own simulations act with the joints' damping but without their Coulomb
-friction, so the check adds that part to the motor's torque and to its heat
-(`friction_in_torque`).
+all of it, and so does the torque of FormaMech's own runs, in which the damping and the Coulomb
+friction of the robot file both act. For a log from another simulation that leaves out Coulomb
+friction, or all of it, say so with `friction_in_torque`: the check then adds the missing part to
+the motor's torque and to its heat. If you fitted drives without writing them into the robot file,
+the check warns that the run's torques do not hold their friction.
 
 ## The motors' values
 

@@ -1237,6 +1237,37 @@
   40.0,
   40.0
  ],
+ "joint_friction": {
+  "applied": false,
+  "coulomb": [
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  "viscous": [
+   0.2,
+   0.2,
+   0.2,
+   0.2,
+   0.2,
+   0.2,
+   0.2,
+   0.2,
+   0.2,
+   0.2,
+   0.2,
+   0.2
+  ]
+ },
  "fall_limits": {
   "max_foot_tilt_deg": 20.0,
   "max_slip_mm": 50.0,
@@ -2914,7 +2945,7 @@
  "robot": "formamech_demo_biped",
  "robot_file": "robots/formamech_demo_biped.robot.json",
  "schema": "formamech.humanoid-stand-v1",
- "scope": "Rigid-body simulation of the robot with a free-floating base on a flat floor. The native floor is a penalty spring and damper per contact point with smoothed Coulomb friction, integrated linearly implicitly; only the listed contact points touch the floor and the robot's other links do not collide with it or with each other. Joints not on a leg are held where the run says. The native plant does not enforce joint ranges; MuJoCo, when it runs, does. The balance QP leaves out the dJ qd terms and is checked against the plant every step, not trusted. Numerical results of a model, not a validation of the real robot's balance.",
+ "scope": "Rigid-body simulation of the robot with a free-floating base on a flat floor. The native floor is a penalty spring and damper per contact point with smoothed Coulomb friction, integrated linearly implicitly; only the listed contact points touch the floor and the robot's other links do not collide with it or with each other. Joints not on a leg are held where the run says. The robot has no dry joint friction, so none acts. The native plant does not enforce joint ranges; MuJoCo, when it runs, does. The balance QP leaves out the dJ qd terms and is checked against the plant every step, not trusted. Numerical results of a model, not a validation of the real robot's balance.",
  "start_joint_positions": [
   0.0,
   0.0,

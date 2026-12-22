@@ -410,6 +410,11 @@ export interface RobotPose {
         worst_utilisation: number | null;
         within_effort_limits: boolean | null;
         max_static_payload_kg: number | null;
+        /** Dry friction per joint, and what the arm needs to start moving from rest against it. */
+        joint_friction?: number[];
+        starting_torques?: number[];
+        can_start_moving?: boolean | null;
+        max_moving_payload_kg?: number | null;
         scope: string;
       };
 }
@@ -480,6 +485,15 @@ export interface RobotReach {
   scope: string;
 }
 
+/** The dry (Coulomb) and viscous friction of the robot's joints that acted in a run. */
+export interface RobotJointFriction {
+  applied: boolean;
+  /** Per moving joint, N m (N for sliders). */
+  coulomb: number[];
+  /** Per moving joint, N m s/rad (N s/m for sliders). */
+  viscous: number[];
+}
+
 export interface RobotLoop {
   joint_positions: number[][];
   torque_applied: number[][];
@@ -501,8 +515,12 @@ export interface RobotLoop {
   max_filter_ms: number | null;
   control_period_ms: number;
   within_control_period: boolean;
+  /** False when a joint moved too fast to stop within the filter's longest rollout; null without the filter. */
+  filter_covers_braking?: boolean | null;
   filter_modified_fraction: number;
   max_joint_speed: number[];
+  /** Energy each joint's friction turned into heat over the run (J). */
+  friction_loss_j?: number[];
   left_joint_limits: boolean[];
   velocity_limit_exceeded: boolean[];
   final_drawing: RobotDrawing;
@@ -554,8 +572,7 @@ export interface RobotMpc {
   monitored_links: string[];
   self_collision?: { checked: false } | ({ checked: true } & RobotSelfCollisionChecks);
   safety_margin_mm: number;
-  /** 1 unless coupled joints needed softer hold gains for the filter's backup to stay stable. */
-  backup_gain_scale?: number;
+  joint_friction?: RobotJointFriction & { compensated: boolean; filter_range: number[] | null };
   initial_drawing: RobotDrawing;
   closed_loop: RobotLoop;
   unfiltered?: RobotLoop;

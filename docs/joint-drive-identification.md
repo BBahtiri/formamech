@@ -127,6 +127,9 @@ Writing into the robot changes its `model_sha256`; the result gives the old and 
 the drives file: the robot's rigid joints cannot hold them, and `export.robot_model` says so in its
 notes for each joint that has them.
 
+What was written acts from then on in the pose check, the MPC run and its safety filter, and the
+humanoid stand and walk (see [Joint friction](bring-your-own-robot.md#joint-friction)).
+
 On the demo arm, with the example drives and a harmonic drive on the shoulder, the fit of the
 Workbench's default run (two periods of 8 s) recovers the Coulomb friction within about 2 % on
 every joint and the viscous friction within 1.2 % on four of them, 8 % on the elbow and 20 % on the

@@ -50,8 +50,8 @@ N m (N for sliders), masses in kg.
 | Joints | revolute, continuous, prismatic, fixed | hinge, slide; several joints in one body become a chain |
 | Inertia | `<inertial>` | `<inertial>` (diagonal or full), or computed from primitive geoms at their density |
 | Limits | `<limit>` position, effort, velocity | `range` (degrees by default, `autolimits`), effort from `actuatorfrcrange`, actuator `forcerange` or motor `gear × ctrlrange` |
-| Damping, armature | `<dynamics damping>` | `damping`, `armature`, through `<default>` classes and `childclass` |
-| Imported with a warning | mimic joints (as independent joints), `<transmission>`, joint friction (not applied) | tendons, equality constraints, mesh-only bodies (no mass) |
+| Damping, friction, armature | `<dynamics damping friction>` | `damping`, `frictionloss`, `armature`, through `<default>` classes and `childclass` |
+| Imported with a warning | mimic joints (as independent joints), `<transmission>` | tendons, equality constraints, mesh-only bodies (no mass) |
 | Refused, with the reason | floating and planar joints, several root links | free and ball joints, `<include>`, `<frame>` |
 | Pinned with `fix_floating_base` | a floating joint on the root link | a free joint on a body directly under `<worldbody>` |
 
@@ -96,12 +96,11 @@ formamech agent invoke control.robot_mpc_track --workspace ./study --args-json '
   "true_payload_kg": 2, "assumed_payload_kg": 0, "floor_z_mm": -450}'
 ```
 
-The filter's fallback holds the joints with a stiff spring and damper whose gains are capped by
-each joint's own inertia. On a robot whose joints push on each other, such as a humanoid's arm
-hanging from its torso, those caps are not enough, so the gains are scaled down together until the
-held robot settles at the start and target poses; the result reports the factor as
-`backup_gain_scale` (1 on the demo arm, 0.64 on the full G1). A filter rollout that diverges counts
-as unsafe.
+The filter's fallback holds the joints with a stiff spring and damper whose gains follow the robot's
+mass matrix, so joints that push on each other, such as a humanoid's arm hanging from its torso,
+settle together instead of ringing up. A filter rollout that diverges counts as unsafe. On the full
+G1 (29 joints, 2 kg in the left hand, planned for none), the arm goes 88 mm below a floor at -100 mm
+without the filter and stays 5.0 mm above it with the filter.
 
 With only one arm free, the G1 costs about what the six-axis demo arm costs: 20 MPC steps with
 the safety filter and the unfiltered comparison took 6.2 s on the G1's left arm and 5.2 s on the
@@ -135,7 +134,7 @@ On the G1 (`g1_29dof.urdf` with its STL meshes) with only its left arm free and 
 held at home, swinging the arm in towards the torso (shoulder roll from 20 to -80 degrees, 40 steps
 of 10 ms, tool `left_rubber_hand`, payload range 0 to 2 kg with 1 kg true and assumed, safety margin
 5 mm), the unfiltered run takes the elbow 12.4 mm into the torso's capsules and the filtered one
-keeps it 0.23 mm clear (329 link pairs checked, about 23 s for both runs, CPU). The run is
+keeps it 0.10 mm clear (329 link pairs checked, about 11 s for both runs, CPU). The run is
 deterministic: the same arguments give the same clearances.
 
 Capsules are convex and hold every vertex of their shape, so a reported clearance is never larger
@@ -143,6 +142,31 @@ than the true one between the shapes in the file. It can be much smaller: a caps
 motor disc sticks out along its axis, and on the G1 an arm hanging straight down already overlaps
 the hip motors' capsules. Start from such a pose and the pair is left out (and named); otherwise
 the filter keeps the arm a few centimetres further out than the real robot needs.
+
+## Joint friction
+
+A gearbox and its bearings hold a joint still until the torque breaks it loose, and take torque away
+while it turns. FormaMech reads this dry (Coulomb) friction from the robot file, or
+`robotics.identify_joint_drives` fits it from a log of your drives and writes it into the robot
+([Your robot's drives](joint-drive-identification.md)). It then acts in every simulation of your
+robot: the MPC run and its safety filter, the humanoid stand and walk, and their MuJoCo checks.
+
+- **It really sticks.** Friction is solved together with the step's velocities (and, on the
+  floor, together with the contact forces), so a joint that is held does not creep and does not
+  chatter. Module `piginot.robotics.joint_friction`.
+- **The controllers push against it.** They add the friction torque in the direction the plan moves
+  each joint. `friction_compensation: false` on `control.robot_mpc_track` shows what happens without:
+  on the demo arm with friction of 5% of each effort limit, the worst joint stops 2.4 degrees short
+  of its target after 3 s, against 0.2 degrees with it. The MPC has no integral term, so a small rest
+  error is left.
+- **The safety filter does not trust the value.** It rolls each payload out at both ends of
+  `friction_range` (shares of the robot's friction, by default 0.7 to 1.3).
+- `robotics.robot_pose` reports the torque that starts each joint from rest and the payload the arm
+  can start to lift, next to the payload it can hold.
+
+The stand and walk controllers know the friction exactly, which no real controller does. Friction
+that rises at standstill or falls with speed (Stribeck) stays in the drives file and does not act
+here.
 
 ## Checking a run in MuJoCo
 
@@ -156,9 +180,9 @@ pip install 'formamech[sim-mujoco]'
 The robot the run used (with its held joints) is written as MJCF by the same writer as
 `export.robot_model`, with the run's true payload added as a point mass at the tool. The torques
 the run applied are replayed open loop in MuJoCo from the same start, at the same time step, with
-MuJoCo's semi-implicit Euler, which treats joint damping implicitly as FormaMech does. Contact,
-joint limits and joint friction are switched off in MuJoCo, because the FormaMech run has none of
-them. The result (`mujoco_replay`) gives, per run, the largest joint difference, the gap between
+MuJoCo's semi-implicit Euler, which treats joint damping implicitly as FormaMech does. Contact and
+joint limits are switched off in MuJoCo, because the FormaMech run has neither. Dry joint friction
+acts in both. The result (`mujoco_replay`) gives, per run, the largest joint difference, the gap between
 the two tool paths over time, MuJoCo's joint path, the hash of the MJCF it loaded and MuJoCo's
 version, and says whether the tool paths stay within 1 mm.
 
@@ -167,6 +191,10 @@ On the demo arm with an unexpected 4 kg at the tool the two tool paths stay with
 Change a link's mass in the file MuJoCo reads by a fifth and the paths part by more than half a
 degree, so the check notices a robot computed differently. Agreement is numerical evidence that
 both compute the robot file's dynamics the same way, not a check against the real robot.
+
+With joint friction the two solve the sticking and sliding in different ways, FormaMech exactly and
+MuJoCo as a constraint with its no-slip pass. On the demo arm with friction of 1% to 5% of the effort
+limits, joints sticking and sliding, the tool paths stay within 0.001 mm over 300 steps.
 
 ## Seeing the robot in 3D and picking links
 
@@ -288,8 +316,8 @@ of about 15 s per controller.
 The QP leaves out the `dJ qd` terms of its tasks, which are small at standing speeds, and it plans
 with the floor forces it chooses, not the floor's spring, so the plant's forces can differ from the
 planned ones for a step; the run reports what the plant did. Only the contact points touch the
-floor, the links do not collide with each other, there is no joint friction, the native plant
-does not enforce joint ranges (MuJoCo does), and the floor is flat. These are numbers from the robot file, not a validation of the real
+floor, the links do not collide with each other, the native plant does not enforce joint ranges
+(MuJoCo does), and the floor is flat. These are numbers from the robot file, not a validation of the real
 robot's balance.
 
 ## Soft soles
@@ -385,8 +413,8 @@ its limit.
 
 The plan is fixed before the walk: the footsteps do not move when the robot is pushed, so the gate
 stops the walk where a real controller would step to catch itself. The floor is flat and rigid,
-only the sole points touch it, the links do not collide with each other, there is no joint
-friction, and the native plant does not enforce joint ranges (MuJoCo does). These are numbers
+only the sole points touch it, the links do not collide with each other, and the native plant does
+not enforce joint ranges (MuJoCo does). These are numbers
 from the robot file, not a validation of the real robot's gait.
 
 ## What the robot's own sensors tell it
@@ -531,15 +559,20 @@ bracket and an oblique axis they agree to about 1e-14. Neither is a FormaMech de
 
 The planner linearises the robot about its current state each control step, around gravity
 compensation for the payload it assumes. The rollout filter knows only the payload range. Its backup
-holds the joints where the filter last let the plan through, with gravity compensation for the
-middle of the range and gains capped by each joint's effective inertia; its candidate torques are
-searched between the requested torque and the backup, plus a band sized by each joint's inertia, so a
-light wrist is not kicked by a random candidate.
+holds the joints at a hold point, with gravity compensation for the middle of the range and gains
+that follow the mass matrix. The hold point is where the joints can stop from the last step that
+needed no change, and it moves only when a rollout has shown that holding there is safe: a command
+passes only with a checked way out. Rollouts last 25 steps (`filter_horizon`), and longer when the
+joints need longer to brake. Candidate torques are searched between the requested torque and the
+backup, plus a band sized by each joint's inertia, and the change is weighed by what it does to the
+motion, so a light wrist is not kicked to spare the shoulder.
 
 On the demo arm swinging over a table at 150 mm with an unexpected 4 kg at the tool (planned for 0 kg,
-filter range 0 to 4 kg), the arm without the filter sags 93.7 mm into the table (minimum clearance
--93.7 mm); with the filter its closest approach is 5.0 mm above it. The filter rolls the dynamics forward for every candidate torque, so in this Python
-implementation one filtered step takes about 0.3 s: the run is an offline simulation and the
+filter range 0 to 4 kg), the arm without the filter sags 93.7 mm into the table; with the filter its
+closest approach is 5.0 mm above it. Over 23 random swings like it (4 kg at the tool, planned for 0 to
+0.6 kg, table 145 to 165 mm high) that all cross the table without the filter, the filter kept the full
+5 mm margin in every one. The filter rolls the dynamics forward for every candidate torque, so in this
+Python implementation one filtered step takes 0.1 to 0.3 s: the run is an offline simulation and the
 Workbench runs it as a background job, and the result says that it is slower than the control period.
 
 ## Scope
@@ -549,8 +582,8 @@ Workbench runs it as a background job, and the result says that it is slower tha
 - Reach is kinematic: joints move as commanded, without speed limits or torques.
 - Clearance (reach and MPC) is measured on the link origins and the lines between them, not on the
   link shapes.
-- The filter's guarantee holds for the three payload samples it rolls out, at its horizon, not for
-  every payload in the range.
-- No joint friction and no contact in the simulation; a mounted part is rigid.
+- The filter's guarantee holds for the payload and friction samples it rolls out, not for every value
+  in the range.
+- No contact in the MPC run; a mounted part is rigid.
 - The part check is quasi-static linear-elastic FEM of the part held rigidly at its mount, with a
   median S-N estimate unless you give measured fatigue data; it is not a test of the real part.

@@ -15,6 +15,7 @@ The ground is the plane ``z = 0``. :class:`NativeContactPlant` puts compliant po
 feet: a spring and damper normal to the floor and smoothed Coulomb friction along it,
 ``Ft = -mu Fn vt / sqrt(|vt|^2 + v_s^2)``. Contact damping, friction and stiffness are integrated
 linearly implicitly with the joint damping, so a stiff floor stays stable at a millisecond step.
+The joints' own dry friction acts in the same solve (:mod:`piginot.robotics.joint_friction`).
 The smoothing velocity ``v_s`` lets a loaded foot creep at about ``v_s * |Ft| / (mu Fn)``; runs
 report the foot slip so that creep is visible, not hidden.
 """
@@ -30,6 +31,7 @@ import numpy as np
 import torch
 from numpy.typing import NDArray
 
+from piginot.robotics.joint_friction import solve_with_dry_friction
 from piginot.robotics.rigid_body import DTYPE, KinematicTree, Tensor
 from piginot.robotics.robot_model import (
     IDENTITY,
@@ -307,7 +309,13 @@ class NativeContactPlant:
             lhs = lhs0 - dt_s * torch.einsum("pin,pij,pjm->nm", jac, gain, jac)
             f_lin = (forces - torch.einsum("pij,pj->pi", dv, vel)) * w[:, None]
             gen = gen0 + torch.einsum("pin,pi->n", jac, f_lin)
-            qd_new = torch.linalg.solve(lhs, m @ qd + dt_s * gen)
+            rhs = m @ qd + dt_s * gen
+            if tree.has_friction:
+                qd_new = solve_with_dry_friction(
+                    lhs[None], rhs[None], dt_s * tree.friction
+                )[0][0]
+            else:
+                qd_new = torch.linalg.solve(lhs, rhs)
             v_new = torch.einsum("pin,n->pi", jac, qd_new)
             pushed = (
                 forces

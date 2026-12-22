@@ -57,9 +57,10 @@ MOTORS_SCHEMA: Final = "formamech.actuator-thermal-v1"
 MOTOR_HEAT_SCHEMA: Final = "formamech.motor-heat-v1"
 MOTOR_SOURCES: Final = ("example", "datasheet", "fitted", "fitted_simulated")
 FRICTION_IN_TORQUE: Final = ("all", "viscous", "none")
-FRICTION_IN_SIMULATED_TORQUE: Final[FrictionInTorque] = "viscous"
-"""The friction a torque recorded from FormaMech's own simulations works against: they have the
-joints' damping but no Coulomb friction, so the heat check adds that part."""
+FRICTION_IN_SIMULATED_TORQUE: Final[FrictionInTorque] = "all"
+"""The friction a torque recorded from FormaMech's own simulations works against: the damping and
+the Coulomb friction of the robot file both act in them, so the heat check adds nothing. Logs
+written before Coulomb friction acted there say "viscous" and keep that meaning."""
 THERMAL_NAMES: Final = (
     "winding_j_per_k",
     "winding_housing_k_per_w",
@@ -412,8 +413,8 @@ def motor_torque(
 ) -> tuple[FloatArray, FloatArray]:
     """The torque the motors make and the joints' friction, from a run's recorded torque.
 
-    A measured drive torque includes all friction the motor works against. A simulation's torque
-    leaves out what the simulation leaves out (Coulomb friction, or all of it), so that part is
+    A measured drive torque, and one from FormaMech's own runs, includes all friction the motor
+    works against. Another simulation may leave out Coulomb friction, or all of it; that part is
     added. Returns ``(motor torque, friction torque)``, both ``(T, n)``.
     """
     if friction_in_torque not in FRICTION_IN_TORQUE:

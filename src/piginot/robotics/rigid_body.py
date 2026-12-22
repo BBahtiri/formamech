@@ -19,7 +19,8 @@ spatial (6D) vectors ordered ``[angular; linear]``. Every function takes a batch
 and every operation is differentiable by autograd.
 
 Scope: a fixed base, revolute, continuous and prismatic joints, viscous joint damping and rotor
-armature. Coulomb joint friction, joint flexibility and contact are not modelled here.
+armature, and in :func:`semi_implicit_euler_step` dry (Coulomb) joint friction. Joint flexibility
+and contact are not modelled here.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import numpy as np
 import torch
 from numpy.typing import NDArray
 
+from piginot.robotics.joint_friction import solve_with_dry_friction
 from piginot.robotics.robot_model import (
     IDENTITY,
     Inertial,
@@ -242,6 +244,10 @@ class KinematicTree:
         self.damping = torch.tensor(
             [j.damping for j in moving], dtype=DTYPE, device=self.device
         )
+        self.friction = torch.tensor(
+            [j.friction for j in moving], dtype=DTYPE, device=self.device
+        )
+        self.has_friction = any(j.friction > 0.0 for j in moving)
         self.armature = torch.tensor(
             [j.armature for j in moving], dtype=DTYPE, device=self.device
         )
@@ -726,7 +732,11 @@ class KinematicTree:
         gravity: tuple[float, float, float] | None = None,
         payload_kg: Tensor | FloatArray | float | None = None,
     ) -> Tensor:
-        """Joint accelerations from applied torques, with viscous joint damping: ``(B, n)``."""
+        """Joint accelerations from applied torques, with viscous joint damping: ``(B, n)``.
+
+        Dry joint friction is not in here: what it does to a joint at rest depends on the step,
+        not only on the state. :func:`semi_implicit_euler_step` applies it.
+        """
         self.check_dynamics_ready()
         qb, qdb, taub = self._batch(q), self._batch(qd), self._batch(tau)
         m = self.mass_matrix(qb, payload_kg=payload_kg)
@@ -792,12 +802,16 @@ def semi_implicit_euler_step(
     *,
     gravity: tuple[float, float, float] | None = None,
     payload_kg: Tensor | FloatArray | float | None = None,
+    friction_scale: Tensor | FloatArray | float = 1.0,
 ) -> tuple[Tensor, Tensor]:
     """One symplectic Euler step: velocity first, then position with the new velocity.
 
     Joint damping is integrated implicitly, ``(M + dt D) qd' = M qd + dt (tau - b(q, qd))``,
     so a light wrist link with ordinary damping stays stable at control-rate time steps
-    (explicit damping diverges once ``dt d / m_jj > 2``).
+    (explicit damping diverges once ``dt d / m_jj > 2``). The joints' dry friction acts in the
+    same solve (:mod:`piginot.robotics.joint_friction`), so a joint the torque cannot break loose
+    stays where it is; ``friction_scale`` (one value or one per batch entry) multiplies it, zero
+    leaving it out.
     """
     if not math.isfinite(dt_s) or dt_s <= 0.0:
         raise ValueError("dt_s must be positive")
@@ -814,7 +828,15 @@ def semi_implicit_euler_step(
             "the mass matrix is not positive definite at this configuration; check the "
             "masses and inertias in the robot file"
         )
-    qd_next = torch.cholesky_solve(rhs[:, :, None], chol)[..., 0]
+    scale = torch.as_tensor(friction_scale, dtype=DTYPE, device=tree.device).reshape(-1)
+    if tree.has_friction and bool((scale != 0.0).any()):
+        if bool((scale < 0.0).any()):
+            raise ValueError("friction_scale must be non-negative")
+        qd_next, _ = solve_with_dry_friction(
+            lhs, rhs, dt_s * scale[:, None] * tree.friction[None, :]
+        )
+    else:
+        qd_next = torch.cholesky_solve(rhs[:, :, None], chol)[..., 0]
     return qb + dt_s * qd_next, qd_next
 
 

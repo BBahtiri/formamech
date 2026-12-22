@@ -151,3 +151,49 @@ def test_when_every_rollout_diverges_the_filter_fails_closed_to_backup() -> None
     assert res.state is ControlSafetyState.SAFE_HOLD_OOD
     assert res.u_safe[0] == pytest.approx(-3.0)
     assert "diverged" in res.reason
+
+
+def test_a_diverged_rollout_is_not_stepped_on_and_does_not_stop_the_others() -> None:
+    def step(x: np.ndarray, u: np.ndarray, d: np.ndarray) -> np.ndarray:
+        if not np.isfinite(x).all():
+            raise ValueError("the simulator was handed a state that is not finite")
+        out = _step(x, u, d)
+        out[np.abs(u[:, 0]) > 2.9] = np.inf  # full torque breaks this one
+        return out
+
+    rollout = make_stepwise_rollout(step, lambda x: np.zeros((x.shape[0], 1)))
+    states = rollout(np.array([0.2, 0.0]), np.array([[3.0], [1.0]]), np.ones((2, 1)), 6)
+    assert states.shape == (2, 7, 2)
+    assert not np.isfinite(states[0, 1:]).any() and np.isfinite(states[1]).all()
+
+
+def test_the_control_scale_decides_which_control_gives_way() -> None:
+    """Two pushes add up and must stay under a limit; the cheaper one is taken back."""
+
+    def make(scale: np.ndarray | None) -> RolloutCbfSafetyFilter:
+        return RolloutCbfSafetyFilter(
+            u_min=np.zeros(2),
+            u_max=np.ones(2),
+            backup_action=np.zeros(2),
+            rollout_fn=make_stepwise_rollout(
+                lambda x, u, d: u.sum(axis=1, keepdims=True),
+                lambda x: np.zeros((x.shape[0], 2)),
+            ),
+            failure_fn=lambda s: 1.5 - s[..., 0],
+            disturbance_samples=np.zeros((1, 1)),
+            spec=RolloutBarrierSpec(horizon=1, num_candidates=60, qp_iterations=4000),
+            control_scale=scale,
+        )
+
+    def given_up(scale: np.ndarray | None) -> np.ndarray:
+        res = make(scale).filter_action(np.zeros(1), np.ones(2))
+        assert res.state is ControlSafetyState.CBF_MODIFIED
+        assert res.u_safe.sum() <= 1.5 + 1e-9
+        return np.asarray(1.0 - res.u_safe)
+
+    even = given_up(None)
+    assert even[0] == pytest.approx(even[1], abs=0.1)
+    first_is_cheap = given_up(np.array([10.0, 1.0]))
+    assert first_is_cheap[0] > 4.0 * first_is_cheap[1]
+    with pytest.raises(ValueError, match="control_scale"):
+        make(np.array([1.0, 0.0]))

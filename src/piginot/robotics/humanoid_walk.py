@@ -60,6 +60,7 @@ from piginot.robotics.humanoid_balance import (
     free_robot,
     support_margin_m,
 )
+from piginot.robotics.joint_friction import friction_scope, friction_summary
 from piginot.robotics.rigid_body import DTYPE, STANDARD_GRAVITY_M_S2, KinematicTree
 from piginot.robotics.robot_model import RobotModel
 from piginot.robotics.soft_sole import SoleLaw
@@ -884,6 +885,7 @@ def simulate_walk(
             jacobian=jac,
             com=com_now,
             reference=ref,
+            dt_s=dt_s,
         )
         tau = torch.as_tensor(out.tau, dtype=DTYPE)
         # The drives damp toward the velocity the QP planned for the end of the step, but only
@@ -1239,6 +1241,7 @@ def walk_run(
         "joint_names": [j.name for j in joints],
         "joint_units": ["mm" if j.kind == "prismatic" else "deg" for j in joints],
         "effort_limits": list(robot.effort_limits),
+        "joint_friction": friction_summary(model),
         "crouch_mm": round(MM_PER_M * drop, 3),
         "start_joint_positions": [
             round(float(v), 6) for v in to_display(model, q0[6:])
@@ -1329,7 +1332,9 @@ def walk_run(
         "ZMP preview control) and tracked by a whole-body QP with capture-point feedback. The "
         "native floor solves contact impulses with a friction pyramid each step; only the "
         "listed sole points touch it, and the robot's other links do not collide with it or "
-        "with each other. Joints not on a leg are held where the run says. The native plant does "
+        "with each other. Joints not on a leg are held where the run says. "
+        + friction_scope(model)
+        + "The native plant does "
         "not enforce joint ranges; MuJoCo, when it runs, does. Numerical results of a model, not "
         "a validation of the real robot's gait."
     )

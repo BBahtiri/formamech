@@ -640,6 +640,9 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
         prange = [float(v) for v in args.get("payload_range_kg", [0.0, 2.0])]
         if len(prange) != 2:
             raise ValueError("payload_range_kg must be [low, high]")
+        rubbing = [float(v) for v in args.get("friction_range", [0.7, 1.3])]
+        if len(rubbing) != 2:
+            raise ValueError("friction_range must be [low, high]")
         doc = track_with_mpc(
             model,
             target_joint_positions=args["target_joint_positions"],
@@ -668,8 +671,10 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             steps=int(args.get("steps", 100)),
             dt_s=float(args.get("dt_s", 0.01)),
             horizon=int(args.get("horizon", 12)),
-            filter_horizon=int(args.get("filter_horizon", 15)),
+            filter_horizon=int(args.get("filter_horizon", 25)),
             effort_limits=args.get("effort_limits"),
+            friction_compensation=bool(args.get("friction_compensation", True)),
+            friction_range=(rubbing[0], rubbing[1]),
             mujoco_check=bool(args.get("mujoco_check", False)),
         )
         run = doc["closed_loop"]
@@ -701,7 +706,11 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "link origins above floor_z_mm and outside the keep-out sphere and, with "
                 "self_collision, the robot's links apart (capsules around the collision shapes of "
                 "the robot file, such as an arm and the torso); the unfiltered run "
-                "is returned alongside for comparison. mujoco_check replays both runs in "
+                "is returned alongside for comparison. The joints' dry friction, from the robot "
+                "file or fitted with robotics.identify_joint_drives, holds a joint still until "
+                "its torque breaks it loose; the controller adds the torque that overcomes it "
+                "(friction_compensation) and the filter also covers friction_range. "
+                "mujoco_check replays both runs in "
                 "MuJoCo (optional extra sim-mujoco) as an independent check of the dynamics. "
                 "Robots whose file gives no effort limits "
                 "need effort_limits. The run's joint angles and torques are kept as "
@@ -745,6 +754,28 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                             "Keep the robot's own links apart too (capsules around the "
                             "collision shapes in the robot file). Off: only the floor and the "
                             "keep-out sphere."
+                        ),
+                    },
+                    "friction_compensation": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "Add the torque that overcomes each joint's known dry friction in "
+                            "the direction the plan moves it. Off: see how far short of the "
+                            "target the friction leaves the arm. No effect on a robot without "
+                            "joint friction."
+                        ),
+                    },
+                    "friction_range": {
+                        "type": "array",
+                        "items": {"type": "number", "minimum": 0.0, "maximum": 10.0},
+                        "minItems": 2,
+                        "maxItems": 2,
+                        "default": [0.7, 1.3],
+                        "description": (
+                            "Shares of the robot's joint friction the safety filter has to "
+                            "cope with, lowest and highest, for example [0.7, 1.3] when the "
+                            "values are good to 30 percent. 1 must lie inside."
                         ),
                     },
                     "safety_filter": {"type": "boolean", "default": True},

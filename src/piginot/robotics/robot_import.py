@@ -352,7 +352,6 @@ def parse_urdf(
             f"floating joint {pinned[0]!r} is pinned at its origin (fix_floating_base): the "
             "robot is held there as if mounted on a stand, so it cannot fall or walk"
         )
-    _warn_friction(joints, warnings)
     sha = hashlib.sha256(data).hexdigest()
     try:
         return RobotModel(
@@ -365,17 +364,6 @@ def parse_urdf(
         )
     except ValueError as exc:
         raise RobotImportError(str(exc)) from exc
-
-
-def _warn_friction(joints: list[Joint], warnings: list[str]) -> None:
-    with_friction = [j.name for j in joints if j.friction > 0.0]
-    if with_friction:
-        warnings.append(
-            "joint friction is recorded but not applied in the dynamics (joints: "
-            + ", ".join(with_friction[:6])
-            + ("..." if len(with_friction) > 6 else "")
-            + "); viscous damping is applied"
-        )
 
 
 # ----------------------------------------------------------------------------------------------
@@ -819,7 +807,6 @@ def parse_mjcf(
             + ("..." if len(missing) > 6 else "")
             + ". Kinematics work; dynamics refuse until these links have mass"
         )
-    _warn_friction(joints_out, warnings)
     sha = hashlib.sha256(data).hexdigest()
     try:
         return RobotModel(
