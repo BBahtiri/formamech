@@ -1068,8 +1068,9 @@ def solve_phase_field_fracture(
             damage_snaps.append(d_nodal.copy())
             disp_snaps.append(u_full.reshape(n_nodes, 3).copy())
 
-    # Work done by the grips against what the part stores and what the crack took. A crack
-    # that jumps within one step releases more than it takes, which shows up here.
+    # Work done by the moved supports against what the part stores and what the crack
+    # took. A crack that jumps within one step releases more than it takes, which shows
+    # up here.
     spent = stored_energy + (
         crack_e_hist[-1] - initial_crack_e if crack_e_hist else 0.0
     )
