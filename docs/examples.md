@@ -120,7 +120,7 @@ OMP_NUM_THREADS=1 python -m examples.fixed_mesh_sweep.sweep --output example1-ou
 ```
 
 It takes about three minutes on one thread; it fails if it takes more than ten.
-CI runs it on every push. Its bundle claims `NOT_VERIFIED`, because the S14
+CI runs it on every pull request and on `main`. Its bundle claims `NOT_VERIFIED`, because the S14
 protocol is not part of the example.
 
 ## Example 2 — DogBone campaign

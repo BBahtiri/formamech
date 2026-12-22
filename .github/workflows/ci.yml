@@ -1,7 +1,11 @@
 name: CI
 
 on:
+  # A pull request branch is covered by pull_request; without the filter every push
+  # to it would run everything twice.
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:

@@ -1,7 +1,11 @@
 name: FormaHub Verification & 6-Axis FormaBench Gate
 
 on:
+  # A pull request branch is covered by pull_request; without the filter every push
+  # to it would run everything twice.
   push:
+    branches: [main]
+    tags: ["v*"]
     paths:
       - "src/piginot/hub/**"
       - "benchmarks/phase_suites/phase_3/**"
