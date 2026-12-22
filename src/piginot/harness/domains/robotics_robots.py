@@ -107,6 +107,22 @@ def _finish(
     return doc
 
 
+def fingertip_file_for(robot_file: str) -> str:
+    """Project path of the fingertip law saved for a robot (``<name>.fingertip.json``)."""
+    return beside_robot(robot_file, ".fingertip.json")
+
+
+def _saved_fingertip(ctx: HarnessContext, robot_path: Path) -> dict[str, Any]:
+    path = ctx.resolve_path(fingertip_file_for(ctx.relative_path(robot_path)))
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"no fingertip measured for {ctx.relative_path(robot_path)} yet; run "
+            "robotics.fingertip_pad first, or switch own_fingertip off"
+        )
+    doc: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return doc
+
+
 def _keep_guard(
     ctx: HarnessContext, doc: dict[str, Any], path: Path, *, keep: bool
 ) -> None:
@@ -394,6 +410,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "robotics.mount_part_on_robot",
                 "control.robot_reach_clik",
                 "control.robot_mpc_track",
+                "robotics.fingertip_pad",
                 "robotics.robot_grasp_check",
                 "robotics.sole_pad",
                 "control.humanoid_stand",
@@ -888,12 +905,16 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     )
 
     def _grasp(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.robotics.fingertip import FingertipLaw
         from piginot.robotics.grasp import grasp_check
         from piginot.robotics.robot_runs import to_display, to_internal
 
         saved, path = _load_model(ctx, args)
         model, locked = _apply_locks(saved, args)
-        tactile = bool(args.get("tactile", False))
+        own = None
+        if args.get("own_fingertip", False):
+            own = FingertipLaw(_saved_fingertip(ctx, path))
+        tactile = own is None and bool(args.get("tactile", False))
         youngs = float(args.get("pad_youngs_modulus_mpa", 0.25))
         poisson = float(args.get("pad_poisson_ratio", 0.48))
         pad_source = "arguments"
@@ -909,18 +930,25 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             contacts=list(args.get("contacts", ())),
             object_mass_kg=float(args.get("object_mass_kg", 0.5)),
             grasp_force_n=float(args.get("grasp_force_n", 20.0)),
-            friction_mu=float(args.get("friction_mu", 0.6)),
+            friction_mu=float(
+                args.get("friction_mu", 0.6 if own is None else own.friction_mu)
+            ),
             object_acceleration_m_s2=tuple(
                 args.get("object_acceleration_m_s2", (0.0, 0.0, 0.0))
             ),
             object_center_mm=args.get("object_center_mm"),
             object_com_offset_mm=args.get("object_com_offset_mm"),
-            object_radius_mm=float(args.get("object_radius_mm", 30.0)),
+            object_radius_mm=float(
+                args.get(
+                    "object_radius_mm", 30.0 if own is None else own.object_radius_mm
+                )
+            ),
             safety_factor=float(args.get("safety_factor", 1.5)),
             tactile=tactile,
             pad_youngs_modulus_mpa=youngs,
             pad_poisson_ratio=poisson,
             joint_values=to_display(model, q),
+            fingertip=own,
         )
         if tactile:
             ctx.consume_fem_solves(int(doc["tactile"]["fem_solves"]))
@@ -952,7 +980,9 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "twist the off-centre load puts about the line through them is checked: point "
                 "contacts hold none, and with tactile on the fingertip pads hold what friction "
                 "over their FEM contact patch gives. The pad material can come from the design "
-                "brief on the Geometry page."
+                "brief on the Geometry page. With own_fingertip the check uses the law of the "
+                "robot's own fingertip from robotics.fingertip_pad instead, without a solve, and "
+                "also gives the smallest squeeze at which those pads hold the object."
             ),
             input_schema={
                 "type": "object",
@@ -1031,7 +1061,23 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                         "minimum": 1.0,
                         "maximum": 10.0,
                     },
-                    "tactile": {"type": "boolean"},
+                    "own_fingertip": {
+                        "type": "boolean",
+                        "default": False,
+                        "title": "Use the fingertip from robotics.fingertip_pad",
+                        "description": (
+                            "The law measured on your own fingertip, saved beside the robot, "
+                            "in place of the built-in pad. Friction and object radius are the "
+                            "ones it was measured with."
+                        ),
+                    },
+                    "tactile": {
+                        "type": "boolean",
+                        "description": (
+                            "Solve the worst contact on the built-in pad, a flat 18 x 24 x 4 "
+                            "mm brick. Not needed with own_fingertip."
+                        ),
+                    },
                     "pad_youngs_modulus_mpa": {
                         "type": "number",
                         "minimum": 0.01,
@@ -1051,7 +1097,9 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=0,
             fem_solve_estimate=lambda _ctx, a: (
-                _GRASP_TACTILE_SOLVES if a.get("tactile") else 0
+                _GRASP_TACTILE_SOLVES
+                if a.get("tactile") and not a.get("own_fingertip")
+                else 0
             ),
             tags=(
                 "robotics",

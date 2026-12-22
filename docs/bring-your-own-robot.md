@@ -19,6 +19,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
 | `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. `filter_type: "fast"` runs the filter of the generated ROS 2 node instead and saves it for that node ([below](#the-fast-filter-the-one-that-goes-on-the-robot)). |
 | `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
+| `robotics.fingertip_pad` | Measures the part on your Geometry page as the robot's soft fingertip with the contact FEM, and saves the result beside the robot for the grip check (`own_fingertip`). See [Your own fingertip](#your-own-fingertip). |
 | `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
 | `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
 | `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. With `part_health`, the part mounted on the robot is checked through the walk: its stress at every control step, its fatigue life, and a gate that stands the robot before the part goes over its limit. See [Walking a humanoid](#walking-a-humanoid), [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it) and [The part on a walking robot](#the-part-on-a-walking-robot). |
@@ -287,10 +288,56 @@ load. The whole check takes about 9 s on one CPU.
 
 The load split is the equal-share model, not the solution of a statically indeterminate grasp, so
 a real hand that redistributes load between fingers can do better or worse at one contact. The pad
-is the built-in 18 x 24 x 4 mm brick pressed by a sphere at fixed depth, not the robot's own
-fingertip mesh, and its normal force falls a little as it is sheared, so its margin is cautious
-for a hand that keeps its squeeze. These are model numbers from the robot file and the material
-you give, not measurements.
+of `tactile` is the built-in 18 x 24 x 4 mm brick pressed by a sphere at fixed depth, and its normal
+force falls a little as it is sheared, so its margin is cautious for a hand that keeps its squeeze.
+To check with the fingertip you designed, measure it first (next section). These are model numbers
+from the robot file and the material you give, not measurements.
+
+## Your own fingertip
+
+A fingertip's shape and thickness decide how much of it touches the object and when it starts to
+slip. `robotics.fingertip_pad` (module `piginot.robotics.fingertip`) measures the part you have
+meshed on the Geometry page, flat or domed. The faces the design brief holds are bonded to the
+finger, the face it loads touches the object, and the brief's material is the rubber; each can be
+given instead. A rigid ball of the object's radius (`object_radius_mm`; take a large one for a flat
+side) is pressed into the pad at a quarter, half and all of `squeeze_force_n`, then dragged
+sideways, held at its depth, until half of the contact is at its friction limit. For each squeeze
+you get the depth, the contact patch, the sideways force at which half the contact slips and the
+twist the pad holds.
+
+The result is saved beside the robot (`robots/<name>.fingertip.json`). With `own_fingertip: true`,
+`robotics.robot_grasp_check` reads it instead of the built-in pad, for every contact and without
+another FEM solve. It also reports `pads_hold_from`, the smallest squeeze at which the pads hold the
+object without half of a contact slipping or the object swivelling, and recommends that squeeze times
+`safety_factor`. Point contacts with friction alone always promise a smaller one.
+
+For example, a domed 20 x 20 x 6 mm pad of 0.8 MPa rubber on the demo arm's gripper, with friction
+0.6 and a ball of 30 mm radius (1445 nodes, about 40 s on one CPU):
+
+| Object | Friction alone says | The pads hold from |
+|---|---|---|
+| 0.5 kg | 4.1 N per finger | 5.9 N per finger |
+| 2 kg | 16.3 N per finger | 20.2 N per finger |
+
+A 2 kg object squeezed with 20 N passes the friction check, and half of the pad already slips.
+
+What limits it:
+
+- The numbers hold for the object radius and friction they were measured with, and between the
+  smallest and largest measured squeeze. The grip check refuses another friction or radius, and says
+  so instead of guessing when a squeeze lies outside.
+- The mesh must show where the contact slips. One that is too coarse there is refused, and so is
+  one with more than 4000 nodes or one that would not finish within the time of a call.
+- The rubber is a compressible neo-Hookean material with a Poisson's ratio up to 0.49. Wear, creep,
+  rate dependence and adhesion are left out, and the object is rigid.
+- On a flat block the squeeze lies 7 to 16% above Hertz's formula, which assumes a pad without
+  edges or a finger behind it, and the slip force within 4% of Mindlin's. That is a numerical
+  check. Test the real fingertip before you rely on it.
+
+The saved fingertip stays in use until you measure again. The status of the robot marks it as out of
+date when the robot, the mesh or the brief has changed since, and a grip when the robot or the saved
+fingertip has. If the project also holds a part that is mounted on the robot, keep the fingertip in a
+3D workspace of its own (`workspace_dir`), so that meshing one does not replace the other.
 
 ## Standing a humanoid on its own feet
 

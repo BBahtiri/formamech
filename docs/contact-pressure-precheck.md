@@ -8,7 +8,7 @@ quantities while the gripper is still a CAD part, so you see which part of its c
 fail and what change would pass before you build it. It is a **pre-check**: the result is numerical,
 and the cell still has to be measured.
 
-Three capabilities do it, on the Robotics page (**Controllers → Your robot**, steps 14 to 16), the CLI,
+Three capabilities do it, on the Robotics page (**Controllers → Your robot**, steps 18 to 20), the CLI,
 the MCP server and the SDK. The Deliver page points to them.
 
 | Capability | What it does |

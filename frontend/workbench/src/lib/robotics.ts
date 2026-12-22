@@ -634,12 +634,33 @@ export interface RobotGripContact {
   lets_go: boolean;
 }
 
+/** Smallest squeeze per contact at which the measured fingertips hold; at the range's end, less may do too. */
+export interface PadsHoldFrom {
+  grasp_force_n: number;
+  at_range_end: boolean;
+}
+
 /** The tactile pad pressed to the worst contact's normal force and sheared until half of it slips. */
 export type RobotGripTactile =
-  | { available: false; reason: string; fem_solves: number; material_source?: string }
+  | {
+      available: false;
+      reason: string;
+      fem_solves: number;
+      material_source?: string;
+      own_fingertip?: boolean;
+      contact?: number;
+      pads_hold_from?: PadsHoldFrom | null;
+    }
   | {
       available: true;
       material_source?: string;
+      /** The pad is the robot's own fingertip, read off the law robotics.fingertip_pad saved. */
+      own_fingertip?: boolean;
+      /** The contact shown, when it is not the one friction alone names. */
+      contact?: number;
+      measured_range_n?: number[];
+      fingertip_receipt_sha256?: string;
+      pads_hold_from?: PadsHoldFrom | null;
       pad: { youngs_modulus_mpa: number; poisson_ratio: number; friction_mu: number; thickness_z_mm: number };
       object_radius_mm: number;
       target_normal_force_n: number;
@@ -648,7 +669,8 @@ export type RobotGripTactile =
       press_force_error: number;
       shear_mm: number[];
       tangential_force_n: number[];
-      normal_force_n: number[];
+      /** Not given for a law read off a file. */
+      normal_force_n?: number[];
       slipping_share: number[];
       half_slips_within_sweep: boolean;
       half_slip_tangential_force_n: number | null;
@@ -1131,6 +1153,62 @@ export interface SolePad {
   scope: string;
 }
 
+/** One squeeze of the fingertip: what it holds there and the drag that found it. */
+export interface FingertipLevel {
+  normal_force_n: number;
+  depth_mm: number;
+  patch_radius_mm: number;
+  twist_capacity_n_mm: number;
+  half_slip_tangential_force_n: number;
+  loaded_nodes: number;
+  shear_mm: number[];
+  tangential_force_n: number[];
+  slipping_share: number[];
+  normal_force_while_sheared_n: number[];
+}
+
+/** robotics.fingertip_pad: how much the part, as the robot's fingertip, holds before it slips. */
+export interface FingertipPad {
+  schema: "formamech.fingertip-pad-v1";
+  robot: string;
+  robot_file?: string;
+  model_sha256: string;
+  mesh_sha256: string;
+  brief_sha256: string | null;
+  workspace_dir: string;
+  fingertip_file: string;
+  receipt_sha256: string;
+  contact_faces: string[];
+  bonded_faces: string[];
+  material: { youngs_modulus_mpa: number; poisson_ratio: number; source: string };
+  friction_mu: number;
+  object_radius_mm: number;
+  squeeze_force_n: number;
+  range_n: [number, number];
+  geometry: {
+    thickness_mm: number;
+    contact_area_mm2: number;
+    size_mm: number[];
+    touch_mm: number[];
+    normal: number[];
+    shear_axis: string;
+  };
+  levels: FingertipLevel[];
+  press: { depth_mm: number; force_n: number }[];
+  sticking_share_of_friction: number;
+  fem: {
+    element: string;
+    nodes: number;
+    cells: number;
+    fem_solves: number;
+    load_steps: number;
+    newton_iterations: number;
+    node_spacing_mm: number;
+    wall_time_s: number;
+  };
+  scope: string;
+}
+
 const hasSchema = (r: unknown, schema: string): boolean =>
   typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === schema;
 
@@ -1142,6 +1220,7 @@ export const isRobotMpc = (r: unknown): r is RobotMpc => hasSchema(r, "formamech
 export const isRobotGrip = (r: unknown): r is RobotGrip => hasSchema(r, "formamech.robot-grasp-check-v1");
 export const isHumanoidStand = (r: unknown): r is HumanoidStand => hasSchema(r, "formamech.humanoid-stand-v1");
 export const isHumanoidWalk = (r: unknown): r is HumanoidWalk => hasSchema(r, "formamech.humanoid-walk-v1");
+export const isFingertipPad = (r: unknown): r is FingertipPad => hasSchema(r, "formamech.fingertip-pad-v1");
 export const isSolePad = (r: unknown): r is SolePad => hasSchema(r, "formamech.sole-pad-v1");
 
 /** The robot's joint segments projected onto one plane: pairs of 2D points per segment. */

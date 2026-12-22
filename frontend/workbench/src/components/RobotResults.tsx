@@ -785,17 +785,45 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
 
 const pct = (v: number | null | undefined) => (v == null ? "n/a" : `${Math.round(v * 100)}%`);
 
+/** The smallest squeeze the user's own fingertips hold at, next to what point contacts would need. */
+function PadsHoldStat({ grip }: { grip: RobotGrip }) {
+  const from = grip.tactile?.pads_hold_from;
+  if (from === undefined) return null;
+  const points = grip.min_grasp_force_n;
+  const less = points === null ? "" : `; friction alone would say ${formatNumber(points)} N`;
+  return (
+    <Card>
+      <Stat
+        label="Your fingertips hold it from"
+        value={from === null ? "no squeeze that was measured" : `${from.at_range_end ? "at most " : ""}${formatNumber(from.grasp_force_n)} N per contact`}
+        hint={
+          from === null
+            ? "measure the fingertip at a larger squeeze, or try a softer or wider one"
+            : from.at_range_end
+              ? `the lightest squeeze that was measured already holds${less}`
+              : `less than half of each contact slips and the twist is held${less}`
+        }
+      />
+    </Card>
+  );
+}
+
 /** The pad sheared at the worst contact: tangential force and the share of the contact slipping. */
 function GripPadView({ grip }: { grip: RobotGrip }) {
   const pad = grip.tactile;
   if (!pad) return null;
   if (!pad.available) {
     return (
-      <Card>
-        <Stat label="Soft pad check" value="not run" hint={pad.reason} />
-      </Card>
+      <div className="grid grid-2">
+        <Card>
+          <Stat label={pad.own_fingertip ? "Your fingertip" : "Soft pad check"} value={pad.own_fingertip ? "not checked" : "not run"} hint={pad.reason} />
+        </Card>
+        <PadsHoldStat grip={grip} />
+      </div>
     );
   }
+  const own = pad.own_fingertip ?? false;
+  const [low, high] = pad.measured_range_n ?? [];
   const refs = [
     { y: pad.required_tangential_force_n, label: "needed by the grip", color: "var(--warning)" },
     ...(pad.half_slip_tangential_force_n !== null
@@ -804,7 +832,7 @@ function GripPadView({ grip }: { grip: RobotGrip }) {
   ];
   return (
     <div className="stack">
-      <h4 style={{ margin: 0 }}>Soft pad at {grip.contacts[grip.worst_contact]?.link ?? "the worst contact"}</h4>
+      <h4 style={{ margin: 0 }}>{own ? "Your fingertip" : "Soft pad"} at {grip.contacts[pad.contact ?? grip.worst_contact]?.link ?? "the worst contact"}</h4>
       <div className="grid grid-3">
         <Stat
           label="Half the pad slips at"
@@ -819,8 +847,13 @@ function GripPadView({ grip }: { grip: RobotGrip }) {
         <Stat
           label="Pad pressed"
           value={`${formatNumber(pad.depth_mm)} mm`}
-          hint={`${formatNumber(pad.pressed_normal_force_n)} N for ${formatNumber(pad.target_normal_force_n)} N; E ${formatNumber(pad.pad.youngs_modulus_mpa)} MPa from the ${pad.material_source ?? "arguments"}; ${pad.fem_solves} FEM solves`}
+          hint={
+            own
+              ? `at ${formatNumber(pad.pressed_normal_force_n)} N, between the squeezes of ${formatNumber(low ?? 0)} to ${formatNumber(high ?? 0)} N your fingertip was measured at`
+              : `${formatNumber(pad.pressed_normal_force_n)} N for ${formatNumber(pad.target_normal_force_n)} N; E ${formatNumber(pad.pad.youngs_modulus_mpa)} MPa from the ${pad.material_source ?? "arguments"}; ${pad.fem_solves} FEM solves`
+          }
         />
+        <PadsHoldStat grip={grip} />
       </div>
       <MultiLineChart
         x={pad.shear_mm}
@@ -846,7 +879,7 @@ function GripPadView({ grip }: { grip: RobotGrip }) {
               toCsv([
                 { header: "shear_mm", values: pad.shear_mm },
                 { header: "tangential_force_n", values: pad.tangential_force_n },
-                { header: "normal_force_n", values: pad.normal_force_n },
+                ...(pad.normal_force_n ? [{ header: "normal_force_n", values: pad.normal_force_n }] : []),
                 { header: "slipping_share", values: pad.slipping_share },
               ]),
             )

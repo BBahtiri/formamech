@@ -35,7 +35,7 @@ export function CapabilityTool({
   example,
   runLabel,
   view,
-  patch,
+  patches,
 }: {
   capability: string;
   title: string;
@@ -44,8 +44,8 @@ export function CapabilityTool({
   example?: { kind: string; field: string };
   runLabel?: string;
   view: (result: unknown) => ReactNode;
-  /** A change the page pushes into the form (for example joints held from the robot's 3D view). */
-  patch?: FormPatch;
+  /** Changes the page pushes into the form (joints held from the robot's 3D view, a measured fingertip). */
+  patches?: (FormPatch | null | undefined)[];
 }) {
   const { data: cap } = useCapability(capability);
   const qc = useQueryClient();
@@ -105,7 +105,7 @@ export function CapabilityTool({
           cap={cap}
           initial={{ ...initial, ...filled }}
           {...(runLabel ? { runLabel } : {})}
-          {...(patch ? { patch } : {})}
+          {...(patches ? { patches } : {})}
           onSubmit={(data) => setUsedExample(example !== undefined && examplePath !== null && data[example.field] === examplePath)}
           onResult={(e) => {
             setJobId(null);

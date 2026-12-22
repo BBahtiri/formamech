@@ -24,8 +24,10 @@ the pad's taxel forces at their distance from the centre of pressure.
 
 The load split is the equal-share model, not the solution of a statically indeterminate grasp:
 a real hand can redistribute load between fingers. The pad is the built-in tactile pad with the
-given material, pressed by a sphere of the object's radius, not the mesh of the robot's own
-fingertip. Results are model numbers, not measurements.
+given material, pressed by a sphere of the object's radius. With ``fingertip`` the check reads the
+law of the robot's own fingertip instead (:mod:`piginot.robotics.fingertip`), without another FEM
+solve, and also finds the smallest squeeze its pads hold at. Results are model numbers, not
+measurements.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from piginot.contracts.canonical import canonical_json_bytes
+from piginot.robotics.fingertip import HALF_SLIPS, FingertipLaw
 from piginot.robotics.rigid_body import (
     STANDARD_GRAVITY_M_S2,
     DynamicsUnavailableError,
@@ -66,7 +69,10 @@ _PRESS_SHEAR_MM: Final = 0.002
 # the limit with a penalty, so taxels that slide sit just below or above one).
 _AT_LIMIT: Final = 0.95
 # The grasp is reported as lost on the pad once this share of its normal force is at the limit.
-_SLIDING_SHARE: Final = 0.5
+_SLIDING_SHARE: Final = HALF_SLIPS
+# Points of the shear curve read off a measured fingertip, and of the search for its squeeze.
+_CURVE_POINTS: Final = 12
+_SEARCH_POINTS: Final = 80
 # Shear steps added, each twice as long as the one before, while the pad still sticks.
 _EXTRA_SHEAR_STEPS: Final = 2
 # Most FEM solves one pad check spends: the presses, the planned shears and the extra ones.
@@ -372,12 +378,148 @@ def pad_slip_check(
     }
 
 
+def _required_twist(
+    positions_mm: FloatArray, offset_mm: FloatArray, load_n: FloatArray
+) -> tuple[FloatArray, float]:
+    """The line through two contacts and the twist the load puts about it (N mm)."""
+    axis = _unit(positions_mm[1] - positions_mm[0])
+    # The object pushes on the hand with -load at its centre of mass; the fingers hold the
+    # opposite moment about the object centre.
+    return axis, float(abs(np.cross(offset_mm, load_n) @ axis))
+
+
+def _smallest_on_pads(
+    law: FingertipLaw,
+    normals: FloatArray,
+    load_n: FloatArray,
+    twist_n_mm: float,
+) -> dict[str, Any] | None:
+    """Smallest squeeze (N per contact) at which the measured pads hold, or ``None``.
+
+    Only squeezes at which every contact pushes within the measured range count. ``at_range_end``
+    says that the pads already hold at the lowest of them, so less may do too.
+    """
+
+    def state(force: float) -> tuple[bool, bool]:
+        fn, ft, _ = friction_ratios(
+            normals, contact_forces(normals, force, load_n), law.friction_mu
+        )
+        pads = [law.at(float(f)) for f in fn]
+        inside = all(p.inside_range for p in pads)
+        stick = all(
+            float(t) < p.half_slip_tangential_force_n
+            for t, p in zip(ft, pads, strict=True)
+        )
+        held = sum(p.twist_capacity_n_mm for p in pads)
+        return inside, stick and twist_n_mm <= held
+
+    lo, hi = law.range_n
+    before: float | None = None
+    for force in np.geomspace(0.5 * lo, 2.0 * hi, _SEARCH_POINTS):
+        inside, holds = state(float(force))
+        if not inside:
+            before = None
+            continue
+        if not holds:
+            before = float(force)
+            continue
+        if before is None:
+            return {"grasp_force_n": float(force), "at_range_end": True}
+        a, b = before, float(force)
+        for _ in range(40):
+            mid = 0.5 * (a + b)
+            if state(mid)[1]:
+                b = mid
+            else:
+                a = mid
+        return {"grasp_force_n": b, "at_range_end": False}
+    return None
+
+
+def own_pad_check(
+    law: FingertipLaw, normal_n: FloatArray, tangential_n: FloatArray
+) -> dict[str, Any]:
+    """The contact nearest to slipping on the robot's own fingertips, read off the measured law.
+
+    ``contact`` is its index. That can be another contact than the one friction alone names,
+    since a harder squeezed pad uses more of its friction before half of it slips.
+    """
+    pads = [law.at(float(f)) for f in normal_n]
+    unknown = [i for i, p in enumerate(pads) if not p.inside_range]
+    worst = (
+        unknown[0]
+        if unknown
+        else max(
+            range(len(pads)),
+            key=lambda i: float(tangential_n[i]) / pads[i].half_slip_tangential_force_n,
+        )
+    )
+    pad, normal_force_n = pads[worst], float(normal_n[worst])
+    lo, hi = law.range_n
+    if not pad.inside_range:
+        ask = normal_force_n if normal_force_n > hi else 2.0 * normal_force_n
+        return {
+            "available": False,
+            "own_fingertip": True,
+            "contact": worst,
+            "reason": (
+                f"a contact pushes with {normal_force_n:.3g} N, outside the {lo:.3g} to "
+                f"{hi:.3g} N your fingertip was measured at: run robotics.fingertip_pad with "
+                f"squeeze_force_n {math.ceil(ask * 10.0) / 10.0:g}"
+            ),
+            "fem_solves": 0,
+        }
+    half = pad.half_slip_tangential_force_n
+    need = float(tangential_n[worst])
+    curve = [float(v) for v in np.linspace(0.0, half, _CURVE_POINTS)]
+    doc = law.document
+    return {
+        "available": True,
+        "own_fingertip": True,
+        "contact": worst,
+        "measured_range_n": [lo, hi],
+        "fingertip_receipt_sha256": doc["receipt_sha256"],
+        "pad": {
+            **doc["material"],
+            "friction_mu": law.friction_mu,
+            "thickness_z_mm": doc["geometry"]["thickness_mm"],
+        },
+        "object_radius_mm": law.object_radius_mm,
+        "target_normal_force_n": float(normal_force_n),
+        "depth_mm": pad.depth_mm,
+        "pressed_normal_force_n": float(normal_force_n),
+        "press_force_error": 0.0,
+        "shear_mm": [law.shear_mm(normal_force_n, t) for t in curve],
+        "tangential_force_n": curve,
+        "slipping_share": [law.slipping_share(normal_force_n, t) for t in curve],
+        "half_slips_within_sweep": True,
+        "half_slip_tangential_force_n": half,
+        "required_tangential_force_n": need,
+        "slipping_share_at_required": (
+            law.slipping_share(normal_force_n, need) if need < half else 1.0
+        ),
+        "pad_margin": 1.0 - need / half,
+        "pad_holds": bool(need < half),
+        "twist": {
+            "patch_radius_mm": pad.patch_radius_mm,
+            "twist_capacity_n_mm": pad.twist_capacity_n_mm,
+            "pressed_force_n": float(normal_force_n),
+        },
+        "fem_solves": 0,
+        "scope": (
+            "Read off the law measured on your fingertip with robotics.fingertip_pad, "
+            f"interpolated between its squeezes of {lo:.3g} to {hi:.3g} N. {doc['scope']}"
+        ),
+    }
+
+
 def _twist_check(
     positions_mm: FloatArray,
     normal_forces_n: FloatArray,
     offset_mm: FloatArray,
     load_n: FloatArray,
     tactile: Mapping[str, Any] | None,
+    law: FingertipLaw | None = None,
 ) -> dict[str, Any]:
     """Twist about the line through two contacts: what the load needs and the pads hold."""
     if positions_mm.shape[0] != 2:
@@ -388,12 +530,7 @@ def _twist_check(
                 "for a two-contact pinch"
             ),
         }
-    span = positions_mm[1] - positions_mm[0]
-    axis = _unit(span)
-    # The object pushes on the hand with -load at its centre of mass; the fingers hold the
-    # opposite moment about the object centre.
-    moment = np.cross(offset_mm, load_n)
-    need = float(abs(moment @ axis))
+    axis, need = _required_twist(positions_mm, offset_mm, load_n)
     out: dict[str, Any] = {
         "checked": True,
         "axis": [float(v) for v in axis],
@@ -414,6 +551,21 @@ def _twist_check(
                     else "the pad check did not run (see tactile.reason)"
                 )
             )
+        return out
+    if law is not None:
+        caps = [law.at(float(f)).twist_capacity_n_mm for f in normal_forces_n]
+        held = float(sum(caps))
+        out["pads"] = {
+            "capacity_n_mm": caps,
+            "holds_n_mm": held,
+            "patch_radius_mm": float(pad["patch_radius_mm"]),
+            "method": (
+                "friction times the pressure under your fingertip at its distance from the "
+                "centre of pressure, from robotics.fingertip_pad at each contact's normal force"
+            ),
+        }
+        out["holds"] = bool(need <= held)
+        out["margin"] = None if held <= 0.0 else float(1.0 - need / held)
         return out
     pressed = float(pad["pressed_force_n"])
     # Each pad scaled from the FEM's pressed pad by its own normal force, as a Hertz contact
@@ -464,12 +616,15 @@ def grasp_check(
     pad_poisson_ratio: float = 0.48,
     joint_values: list[float] | None = None,
     object_com_offset_mm: Sequence[float] | None = None,
+    fingertip: FingertipLaw | None = None,
 ) -> dict[str, Any]:
     """Check whether the robot at joint positions ``q`` (internal units) holds the object.
 
     ``object_com_offset_mm`` puts the object's centre of mass off its centre; with two contacts
     the twist that offset load puts about the line through them is checked against what the
-    fingertip pads hold (``tactile``), since point contacts hold none.
+    fingertip pads hold (``tactile``), since point contacts hold none. ``fingertip`` puts the
+    robot's own measured fingertip in place of the built-in pad; it holds for the object radius
+    and the friction it was measured with.
     """
     if not 2 <= len(contacts) <= MAX_CONTACTS:
         raise ValueError(f"a grasp needs between 2 and {MAX_CONTACTS} contacts")
@@ -485,6 +640,17 @@ def grasp_check(
         raise ValueError("object_radius_mm must be positive")
     if not math.isfinite(safety_factor) or safety_factor < 1.0:
         raise ValueError("safety_factor must be at least 1")
+    if fingertip is not None:
+        for name, asked, measured in (
+            ("friction_mu", friction_mu, fingertip.friction_mu),
+            ("object_radius_mm", object_radius_mm, fingertip.object_radius_mm),
+        ):
+            if not math.isclose(asked, measured, rel_tol=0.02):
+                raise ValueError(
+                    f"your fingertip was measured with {name} {measured:g}, not {asked:g}; "
+                    f"leave {name} out to use the measured one, or run robotics.fingertip_pad "
+                    f"again with {name} {asked:g}"
+                )
     accel = np.asarray([float(v) for v in object_acceleration_m_s2], dtype=np.float64)
     if accel.shape != (3,) or not np.all(np.isfinite(accel)):
         raise ValueError("object_acceleration_m_s2 must be three finite numbers")
@@ -641,7 +807,7 @@ def grasp_check(
         "joint_torques": torques,
         "drawing": robot_drawing(model, tree, q),
     }
-    if tactile:
+    if tactile or fingertip is not None:
         if not holds:
             doc["tactile"] = {
                 "available": False,
@@ -651,6 +817,8 @@ def grasp_check(
                 ),
                 "fem_solves": 0,
             }
+        elif fingertip is not None:
+            doc["tactile"] = own_pad_check(fingertip, fn, ft)
         else:
             doc["tactile"] = pad_slip_check(
                 normal_force_n=float(fn[worst]),
@@ -661,7 +829,17 @@ def grasp_check(
                 friction_mu=float(friction_mu),
             )
     doc["object"]["com_offset_mm"] = [float(v) for v in offset]
-    doc["twist"] = _twist_check(p, fn, offset, load, doc.get("tactile"))
+    doc["twist"] = _twist_check(p, fn, offset, load, doc.get("tactile"), fingertip)
+    if fingertip is not None:
+        twist = _required_twist(p, offset, load)[1] if len(names) == 2 else 0.0
+        from_pads = _smallest_on_pads(fingertip, normals, load, twist)
+        doc["tactile"]["pads_hold_from"] = from_pads
+        # Pads let go before points would, so the squeeze to use is measured from the pads.
+        doc["recommended_grasp_force_n"] = (
+            None
+            if from_pads is None
+            else float(from_pads["grasp_force_n"] * safety_factor)
+        )
     doc["scope"] = (
         "Static grasp at one pose: each contact squeezes along its inward normal and the contacts "
         "share the rest of the load equally (not a statically indeterminate grasp solution). "
@@ -669,7 +847,9 @@ def grasp_check(
         "against the effort limits in the robot file."
         + (
             " Partial slip from the tactile pad FEM (see tactile.scope)."
-            if tactile
+            if tactile and fingertip is None
+            else " Partial slip on your own fingertip (see tactile.scope)."
+            if fingertip is not None
             else ""
         )
     )
@@ -684,6 +864,7 @@ __all__ = (
     "contact_forces",
     "friction_ratios",
     "grasp_check",
+    "own_pad_check",
     "pad_slip_check",
     "smallest_holding_grasp",
 )

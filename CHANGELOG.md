@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (your own soft fingertip on your robot)
+
+- **`robotics.fingertip_pad`: how much does your fingertip hold before it slips?** New module `piginot.robotics.fingertip`: the part meshed on the Geometry page, flat or domed, is bonded to the finger where the design brief holds it, a ball of the object's radius is pressed into it at three squeezes and dragged until half the contact slips. The law is saved beside the robot (`robots/<name>.fingertip.json`).
+- **`robotics.robot_grasp_check` uses it (`own_fingertip`).** Every contact is checked on your fingertip without another FEM solve, and `pads_hold_from` gives the smallest squeeze the pads hold at, which the recommended squeeze starts from. The built-in brick stays for a first look.
+- **`fem.diff_contact_3d` can place the indenter step by step** (`next_indenter`): press to a force, then drag at that depth, going back to the last solved step when one does not converge.
+- **The robot's status follows it through.** *Your fingertip* is a step of its own, and a grip whose pads slip, or whose object swivels, is marked to check instead of done.
+- **Workbench.** Step 11 of *Your robot* measures the fingertip, and its result hands over to the grip check.
+
 ### Added (the safety filter you test is the one your robot runs)
 
 - **A fast safety filter for `control.robot_mpc_track` (`filter_type: "fast"`).** New module `piginot.robotics.command_guard`: it follows the controller's joint targets within position, speed and acceleration limits, changes them as little as a second-order control barrier function for the floor, the keep-out sphere and the robot's own links asks for, and sends a target only if the robot could still stop from it clear of everything. A step takes about 2 ms instead of the 0.1 to 0.3 s of the rollout filter, which stays the default. The run drives the robot through a joint servo, is repeated with the lightest and the heaviest payload (`payload_checks`), takes `velocity_limits` and `acceleration_limits`, and saves the filter as `robots/<name>.guard.json`. On 48 random swings of the demo arm with an unexpected 4 kg, 14 hit something without the filter and none with it.

@@ -84,6 +84,7 @@ const OTHER_TITLES: Record<string, string> = {
   "robotics.part_interface_stiffness": "Measure your part's stiffness",
   "robotics.reduce_flexible_part": "Make your part a flexible body",
   "robotics.robot_effective_mass": "Effective mass of your robot at the tool",
+  "robotics.fingertip_pad": "Put your own soft fingertip on the robot",
   "robotics.robot_grasp_check": "Check a grip with your robot",
   "robotics.sole_pad": "Give your humanoid soft soles",
   "control.humanoid_stand": "Stand your humanoid on its feet",

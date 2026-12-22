@@ -59,6 +59,7 @@ class ArtifactKind(StrEnum):
     DRIVE_TEST_PLAN = "drive_test_plan"
     JOINT_LOG = "joint_log"
     JOINT_DRIVES = "joint_drives"
+    FINGERTIP_PAD = "fingertip_pad"
     SOLE_PAD = "sole_pad"
     ROBOT_RUN = "robot_run"
     ROBOT_GUARD = "robot_guard"
@@ -177,6 +178,9 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ),
     ArtifactKind.JOINT_DRIVES: KindInfo(
         "set of fitted joint drives", None, beside_robot=".drives.json"
+    ),
+    ArtifactKind.FINGERTIP_PAD: KindInfo(
+        "measured fingertip", None, beside_robot=".fingertip.json"
     ),
     ArtifactKind.SOLE_PAD: KindInfo(
         "measured sole pad", None, beside_robot=".sole.json"
@@ -457,13 +461,30 @@ ROBOT_ARTIFACT_IO: Final[
             ),
         ),
     ),
+    "robotics.fingertip_pad": (
+        needs(
+            _ROBOT,
+            K.PART_MESH,
+            ArtifactNeed(
+                K.DESIGN_BRIEF,
+                when=lambda a: (
+                    _lacks(*_FACES_AND_MATERIAL)(a)
+                    or not (a.get("held_faces") and a.get("interface_faces"))
+                ),
+            ),
+        ),
+        produces(K.FINGERTIP_PAD),
+    ),
     "robotics.robot_grasp_check": (
         needs(
             _ROBOT,
+            ArtifactNeed(K.FINGERTIP_PAD, when=_given("own_fingertip")),
             ArtifactNeed(
                 K.DESIGN_BRIEF,
                 when=lambda a: bool(
-                    a.get("tactile") and a.get("pad_from_design_brief")
+                    a.get("tactile")
+                    and a.get("pad_from_design_brief")
+                    and not a.get("own_fingertip")
                 ),
             ),
         ),

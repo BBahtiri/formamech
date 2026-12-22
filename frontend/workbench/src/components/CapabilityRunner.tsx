@@ -42,20 +42,24 @@ export interface RunnerProps {
   /** Called with the form data just before a run starts, so a page can remember what the run was given. */
   onSubmit?: (data: Record<string, unknown>) => void;
   runLabel?: string;
-  /** A change the page asks the form to take on, applied on mount and whenever its version changes. */
-  patch?: FormPatch;
+  /** Changes the page asks the form to take on: each is applied on mount and whenever its version changes. */
+  patches?: (FormPatch | null | undefined)[];
 }
 
+const NO_PATCHES: (FormPatch | null | undefined)[] = [];
+
 /** Schema-generated form with Run and Dry run, used by every capability page. */
-export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runLabel, patch }: RunnerProps) {
+export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runLabel, patches = NO_PATCHES }: RunnerProps) {
   const qc = useQueryClient();
-  const [formData, setFormData] = useState<Record<string, unknown>>(() => (patch ? patch.apply(initial ?? {}) : (initial ?? {})));
-  const patchVersion = useRef(patch?.version ?? 0);
+  const [formData, setFormData] = useState<Record<string, unknown>>(() =>
+    patches.reduce((form, patch) => patch?.apply(form) ?? form, initial ?? {}),
+  );
+  const applied = useRef(patches.map((patch) => patch?.version ?? 0));
   useEffect(() => {
-    if (!patch || patch.version === patchVersion.current) return;
-    patchVersion.current = patch.version;
-    setFormData((prev) => patch.apply(prev));
-  }, [patch]);
+    const fresh = patches.filter((patch, k) => (patch?.version ?? 0) !== (applied.current[k] ?? 0));
+    applied.current = patches.map((patch) => patch?.version ?? 0);
+    if (fresh.length) setFormData((prev) => fresh.reduce((form, patch) => patch?.apply(form) ?? form, prev));
+  }, [patches]);
   const [intent, setIntent] = useState<"run" | "dry">("run");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
