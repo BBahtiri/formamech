@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge } from "../kit";
 import { formatNumber } from "../lib/run";
 import { type HumanoidWalk, type HumanoidWalkRun, downloadText, toCsv } from "../lib/robotics";
+import { MotorHeatLink } from "./MotorHeatLink";
 import { MultiLineChart } from "./MultiLineChart";
 import { PartHealthView } from "./PartHealthView";
 import { RobotScene } from "./RobotScene";
@@ -304,6 +305,7 @@ export function HumanoidWalkView({ walk }: { walk: HumanoidWalk }) {
           </Button>
           <ReceiptChip sha={walk.receipt_sha256} />
         </div>
+        <MotorHeatLink run={walk.joint_run} what="walking" />
         <EpistemicBanner>
           {walk.scope} Masses, inertias and limits come from the robot file, which FormaMech has not checked against the real
           robot.

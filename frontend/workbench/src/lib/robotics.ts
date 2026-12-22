@@ -1,4 +1,5 @@
 /** Shapes returned by control.filter_rollout_cbf, and the numbers the page reports from them. */
+import type { JointRun } from "./motorHeat";
 
 export interface ClosedLoop {
   scenario: string;
@@ -535,6 +536,7 @@ export interface RobotMpc {
   robot: string;
   model_sha256: string;
   receipt_sha256: string;
+  joint_run?: JointRun;
   joint_names: string[];
   joint_units: string[];
   torque_units: string[];
@@ -722,6 +724,7 @@ export interface HumanoidStandRun {
 /** control.humanoid_stand: the humanoid on its own feet, balanced by the whole-body QP. */
 export interface HumanoidStand {
   schema: "formamech.humanoid-stand-v1";
+  joint_run?: JointRun;
   robot_file?: string;
   robot_file_model_sha256?: string;
   robot: string;
@@ -820,6 +823,7 @@ export interface HumanoidWalkRun {
 /** control.humanoid_walk: footsteps, a CoM path from the ZMP, and the walk the balance QP made of them. */
 export interface HumanoidWalk {
   schema: "formamech.humanoid-walk-v1";
+  joint_run?: JointRun;
   robot_file?: string;
   robot_file_model_sha256?: string;
   robot: string;

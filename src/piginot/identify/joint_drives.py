@@ -9,7 +9,13 @@ The log is a CSV of one run of the robot (an excitation from
   side of the gear (``nm``, or ``n`` for a slider): the motor current times the torque
   constant times the gear ratio, as most robot controllers log it;
 * optionally per joint ``motor_<joint>_<unit>``: the motor-side position divided by the gear
-  ratio. Only with it can the transmission's compliance be told apart from the link's motion.
+  ratio. Only with it can the transmission's compliance be told apart from the link's motion;
+* optionally ``winding_<joint>_c`` and ``housing_<joint>_c``, the motor's temperatures, and
+  ``ambient_c``, the air's: :mod:`piginot.identify.motor_thermal` fits the motors' thermal values
+  to them. The drive fit leaves them alone.
+
+A log FormaMech writes for a simulated run starts with a comment line that says where it is from and
+which friction its torque leaves out (:data:`LOG_NOTE_PREFIX`); a measured log needs none.
 
 Velocities and accelerations come from Savitzky-Golay derivatives. The link-side torque is the
 robot's rigid-body inverse dynamics (the project robot without joint armature, damping and
@@ -43,6 +49,7 @@ import csv
 import hashlib
 import io
 import itertools
+import json
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -65,7 +72,10 @@ JOINT_DRIVES_KIND: Final = "joint_drives"
 JOINT_LOG_KIND: Final = "joint_log"
 _POSITION_UNITS: Final = {"rad": 1.0, "deg": math.pi / 180.0, "m": 1.0, "mm": 1.0e-3}
 _TORQUE_UNITS: Final = {"nm": 1.0, "n": 1.0}
-_COLUMN = re.compile(r"^(q|tau|motor)_(.+)_([a-z]+)$")
+_TEMPERATURE_UNITS: Final = {"c": 1.0}
+_COLUMN = re.compile(r"^(q|tau|motor|winding|housing)_(.+)_([a-z]+)$")
+AMBIENT_COLUMN: Final = "ambient_c"
+LOG_NOTE_PREFIX: Final = "# formamech.joint-log-v1 "
 EPISTEMIC_SCOPE: Final = (
     "Drive values fitted to one logged run of the robot (calibration on measured data, not a "
     "validation): they reproduce that run within the misfit shown. How well they predict "
@@ -85,6 +95,10 @@ class JointLog:
     motor: Mapping[str, FloatArray] = field(default_factory=dict)
     csv_sha256: str = ""
     source: Mapping[str, Any] = field(default_factory=dict)
+    winding_c: Mapping[str, FloatArray] = field(default_factory=dict)
+    housing_c: Mapping[str, FloatArray] = field(default_factory=dict)
+    ambient_c: FloatArray | None = None
+    note: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def sample_rate_hz(self) -> float:
@@ -95,7 +109,7 @@ class JointLog:
         return float(self.time_s[-1] - self.time_s[0])
 
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "schema": OBSERVATION_SCHEMA,
             "kind": JOINT_LOG_KIND,
             "csv_sha256": self.csv_sha256,
@@ -106,6 +120,27 @@ class JointLog:
             "motor_encoders": sorted(self.motor),
             "source": dict(self.source),
         }
+        if self.winding_c or self.housing_c:
+            doc["temperatures"] = {
+                "winding": sorted(self.winding_c),
+                "housing": sorted(self.housing_c),
+                "ambient": self.ambient_c is not None,
+            }
+        return doc
+
+
+def _read_note(text: str) -> dict[str, Any]:
+    """What a log FormaMech wrote says about itself in its first line, if anything."""
+    first = text.split("\n", 1)[0].strip()
+    if not first.startswith(LOG_NOTE_PREFIX.strip()):
+        return {}
+    try:
+        note = json.loads(first[len(LOG_NOTE_PREFIX.strip()) :])
+    except ValueError as exc:
+        raise ObservationError(f"the log's first line cannot be read: {exc}") from exc
+    if not isinstance(note, dict):
+        raise ObservationError("the log's first line must hold a JSON object")
+    return note
 
 
 def read_joint_log(text: str, *, source: Mapping[str, Any] | None = None) -> JointLog:
@@ -119,15 +154,27 @@ def read_joint_log(text: str, *, source: Mapping[str, Any] | None = None) -> Joi
         raise ObservationError("the first column of the log must be time_s")
     cols: dict[tuple[str, str], tuple[int, float]] = {}
     order: list[str] = []
+    ambient: int | None = None
     for i, name in enumerate(header[1:], start=1):
+        if name == AMBIENT_COLUMN:
+            if ambient is not None:
+                raise ObservationError(f"column {name!r} appears twice")
+            ambient = i
+            continue
         m = _COLUMN.match(name)
         if m is None:
             raise ObservationError(
-                f"column {name!r}: expected q_<joint>_<unit>, tau_<joint>_<unit> or "
-                "motor_<joint>_<unit>"
+                f"column {name!r}: expected q_<joint>_<unit>, tau_<joint>_<unit>, "
+                "motor_<joint>_<unit>, winding_<joint>_c, housing_<joint>_c or ambient_c"
             )
         what, joint, unit = m.group(1), m.group(2), m.group(3)
-        units = _TORQUE_UNITS if what == "tau" else _POSITION_UNITS
+        units = (
+            _TORQUE_UNITS
+            if what == "tau"
+            else _TEMPERATURE_UNITS
+            if what in ("winding", "housing")
+            else _POSITION_UNITS
+        )
         if unit not in units:
             raise ObservationError(
                 f"column {name!r}: unit {unit!r} is not one of {', '.join(sorted(units))}"
@@ -178,6 +225,10 @@ def read_joint_log(text: str, *, source: Mapping[str, Any] | None = None) -> Joi
         motor={j: col("motor", j) for j in order if ("motor", j) in cols},
         csv_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         source=dict(source or {}),
+        winding_c={j: col("winding", j) for j in order if ("winding", j) in cols},
+        housing_c={j: col("housing", j) for j in order if ("housing", j) in cols},
+        ambient_c=None if ambient is None else data[:, ambient].copy(),
+        note=_read_note(text),
     )
 
 
@@ -189,8 +240,16 @@ def joint_log_csv(
     motor: Mapping[str, FloatArray] | None = None,
     *,
     kinds: Sequence[str] | None = None,
+    winding_c: Mapping[str, FloatArray] | None = None,
+    housing_c: Mapping[str, FloatArray] | None = None,
+    ambient_c: FloatArray | None = None,
+    note: Mapping[str, Any] | None = None,
 ) -> str:
-    """Write a joint log in the format :func:`read_joint_log` reads (SI units)."""
+    """Write a joint log in the format :func:`read_joint_log` reads (SI units, temperatures in C).
+
+    ``note`` is written as the log's first line: where a simulated run is from and which
+    friction its torque leaves out.
+    """
     pos = [
         "m" if (kinds and kinds[k] == "prismatic") else "rad"
         for k in range(len(joints))
@@ -201,12 +260,27 @@ def joint_log_csv(
     header += [f"tau_{j}_{u}" for j, u in zip(joints, trq, strict=True)]
     m = dict(motor or {})
     header += [f"motor_{j}_{u}" for j, u in zip(joints, pos, strict=True) if j in m]
-    lines = [",".join(header)]
+    warm = [
+        (f"{what}_{j}_c", dict(temps or {})[j])
+        for what, temps in (("winding", winding_c), ("housing", housing_c))
+        for j in joints
+        if j in dict(temps or {})
+    ]
+    if ambient_c is not None:
+        warm.append((AMBIENT_COLUMN, ambient_c))
+    header += [name for name, _ in warm]
+    lines = (
+        []
+        if note is None
+        else [LOG_NOTE_PREFIX + json.dumps(dict(note), sort_keys=True)]
+    )
+    lines.append(",".join(header))
     for k, t in enumerate(time_s):
         vals = [f"{t:.6f}"]
         vals += [f"{v:.10g}" for v in q[k]]
         vals += [f"{v:.8g}" for v in tau[k]]
         vals += [f"{m[j][k]:.10g}" for j in joints if j in m]
+        vals += [f"{column[k]:.6g}" for _, column in warm]
         lines.append(",".join(vals))
     return "\n".join(lines) + "\n"
 
@@ -267,7 +341,7 @@ def _derivatives(
     )
 
 
-def _folds(n: int, k: int) -> list[NDArray[np.bool_]]:
+def contiguous_folds(n: int, k: int) -> list[NDArray[np.bool_]]:
     edges = np.linspace(0, n, k + 1).astype(int)
     out: list[NDArray[np.bool_]] = []
     for a, b in zip(edges[:-1], edges[1:], strict=True):
@@ -277,7 +351,7 @@ def _folds(n: int, k: int) -> list[NDArray[np.bool_]]:
     return out
 
 
-def _inflation(residual: FloatArray) -> float:
+def correlation_inflation(residual: FloatArray) -> float:
     """``1 + 2 sum rho_k``: how many samples carry one sample's worth of independent noise."""
     r = residual - residual.mean()
     var = float(np.dot(r, r))
@@ -330,7 +404,7 @@ def _fit_linear(
     sv = np.linalg.svd(an, compute_uv=False)
     cond = float(sv[0] / max(sv[-1], 1e-300))
     dof = max(y.size - a.shape[1], 1)
-    s2 = float(np.dot(res, res)) / dof * _inflation(res)
+    s2 = float(np.dot(res, res)) / dof * correlation_inflation(res)
     try:
         cov_n = s2 * np.linalg.inv(an.T @ an)
     except np.linalg.LinAlgError:
@@ -364,7 +438,7 @@ def _choose(fits: Sequence[_Fit], cfg: DriveFitConfig) -> tuple[_Fit, list[_Fit]
     return simplest[0], simplest[1:]
 
 
-def _value(mean: float, var: float, unit: str) -> dict[str, Any]:
+def fitted_value(mean: float, var: float, unit: str) -> dict[str, Any]:
     """A fitted value with its spread; ``std`` and ``interval_90`` are ``None`` when the log
     does not bound it (a singular or non-finite covariance)."""
     if not (math.isfinite(var) and var >= 0.0):
@@ -720,11 +794,11 @@ def _compliance_values(f: _Fit) -> tuple[dict[str, Any], Any]:
     out: dict[str, Any] = {
         "model": f.name,
         "backlash_rad": play,
-        "damping_nms": _value(damping, cov[1, 1], "N m s/rad"),
+        "damping_nms": fitted_value(damping, cov[1, 1], "N m s/rad"),
     }
     th = float(c[-1]) if hyst else 0.0
     if hyst:
-        out["hysteresis_nm"] = _value(th, cov[-1, -1], "N m")
+        out["hysteresis_nm"] = fitted_value(th, cov[-1, -1], "N m")
         out["hysteresis_rad"] = float(f.hyper["hysteresis_rad"])
     # Stage i's stiffness is the sum of the first column and the first i knee increments.
     idx = [0] + [2 + i for i in range(len(knees))]
@@ -734,7 +808,7 @@ def _compliance_values(f: _Fit) -> tuple[dict[str, Any], Any]:
         w = np.zeros(c.size)
         w[idx[: i + 1]] = 1.0
         ks.append(float(w @ c))
-        stiff.append(_value(ks[-1], float(w @ cov @ w), "N m/rad"))
+        stiff.append(fitted_value(ks[-1], float(w @ cov @ w), "N m/rad"))
     torques: list[float] = []
     d_prev, t_prev = 0.0, 0.0
     for i, d in enumerate(knees):
@@ -903,13 +977,13 @@ def identify_joint_drives(
     # spread, since smoothing a friction that jumps at each reversal leaks into the inertia.
     half_cfg = replace(cfg, smoothing_s=0.5 * cfg.smoothing_s)
     prep_half = _prepare(log, robot, payload_kg, tool_link, half_cfg)
-    folds_half = _folds(prep_half.t.size, cfg.folds)
+    folds_half = contiguous_folds(prep_half.t.size, cfg.folds)
     wanted = list(log.joints if joints is None else joints)
     unknown = sorted(set(wanted) - set(log.joints))
     if unknown:
         raise ObservationError(f"the log has no joint {', '.join(unknown)}")
     ratios = dict(gear_ratios or {})
-    folds = _folds(prep.t.size, cfg.folds)
+    folds = contiguous_folds(prep.t.size, cfg.folds)
     val_prep = (
         None
         if validation_log is None
@@ -974,10 +1048,10 @@ def identify_joint_drives(
         model_var = (cfg.link_inertia_uncertainty * float(prep.link_inertia[k])) ** 2
         cov[0, 0] += model_var
         values = {
-            "rotor_inertia_kgm2": _value(b, cov[0, 0], "kg m^2"),
-            "viscous_nms": _value(visc, cov[1, 1], "N m s/rad"),
-            "coulomb_nm": _value(fc, cov[2, 2], "N m"),
-            "static_nm": _value(
+            "rotor_inertia_kgm2": fitted_value(b, cov[0, 0], "kg m^2"),
+            "viscous_nms": fitted_value(visc, cov[1, 1], "N m s/rad"),
+            "coulomb_nm": fitted_value(fc, cov[2, 2], "N m"),
+            "static_nm": fitted_value(
                 fc + dfs,
                 cov[2, 2] + (cov[3, 3] + 2 * cov[2, 3] if fric.coef.size > 3 else 0.0),
                 "N m",
@@ -1256,11 +1330,16 @@ def _validate(prep: _Prepared, log: JointLog, joint: str, drive: Any) -> dict[st
 
 
 __all__ = (
+    "AMBIENT_COLUMN",
     "EPISTEMIC_SCOPE",
     "JOINT_DRIVES_KIND",
     "JOINT_LOG_KIND",
+    "LOG_NOTE_PREFIX",
     "DriveFitConfig",
     "JointLog",
+    "contiguous_folds",
+    "correlation_inflation",
+    "fitted_value",
     "identified_drives",
     "identify_joint_drives",
     "joint_log_csv",

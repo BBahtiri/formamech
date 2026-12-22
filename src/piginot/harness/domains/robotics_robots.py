@@ -107,6 +107,67 @@ def _finish(
     return doc
 
 
+def run_file_for(robot_file: str) -> str:
+    """Project path of the joint log of a robot's last simulated run (``<name>.run.csv``)."""
+    return visual_file_for(robot_file)[: -len(".visual.json")] + ".run.csv"
+
+
+def record_joint_run(
+    ctx: HarnessContext,
+    doc: dict[str, Any],
+    path: Path,
+    model: Any,
+    *,
+    base_sha: str,
+    source: str,
+    time_s: Any,
+    q: Any,
+    tau: Any,
+    cycle: Mapping[str, Any] | None = None,
+) -> None:
+    """Keep a run's joint positions and torques as a joint log and name it in the report.
+
+    ``robotics.motor_heat`` repeats the log to see whether the motors can keep it up. ``cycle``
+    is the part of the run worth repeating (a stride of a walk); ``base_sha`` is the saved
+    robot's hash. The report's receipt is sealed again over the added block.
+    """
+    from piginot.contracts.canonical import canonical_json_bytes
+    from piginot.identify.joint_drives import joint_log_csv
+    from piginot.robotics.actuator_thermal import FRICTION_IN_SIMULATED_TORQUE
+
+    moving = model.moving_joints
+    rel = run_file_for(ctx.relative_path(path))
+    note = {
+        "source": source,
+        "robot_file": ctx.relative_path(path),
+        "model_sha256": base_sha,
+        "friction_in_torque": FRICTION_IN_SIMULATED_TORQUE,
+        "cycle": None if cycle is None else dict(cycle),
+    }
+    text = joint_log_csv(
+        [j.name for j in moving],
+        time_s,
+        q,
+        tau,
+        kinds=[j.kind for j in moving],
+        note=note,
+    )
+    out = ctx.resolve_path(rel)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text, encoding="utf-8", newline="\n")
+    ctx.record_artifact(out)
+    ctx.state_kv["last_joint_run"] = rel
+    doc["joint_run"] = {
+        "file": rel,
+        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "samples": len(time_s),
+        "next_step": "robotics.motor_heat",
+    }
+    doc["robot_file"] = ctx.relative_path(path)
+    doc.pop("receipt_sha256", None)
+    doc["receipt_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+
+
 def _robot_path(ctx: HarnessContext, args: Mapping[str, Any]) -> Path:
     raw = args.get("robot") or ctx.state_kv.get("last_robot")
     if not raw:
@@ -572,7 +633,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     )
 
     def _mpc(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-        from piginot.robotics.robot_runs import track_with_mpc
+        from piginot.robotics.robot_runs import to_internal, track_with_mpc
 
         saved, path = _load_model(ctx, args)
         model, locked = _apply_locks(saved, args)
@@ -611,6 +672,18 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             effort_limits=args.get("effort_limits"),
             mujoco_check=bool(args.get("mujoco_check", False)),
         )
+        run = doc["closed_loop"]
+        record_joint_run(
+            ctx,
+            doc,
+            path,
+            model,
+            base_sha=saved.model_sha256,
+            source="control.robot_mpc_track",
+            time_s=[float(doc["dt_s"]) * k for k in range(len(run["torque_applied"]))],
+            q=[to_internal(model, row) for row in run["joint_positions"]],
+            tau=run["torque_applied"],
+        )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
@@ -631,7 +704,9 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "is returned alongside for comparison. mujoco_check replays both runs in "
                 "MuJoCo (optional extra sim-mujoco) as an independent check of the dynamics. "
                 "Robots whose file gives no effort limits "
-                "need effort_limits. Runs about 10 to 60 s with the filter."
+                "need effort_limits. The run's joint angles and torques are kept as "
+                "robots/<name>.run.csv, so robotics.motor_heat can say how long the motors can "
+                "keep repeating it. Runs about 10 to 60 s with the filter."
             ),
             input_schema={
                 "type": "object",

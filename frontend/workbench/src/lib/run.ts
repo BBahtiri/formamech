@@ -7,7 +7,8 @@ import type { CapabilitySummary } from "../api/types";
  * takes about a minute on a CPU although it solves no FEM system, and the robot MPC, whose
  * safety filter rolls the robot's dynamics forward for every candidate torque, and the C99 edge
  * export, which serves a few hundred surrogate predictions and compiles and times the C, and the
- * joint-drive simulation and fit, which step the robot's drives through a whole logged run.
+ * joint-drive simulation and fit, which step the robot's drives through a whole logged run, and
+ * the motor warm-up simulation and fit, whose logs last an hour.
  */
 const SLOW_BUT_ZERO_SOLVE = new Set([
   "robotics.rollout_newton",
@@ -17,6 +18,8 @@ const SLOW_BUT_ZERO_SOLVE = new Set([
   "export.c99_edge_runtime",
   "robotics.simulate_joint_log",
   "robotics.identify_joint_drives",
+  "robotics.simulate_motor_temperature_log",
+  "robotics.identify_motor_thermal",
 ]);
 
 export function runsAsJob(cap: Pick<CapabilitySummary, "name" | "cost_class">): boolean {
