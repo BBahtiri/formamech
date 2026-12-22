@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -298,6 +298,65 @@ describe("provenance graph on Certify", () => {
     expect(findings.getByRole("button", { name: /Meshed part/ })).toBeInTheDocument();
     expect(findings.getByText("origin not recorded")).toBeInTheDocument();
     expect(findings.queryByText("inputs unchanged")).not.toBeInTheDocument();
+  });
+
+  it("does not call inputs changed once every step ran again with the same result", async () => {
+    // The brief and the check read mesh a. Mesh b replaced it, and both steps then arrived at the same bytes from b.
+    const again = (brief: boolean): Lineage => ({
+      ...DOC,
+      jsonld: {
+        ...DOC.jsonld,
+        "@graph": [
+          ...DOC.jsonld["@graph"].map((n) =>
+            n["@id"] === file("c")
+              ? { ...n, writtenAgainBy: [run(8)] }
+              : brief && n["@id"] === file("d")
+                ? { ...n, writtenAgainBy: [run(7)] }
+                : n,
+          ),
+          activity(7, "cad.set_design_brief_3d", [file("b")]),
+          activity(8, "certify.check_part_3d", [file("b"), file("d")]),
+        ],
+      },
+    });
+    const findings = () => within(screen.getByRole("list", { name: "What to know about this file" }));
+    open("/p/certify?ledger=graph", again(false));
+    await graph();
+    expect(findings().getByText("inputs changed since")).toBeInTheDocument();
+    cleanup();
+    open("/p/certify?ledger=graph", again(true));
+    await graph();
+    expect(findings().getByText("inputs unchanged")).toBeInTheDocument();
+    expect(findings().getByText(/belongs to a step that ran again since with the same result/)).toBeInTheDocument();
+    expect(findings().getByRole("button", { name: /Meshed part/ })).toBeInTheDocument();
+  });
+
+  it("a loads file that saving the brief updated stays updated when the brief is saved again", () => {
+    // Import #1 writes loads 1, brief #2 reads them and writes loads 2 and brief d. Runs #3 and #4 do the same again.
+    const again = (c: string, first: number, last: number) =>
+      entity(c, c === "d" ? "s/design_brief_3d.json" : "s/state_3d.json", c, {
+        wasGeneratedBy: run(first),
+        writtenAgainBy: [run(last)],
+      });
+    const twice = indexLineage({
+      ...DOC,
+      files: [row("s/state_3d.json", [sha("2"), sha("1")], sha("2"), "current"), row("s/design_brief_3d.json", [sha("d")], sha("d"), "current")],
+      jsonld: {
+        "@context": {},
+        "@graph": [
+          again("1", 1, 3),
+          again("2", 2, 4),
+          again("d", 2, 4),
+          activity(1, "cad.import_3d", []),
+          activity(2, "cad.set_design_brief_3d", [file("1")]),
+          activity(3, "cad.import_3d", []),
+          activity(4, "cad.set_design_brief_3d", [file("1")]),
+        ],
+      },
+    });
+    const origin = originOf(twice, file("d"));
+    expect(origin.outdated).toEqual([]);
+    expect(origin.updated.map((f) => f.id)).toEqual([file("1")]);
   });
 
   it("clicks from the certificate back through the run to the file it read", async () => {

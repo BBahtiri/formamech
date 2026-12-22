@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (release readiness after a part changed)
+
+- **An approval counts only for the file it was given for.** *Release readiness* on Certify and Deliver said "ready to release" as soon as the project held any approved sign-off, also after the CAD file was replaced. It now compares the approved file, and every file it was made from, with the copies in the project, names what changed and links to it in the provenance graph. A later rejection of the same file takes its approval back, and a sign-off in an altered ledger does not count.
+- **A part check that does not pass blocks the release**, and so does a requirement contract that is open or was closed on an earlier check. The card looks at the approved part, or at the last one checked when nothing is approved. Projects without a part check or a contract are not asked for one.
+- **"Inputs changed since" no longer appears when the steps were run again with the same result.** A part checked again has other timings but the same receipt, and a new export of the same CAD file gives the same mesh. The provenance graph and the card follow the last run that arrived at a file; the lineage lists such runs as `writtenAgainBy` and keeps the first one as the origin.
+
 ### Changed (every run names the files it read)
 
 - **All 124 built-in capabilities declare the project files they read and write.** 70 declared nothing, so the provenance graph marked most trails as possibly incomplete. Most of the other 54 left files out while the graph showed their trails as complete: the mesh beside the part's preview, the loads and supports, a bundle's weights and its qualification and red-team reports, the design brief a sensor or contact check falls back on, the last FEM result a solve starts from.

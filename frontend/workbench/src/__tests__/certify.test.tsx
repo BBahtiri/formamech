@@ -189,12 +189,65 @@ describe("LedgerPanel and ReadinessCard", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  const lineage = (signoffs: unknown[]) => ({
+    ledgers: [],
+    files: [],
+    jsonld: { "@context": {}, "@graph": signoffs },
+  });
+  const withLineage = (lin: () => Response, sha256: () => Response = () => json({}, 500)) => {
+    const base = mockServer(true);
+    return vi.fn(async (url: string, init?: RequestInit) =>
+      url.includes("/ledger/lineage") ? lin() : url.includes("/project/sha256") ? sha256() : base(url, init),
+    );
+  };
+  const REPORT = "ab".repeat(32);
+  const SIGNED = [
+    { "@id": `urn:sha256:${REPORT}`, "@type": "prov:Entity", label: "report.pdf", "fm:sha256": REPORT },
+    { "@id": "urn:formamech:reviewer:r1", "@type": ["prov:Agent"], label: "r1" },
+    {
+      "@id": "urn:formamech:audit:1",
+      "@type": ["prov:Activity", "fm:Signoff"],
+      "fm:verdict": "APPROVED",
+      "fm:subject": "report.pdf",
+      wasAssociatedWith: "urn:formamech:reviewer:r1",
+      used: [`urn:sha256:${REPORT}`],
+    },
+  ];
+
+  it("is ready only when the approved file is the one in the project", async () => {
+    let disk = "cd".repeat(32);
+    vi.stubGlobal("fetch", withLineage(() => json(lineage(SIGNED)), () => json({ path: "report.pdf", sha256: disk, bytes: 1 })));
+    const first = wrap(<ReadinessCard here="certify" />);
+    await waitFor(() => expect(screen.getByTestId("ready-signoff")).toHaveTextContent("report.pdf changed after it was approved."));
+    expect(screen.getByText("not ready yet")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "See what changed" })).toHaveAttribute(
+      "href",
+      `/p/certify?ledger=graph&trace=${REPORT}#audit-trail`,
+    );
+    first.unmount();
+    disk = REPORT;
+    wrap(<ReadinessCard here="certify" />);
+    expect(await screen.findByText("ready to release")).toBeInTheDocument();
+    expect(screen.getByTestId("ready-signoff")).toHaveTextContent("r1 approved report.pdf, which has not changed since.");
+  });
+
+  it("says when an approved file is gone or the sign-offs cannot be read", async () => {
+    vi.stubGlobal("fetch", withLineage(() => json(lineage(SIGNED)), () => json({ detail: { code: "not_found", message: "" } }, 404)));
+    const first = wrap(<ReadinessCard />);
+    await waitFor(() => expect(screen.getByTestId("ready-signoff")).toHaveTextContent("report.pdf is not in the project."));
+    first.unmount();
+    vi.stubGlobal("fetch", withLineage(() => json({}, 500)));
+    wrap(<ReadinessCard />);
+    await waitFor(() => expect(screen.getByTestId("ready-signoff")).toHaveTextContent("The sign-offs could not be read."));
+    expect(screen.getByText("not ready yet")).toBeInTheDocument();
+  });
+
   it("readiness is not ready without a sign-off and links to certify", async () => {
-    vi.stubGlobal("fetch", mockServer(true));
+    vi.stubGlobal("fetch", withLineage(() => json(lineage([]))));
     wrap(<ReadinessCard />);
     expect(await screen.findByText("not ready yet")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId("ready-ledger")).toHaveTextContent("All 3 recorded calls verify."));
-    expect(screen.getByTestId("ready-signoff")).toHaveTextContent("No approved sign-off recorded.");
+    await waitFor(() => expect(screen.getByTestId("ready-signoff")).toHaveTextContent("No approved sign-off recorded."));
     expect(screen.getByTestId("ready-geometry")).toHaveTextContent("Geometry is in the project.");
   });
 });

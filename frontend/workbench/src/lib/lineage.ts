@@ -32,6 +32,8 @@ export interface FileNode {
   bytes: number | null;
   tree: boolean;
   madeBy: string | null;
+  /** The last run that wrote these bytes: `madeBy`, or a later one that arrived at them again. */
+  lastMadeBy: string | null;
   /** The version this one replaced at the same path. */
   replaces: string | null;
   usedBy: string[];
@@ -50,7 +52,10 @@ export interface RunNode {
   agent: string;
   receipt: string | null;
   used: string[];
+  /** Versions this run was the first to write. */
   wrote: string[];
+  /** Versions an earlier run wrote first and this one arrived at again. */
+  wroteAgain: string[];
   /** False when the capability does not declare what it reads; null when the entry predates that flag. */
   inputsDeclared: boolean | null;
 }
@@ -63,6 +68,10 @@ export interface SignoffNode {
   role: string;
   time: string | null;
   signature: string | null;
+  /** The path or name the reviewer signed under. */
+  subject: string;
+  /** The ledger the sign-off is recorded in. */
+  ledger: string;
   used: string[];
 }
 
@@ -109,6 +118,7 @@ export function indexLineage(doc: Lineage): LineageIndex {
       bytes: n["fm:bytes"] ?? null,
       tree: n["fm:tree"] === true,
       madeBy: n.wasGeneratedBy ?? null,
+      lastMadeBy: n.writtenAgainBy?.at(-1) ?? n.wasGeneratedBy ?? null,
       replaces: n.wasRevisionOf ?? null,
       usedBy: [],
       signoffs: [],
@@ -130,6 +140,7 @@ export function indexLineage(doc: Lineage): LineageIndex {
         receipt: n["fm:receiptSha256"] ?? null,
         used: n.used ?? [],
         wrote: [],
+        wroteAgain: [],
         inputsDeclared: n["fm:inputsDeclared"] ?? null,
       });
     } else if (hasType(n, "fm:Signoff")) {
@@ -141,8 +152,16 @@ export function indexLineage(doc: Lineage): LineageIndex {
         role: (agent?.["fm:role"] ?? "").toLowerCase().replace(/_/g, " "),
         time: n.endedAtTime ?? null,
         signature: n["fm:trustReceiptSha256"] ?? null,
+        subject: n["fm:subject"] ?? "",
+        ledger: n["fm:ledger"] ?? "",
         used: n.used ?? [],
       });
+    }
+  }
+  for (const n of graph) {
+    for (const id of n.writtenAgainBy ?? []) {
+      const run = nodes.get(id);
+      if (run?.type === "run") run.wroteAgain.push(n["@id"]);
     }
   }
   for (const n of nodes.values()) {
@@ -317,7 +336,7 @@ function updatedOnTheWay(ix: LineageIndex, f: FileNode, trail: ReadonlySet<strin
     const run = ix.nodes.get(id);
     return (
       run?.type === "run" &&
-      run.wrote.some((w) => {
+      [...run.wrote, ...run.wroteAgain].some((w) => {
         const next = ix.nodes.get(w);
         return next?.type === "file" && next.id !== f.id && next.paths.some((p) => f.paths.includes(p));
       })
@@ -326,14 +345,47 @@ function updatedOnTheWay(ix: LineageIndex, f: FileNode, trail: ReadonlySet<strin
   return readers.length > 0 && readers.every(replaced);
 }
 
+const runOf = (ix: LineageIndex, id: string | null | undefined): RunNode | null => {
+  const n = id ? ix.nodes.get(id) : undefined;
+  return n?.type === "run" ? n : null;
+};
+
+/**
+ * The copy in the project of a part check that was run again with the same receipt. Checking an unchanged part writes
+ * new timings around the same result, so what rested on the old copy still holds. Only for part checks, whose receipt
+ * covers everything in the file but those timings.
+ */
+function checkedAgain(ix: LineageIndex, f: FileNode): FileNode | null {
+  const before = runOf(ix, f.lastMadeBy);
+  if (f.kind !== "part_check" || f.disk !== "replaced" || !before?.receipt) return null;
+  for (const path of f.paths) {
+    const now = resolveTarget(ix, path);
+    const again = runOf(ix, now?.lastMadeBy);
+    if (now?.disk === "on_disk" && again?.capability === before.capability && again.receipt === before.receipt) return now;
+  }
+  return null;
+}
+
+/** The last run that arrived at a file's content, where `earlier` names the first one that wrote it. */
+const lastEarlier = (n: GraphNode, ix: LineageIndex): string[] => {
+  if (n.type !== "file") return n.used;
+  const made = (checkedAgain(ix, n) ?? n).lastMadeBy;
+  return made ? [made] : [];
+};
+
 export interface Origin {
   runs: RunNode[];
   /** Every file version on the way back, without the traced one. */
   files: FileNode[];
-  /** Of those, the ones whose bytes are no longer the copy in the project, though a step on the trail relied on them. */
+  /**
+   * Files whose bytes are no longer the copy in the project, though the last run that arrived at this file, or at one
+   * it was made from, relied on them.
+   */
   outdated: FileNode[];
   /** Of those, earlier copies that the step that read them updated itself. */
   updated: FileNode[];
+  /** Of those, earlier copies that no longer matter: the step that read or wrote them ran again with the same result. */
+  repeated: FileNode[];
   /** Of those, the ones that could not be compared with the copy in the project (too large, or not listed). */
   notCompared: FileNode[];
   /** Of those, the ones no recorded run wrote: imported, edited outside FormaMech, or from before file hashes. */
@@ -342,17 +394,25 @@ export interface Origin {
   openEnded: RunNode[];
 }
 
+const isGone = (f: FileNode) => f.disk === "replaced" || f.disk === "changed_outside" || f.disk === "missing";
+
 /** What a person should know before relying on a file, from everything it was made from (never cut short). */
 export function originOf(ix: LineageIndex, focus: string): Origin {
   const { files, runs } = nodesOf(ix, walk(ix, focus, earlier).keys(), focus);
-  const trail = new Set(runs.map((r) => r.id));
-  const gone = files.filter((f) => f.disk === "replaced" || f.disk === "changed_outside" || f.disk === "missing");
-  const updated = gone.filter((f) => f.disk === "replaced" && updatedOnTheWay(ix, f, trail));
+  // The first run that wrote a version is its origin. Whether it still holds is a question for the last one: a part
+  // imported again from a new export of the same CAD file is the same part, made from the file of today.
+  const last = nodesOf(ix, walk(ix, focus, lastEarlier).keys(), focus);
+  const replacedOnTheWay = (f: FileNode, trail: readonly RunNode[]) =>
+    f.disk === "replaced" && updatedOnTheWay(ix, f, new Set(trail.map((r) => r.id)));
+  const gone = files.filter(isGone);
+  const updated = gone.filter((f) => replacedOnTheWay(f, runs));
+  const outdated = last.files.filter((f) => isGone(f) && !replacedOnTheWay(f, last.runs) && !checkedAgain(ix, f));
   return {
     runs,
     files,
-    outdated: gone.filter((f) => !updated.includes(f)),
+    outdated,
     updated,
+    repeated: gone.filter((f) => !updated.includes(f) && !outdated.includes(f)),
     notCompared: files.filter((f) => f.disk === "unknown"),
     noOrigin: files.filter((f) => f.madeBy === null),
     openEnded: runs.filter((r) => r.inputsDeclared === false || (r.inputsDeclared === null && r.used.length === 0)),
