@@ -36,12 +36,13 @@ from typing import Any, Final
 
 from piginot.certify.receipt import VerificationTier
 from piginot.contracts.canonical import canonical_json_bytes, strict_json_loads
+from piginot.contracts.jsonld import FORMAMECH_LD_DOMAIN
 from piginot.contracts.state_machine import ALLOWED_CLAIM_LEVELS
 from piginot.validation.contracts import ExperimentalValidationTier
 
 CREDIBILITY_PASSPORT_SCHEMA: Final = "formamech.credibility-passport-v1"
 CREDIBILITY_PASSPORT_JSONLD_CONTEXT: Final = (
-    "https://formamech.dev/schemas/credibility-passport/v1"
+    f"{FORMAMECH_LD_DOMAIN}credibility-passport/v1"
 )
 CREDIBILITY_PASSPORT_TYPE: Final = "FormaMechCredibilityPassport"
 NON_REGULATORY_DISCLAIMER: Final = (
