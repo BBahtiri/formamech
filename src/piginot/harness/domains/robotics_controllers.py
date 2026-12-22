@@ -359,17 +359,23 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
             float(v) for v in np.linalg.norm(trace.torques_n_mm[keep], axis=1)
         ]
         doc["points_shown"] = int(keep.size)
+        doc["input_path"] = str(args["input_path"])
+        doc["next_steps"] = ["robotics.contact_log_check"]
         return doc
 
     reg.register(
         CapabilitySpec(
             name="robotics.import_wrench_trace",
             domain=CapabilityDomain.ROBOTICS,
-            summary="Bring a contact-wrench log from MuJoCo, Newton or ROS 2 into the project.",
+            summary=(
+                "Bring a contact-wrench log from a robot test, MuJoCo, Newton or ROS 2 into the "
+                "project."
+            ),
             description=(
                 "Reads a CSV or JSON log with columns t, fx, fy, fz and optionally tx, ty, tz, converts "
                 "the torques to N mm, hashes the file, and returns the duration and the peak force and "
-                "torque with the force and torque magnitudes over time (thinned to 400 points)."
+                "torque with the force and torque magnitudes over time (thinned to 400 points). "
+                "robotics.contact_log_check then says whether the contact slipped or jammed."
             ),
             # A dimensionless factor, whatever its name ends in.
             units={"torque_unit_scale_to_n_mm": None},

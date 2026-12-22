@@ -216,6 +216,10 @@ export interface WrenchTrace {
   force_magnitude_n: number[];
   torque_magnitude_n_mm: number[];
   points_shown: number;
+  /** Where the log is in the project, for the slip and jam check (not in older results). */
+  input_path?: string;
+  has_position?: boolean;
+  has_commanded_position?: boolean;
 }
 
 /** Columns as CSV text: a header row, then one row per index; shorter columns leave blanks. */

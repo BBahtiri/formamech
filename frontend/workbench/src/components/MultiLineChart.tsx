@@ -19,11 +19,20 @@ export interface RefLine {
   color: string;
 }
 
-/** Several curves on shared linear axes, with labelled horizontal reference lines (limits). */
+/** A stretch of the x axis that stands out, such as when a contact slips. */
+export interface Band {
+  from: number;
+  to: number;
+  label: string;
+  color: string;
+}
+
+/** Several curves on shared linear axes, with labelled horizontal reference lines (limits) and shaded stretches. */
 export function MultiLineChart({
   x,
   series,
   refs = [],
+  bands = [],
   xLabel,
   yLabel,
   ariaLabel,
@@ -31,6 +40,7 @@ export function MultiLineChart({
   x: number[];
   series: Series[];
   refs?: RefLine[];
+  bands?: Band[];
   xLabel: string;
   yLabel: string;
   ariaLabel: string;
@@ -48,6 +58,21 @@ export function MultiLineChart({
   return (
     <figure style={{ margin: 0 }}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={ariaLabel} style={{ width: "100%", maxWidth: 720, height: "auto" }}>
+        {bands.map((b) => (
+          <g key={`${b.label}${b.from}`}>
+            <rect
+              x={sx(b.from)}
+              y={M.t}
+              width={Math.max(2, sx(b.to) - sx(b.from))}
+              height={H - M.b - M.t}
+              fill={b.color}
+              fillOpacity={0.18}
+            />
+            <text x={sx(b.from) + 4} y={M.t + 12} fontSize="12" fill={b.color}>
+              {b.label}
+            </text>
+          </g>
+        ))}
         {yt.map((v) => (
           <g key={`y${v}`}>
             <line x1={M.l} x2={W - M.r} y1={sy(v)} y2={sy(v)} stroke="var(--hairline)" />

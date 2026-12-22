@@ -13,6 +13,7 @@ import {
   viewBounds,
 } from "../lib/robotics";
 import { MultiLineChart } from "./MultiLineChart";
+import { RobotStepLink } from "./RobotStepLink";
 import { Outcome } from "./SafetyExplorer";
 
 export const isMpcResult = (r: unknown): r is MpcResult =>
@@ -393,7 +394,7 @@ export function SlipView({ sweep }: { sweep: SlipSweep }) {
 }
 
 /** An imported simulator log: how hard the contact pushed, and for how long. */
-export function WrenchTraceView({ trace }: { trace: WrenchTrace }) {
+export function WrenchTraceView({ trace, onUse }: { trace: WrenchTrace; onUse?: () => void }) {
   return (
     <Card featured>
       <div className="stack">
@@ -434,8 +435,15 @@ export function WrenchTraceView({ trace }: { trace: WrenchTrace }) {
           yLabel="Torque (N mm)"
           series={[{ label: "Torque magnitude", y: trace.torque_magnitude_n_mm, color: "var(--chart-3)" }]}
         />
+        <p>
+          Next:{" "}
+          <RobotStepLink capability="robotics.contact_log_check" {...(onUse ? { onClick: onUse } : {})}>
+            check this log for slip and jams
+          </RobotStepLink>
+          {trace.has_commanded_position ? "" : ". It has no commanded position (x_cmd, y_cmd, z_cmd), so only slip can be told for sure"}.
+        </p>
         <p className="muted">
-          The peak is the load a simulator saw. Use it to check a design against the loads it will meet, for
+          The peak is the load the contact saw. Use it to check a design against the loads it will meet, for
           example the force limit you give the MuJoCo and ROS 2 exports on the Deliver page.
         </p>
       </div>

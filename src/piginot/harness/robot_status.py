@@ -164,6 +164,25 @@ def _node(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     return None, f"{tested}, in {r['output_dir']}"
 
 
+def _contact_log(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    slip, jam = r["slip"], r["jam"]
+    if r["verdict"] == "slip_unclear":
+        return False, (
+            f"sideways force up to {_num(slip['friction_shown'], 2)} times the press, more than "
+            f"friction {_num(slip['friction_mu'], 2)} allows on one surface"
+        )
+    slips = slip["event_count"] if slip["one_surface"] else 0
+    if r["verdict"] != "clear":
+        found = [
+            f"{what} {'once' if n == 1 else f'{n} times'}"
+            for what, n in (("slipped", slips), ("jammed", jam["jam_count"]))
+            if n
+        ]
+        return False, " and ".join(found)
+    text = f"no slip in {_num(r['contact']['contact_s'])} s of contact"
+    return True, text + (", no jam" if jam["checked"] else "; jams not checked")
+
+
 @dataclass(frozen=True, slots=True)
 class FlowStep:
     """One step of bringing a robot from its file to hardware."""
@@ -272,6 +291,13 @@ FLOW: Final[tuple[FlowStep, ...]] = (
         "ROS 2 safety node",
         "Do you want the limits guarded on the robot?",
         _node,
+    ),
+    FlowStep(
+        "robotics.contact_log_check",
+        "Contact log from a test",
+        "Did the contact slip or jam in the test?",
+        _contact_log,
+        optional=True,
     ),
 )
 

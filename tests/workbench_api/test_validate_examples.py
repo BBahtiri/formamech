@@ -108,5 +108,13 @@ def test_wrench_trace_example_imports(client: TestClient) -> None:
     out = _invoke(client, "robotics.import_wrench_trace", {"input_path": path})
     assert out["ok"] is True
     result = out["result"]
-    assert result["sample_count"] == 120  # type: ignore[index]
+    assert result["sample_count"] == 240  # type: ignore[index]
     assert result["peak_force_n"] > 2.0  # type: ignore[index]
+    # The next step finds the slip and the jam the example was made with.
+    out = _invoke(client, "robotics.contact_log_check", {"input_path": path})
+    assert out["ok"] is True
+    result = out["result"]
+    assert result["verdict"] == "slip_and_jam"  # type: ignore[index]
+    assert result["slip"]["event_count"] == 1  # type: ignore[index]
+    assert result["jam"]["jam_count"] == 1  # type: ignore[index]
+    assert result["robot"] is None  # type: ignore[index]

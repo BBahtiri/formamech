@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { CapabilityTool } from "../components/CapabilityTool";
+import { ContactLogSteps } from "../components/ContactLogSteps";
 import {
   ArmView,
   MpcView,
@@ -9,9 +10,7 @@ import {
   isArmRun,
   isCoupledRollout,
   isMpcResult,
-  WrenchTraceView,
   isSlipSweep,
-  isWrenchTrace,
 } from "../components/ControllerResults";
 import {
   RobotGripView,
@@ -55,7 +54,7 @@ const CONTROLLERS = [
     detail: "A soft finger notices its material changing, measures itself again and re-qualifies its safety filter.",
   },
   { id: "cosim", label: "Co-simulate (Newton)", detail: "Press a tool into an elastic object with the reaction fed back." },
-  { id: "import", label: "Import a simulator log", detail: "Bring contact forces from MuJoCo, Newton or ROS 2 into the project." },
+  { id: "import", label: "Check a contact log", detail: "Did the contact slip or the tool jam? Read it off a force log from a robot test, MuJoCo, Newton or ROS 2." },
 ] as const;
 
 type ControllerId = (typeof CONTROLLERS)[number]["id"];
@@ -224,23 +223,7 @@ function Controllers() {
         />
       ) : null}
 
-      {id === "import" ? (
-        <CapabilityTool
-          capability="robotics.import_wrench_trace"
-          title="Import a contact-wrench log"
-          intro={
-            <>
-              A CSV or JSON file with the columns t, fx, fy, fz and optionally tx, ty, tz, as logged by MuJoCo, Newton,
-              Genesis or ROS 2. Forces are in N. Torques are converted to N mm, so tell it the log&apos;s unit: the default
-              multiplier of 1000 is for N m. The file is hashed, so the log you analysed can be told apart later.
-            </>
-          }
-          example={{ kind: "wrench_trace", field: "input_path" }}
-          initial={{ source_simulator: "mujoco", body_name: "end_effector", torque_unit_scale_to_n_mm: 1000 }}
-          runLabel="Import the log"
-          view={(r) => (isWrenchTrace(r) ? <WrenchTraceView trace={r} /> : null)}
-        />
-      ) : null}
+      {id === "import" ? <ContactLogSteps /> : null}
       </Tabs>
     </section>
   );

@@ -29,7 +29,8 @@ Use this skill whenever an engineering task requires 2D/3D CAD import, finite-st
 2. Mounting a part (`robotics.mount_part_on_robot`) or fitting the drives (`robotics.identify_joint_drives`) changes the robot, so runs made before it are out of date. Do these first, then the pose, motion, standing or walking, motor heat and exports.
 3. To put the safety filter on the robot, run `control.robot_mpc_track` with `filter_type: "fast"` and the floor, sphere and payload range of the real cell, then `export.ros2_robot_safety_package`: the node runs the filter that run tested. Change limits, margin or rate in the run, not in the export.
 4. For soft fingers, mesh the fingertip and set its design brief, run `robotics.fingertip_pad` once for the object's radius, friction and largest squeeze, then `robotics.robot_grasp_check` with `own_fingertip: true` for each pose or object. Take the squeeze from `tactile.pads_hold_from`: `holds` and `min_grasp_force_n` come from friction at a point and are too small for a soft pad.
-5. Check a longer sequence with `discover.check_plan` before running it.
+5. After a test, run `robotics.contact_log_check` on the force log. `slip_unclear` means that friction on one surface cannot explain the log: ask for the friction and the contact axis, or treat it as several contacts. Set `jam_behind_mm` to the tolerance of the task, and `own_fingertip: true` for a finger with a measured fingertip.
+6. Check a longer sequence with `discover.check_plan` before running it.
 
 ## Resource & Epistemic Safety Guards (CloakFEM Circuit-Breaker)
 
