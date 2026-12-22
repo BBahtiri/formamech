@@ -23,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.part_brief import _MATERIAL, _workspace
 from piginot.harness.registry import CapabilityRegistry
@@ -1369,6 +1370,7 @@ def _register(reg: CapabilityRegistry) -> None:
                     f"cases[{i}]: say how the part was held, or save a design brief first"
                 )
             path = ctx.resolve_path(str(case["readings_path"]))
+            ctx.record_input(path, ArtifactKind.SENSOR_READINGS)
             obs = read_sensor_file(path)
             loads = _known_loads(
                 case.get("loads"), brief, float(case.get("load_scale", 1.0)), mesh

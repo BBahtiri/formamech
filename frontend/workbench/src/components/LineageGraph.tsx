@@ -268,7 +268,8 @@ function Findings({ focus, ix, direction, goto }: { focus: FileNode; ix: Lineage
   const origin = originOf(ix, focus.id);
   const uses = usesOf(ix, focus);
   const back = direction !== "used_in";
-  const allHere = origin.files.length > 0 && origin.files.every((n) => n.disk === "on_disk");
+  const allHere =
+    origin.files.length > 0 && origin.files.every((n) => n.disk === "on_disk" || origin.updated.includes(n));
   const row = (tone: Tone, badge: string, text: string, nodes: readonly GraphNode[] = []) => (
     <li key={badge} className="row" style={{ gap: 8 }}>
       <StatusBadge tone={tone}>{badge}</StatusBadge>
@@ -309,7 +310,14 @@ function Findings({ focus, ix, direction, goto }: { focus: FileNode; ix: Lineage
                 origin.outdated,
               )
             : allHere
-              ? row("ok", "inputs unchanged", "Every recorded file it was made from is still the copy in the project.")
+              ? origin.updated.length === 0
+                ? row("ok", "inputs unchanged", "Every recorded file it was made from is still the copy in the project.")
+                : row(
+                    "ok",
+                    "inputs unchanged",
+                    "Every recorded file it was made from is still the copy in the project, or was updated by a step on the way:",
+                    origin.updated,
+                  )
               : null}
         {back && origin.openEnded.length > 0
           ? row("unverified", "trail may be incomplete", "Not recorded which files these runs read:", origin.openEnded)

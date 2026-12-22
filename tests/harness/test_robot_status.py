@@ -164,6 +164,27 @@ def test_a_run_is_done_with_its_answer_until_the_robot_changes(
     assert "out of date" in offered[0]["why"]
 
 
+def test_a_changed_part_is_named_once_with_its_mesh(
+    arm: FormaMechAgentHarness, tmp_path: Path
+) -> None:
+    box = {"template": "box", "mesh_size_mm": 9.0}
+    _ok(arm, "cad.generate_sample_3d", box)
+    step = "export.robot_model"
+    _ok(arm, "robotics.mount_part_on_robot", {"density_kg_m3": 2700.0})
+    _ok(arm, step, {"output_dir": "out"})
+    assert _steps(arm)[step]["state"] == "done"
+
+    mesh = tmp_path / "study_3d/geometry_3d/mesh_3d.json"
+    before = mesh.read_text(encoding="utf-8")
+    mesh.write_text(before + "\n", encoding="utf-8")
+    assert _steps(arm)[step]["detail"] == (
+        "the study_3d/geometry_3d/mesh_3d.json changed since"
+    )
+    preview = tmp_path / "study_3d/geometry_3d/preview_3d.json"
+    preview.write_text(preview.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert _steps(arm)[step]["detail"] == "the meshed part changed since"
+
+
 def test_a_move_that_stops_short_is_a_check(arm: FormaMechAgentHarness) -> None:
     far = {**SWING, "target_joint_positions": [60, 45, -100, 0, -35, 0], "steps": 5}
     _ok(arm, "control.robot_mpc_track", far)

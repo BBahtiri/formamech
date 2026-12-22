@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
@@ -266,7 +267,12 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
         )
         out_step = ctx.resolve_path(str(args["output_step"]))
         params = {str(k): float(v) for k, v in dict(args.get("parameters", {})).items()}
-        res = conn.generate_step(str(args["model_ref"]), params, out_step)
+        model_ref = str(args["model_ref"])
+        # A CadQuery script or FreeCAD file, when the connector takes one from the project.
+        script = Path(model_ref).resolve()
+        if script.is_file() and script.is_relative_to(ctx.workspace_root):
+            ctx.record_input(script)
+        res = conn.generate_step(model_ref, params, out_step)
         ctx.record_artifact(out_step)
         ctx.set_receipt(res.step_sha256)
         return {**res.document(), "step_path": ctx.relative_path(out_step)}

@@ -171,7 +171,12 @@ def generate_bushing_into(
     (ws.geometry_dir / BUSHING_FILE).write_text(
         json.dumps(doc, indent=2), encoding="utf-8"
     )
-    for p in (ws.mesh_path, ws.preview_path, ws.geometry_dir / BUSHING_FILE):
+    for p in (
+        ws.mesh_path,
+        ws.preview_path,
+        ws.state_path,
+        ws.geometry_dir / BUSHING_FILE,
+    ):
         ctx.record_artifact(p)
     ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
     return {
@@ -187,6 +192,15 @@ def generate_bushing_into(
             "inner_sleeve": f"{drive_mm:g} mm along {drive_axis}",
         },
     }
+
+
+def _recorded_bushing(ctx: HarnessContext, file: Path) -> dict[str, Any] | None:
+    """What cad.generate_bushing_3d wrote beside the part, or ``None`` when it is another part."""
+    if not file.is_file():
+        return None
+    ctx.record_input(file)
+    doc: dict[str, Any] = json.loads(file.read_text(encoding="utf-8"))
+    return doc
 
 
 def _load_points(
@@ -309,11 +323,7 @@ def _register(reg: CapabilityRegistry) -> None:
             bushing_doc = ws.geometry_dir / BUSHING_FILE
             preview = ws.load_preview()
             current_id = None if preview is None else preview.get("geometry_id")
-            recorded = (
-                json.loads(bushing_doc.read_text(encoding="utf-8"))
-                if bushing_doc.is_file()
-                else None
-            )
+            recorded = _recorded_bushing(ctx, bushing_doc)
             if current_id is None:
                 # An empty project: build the default bushing so the card has a geometry.
                 generate_bushing_into(ctx, ws, {})
@@ -701,6 +711,8 @@ def _design(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         raise ValueError("each compound may be listed once")
     compounds = []
     for name in names:
+        # What an earlier search worked out for this compound, if there was one.
+        ctx.record_input(cache / f"{name}.json")
         if name == "project":
             compounds.append(
                 compound_from_flagship(
@@ -839,11 +851,7 @@ def _adopt_design(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, 
     preview = ws.load_preview()
     bushing_doc = ws.geometry_dir / BUSHING_FILE
     if preview is not None and preview.get("geometry_id") is not None:
-        recorded = (
-            json.loads(bushing_doc.read_text(encoding="utf-8"))
-            if bushing_doc.is_file()
-            else None
-        )
+        recorded = _recorded_bushing(ctx, bushing_doc)
         if recorded is None or recorded.get("geometry_id") != preview.get(
             "geometry_id"
         ):

@@ -15,6 +15,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
@@ -33,6 +34,14 @@ _TIME_SHARE = 0.85
 def _slug(text: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_\-]+", "-", text).strip("-")
     return cleaned or "candidate"
+
+
+def candidate_workspace(args: Mapping[str, Any]) -> str:
+    """The workspace design.adopt_candidate_3d takes a candidate into, as a project path."""
+    raw = args.get("target_workspace_dir")
+    if isinstance(raw, str) and raw.strip():
+        return raw
+    return f"study_3d_{_slug(str(args['candidate_id']))}"
 
 
 def _workspace(ctx: HarnessContext, args: Mapping[str, Any]) -> Any:
@@ -223,6 +232,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         path = ctx.resolve_path(raw)
         if not path.is_file():
             raise FileNotFoundError(f"STEP file not found in the workspace: {raw}")
+        ctx.record_input(path, ArtifactKind.CAD_FILE)
         cid = f"step-{_slug(path.stem)}"
         n = 2
         while cid in taken:
@@ -381,13 +391,8 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
             "the ranking holds no selectors, so the brief cannot be carried over"
         )
 
-    target_raw = args.get("target_workspace_dir")
-    target = ctx.resolve_path(
-        str(target_raw)
-        if isinstance(target_raw, str) and target_raw.strip()
-        else f"study_3d_{_slug(cid)}"
-    )
-    ws = Workbench3DWorkspace(target)
+    ctx.record_input(step, ArtifactKind.CAD_FILE)
+    ws = Workbench3DWorkspace(ctx.resolve_path(candidate_workspace(args)))
     ws.import_step_path(step, mesh_size_mm=float(doc["mesh_size_mm"]))
     preview = ws.load_preview()
     mesh = ws.load_mesh()

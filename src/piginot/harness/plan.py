@@ -9,6 +9,8 @@ and the files already in the project, and reports, without solving anything:
 * for each input, whether it is ``present`` in the project, ``planned`` by an
   earlier step, ``stale`` (made for another geometry, or by a step before the
   plan replaced the part), or ``missing``, with the capabilities that make it;
+* the files a step also reads when they are there (``also_reads``), which never
+  block it;
 * the FEM solves each step will spend and whether the session budget covers
   the plan up to that step;
 * steps whose capability declares no inputs and outputs, which are reported as
@@ -32,6 +34,7 @@ from piginot.harness.artifacts import (
     ArtifactKind,
     ArtifactNeed,
     ArtifactOutput,
+    ProjectAt,
     beside_robot,
     producers_of,
 )
@@ -67,6 +70,9 @@ class _PlanState:
         raw = args.get("robot") or self.session.get(_ROBOT_KEY)
         return _rel(str(raw)) if raw else None
 
+    def project(self, args: Mapping[str, Any]) -> ProjectAt:
+        return ProjectAt(self.root, self.workspace, self.robot(args), self.session)
+
 
 def _rel(path: str) -> str:
     return Path(path.strip().replace("\\", "/")).as_posix().strip("/") or "."
@@ -95,16 +101,16 @@ def _need_path(
         return _join(base, info.marker) if info.marker else base
     robot = state.robot(args)
     if need.find is not None:
-        found = need.find(args, state.root, robot)
+        found = need.find(args, state.project(args))
         return None if found is None else _rel(found)
+    current = None if info.session_key is None else state.session.get(info.session_key)
+    if current:
+        return _join(_rel(current), info.marker) if info.marker else _rel(current)
     if info.workspace_file is not None:
         return _join(state.workspace, info.workspace_file)
     if info.project_file is not None:
         return info.project_file
     if info.session_key is not None:
-        current = state.session.get(info.session_key)
-        if current:
-            return _join(_rel(current), info.marker) if info.marker else _rel(current)
         return None
     if info.beside_robot is not None and robot is not None:
         return beside_robot(robot, info.beside_robot)
@@ -116,13 +122,12 @@ def _output_path(
 ) -> str | None:
     """Project-relative path the step will write, or None if only the run can tell."""
     info = KIND_INFO[out.kind]
-    workspace = state.workspace
     raw = None if out.path_arg is None else args.get(out.path_arg)
     robot = state.robot(args)
     if isinstance(raw, str) and raw.strip():
         base = _rel(raw)
     elif out.find is not None:
-        found = out.find(args, state.root, robot)
+        found = out.find(args, state.project(args))
         return None if found is None else _rel(found)
     elif out.default_path is not None:
         base = out.default_path
@@ -133,11 +138,9 @@ def _output_path(
     elif out.kind is ArtifactKind.ROBOT:
         return robot
     elif info.workspace_file is not None:
-        ws_raw = None if out.workspace_arg is None else args.get(out.workspace_arg)
-        ws = _rel(ws_raw) if isinstance(ws_raw, str) and ws_raw.strip() else workspace
-        return _join(ws, info.workspace_file)
+        return _join(state.workspace, info.workspace_file)
     else:
-        base = workspace
+        base = state.workspace
     return _join(base, info.marker) if info.marker else base
 
 
@@ -280,6 +283,7 @@ def _apply_outputs(
         if out.kind is ArtifactKind.PART_MESH:
             # A new part makes everything set up for the old geometry stale.
             ws = path.rsplit("/geometry_3d/", 1)[0] if "/geometry_3d/" in path else "."
+            state.workspace = ws  # Later steps go on with the part just made.
             for info in KIND_INFO.values():
                 if info.follows_geometry and info.workspace_file is not None:
                     outdate(_join(ws, info.workspace_file))
@@ -293,7 +297,7 @@ def _apply_outputs(
         state.planned[path] = index
         state.stale.pop(path, None)
         info = KIND_INFO[out.kind]
-        if info.session_key is not None:
+        if info.session_key is not None and out.current:
             folder = path.rsplit("/", 1)[0] if info.marker else path
             state.session[info.session_key] = folder
         rows.append({"kind": out.kind.value, "label": info.label, "path": path})
@@ -388,15 +392,19 @@ def check_plan(
             report["produces"] = []
             unchecked = True
             continue
-        need_rows = [
-            row
-            for n in (spec.needs or ())
-            if n.applies(args)
-            for row in (_check_need(reg, n, args, state),)
+        need_rows: list[dict[str, Any]] = []
+        side_rows: list[dict[str, Any]] = []
+        for n in spec.needs or ():
+            if not n.applies(args, state.project(args)):
+                continue
+            row = _check_need(reg, n, args, state)
             # A file the step can do without is only listed when it is there.
-            if not (n.if_present and row["status"] == "missing")
-        ]
+            if row["status"] == "missing" and (n.if_present or n.side_input):
+                continue
+            (side_rows if n.side_input else need_rows).append(row)
         report["needs"] = need_rows
+        if side_rows:
+            report["also_reads"] = side_rows
         missing = [r for r in need_rows if r["status"] in ("missing", "stale")]
         for row in missing:
             makers = [m for m in row["made_by"] if m != name]
@@ -432,6 +440,27 @@ def check_plan(
     }
 
 
+def files_looked_into(report: Mapping[str, Any]) -> list[str]:
+    """The project files a plan check read to say whether they still fit.
+
+    A brief is compared with the part and its loads, a run or a filter with the
+    robot; the other files are only checked for being there, but the verdict holds
+    for the ones that were.
+    """
+    out: dict[str, None] = {}
+    for step in report["steps"]:
+        for row in (*step.get("needs", ()), *step.get("also_reads", ())):
+            path = row.get("path")
+            if row["status"] not in ("present", "stale") or not path:
+                continue
+            out[str(path)] = None
+            if row["kind"] == ArtifactKind.DESIGN_BRIEF.value:
+                for kind in (ArtifactKind.PART_MESH, ArtifactKind.LOADS_AND_SUPPORTS):
+                    name = KIND_INFO[kind].workspace_file
+                    out[_join(str(step["workspace_dir"]), str(name))] = None
+    return list(out)
+
+
 def missing_inputs(
     reg: CapabilityRegistry,
     spec: CapabilitySpec,
@@ -449,7 +478,7 @@ def missing_inputs(
     rows = [
         _check_need(reg, n, args, state)
         for n in (spec.needs or ())
-        if n.applies(args) and not n.if_present
+        if not (n.if_present or n.side_input) and n.applies(args, state.project(args))
     ]
     return [r for r in rows if r["status"] in ("missing", "stale")]
 
@@ -478,6 +507,7 @@ def check_step(
         "ready": step.get("status") == "ready",
         "workspace_dir": step.get("workspace_dir"),
         "needs": step.get("needs", []),
+        "also_reads": step.get("also_reads", []),
         "produces": step.get("produces", []),
         "problems": report["problems"],
     }
@@ -489,5 +519,6 @@ __all__ = (
     "SolveEstimator",
     "check_plan",
     "check_step",
+    "files_looked_into",
     "missing_inputs",
 )

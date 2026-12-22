@@ -3,7 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Envelope, PlanCheck } from "../api/types";
-import { PlanPreview } from "../components/PlanCheck";
+import { PlanPreview, StepInputsView } from "../components/PlanCheck";
 import { ResultView, outcomeLabel } from "../pages/ResultView";
 
 const PLAN: PlanCheck = {
@@ -113,6 +113,27 @@ describe("plan check", () => {
     expect(within(block).getByText("in the project")).toBeTruthy();
     expect(within(block).getByText("missing")).toBeTruthy();
     expect(within(block).getByText(/Writes: part check/)).toBeTruthy();
+    expect(within(block).queryByText(/Also reads/)).toBeNull();
+  });
+
+  it("names the files a run also reads without calling them missing", () => {
+    const also = { status: "present" as const, path: "p", made_by: [] };
+    const inputs = {
+      ready: true,
+      workspace_dir: null,
+      needs: [],
+      also_reads: [
+        { ...also, kind: "loads_and_supports", label: "set of loads and supports" },
+        { ...also, kind: "design_brief", label: "design brief", status: "stale" as const },
+      ],
+      produces: [],
+      problems: [],
+    };
+    const { rerender } = render(<StepInputsView inputs={inputs} />);
+    expect(screen.getByText("Nothing it cannot run without.")).toBeTruthy();
+    expect(screen.getByText("Also reads: set of loads and supports, design brief (out of date).")).toBeTruthy();
+    rerender(<StepInputsView inputs={{ ...inputs, also_reads: [] }} />);
+    expect(screen.getByText("Nothing from the project.")).toBeTruthy();
   });
 
   it("keeps a dry run without an inputs block as passed", () => {

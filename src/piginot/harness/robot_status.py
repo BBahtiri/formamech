@@ -350,14 +350,13 @@ def _changed_since(view: ProjectView, entry: Mapping[str, Any]) -> list[str]:
         r["path"]: r.get("sha256")
         for r in hash_project_paths(view.root, [(r["path"], None) for r in read])
     }
-    out: list[str] = []
-    for row in read:
-        if now.get(row["path"]) != row.get("sha256"):
-            kind = row.get("kind")
-            label = KIND_INFO[ArtifactKind(kind)].label if kind else str(row["path"])
-            if label not in out:
-                out.append(label)
-    return out
+    changed = [r for r in read if now.get(r["path"]) != r.get("sha256")]
+    labels = [
+        KIND_INFO[ArtifactKind(r["kind"])].label for r in changed if r.get("kind")
+    ]
+    # A file without a kind belongs to one that has one (a mesh to its part), so it is
+    # only named when it changed on its own.
+    return list(dict.fromkeys(labels or [str(r["path"]) for r in changed]))
 
 
 def _run_state(

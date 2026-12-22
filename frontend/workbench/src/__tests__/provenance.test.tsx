@@ -160,6 +160,37 @@ describe("reading the PROV graph", () => {
     expect(originOf(old, file("b")).openEnded.map((r) => r.id)).toEqual([run(4)]);
   });
 
+  it("does not call an input changed when the step that read it updated it itself", () => {
+    // The brief (#2) reads the loads 6 and writes them back as 7, which the check (#3) reads.
+    const loads = "s/state_3d.json";
+    const kind = { "fm:kind": "loads_and_supports" };
+    const doc = (onDisk: string, alsoReads: string[] = []): Lineage => ({
+      ...DOC,
+      files: [row(loads, [sha("7"), sha("6")], sha(onDisk), "current"), ...DOC.files],
+      jsonld: {
+        ...DOC.jsonld,
+        "@graph": [
+          entity("6", loads, "set of loads and supports", { ...kind, wasGeneratedBy: run(1) }),
+          entity("7", loads, "set of loads and supports", { ...kind, wasGeneratedBy: run(2), wasRevisionOf: file("6") }),
+          ...DOC.jsonld["@graph"].map((n) =>
+            n["@id"] === run(2)
+              ? { ...n, used: [file("6")] }
+              : n["@id"] === run(3)
+                ? { ...n, used: [file("7"), file("d"), ...alsoReads] }
+                : n,
+          ),
+        ],
+      },
+    });
+    const origin = (d: Lineage) => originOf(indexLineage(d), file("c"));
+    expect(origin(doc("7")).outdated).toEqual([]);
+    expect(origin(doc("7")).updated.map((f) => f.id)).toEqual([file("6")]);
+    // Replaced again after the check: the copy the check read is the one that counts.
+    expect(origin(doc("0")).outdated.map((f) => f.id)).toEqual([file("7")]);
+    // A step that read the first copy and did not replace it does rest on it.
+    expect(origin(doc("7", [file("6")])).outdated.map((f) => f.id)).toEqual([file("6")]);
+  });
+
   it("follows a file forward, leaving out runs that only read it", () => {
     const t = traceFrom(ix, file("a"), "used_in");
     expect(new Set(t.nodes.map((n) => n.id))).toEqual(

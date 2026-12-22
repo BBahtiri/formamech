@@ -904,6 +904,7 @@ def _register_fit(reg: CapabilityRegistry) -> None:
         simulated = bool(truth_rel) or bool(log.note)
         truth: dict[str, MotorThermal] = {}
         if truth_rel and ctx.resolve_path(str(truth_rel)).is_file():
+            ctx.record_input(str(truth_rel))
             text = ctx.resolve_path(str(truth_rel)).read_text(encoding="utf-8")
             truth = {m.joint: m for m in motors_from_document(json.loads(text))}
         if simulated:
