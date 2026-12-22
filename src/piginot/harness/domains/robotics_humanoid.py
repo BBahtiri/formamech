@@ -135,7 +135,9 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                 "stood are kept as robots/<name>.run.csv for robotics.motor_heat, which says how "
                 "long the motors can keep it up. Try it on the built-in "
                 "demo_biped_12dof, or a G1 or H1 imported with fix_floating_base. Takes a few "
-                "seconds; real_time in each run says how its steps compare with real time."
+                "seconds; real_time in each run says how its steps compare with real time. With "
+                "the optional extra realtime the steps run compiled and their work fits in 2 ms; "
+                "the first such run on a computer takes about half a minute longer."
             ),
             input_schema={
                 "type": "object",
@@ -347,7 +349,9 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 "that got there are kept as robots/<name>.run.csv for robotics.motor_heat, which "
                 "says how long the motors can keep walking. Try it on "
                 "demo_biped_12dof or a G1 or H1 imported with fix_floating_base. Takes a few "
-                "seconds; real_time says how the steps compare with real time."
+                "seconds; real_time says how the steps compare with real time. With the optional "
+                "extra realtime the steps run compiled and their work fits in 2 ms; the first such "
+                "run on a computer takes about half a minute longer."
             ),
             input_schema={
                 "type": "object",
