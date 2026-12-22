@@ -62,6 +62,8 @@ from piginot.robotics.rigid_body import (
 from piginot.robotics.robot_model import RobotModel
 
 FloatArray = NDArray[np.float64]
+JointTrace = list[tuple[float, FloatArray, FloatArray]]
+"""Time (s), joint positions and drive torques (SI) of every step of a run, joints only."""
 
 CONTACT_GAP_M: Final = 2.0e-3
 """A point higher than this above the floor is off the floor: no planned force, not in the polygon."""
@@ -537,8 +539,13 @@ def simulate_stand(
     hold_kd: float = HOLD_KD,
     drive_kd: float = DRIVE_KD,
     gains: BalanceGains = BalanceGains(),
+    joint_trace: JointTrace | None = None,
 ) -> dict[str, Any]:
-    """Run one controller on ``plant`` from ``q0`` and return its time series and verdict."""
+    """Run one controller on ``plant`` from ``q0`` and return its time series and verdict.
+
+    With ``joint_trace`` (a list), every step appends the time, the joints' positions and the
+    torques their drives applied.
+    """
     tree, points, ground = plant.tree, plant.points, plant.ground
     n = tree.n
     q = torch.as_tensor(np.asarray(q0, dtype=np.float64), dtype=DTYPE).clone()
@@ -640,6 +647,8 @@ def simulate_stand(
         util = float(np.max(np.abs(applied.numpy()[6:]) / effort_act))
 
         qn = q.numpy()
+        if joint_trace is not None:
+            joint_trace.append((t + dt_s, qn[6:].copy(), applied.numpy()[6:].copy()))
         com, jcom_next, _ = com_and_jacobian(tree, q)
         com_now = (com, jcom_next)
         com_n = com.numpy()
@@ -933,6 +942,7 @@ def stand_run(
     mujoco_check: bool = False,
     fall: FallLimits = _DEFAULT_FALL,
     sole: Mapping[str, Any] | None = None,
+    joint_trace: JointTrace | None = None,
 ) -> dict[str, Any]:
     """Stand ``model`` (its base pinned, as imported) on the floor with the balance controller.
 
@@ -941,7 +951,8 @@ def stand_run(
     ``compare_stiff_hold`` the stiff-hold baseline runs from the same start; with
     ``mujoco_check`` the balance controller also runs with MuJoCo as the plant. ``sole`` (a
     :func:`~piginot.robotics.soft_sole.sole_pad_law` report) makes each point's floor spring the
-    sole pad's, linearised at the standing load.
+    sole pad's, linearised at the standing load. ``joint_trace`` (a list) receives the balance
+    run's joint positions and torques at every step.
     """
     from piginot.robotics.robot_runs import to_display
 
@@ -988,7 +999,9 @@ def stand_run(
     }
     t0 = time.perf_counter()
     native = NativeContactPlant(tree, points, ground)
-    balance = simulate_stand(native, q0, controller="balance", **common)
+    balance = simulate_stand(
+        native, q0, controller="balance", joint_trace=joint_trace, **common
+    )
     doc: dict[str, Any] = {
         "schema": STAND_SCHEMA,
         "robot": model.name,
@@ -1115,6 +1128,7 @@ __all__ = (
     "BalanceGains",
     "BalanceStep",
     "FreeRobot",
+    "JointTrace",
     "free_robot",
     "MotionReference",
     "Push",

@@ -12,7 +12,7 @@ from piginot.identify.contracts import ObservationError
 from piginot.identify.joint_drives import (
     DriveFitConfig,
     _fit_compliance,
-    _folds,
+    contiguous_folds,
     identified_drives,
     identify_joint_drives,
     joint_log_csv,
@@ -136,7 +136,7 @@ def test_fits_a_two_stage_transmission_and_prefers_the_simplest() -> None:
     _, delta, ddot = _deflection(two_sided=True)
     y = _two_stage(delta, ddot)
     chosen, _, fits, unsupported, unphysical = _fit_compliance(
-        delta, ddot, y, _folds(delta.size, 5), DriveFitConfig()
+        delta, ddot, y, contiguous_folds(delta.size, 5), DriveFitConfig()
     )
     assert chosen.name == "two-stage spring"
     assert chosen.coef[0] == pytest.approx(6000.0, rel=1e-3)
@@ -150,7 +150,7 @@ def test_will_not_choose_free_play_the_log_cannot_see() -> None:
     _, delta, ddot = _deflection(two_sided=False)
     y = _two_stage(delta, ddot)
     chosen, _, _, unsupported, _ = _fit_compliance(
-        delta, ddot, y, _folds(delta.size, 5), DriveFitConfig()
+        delta, ddot, y, contiguous_folds(delta.size, 5), DriveFitConfig()
     )
     assert "with backlash" not in chosen.name
     reasons = [unsupported[n] for n in unsupported if "backlash" in n]

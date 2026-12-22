@@ -48,6 +48,7 @@ from piginot.robotics.humanoid_balance import (
     MM_PER_M,
     BalanceController,
     BalanceGains,
+    JointTrace,
     MotionReference,
     StandPlant,
     _convex_hull,
@@ -1115,6 +1116,7 @@ def walk_run(
     sensors: SensorSpec | None = None,
     ros2_bag_dir: Path | None = None,
     part_health: PartHealthModel | None = None,
+    joint_trace: JointTrace | None = None,
 ) -> dict[str, Any]:
     """Walk ``model`` (its base pinned, as imported) ``gait.steps`` steps on a flat floor.
 
@@ -1124,6 +1126,7 @@ def walk_run(
     plant (optional extra sim-mujoco) and the report says how far the two land apart. With
     ``part_health`` (the part mounted with ``robotics.mount_part_on_robot``), the step gate also
     watches the part's stress, and the report gains the part's peak stress, fatigue and verdict.
+    ``joint_trace`` (a list) receives the native walk's joint positions and torques at every step.
     """
     from piginot.robotics.impulse_contact import ImpulseContactPlant, impulse_plant_info
     from piginot.robotics.robot_runs import to_display
@@ -1185,9 +1188,10 @@ def walk_run(
         hip_height_m=hip - drop,
     )
     t0 = time.perf_counter()
+    senses = sensors is not None or ros2_bag_dir is not None
     samples: (
         list[tuple[float, FloatArray, FloatArray, FloatArray, FloatArray]] | None
-    ) = None if sensors is None and ros2_bag_dir is None else []
+    ) = None if not senses and joint_trace is None else []
     part_gate = None
     if part_health is not None:
         from piginot.robotics.part_health import PartStressGate
@@ -1282,7 +1286,9 @@ def walk_run(
         "initial_drawing": _drawing(free, tree, q0),
         "walk": _walk_report(run, free, tree),
     }
-    if samples is not None:
+    if joint_trace is not None and samples is not None:
+        joint_trace.extend((t, q[6:], tau[6:]) for t, q, _, tau, _ in samples)
+    if senses and samples is not None:
         doc["state_estimate"] = sense_and_estimate(
             tree,
             points,

@@ -1,4 +1,5 @@
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { CapabilityTool } from "../components/CapabilityTool";
 import {
   ArmView,
@@ -30,12 +31,15 @@ import { isHumanoidStand, isHumanoidWalk, isRobotGrip, isSolePad, isRobotImport,
 import { FlexiblePartView, PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "../components/JointDriveResults";
 import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
+import { MotorHeatView, MotorThermalFitView, WarmUpLogView } from "../components/MotorHeatResults";
+import { isMotorHeat, isMotorThermalFit, isWarmUpLog } from "../lib/motorHeat";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { ContactCheckView, EffectiveMassView, PadDesignView } from "../components/ContactSafetyResults";
 import { isContactCheck, isEffectiveMass, isPadDesign } from "../lib/contactSafety";
 import { isFlexiblePart, isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
 import { Tabs } from "../kit";
-import { RobotSelectionProvider, useRobotSelection } from "../lib/robotSelection";
+import { type FormPatch, RobotSelectionProvider, useRobotSelection } from "../lib/robotSelection";
+import { scrollToGroup } from "../lib/scrollToGroup";
 import { PageView } from "./PageView";
 
 const CONTROLLERS = [
@@ -253,6 +257,10 @@ function YourRobotSteps() {
   const sel = useRobotSelection();
   const holds = sel?.patchFor(false);
   const grip = sel?.patchFor(true);
+  const { hash, key } = useLocation();
+  const [rest, setRest] = useState<FormPatch | null>(null);
+  // Links from a result or another page name the group of steps they mean (#motor-heat).
+  useEffect(() => scrollToGroup(hash.slice(1)), [hash, key]);
   return (
     <div className="stack">
       <CapabilityTool
@@ -621,6 +629,63 @@ function YourRobotSteps() {
         initial={{ edge_radii_mm: [1, 2, 3, 5], moduli_mpa: [5, 2, 1], thicknesses_mm: [3, 5, 8], max_candidates: 8 }}
         runLabel="Search a change"
         view={(r) => (isPadDesign(r) ? <PadDesignView result={r} /> : null)}
+      />
+      <h3 id="motor-heat">Motor heat: how long can it keep going?</h3>
+      <CapabilityTool
+        capability="robotics.motor_heat"
+        {...(rest ? { patch: rest } : {})}
+        title="20. Repeat a run until a motor gets too hot"
+        intro={
+          <>
+            A joint that is strong enough for a move can still overheat when the robot repeats it for a shift. This takes
+            the last run of step 10, 13 or 14 (a walk repeats one steady stride), or a joint log of the real robot, and
+            follows the winding of every motor: which one reaches its limit first and after how long, what each settles at,
+            and the shortest rest per cycle that keeps the robot going. Enter your motors from their datasheets once; they
+            are kept in the project. Until then made-up motors show how the check works, and it gives no verdict. The
+            friction of the drives you fitted in step 5 heats the motors too.
+          </>
+        }
+        initial={{ ambient_c: 25, margin_k: 10, rest_s: 0, example_motors: true }}
+        runLabel="Check the motors"
+        view={(r) =>
+          isMotorHeat(r) ? (
+            <MotorHeatView
+              result={r}
+              onUseRest={(rest_s) => setRest((p) => ({ version: (p?.version ?? 0) + 1, apply: (form) => ({ ...form, rest_s }) }))}
+            />
+          ) : null
+        }
+      />
+      <CapabilityTool
+        capability="robotics.simulate_motor_temperature_log"
+        title="21. Try the temperature fit in simulation (optional)"
+        intro={
+          <>
+            Datasheet values hold for a bare motor on a test flange; inside your robot it sheds heat through the joint
+            around it. A warm-up log of the robot tells how well. This writes the log such a warm-up would give, with
+            motors whose values are known: the last run, there and back, in blocks with pauses, then a cool-down. Fit it in
+            the next step to see how close the fit comes, and use it as the template for the log you record.
+          </>
+        }
+        initial={{ work_min: 40, cool_min: 20, block_s: 240, pause_s: 60, ambient_c: 25 }}
+        runLabel="Simulate the warm-up"
+        view={(r) => (isWarmUpLog(r) ? <WarmUpLogView result={r} /> : null)}
+      />
+      <CapabilityTool
+        capability="robotics.identify_motor_thermal"
+        title="22. Fit the motors to a warm-up log"
+        intro={
+          <>
+            Upload a log of the robot warming up and cooling down (a CSV with time_s, q_ and tau_ columns per joint,
+            winding_ or housing_ temperatures in °C and ambient_c, over ten minutes or more), or keep the simulated one.
+            Each motor gets the heat capacities of its winding and housing and how well heat leaves them, with a spread,
+            and a verdict that says whether the log fixes them. Values fitted to a real log replace the datasheet&apos;s in
+            step 20; those of a simulated log do not.
+          </>
+        }
+        initial={{}}
+        runLabel="Fit the motors"
+        view={(r) => (isMotorThermalFit(r) ? <MotorThermalFitView result={r} /> : null)}
       />
     </div>
   );

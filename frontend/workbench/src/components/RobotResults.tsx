@@ -16,6 +16,7 @@ import {
   toCsv,
   viewBounds,
 } from "../lib/robotics";
+import { MotorHeatLink } from "./MotorHeatLink";
 import { MultiLineChart } from "./MultiLineChart";
 import { RobotLinkPicker, RobotScene } from "./RobotScene";
 
@@ -682,6 +683,7 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
           </Button>
           <ReceiptChip sha={run.receipt_sha256} />
         </div>
+        <MotorHeatLink run={run.joint_run} what="repeating it" />
         <EpistemicBanner>
           {run.scope}
           {run.mujoco_replay ? ` ${run.mujoco_replay.scope}` : ""}

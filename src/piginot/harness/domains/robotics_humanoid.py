@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -30,11 +30,13 @@ from piginot.harness.domains.robotics_robots import (
     _brief_material,
     _finish,
     _load_model,
+    record_joint_run,
 )
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
+    from piginot.robotics.humanoid_balance import JointTrace
     from piginot.robotics.state_estimation import SensorSpec
 
 _FEET = {
@@ -79,6 +81,7 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                 duration_s=float(push_args.get("duration_s", 0.1)),
                 point_m=_mm_to_m(push_args.get("point_mm")),
             )
+        trace: JointTrace = []
         doc = stand_run(
             model,
             feet=feet,
@@ -96,7 +99,18 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
             mujoco_check=bool(args.get("mujoco_check", False)),
             fall=FallLimits(),
             sole=_saved_sole(ctx, path) if args.get("soft_soles") else None,
+            joint_trace=trace,
         )
+        if doc["balance"]["stood"]:
+            _record_trace(
+                ctx,
+                doc,
+                path,
+                model,
+                saved.model_sha256,
+                "control.humanoid_stand",
+                trace,
+            )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
@@ -116,7 +130,9 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                 "foot forces, slip and torque use over time, beside a stiff-hold baseline (every "
                 "joint held by a stiff PD). mujoco_check runs the same controller with MuJoCo "
                 "as the plant (optional extra sim-mujoco). By default only the legs move: the "
-                "other joints and any in locked_joints are held. Try it on the built-in "
+                "other joints and any in locked_joints are held. The joint torques of a run that "
+                "stood are kept as robots/<name>.run.csv for robotics.motor_heat, which says how "
+                "long the motors can keep it up. Try it on the built-in "
                 "demo_biped_12dof, or a G1 or H1 imported with fix_floating_base. Runs about 10 "
                 "to 30 s."
             ),
@@ -262,6 +278,7 @@ def _register_walk(reg: CapabilityRegistry) -> None:
             if args.get("first_foot") is None
             else str(args["first_foot"]),
         )
+        trace: JointTrace = []
         doc = walk_run(
             model,
             feet=feet,
@@ -282,9 +299,21 @@ def _register_walk(reg: CapabilityRegistry) -> None:
             sensors=spec,
             ros2_bag_dir=None if bag_rel is None else ctx.resolve_path(bag_rel),
             part_health=part_model,
+            joint_trace=trace,
         )
         if bag_rel is not None:
             _record_bag(ctx, doc, bag_rel)
+        if doc["walk"]["walked"]:
+            _record_trace(
+                ctx,
+                doc,
+                path,
+                model,
+                saved.model_sha256,
+                "control.humanoid_walk",
+                trace,
+                cycle=steady_stride(doc["plan"]["footsteps"]),
+            )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
@@ -313,7 +342,9 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 "twelve unit load cases, superposed), a step gate that keeps the foot down once "
                 "the part went over its allowable stress over the safety factor, and after the "
                 "walk its peak stress, fatigue damage over a service life (rainflow, Basquin, "
-                "Goodman, Miner) and a PASS, FAIL or REFUSED verdict. Try it on "
+                "Goodman, Miner) and a PASS, FAIL or REFUSED verdict. The joint torques of a walk "
+                "that got there are kept as robots/<name>.run.csv for robotics.motor_heat, which "
+                "says how long the motors can keep walking. Try it on "
                 "demo_biped_12dof or a G1 or H1 imported with fix_floating_base. Runs about 20 s "
                 "to a minute."
             ),
@@ -744,6 +775,45 @@ def part_health_model(
             "mounted_on": part.parent_link,
         },
         notes=notes,
+    )
+
+
+def steady_stride(footsteps: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """One stride (a step of each foot) from the middle of a walk, or ``None`` if it has none.
+
+    The first step starts from standing and the last closes the feet, so a walk that goes on is
+    the two steps before the last one, repeated.
+    """
+    if len(footsteps) < 4:
+        return None
+    return {
+        "from_s": float(footsteps[-3]["liftoff_s"]),
+        "to_s": float(footsteps[-1]["liftoff_s"]),
+        "what": "one stride of the steady walk",
+    }
+
+
+def _record_trace(
+    ctx: HarnessContext,
+    doc: dict[str, Any],
+    path: Path,
+    model: Any,
+    base_sha: str,
+    source: str,
+    trace: JointTrace,
+    cycle: Mapping[str, Any] | None = None,
+) -> None:
+    record_joint_run(
+        ctx,
+        doc,
+        path,
+        model,
+        base_sha=base_sha,
+        source=source,
+        time_s=[t for t, _, _ in trace],
+        q=[q for _, q, _ in trace],
+        tau=[tau for _, _, tau in trace],
+        cycle=cycle,
     )
 
 

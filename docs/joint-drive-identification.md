@@ -136,6 +136,12 @@ does not invent the third. The rotor inertias come out within 8 % on the wrists 
 base joint, again within two spreads, and the elbow is `AMBIGUOUS`: its rotor inertia is 3 % of
 the inertia the links put on it, so a 1 % error in the arm's masses would move it by almost half.
 
+## What the drives are used for next
+
+The pose check, MPC and the exports read the rotor inertia and friction from the robot file.
+`robotics.motor_heat` reads the drives file: the friction loss heats each motor's housing, next to
+the copper loss of the run's torques. See [Your robot's motors](motor-heat.md).
+
 ## Scope
 
 A calibration on one logged run, not a validation: the drive values reproduce that run within the
