@@ -47,6 +47,10 @@ class SimulatorWrenchTrace:
     peak_force_n: float
     peak_torque_n_mm: float
     trace_sha256: str
+    positions_mm: FloatArray | None = None
+    """Tool position (T, 3), from the optional columns ``x, y, z``."""
+    commanded_mm: FloatArray | None = None
+    """Commanded tool position (T, 3), from the optional columns ``x_cmd, y_cmd, z_cmd``."""
 
     def document(self) -> dict[str, Any]:
         return {
@@ -60,7 +64,47 @@ class SimulatorWrenchTrace:
             "peak_force_n": float(self.peak_force_n),
             "peak_torque_n_mm": float(self.peak_torque_n_mm),
             "trace_sha256": self.trace_sha256,
+            "has_position": self.positions_mm is not None,
+            "has_commanded_position": self.commanded_mm is not None,
         }
+
+
+_FORCE_COLUMNS: Final = ("t", "fx", "fy", "fz")
+_TORQUE_COLUMNS: Final = ("tx", "ty", "tz")
+_POSITION_COLUMNS: Final = ("x", "y", "z")
+_COMMAND_COLUMNS: Final = ("x_cmd", "y_cmd", "z_cmd")
+
+
+def _log_rows(path: Path) -> list[dict[str, Any]]:
+    """The log's rows by column name (a CSV with a header, or a JSON list or ``records``)."""
+    if path.suffix.lower() == ".json":
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        records: Sequence[Mapping[str, Any]] = (
+            raw["records"] if isinstance(raw, dict) and "records" in raw else raw
+        )
+        return [dict(row) for row in records]
+    with path.open("r", encoding="utf-8-sig", newline="") as fh:
+        reader = csv.DictReader(fh, skipinitialspace=True)
+        reader.fieldnames = [str(n).strip() for n in reader.fieldnames or ()]
+        return list(reader)
+
+
+def _columns(
+    rows: Sequence[Mapping[str, Any]], names: Sequence[str]
+) -> FloatArray | None:
+    """These columns as numbers, or ``None`` unless the log has every one of them."""
+    if any(n not in rows[0] for n in names):
+        return None
+    out = np.empty((len(rows), len(names)), dtype=np.float64)
+    for i, row in enumerate(rows):
+        for k, name in enumerate(names):
+            try:
+                out[i, k] = float(row[name])
+            except (KeyError, TypeError, ValueError):
+                raise ValueError(
+                    f"sample {i + 1} of the log has no number in column {name!r}"
+                ) from None
+    return out
 
 
 def import_simulator_wrench_trace(
@@ -69,50 +113,35 @@ def import_simulator_wrench_trace(
     source_simulator: str = "mujoco",
     body_name: str = "end_effector",
     torque_unit_scale_to_n_mm: float = 1000.0,
+    length_unit_scale_to_mm: float = 1000.0,
 ) -> SimulatorWrenchTrace:
-    """Import a CSV or JSON wrench log ``(t, fx, fy, fz, tx, ty, tz)`` cleanly."""
+    """Import a CSV or JSON wrench log ``(t, fx, fy, fz, tx, ty, tz)`` cleanly.
+
+    The tool's position ``x, y, z`` and its commanded one ``x_cmd, y_cmd, z_cmd`` come along
+    when the log has them.
+    """
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"wrench trace file not found: {p}")
 
-    times: list[float] = []
-    forces: list[list[float]] = []
-    torques: list[list[float]] = []
-
-    if p.suffix.lower() == ".json":
-        raw = json.loads(p.read_text(encoding="utf-8"))
-        records: Sequence[Mapping[str, Any]] = (
-            raw["records"] if isinstance(raw, dict) and "records" in raw else raw
-        )
-        for row in records:
-            times.append(float(row["t"]))
-            forces.append([float(row["fx"]), float(row["fy"]), float(row["fz"])])
-            torques.append(
-                [
-                    float(row.get("tx", 0.0)) * torque_unit_scale_to_n_mm,
-                    float(row.get("ty", 0.0)) * torque_unit_scale_to_n_mm,
-                    float(row.get("tz", 0.0)) * torque_unit_scale_to_n_mm,
-                ]
-            )
-    else:
-        with p.open("r", encoding="utf-8", newline="") as fh:
-            reader = csv.DictReader(fh)
-            for row in reader:
-                times.append(float(row["t"]))
-                forces.append([float(row["fx"]), float(row["fy"]), float(row["fz"])])
-                torques.append(
-                    [
-                        float(row.get("tx", "0.0")) * torque_unit_scale_to_n_mm,
-                        float(row.get("ty", "0.0")) * torque_unit_scale_to_n_mm,
-                        float(row.get("tz", "0.0")) * torque_unit_scale_to_n_mm,
-                    ]
-                )
-
-    if not times:
+    rows = _log_rows(p)
+    if not rows:
         raise ValueError("wrench trace file contains zero rows")
-    t_arr = np.asarray(times, dtype=np.float64)
-    f_arr = np.asarray(forces, dtype=np.float64)
-    tau_arr = np.asarray(torques, dtype=np.float64)
+    pressed = _columns(rows, _FORCE_COLUMNS)
+    if pressed is None:
+        raise ValueError(
+            f"the log needs the columns {', '.join(_FORCE_COLUMNS)}; its columns are "
+            f"{', '.join(str(k) for k in rows[0])}"
+        )
+    t_arr, f_arr = pressed[:, 0], pressed[:, 1:]
+    # Torques are optional one by one; a simulator that logs only tz still counts.
+    tau_arr = np.zeros((len(rows), 3), dtype=np.float64)
+    for k, name in enumerate(_TORQUE_COLUMNS):
+        column = _columns(rows, (name,))
+        if column is not None:
+            tau_arr[:, k] = column[:, 0] * torque_unit_scale_to_n_mm
+    positions = _columns(rows, _POSITION_COLUMNS)
+    commanded = None if positions is None else _columns(rows, _COMMAND_COLUMNS)
     digest = hashlib.sha256(p.read_bytes()).hexdigest()
     return SimulatorWrenchTrace(
         source_simulator=source_simulator,
@@ -123,6 +152,8 @@ def import_simulator_wrench_trace(
         peak_force_n=float(np.max(np.linalg.norm(f_arr, axis=1))),
         peak_torque_n_mm=float(np.max(np.linalg.norm(tau_arr, axis=1))),
         trace_sha256=digest,
+        positions_mm=None if positions is None else positions * length_unit_scale_to_mm,
+        commanded_mm=None if commanded is None else commanded * length_unit_scale_to_mm,
     )
 
 

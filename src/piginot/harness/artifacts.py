@@ -584,9 +584,18 @@ ROBOT_ARTIFACT_IO: Final[
         ),
         produces(),
     ),
-    # Logs and built-in plants that need no robot of the project
+    # Logs and built-in plants that need no robot
     "robotics.import_wrench_trace": (
         needs(ArtifactNeed(K.CONTACT_WRENCH_LOG, path_arg="input_path")),
+        produces(),
+    ),
+    "robotics.contact_log_check": (
+        needs(
+            ArtifactNeed(K.CONTACT_WRENCH_LOG, path_arg="input_path"),
+            # The log counts for the project's robot when there is one.
+            ArtifactNeed(K.ROBOT, path_arg="robot", if_present=True),
+            ArtifactNeed(K.FINGERTIP_PAD, when=_given("own_fingertip")),
+        ),
         produces(),
     ),
     "robotics.rollout_newton": (

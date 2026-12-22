@@ -105,6 +105,8 @@ def test_every_capability_argument_unit_resolves() -> None:
     assert seen > 250
     scale = reg.get("robotics.import_wrench_trace")[0].argument_units()
     assert "torque_unit_scale_to_n_mm" not in scale
+    scale = reg.get("robotics.contact_log_check")[0].argument_units()
+    assert "length_unit_scale_to_mm" not in scale
 
 
 def test_qudt_iris_name_real_units() -> None:

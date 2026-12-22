@@ -141,21 +141,32 @@ def _external_surrogate() -> dict[str, Any]:
 
 
 def _wrench_trace() -> dict[str, Any]:
-    """A contact that ramps up, is held and is released, logged at 500 Hz as a simulator would."""
+    """A peg pushed down into a hole at 100 Hz: it touches, slips on the way in, then jams."""
     rng = np.random.default_rng(11)
     records = []
-    for i in range(120):
-        t = i * 0.002
-        ramp = min(i / 40.0, 1.0) * (1.0 if i < 80 else max(0.0, (120 - i) / 40.0))
+    for i in range(240):
+        t = i * 0.01
+        z_cmd = -20.0 * min(t, 2.2)
+        z = max(z_cmd, -30.0)
+        press = 0.0 if t < 0.4 else 5.0 + 1.2 * (z - z_cmd)
+        # Sideways: a slip at the friction limit of 0.6 between 0.9 and 1.1 s.
+        side = 0.6 * press if 0.9 <= t < 1.1 else 0.08 * press
+        fx, fy, fz = rng.normal(0.0, 0.03, 3) + (side, 0.02 * press, -press)
         records.append(
             {
                 "t": round(t, 4),
-                "fx": round(float(0.6 * ramp + rng.normal(0.0, 0.01)), 5),
-                "fy": round(float(0.1 * ramp + rng.normal(0.0, 0.01)), 5),
-                "fz": round(float(-2.4 * ramp + rng.normal(0.0, 0.02)), 5),
+                "fx": round(float(fx), 4),
+                "fy": round(float(fy), 4),
+                "fz": round(float(fz), 4),
                 "tx": 0.0,
-                "ty": 0.0,
-                "tz": round(float(0.0004 * ramp), 6),
+                "ty": round(float(0.002 * side), 5),
+                "tz": 0.0,
+                "x": 0.45,
+                "y": 0.0,
+                "z": round(0.12 + 0.001 * z, 5),
+                "x_cmd": 0.45,
+                "y_cmd": 0.0,
+                "z_cmd": round(0.12 + 0.001 * z_cmd, 5),
             }
         )
     return {"_note": _NOTE, "records": records}

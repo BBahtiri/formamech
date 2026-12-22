@@ -690,6 +690,23 @@ class FingertipLaw:
             inside_range=lo / slack <= force <= hi * slack,
         )
 
+    def half_slip_forces(
+        self, normal_force_n: FloatArray
+    ) -> tuple[FloatArray, NDArray[np.bool_]]:
+        """``at(...).half_slip_tangential_force_n`` and ``inside_range`` for many squeezes."""
+        lo, hi = self.range_n
+        slack = 1.0 + _FORCE_TOLERANCE
+        inside = np.clip(normal_force_n, lo, hi)
+        values = [float(lv["half_slip_tangential_force_n"]) for lv in self.levels]
+        half = np.exp(np.interp(np.log(inside), np.log(self._force), np.log(values)))
+        return (
+            np.asarray(half * normal_force_n / inside, dtype=np.float64),
+            np.asarray(
+                (normal_force_n >= lo / slack) & (normal_force_n <= hi * slack),
+                dtype=np.bool_,
+            ),
+        )
+
     def slipping_share(self, normal_force_n: float, tangential_force_n: float) -> float:
         """Share of the contact already slipping under this load (0 to 1)."""
         load = tangential_force_n / normal_force_n

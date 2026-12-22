@@ -556,6 +556,9 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     )
 
     register_awareness_capabilities(reg)
+    from piginot.harness.domains.robotics_contact_log import (
+        register_contact_log_capability,
+    )
     from piginot.harness.domains.robotics_controllers import (
         register_bridge_capabilities,
         register_controller_capabilities,
@@ -581,6 +584,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
 
     register_controller_capabilities(reg)
     register_bridge_capabilities(reg)
+    register_contact_log_capability(reg)
     register_robot_status_capability(reg)
     register_robot_capabilities(reg)
     register_fingertip_capability(reg)

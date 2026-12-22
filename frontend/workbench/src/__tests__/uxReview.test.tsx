@@ -56,6 +56,9 @@ describe("schema labels", () => {
     expect(fieldLabel("youngs_modulus_mpa")).toBe("Young's modulus (MPa)");
     expect(fieldLabel("stiffness_xyz_n_per_m")).toContain("(N/m)");
     expect(fieldLabel("anything", "Expected queries")).toBe("Expected queries");
+    expect(fieldLabel("speed_mm_s")).toBe("Speed (mm/s)");
+    // A multiplier between units has no unit of its own.
+    expect(fieldLabel("length_unit_scale_to_mm", "Multiplier to mm")).toBe("Multiplier to mm");
   });
 
   it("hides plumbing, shows defaults and lays short arrays out in a row", () => {

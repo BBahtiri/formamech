@@ -18,6 +18,7 @@ const UNIT_SUFFIXES: [string, string][] = [
   ["_ohm", "Ω"],
   ["_j_per_k", "J/K"],
   ["_mm_per_s", "mm/s"],
+  ["_mm_s", "mm/s"],
   ["_rad_per_s", "rad/s"],
   ["_per_s", "1/s"],
   ["_mpa", "MPa"],
@@ -71,6 +72,8 @@ const WORDS: Record<string, string> = {
 const PLUMBING = new Set(["workspace_dir", "workspace", "workspace_root", "session_dir"]);
 
 export function unitOf(name: string): { base: string; unit: string | null } {
+  // A multiplier between units has none itself (`torque_unit_scale_to_n_mm`).
+  if (name.includes("_scale_to_")) return { base: name, unit: null };
   for (const [suffix, unit] of UNIT_SUFFIXES) {
     if (name.endsWith(suffix) && name.length > suffix.length) return { base: name.slice(0, -suffix.length), unit };
   }

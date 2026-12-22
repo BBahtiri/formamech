@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (did the contact slip or jam?)
+
+- **`robotics.contact_log_check` reads a contact-force log from a robot test or a simulator.** New module `piginot.robotics.contact_log`: slip where the sideways force stays at the friction limit, or at the limit of your own soft fingertip, with how hard to press instead; a jam where the loaded tool stands while its command moves on. `robotics.import_wrench_trace` used to end in a plot and now leads here.
+- **It says when it cannot tell.** More sideways force than one surface with that friction can carry is reported as unclear, not as slip, and a log without a commanded position is not judged for jams. Tried on 300 real insertions of an open dataset ([Did the contact slip or jam?](docs/contact-log-check.md)).
+- **Contact logs may bring the tool's position and its commanded one** (`x, y, z`, `x_cmd, y_cmd, z_cmd`). A missing column or value is named instead of failing with a bare error.
+- **Workbench.** *Robotics > Controllers > Check a contact log* has the import and the check, with slips and jams shaded in the plots. The robot card lists the log as its last step.
+
 ### Added (your own soft fingertip on your robot)
 
 - **`robotics.fingertip_pad`: how much does your fingertip hold before it slips?** New module `piginot.robotics.fingertip`: the part meshed on the Geometry page, flat or domed, is bonded to the finger where the design brief holds it, a ball of the object's radius is pressed into it at three squeezes and dragged until half the contact slips. The law is saved beside the robot (`robots/<name>.fingertip.json`).
