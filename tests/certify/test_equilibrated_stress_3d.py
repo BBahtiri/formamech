@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pytest
 
 from piginot.certify.equilibrated_stress_3d import (
+    EquilibratedStress3D,
     PiecewiseStress3D,
+    _svd_rows,
     alfeld_reference,
     bernstein_gram,
     bernstein_values,
@@ -210,3 +214,83 @@ def test_what_is_out_of_scope_is_named() -> None:
             traction_bcs=BEND,
             dirichlet_bcs=pushed,
         )
+
+
+# ---- a singular value routine that gives up --------------------------------------
+
+
+def _refuse(
+    monkeypatch: pytest.MonkeyPatch, refused: Callable[[np.ndarray], bool]
+) -> list[int]:
+    """Make ``np.linalg.svd`` fail like LAPACK's gesdd on the matrices ``refused`` picks.
+
+    With OpenBLAS's AVX-512 kernels it raises on some valid rank-deficient matrices, and
+    one of them fails the whole stack. Returns the running count of refusals.
+    """
+    real = np.linalg.svd
+    count = [0]
+
+    def svd(a: np.ndarray, **kwargs: Any) -> Any:
+        if any(refused(m) for m in a.reshape(-1, *a.shape[-2:])):
+            count[0] += 1
+            raise np.linalg.LinAlgError("SVD did not converge")
+        return real(a, **kwargs)
+
+    monkeypatch.setattr(np.linalg, "svd", svd)
+    return count
+
+
+def test_only_the_refused_matrix_changes_method(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rng = np.random.default_rng(3)
+    stack = rng.standard_normal((5, 12, 4)) @ rng.standard_normal((5, 4, 7))  # rank 4
+    sv0, vt0 = _svd_rows(stack, full_matrices=False)
+    count = _refuse(monkeypatch, lambda m: np.array_equal(m, stack[2]))
+    sv, vt = _svd_rows(stack, full_matrices=False)
+    assert count == [2]  # the stack, then the one matrix
+    others = [0, 1, 3, 4]
+    np.testing.assert_allclose(sv[others], sv0[others], rtol=1e-13, atol=1e-13)
+    np.testing.assert_allclose(vt[others][:, :4], vt0[others][:, :4], atol=1e-12)
+    # The refused one: same singular values, orthonormal rows, and a true null space.
+    np.testing.assert_allclose(sv[2], sv0[2], atol=1e-13)
+    np.testing.assert_allclose(vt[2] @ vt[2].T, np.eye(7), atol=1e-13)
+    np.testing.assert_allclose(stack[2] @ vt[2][4:].T, 0.0, atol=1e-13)
+
+
+def test_the_stress_stays_balanced_when_the_routine_gives_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One refused matrix used to cost the part its certified interval."""
+    mesh = _cantilever("tet10")
+
+    def build() -> EquilibratedStress3D:
+        return equilibrate_stress_3d(
+            mesh,
+            youngs_modulus_mpa=E_MPA,
+            poisson_ratio=NU,
+            traction_bcs=BEND,
+            dirichlet_bcs=CLAMP,
+        )
+
+    alfeld_reference(2)  # built once and cached, outside the refusals
+    want = build()
+    # Every matrix is refused, so the whole construction runs on the second method.
+    count = _refuse(monkeypatch, lambda m: True)
+    got = build()
+    assert count[0] > 1
+    # The descent stops when ten steps gain less than 1e-3 of the remaining gap (here
+    # 3e-5 of the energy), so the energy is not reproduced to rounding: another CPU
+    # kernel alone moves it by about 1e-6.
+    assert got.complementary_energy_mj == pytest.approx(
+        want.complementary_energy_mj, rel=3e-5
+    )
+    assert got.descent.converged
+    assert got.descent.patterns == want.descent.patterns
+    res = measure_piecewise_residuals(
+        mesh, got.stress, traction_bcs=BEND, dirichlet_bcs=CLAMP
+    )
+    scale = float(np.max(np.abs(got.stress.coefficients)))
+    assert res.max_divergence_times_h_mpa < 1e-10 * scale
+    assert res.max_interelement_jump_mpa < 1e-10 * scale
+    assert res.max_traction_mismatch_mpa < 1e-10 * scale
