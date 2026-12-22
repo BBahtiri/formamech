@@ -4,6 +4,7 @@ import { type HumanoidStand, type HumanoidStandRun, downloadText, toCsv } from "
 import { MotorHeatLink } from "./MotorHeatLink";
 import { MultiLineChart } from "./MultiLineChart";
 import { RobotScene } from "./RobotScene";
+import { RunSpeedStat } from "./RunSpeedStat";
 import { soleLine } from "./SolePadView";
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -106,6 +107,7 @@ export function HumanoidStandView({ stand }: { stand: HumanoidStand }) {
               />
             </Card>
           ) : null}
+          {bal.real_time ? <RunSpeedStat speed={bal.real_time} steps={bal.steps_run} /> : null}
           {bal.qp ? (
             <Card>
               <Stat

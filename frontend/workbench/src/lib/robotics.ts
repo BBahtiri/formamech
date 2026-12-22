@@ -758,6 +758,18 @@ export interface RobotGrip {
   scope: string;
 }
 
+/** How long a run's steps took to compute, against the time they simulate (one step: its budget). */
+export interface RunSpeed {
+  /** Simulated time over computing time; 1 is real time, more is faster. */
+  factor: number;
+  step_budget_ms: number;
+  mean_step_ms: number;
+  p99_step_ms: number;
+  max_step_ms: number;
+  /** Steps that took longer than they simulate. */
+  late_steps: number;
+}
+
 /** One controller run of control.humanoid_stand, on the native floor or MuJoCo's. */
 export interface HumanoidStandRun {
   controller: "balance" | "stiff_hold";
@@ -777,6 +789,8 @@ export interface HumanoidStandRun {
   peak_foot_tilt_deg: number;
   peak_torque_utilisation: number;
   qp: { mean_solve_ms: number; max_solve_ms: number; not_converged_steps: number; steps: number } | null;
+  /** Absent in results from before runs reported their speed. */
+  real_time?: RunSpeed;
   wall_time_s: number;
   series: {
     time_s: number[];
@@ -869,6 +883,8 @@ export interface HumanoidWalkRun {
   peak_foot_tilt_deg: number;
   peak_torque_utilisation: number;
   qp: { mean_solve_ms: number; max_solve_ms: number; not_converged_steps: number; steps: number };
+  /** Absent in results from before runs reported their speed. */
+  real_time?: RunSpeed;
   wall_time_s: number;
   series: {
     time_s: number[];
