@@ -21,6 +21,7 @@ import {
   RobotPoseView,
   RobotReachView,
 } from "../components/RobotResults";
+import { RobotCard } from "../components/RobotCard";
 import { SafetyExplorer } from "../components/SafetyExplorer";
 import { SelfCheckView } from "../components/SelfCheckResults";
 import { isSelfCheck } from "../lib/selfCheck";
@@ -263,6 +264,7 @@ function YourRobotSteps() {
   useEffect(() => scrollToGroup(hash.slice(1)), [hash, key]);
   return (
     <div className="stack">
+      <RobotCard />
       <CapabilityTool
         capability="robotics.import_robot"
         title="1. Import the robot"

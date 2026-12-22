@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from piginot._filelock import LockTimeoutError, exclusive_lock
 from piginot.certify.requirement_contract import (
@@ -41,6 +41,7 @@ from piginot.harness.contracts import (
     HARNESS_LEDGER_ENTRY_SCHEMA,
     HARNESS_SESSION_MACHINE,
     HARNESS_SESSION_SCHEMA,
+    CapabilityDomain,
     CapabilitySpec,
     CostClass,
     HarnessBudget,
@@ -52,6 +53,9 @@ from piginot.harness.registry import CapabilityRegistry, validate_json_schema_ar
 from piginot.harness.units import UNIT_MISMATCH_HINT, coerce_quantities
 from piginot.mcp_server import ResourceLimitError, SandboxViolationError
 from piginot.reference_solvers import ReferenceSolverUnavailableError
+
+if TYPE_CHECKING:
+    from piginot.harness.robot_status import ProjectView
 
 _GENESIS_SHA = "0" * 64
 
@@ -68,6 +72,32 @@ def _sha256_doc(doc: object) -> str:
 RESULTS_DIRNAME = "results"
 #: Results larger than this are not kept (the ledger entry then has no result hash).
 MAX_STORED_RESULT_BYTES = 16 * 1024 * 1024
+_SHA = re.compile(r"^[0-9a-f]{64}$")
+
+
+def stored_result_path(session_dir: Path, sha: object) -> Path | None:
+    """Where the result a ledger entry names is kept, or None when it names none."""
+    if not isinstance(sha, str) or not _SHA.match(sha):
+        return None
+    return session_dir / RESULTS_DIRNAME / f"{sha}.json"
+
+
+def read_stored_result(session_dir: Path, sha: object) -> tuple[str, Any]:
+    """A kept result, only if its bytes still hash to what the ledger recorded.
+
+    Returns ``(status, result)``: ``verified``, or ``not_kept``, ``missing`` or ``changed``
+    with ``None``.
+    """
+    path = stored_result_path(session_dir, sha)
+    if path is None:
+        return "not_kept", None
+    if not path.is_file():
+        return "missing", None
+    payload = path.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != sha:
+        return "changed", None
+    return "verified", json.loads(payload)
+
 
 # Which install brings back a missing package, by its import name.
 _INSTALL_HINTS: dict[str, str] = {
@@ -1318,9 +1348,41 @@ class FormaMechAgentHarness:
             estimate=lambda spec, args: self.estimate_fem_solves(spec, args),
         )
 
+    def _robot_view(self) -> ProjectView:
+        from piginot.harness.robot_status import ProjectView
+
+        return ProjectView(
+            root=self.workspace_root,
+            registry=self.registry,
+            session_state=self._state_kv,
+            ledger=self.read_ledger(),
+            stored_result=self._stored_result,
+        )
+
+    def _stored_result(self, sha: Any) -> Mapping[str, Any] | None:
+        result = read_stored_result(self.session_dir, sha)[1]
+        return result if isinstance(result, Mapping) else None
+
+    def robot_status(self, robot: str | None = None) -> dict[str, Any]:
+        """Where a robot of the project stands (``robotics.robot_status``); read-only."""
+        from piginot.harness.robot_status import robot_status
+
+        if robot:
+            path = self.resolve_path(robot)
+            robot = path.relative_to(self.workspace_root).as_posix()
+        return robot_status(self._robot_view(), robot)
+
     def _suggest_next(self, spec: CapabilitySpec) -> tuple[str, ...]:
-        """Curated next steps, then those the call's outputs make ready."""
+        """Curated next steps, then those the call's outputs make ready.
+
+        After a robotics call the curated steps are the ones still open for this robot.
+        """
         curated = self._curated_next(spec)
+        if spec.domain is CapabilityDomain.ROBOTICS:
+            from piginot.harness.robot_status import MAX_NEXT_STEPS, open_steps
+
+            curated = tuple(n for n in open_steps(self._robot_view()) if n != spec.name)
+            curated = curated[:MAX_NEXT_STEPS]
         derived = [n for n in self._derived_next(spec) if n not in curated]
         merged = (*curated, *derived[: max(0, _MAX_NEXT_ACTIONS - len(curated))])
         return merged or ("discover.capabilities",)

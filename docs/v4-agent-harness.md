@@ -7,8 +7,9 @@ physics, generative design, serving, and continual-qualification gaps.
 ## 1. AI-Ready Universal Agent Harness (`V4-0`)
 
 Autonomous AI agents get uniform, sandboxed, budget-guarded, hash-chained access to
-every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
-`multiphysics`, `surrogate`, `optimize`, `ingest_validate`, `export`, `governance`):
+every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
+`multiphysics`, `surrogate`, `optimize`, `robotics`, `ingest_validate`, `export`,
+`governance`):
 
 * **MCP Server (`formamech mcp serve`):** 18 tools (including progressive
   discovery `discover_capabilities`, `describe_capability`, `invoke_capability`,
@@ -70,7 +71,8 @@ every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
   sign-off refers to, not that they are right.
 * **Declared inputs and outputs, and a plan check:** the capabilities of the main
   chains (geometry, brief, contract, part check and closure, ranking and adoption,
-  3D FEM, sensors, bushing and the 3D surrogate) declare which project files they
+  3D FEM, sensors, bushing, the 3D surrogate and [your robot](bring-your-own-robot.md))
+  declare which project files they
   read and write (`artifacts` in `discover.describe`). Three things use it:
   * a dry run lists the step's inputs (`result.inputs`) with `present`, `stale`
     (made for an older part) or `missing`, and names the capability that makes
@@ -80,7 +82,8 @@ every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
     and adds up the FEM solves against the budget. It returns `READY`, `BLOCKED`
     or `UNCHECKED` (a step whose inputs are not declared) and runs nothing;
   * `allowed_next_actions` adds the declared capabilities whose inputs the step
-    just made, after the hand-written suggestions.
+    just made, after the hand-written suggestions. After a robotics call it starts
+    with the steps still open for that robot (`robotics.robot_status`).
 
   The Workbench shows the check on Certify (*Before you run*) and on every dry
   run. It checks that files exist and match the current part, not that their

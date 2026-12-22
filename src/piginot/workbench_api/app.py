@@ -524,6 +524,21 @@ def create_app(
         except (TypeError, ValueError) as exc:
             raise _error(422, "invalid_plan", str(exc)) from None
 
+    @app.get(f"{API_PREFIX}/robot/status", dependencies=[api])
+    def robot_status(robot: str | None = None) -> dict[str, Any]:
+        """Where the project's robot stands (``robotics.robot_status``).
+
+        Read-only and not ledgered, so the robot card can show it on every visit.
+        """
+        try:
+            return gate.get().robot_status(robot or None)
+        except PermissionError as exc:
+            raise _error(403, "path_escape", str(exc)) from None
+        except FileNotFoundError as exc:
+            raise _error(404, "not_found", str(exc)) from None
+        except ValueError as exc:
+            raise _error(422, "invalid_robot", str(exc)) from None
+
     @app.get(f"{API_PREFIX}/ledger", dependencies=[api])
     def ledger(offset: int = 0, limit: int = 100, tail: bool = False) -> dict[str, Any]:
         """Ledger entries, oldest first. ``tail`` returns the newest ``limit``."""

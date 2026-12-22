@@ -116,7 +116,7 @@ def register_awareness_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="control.soft_finger_self_check",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary=(
                 "A soft finger notices its material drifting from its own energy balance, "
                 "re-measures itself and re-qualifies its safety filter."

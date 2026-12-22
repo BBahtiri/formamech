@@ -1,0 +1,204 @@
+{
+ "schema": "formamech.robot-status-v1",
+ "robot": {
+  "file": "robots/formamech_demo_arm.robot.json",
+  "name": "formamech_demo_arm",
+  "model_sha256": "e8636d65c6761c9e2191654437da85a42c1f5f60652c187b1a92d6504bf9fc93",
+  "joints": 6,
+  "stands": false
+ },
+ "robots": [
+  "robots/formamech_demo_arm.robot.json",
+  "robots/formamech_demo_biped.robot.json"
+ ],
+ "steps": [
+  {
+   "capability": "robotics.import_robot",
+   "label": "Robot in the project",
+   "asks": "Which robot are you working on?",
+   "optional": false,
+   "state": "done",
+   "detail": "6 joints that move"
+  },
+  {
+   "capability": "robotics.mount_part_on_robot",
+   "label": "Your part on the robot",
+   "asks": "What does your part add to the robot's mass?",
+   "optional": true,
+   "state": "to_do",
+   "detail": null,
+   "missing": [
+    {
+     "kind": "part_mesh",
+     "label": "meshed part",
+     "made_by": [
+      "cad.generate_bushing_3d",
+      "cad.generate_sample_3d",
+      "cad.import_3d",
+      "design.adopt_bushing_design",
+      "design.adopt_candidate_3d"
+     ],
+     "path": "study_3d/geometry_3d/preview_3d.json",
+     "status": "missing",
+     "reason": "no meshed part at study_3d/geometry_3d/preview_3d.json"
+    },
+    {
+     "kind": "design_brief",
+     "label": "design brief",
+     "made_by": [
+      "cad.set_design_brief_3d",
+      "design.adopt_candidate_3d"
+     ],
+     "path": "study_3d/design_brief_3d.json",
+     "status": "missing",
+     "reason": "no design brief at study_3d/design_brief_3d.json"
+    }
+   ]
+  },
+  {
+   "capability": "robotics.identify_joint_drives",
+   "label": "Real joint friction",
+   "asks": "How much do the real joints rub?",
+   "optional": true,
+   "state": "to_do",
+   "detail": "1 of 6 joints have friction from the robot file",
+   "missing": [
+    {
+     "kind": "joint_log",
+     "label": "joint log",
+     "made_by": [
+      "robotics.simulate_joint_log"
+     ],
+     "status": "missing",
+     "path": null,
+     "reason": "no joint log is named (give log_path) and none is current in the session"
+    }
+   ]
+  },
+  {
+   "capability": "robotics.robot_pose",
+   "label": "Pose and payload",
+   "asks": "Can it hold the payload where it has to work?",
+   "optional": false,
+   "state": "check",
+   "detail": "cannot hold 60 kg, at most 23.1 kg at this pose",
+   "run": {
+    "entry_sha256": "5a7526512a36e503dc998ec5be91eafc63de274f0f4522052f6812fe2251f668",
+    "timestamp_utc": "2026-12-22T07:07:20Z",
+    "receipt_sha256": "c0a9b8825da1f23cd37aa032282e0db9631ef5c25142871e0c3d0bb4a1404559"
+   },
+   "missing": []
+  },
+  {
+   "capability": "control.robot_mpc_track",
+   "label": "Motion with the safety filter",
+   "asks": "Does it reach the target without hitting anything?",
+   "optional": false,
+   "state": "done",
+   "detail": "closest approach 187.8 mm, ends within 11.2\u00b0 of the target",
+   "run": {
+    "entry_sha256": "a6e3ae040d984ef43837148e611a15d84d969c2c3f8f1e6b914386cf731f09ae",
+    "timestamp_utc": "2026-12-22T07:07:31Z",
+    "receipt_sha256": "765fb999a2407cf0adfe7367d3b13b4ce5607137c20e47fd663666a5861568d6"
+   }
+  },
+  {
+   "capability": "robotics.robot_grasp_check",
+   "label": "Grasp",
+   "asks": "Will the fingers hold the object?",
+   "optional": true,
+   "state": "to_do",
+   "detail": null,
+   "missing": []
+  },
+  {
+   "capability": "robotics.motor_heat",
+   "label": "Motor heat",
+   "asks": "How long can it repeat the run before a motor overheats?",
+   "optional": false,
+   "state": "to_do",
+   "detail": null,
+   "missing": []
+  },
+  {
+   "capability": "robotics.contact_pressure_check",
+   "label": "Contact with a person",
+   "asks": "What would the tool do to someone it touches?",
+   "optional": true,
+   "state": "to_do",
+   "detail": null,
+   "missing": [
+    {
+     "kind": "part_mesh",
+     "label": "meshed part",
+     "made_by": [
+      "cad.generate_bushing_3d",
+      "cad.generate_sample_3d",
+      "cad.import_3d",
+      "design.adopt_bushing_design",
+      "design.adopt_candidate_3d"
+     ],
+     "path": "study_3d/geometry_3d/preview_3d.json",
+     "status": "missing",
+     "reason": "no meshed part at study_3d/geometry_3d/preview_3d.json"
+    },
+    {
+     "kind": "design_brief",
+     "label": "design brief",
+     "made_by": [
+      "cad.set_design_brief_3d",
+      "design.adopt_candidate_3d"
+     ],
+     "path": "study_3d/design_brief_3d.json",
+     "status": "missing",
+     "reason": "no design brief at study_3d/design_brief_3d.json"
+    }
+   ]
+  },
+  {
+   "capability": "export.robot_model",
+   "label": "Robot files for other simulators",
+   "asks": "Do you need it in MuJoCo, Isaac or ROS?",
+   "optional": false,
+   "state": "to_do",
+   "detail": null,
+   "missing": []
+  },
+  {
+   "capability": "export.ros2_robot_safety_package",
+   "label": "ROS 2 safety node",
+   "asks": "Do you want the limits guarded on the robot?",
+   "optional": false,
+   "state": "out_of_date",
+   "detail": "the robot changed since",
+   "run": {
+    "entry_sha256": "5efb35de403382ad52f25aa2663f10b531b8a90c7dd1843f015c08ee81a032e3",
+    "timestamp_utc": "2026-12-22T07:07:20Z",
+    "receipt_sha256": "d1900227cc75f1fc3062e66f4c7e45a96bd7e3a53e2c50e3423e3b632be59cb4"
+   },
+   "missing": []
+  }
+ ],
+ "next_steps": [
+  {
+   "capability": "robotics.robot_pose",
+   "why": "Pose and payload is not good yet: cannot hold 60 kg, at most 23.1 kg at this pose"
+  },
+  {
+   "capability": "robotics.motor_heat",
+   "why": "How long can it repeat the run before a motor overheats?"
+  },
+  {
+   "capability": "export.robot_model",
+   "why": "Do you need it in MuJoCo, Isaac or ROS?"
+  },
+  {
+   "capability": "export.ros2_robot_safety_package",
+   "why": "ROS 2 safety node is out of date: the robot changed since"
+  },
+  {
+   "capability": "robotics.robot_grasp_check",
+   "why": "Will the fingers hold the object?"
+  }
+ ]
+}

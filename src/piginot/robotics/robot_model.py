@@ -946,6 +946,15 @@ def tetra_mesh_mass_properties(
     )
 
 
+def feet_named(links: Sequence[str]) -> tuple[str, str] | None:
+    """The two links named like a pair of ankle-roll or foot links, or None."""
+    for key in ("ankle_roll", "foot", "ankle"):
+        hits = [n for n in links if key in n.lower()]
+        if len(hits) == 2:
+            return min(hits), max(hits)
+    return None
+
+
 __all__ = (
     "IDENTITY",
     "MOVING_KINDS",
@@ -960,6 +969,7 @@ __all__ = (
     "RobotSource",
     "Transform",
     "axis_angle_matrix",
+    "feet_named",
     "matrix_to_rpy",
     "quat_to_matrix",
     "rotation_is_proper",

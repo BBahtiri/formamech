@@ -88,6 +88,7 @@ const OTHER_TITLES: Record<string, string> = {
   "robotics.sole_pad": "Give your humanoid soft soles",
   "control.humanoid_stand": "Stand your humanoid on its feet",
   "control.humanoid_walk": "Walk your humanoid",
+  "robotics.robot_status": "Where your robot stands",
   "robotics.robot_pose": "Check a robot pose and payload",
   "robotics.rollout_newton": "Co-simulate with Newton",
   "robotics.simulate_joint_log": "Simulate a joint log with known drives",

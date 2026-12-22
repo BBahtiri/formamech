@@ -316,6 +316,40 @@ def test_ledger_tail_returns_the_newest_entries(client: TestClient) -> None:
     ]
 
 
+def test_robot_status_endpoint_reads_the_project_and_confines_paths(
+    client: TestClient, tmp_path: Path
+) -> None:
+    url = f"{API_PREFIX}/robot/status"
+    empty = client.get(url, headers=AUTH).json()
+    assert empty["robot"] is None
+    assert empty["next_steps"][0]["capability"] == "robotics.import_robot"
+
+    imported = client.post(
+        f"{API_PREFIX}/capabilities/robotics.import_robot/invoke",
+        json={"arguments": {"builtin": "demo_arm_6dof"}},
+        headers=AUTH,
+    ).json()
+    assert imported["ok"], imported
+    doc = client.get(url, headers=AUTH).json()
+    file = doc["robot"]["file"]
+    assert (doc["robot"]["joints"], doc["robots"]) == (6, [file])
+    absolute = client.get(
+        url, params={"robot": str(tmp_path / "ws" / file)}, headers=AUTH
+    )
+    assert absolute.json()["robot"]["file"] == file
+    # Showing the card is not a run: only the import is in the ledger.
+    entries = client.get(f"{API_PREFIX}/ledger", headers=AUTH).json()["entries"]
+    assert [e["capability"] for e in entries] == ["robotics.import_robot"]
+
+    def status(robot: str) -> int:
+        return client.get(url, params={"robot": robot}, headers=AUTH).status_code
+
+    assert status("robots/none.robot.json") == 404
+    assert status("../other/arm.robot.json") == 403
+    (tmp_path / "ws" / "robots" / "bad.robot.json").write_text("{}")
+    assert status("robots/bad.robot.json") == 422
+
+
 def test_part_check_capabilities_are_listed_on_their_pages(client: TestClient) -> None:
     items = {
         c["name"]: c

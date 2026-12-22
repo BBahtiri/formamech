@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { SolePadView, soleForce } from "../components/SolePadView";
 import { capabilityLabel } from "../lib/labels";
@@ -25,7 +26,11 @@ describe("soft soles", () => {
   });
 
   it("shows the sink, the stiffness, the confinement and the FEM curve with its scope", () => {
-    render(<SolePadView sole={sole} />);
+    render(
+      <MemoryRouter>
+        <SolePadView sole={sole} />
+      </MemoryRouter>,
+    );
     expect(screen.getByText("Soft soles for formamech_demo_biped")).toBeInTheDocument();
     expect(screen.getByText("Sink with the whole weight on one foot")).toBeInTheDocument();
     expect(screen.getByText("0.1095 mm")).toBeInTheDocument();

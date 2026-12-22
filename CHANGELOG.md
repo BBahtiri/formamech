@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (one flow for your robot)
+
+- **`robotics.robot_status`: where does your robot stand, and what next?** New module `piginot.harness.robot_status` lists the steps from the robot file to hardware (part mounted, real joint friction, pose, motion, grip, standing, walking, motor heat, contact with a person, exports) as `done` with the answer, `check` when the answer was no, `out_of_date` when the robot or a file the step read has changed since, or `to_do` with what it still needs. It is read from the session ledger, so runs from the Workbench, an agent and the CLI all count.
+- **The robotics capabilities declare what they read and write.** 14 new kinds of project file in `piginot.harness.artifacts` (the saved robot, its fitted drives, recorded runs, motor values, sole pad and others). `discover.check_plan` and dry runs now cover robot chains, a step that changes the robot makes the runs recorded before it stale, and ledger entries record which robot file each run read.
+- **`robotics` is a capability domain.** `discover.capabilities` with `domain: "robotics"` lists everything on the Robotics page; these were filed under `surrogate` and `export`.
+- **Next steps after a robotics call are the ones still open for that robot**, instead of a generic list.
+- **Workbench.** A robot card above step 1 of *Robotics > Controllers > Your robot*, with a link to each step and a choice between the project's robots. Texts that named steps by an old number now link to the step. Home and the menu count the project's robots, and a project that starts from a robot is sent to it instead of to a sample part.
+
 ### Added (joint friction acts in every robot run)
 
 - **Dry joint friction in the dynamics.** The Coulomb friction in your robot file, or fitted from a log with `robotics.identify_joint_drives`, was stored and exported but left out of every run. It now acts in `control.robot_mpc_track` and its safety filter, `control.humanoid_stand`, `control.humanoid_walk` and their MuJoCo checks. New module `piginot.robotics.joint_friction` solves sticking and sliding exactly inside the step (and together with the floor forces), so a held joint does not creep. Replayed in MuJoCo, the tool paths stay within 0.001 mm on the demo arm with joints sticking and sliding. Robots without joint friction give the same numbers as before.

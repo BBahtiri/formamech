@@ -51,6 +51,7 @@ _DOMAIN_ORDER = (
     "multiphysics",
     "surrogate",
     "optimize",
+    "robotics",
     "ingest_validate",
     "governance",
     "export",

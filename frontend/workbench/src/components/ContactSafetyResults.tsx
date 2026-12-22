@@ -15,6 +15,7 @@ import {
   zoneVerdicts,
 } from "../lib/contactSafety";
 import { formatNumber } from "../lib/run";
+import { RobotStepLink } from "./RobotStepLink";
 
 const vec = (v: number[]) => v.map((x) => formatNumber(x)).join(", ");
 const speed = (mm: number, lowerBound: boolean) => `${lowerBound ? "at least " : ""}${formatNumber(mm)} mm/s`;
@@ -273,7 +274,7 @@ export function ContactCheckView({ result }: { result: ContactCheck }) {
             <span>
               {result.unsolved.map((u) => `${u.region}: ${u.reason}`).join("; ")}.{" "}
               {result.unsolved.some((u) => u.out_of_time)
-                ? `The time for one run ran out first: run step 15 again with only ${result.unsolved
+                ? `The time for one run ran out first: run this check again with only ${result.unsolved
                     .filter((u) => u.out_of_time)
                     .map((u) => u.region)
                     .join(", ")}.`
@@ -282,7 +283,10 @@ export function ContactCheckView({ result }: { result: ContactCheck }) {
           </div>
         ) : null}
         <Remaining items={result.remaining_measurements} />
-        <p className="muted">Next: let step 16 try rounder edges or a pad over this face, starting with the region that fails worst.</p>
+        <p className="muted">
+          Next: <RobotStepLink capability="robotics.contact_pad_redesign">try rounder edges or a pad over this face</RobotStepLink>,
+          starting with the region that fails worst.
+        </p>
         <div className="row">
           <ReceiptChip sha={result.receipt_sha256} />
           <span className="chip mono" title={result.mesh_sha256}>
@@ -332,7 +336,7 @@ export function PadDesignView({ result }: { result: PadDesign }) {
             <span className="eyebrow">Time limit</span>
             <span>
               {result.candidates_tried.length} {result.candidates_tried.length === 1 ? "change" : "changes"} tried so far, none within the
-              limits; {left.length} still to try. Run step 16 again with the same settings and it goes on from here.
+              limits; {left.length} still to try. Run this step again with the same settings and it goes on from here.
             </span>
           </div>
         ) : (
@@ -345,7 +349,8 @@ export function PadDesignView({ result }: { result: PadDesign }) {
         {d && result.change === "edge_radius" ? (
           <p className="muted">
             Round the edges of face <span className="mono">{result.face.tag}</span> to{" "}
-            <span className="mono">{formatNumber(d.edge_radius_mm)} mm</span> in your CAD, then run step 15 again on the new part.
+            <span className="mono">{formatNumber(d.edge_radius_mm)} mm</span> in your CAD, then{" "}
+            <RobotStepLink capability="robotics.contact_pressure_check">check the contact again</RobotStepLink> on the new part.
           </p>
         ) : null}
         {d && step ? (

@@ -13,6 +13,8 @@ export function Home() {
   const next = project?.next_action;
   const states = pageStates(project);
   const stale = project?.stale_results.length ?? 0;
+  // A project that starts from a robot does not need the sample part: its next step is on the Robotics page.
+  const guided = project && project.results.length === 0 && next?.page !== "robotics";
 
   return (
     <>
@@ -40,9 +42,9 @@ export function Home() {
         </Card>
       </div>
 
-      {project && project.results.length === 0 ? <GuidedStart project={project} /> : null}
+      {guided ? <GuidedStart project={project} /> : null}
 
-      {next && !(project && project.results.length === 0) ? (
+      {next && !guided ? (
         <EmptyState
           title={`Next: ${next.title}`}
           detail={next.detail}

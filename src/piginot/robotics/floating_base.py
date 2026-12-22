@@ -40,6 +40,7 @@ from piginot.robotics.robot_model import (
     RobotModel,
     Transform,
     axis_angle_matrix,
+    feet_named,
 )
 
 FloatArray = NDArray[np.float64]
@@ -141,12 +142,10 @@ def foot_contact_points(
 
 
 def guess_feet(model: RobotModel) -> tuple[str, ...]:
-    """The two feet of a humanoid: links named like an ankle-roll or foot link, else the leaves lowest down."""
-    names = [lk.name for lk in model.links]
-    for key in ("ankle_roll", "foot", "ankle"):
-        hits = [n for n in names if key in n.lower()]
-        if len(hits) == 2:
-            return (min(hits), max(hits))
+    """The two feet of a humanoid, from the names of its links."""
+    feet = feet_named([lk.name for lk in model.links])
+    if feet is not None:
+        return feet
     raise ValueError(
         "could not tell which links are the feet; give them with feet (for example "
         "['left_ankle_roll_link', 'right_ankle_roll_link']), or import a humanoid first (the "

@@ -10,17 +10,13 @@ produced exactly as it does one of its own.
 
 from __future__ import annotations
 
-import hashlib
-import json
-import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from piginot.harness.session import RESULTS_DIRNAME
+from piginot.harness.session import read_stored_result, stored_result_path
 
 RUNS_SCHEMA: Final = "formamech.workbench-runs-v1"
-_SHA = re.compile(r"^[0-9a-f]{64}$")
 
 #: How a ledger entry's ``client.kind`` reads to a person.
 ORIGINS: Final[dict[str, str]] = {
@@ -37,16 +33,10 @@ def origin_of(entry: Mapping[str, Any]) -> str:
     return ORIGINS.get(str(kind), "unrecorded") if kind else "unrecorded"
 
 
-def _result_path(session_dir: Path, sha: object) -> Path | None:
-    if not isinstance(sha, str) or not _SHA.match(sha):
-        return None
-    return session_dir / RESULTS_DIRNAME / f"{sha}.json"
-
-
 def run_summary(session_dir: Path, entry: Mapping[str, Any]) -> dict[str, Any]:
     """What a list of runs shows about one ledger entry, without its result."""
     client = entry.get("client")
-    path = _result_path(session_dir, entry.get("result_sha256"))
+    path = stored_result_path(session_dir, entry.get("result_sha256"))
     return {
         "entry_sha256": entry.get("entry_sha256"),
         "index": entry.get("index"),
@@ -98,19 +88,7 @@ def run_detail(
     if entry is None:
         return None
     doc = run_summary(session_dir, entry)
-    path = _result_path(session_dir, entry.get("result_sha256"))
-    result: Any = None
-    if path is None:
-        status = "not_kept"
-    elif not path.is_file():
-        status = "missing"
-    else:
-        payload = path.read_bytes()
-        if hashlib.sha256(payload).hexdigest() != entry.get("result_sha256"):
-            status = "changed"
-        else:
-            status = "verified"
-            result = json.loads(payload)
+    status, result = read_stored_result(session_dir, entry.get("result_sha256"))
     doc["result_status"] = status
     doc["result"] = result
     return doc

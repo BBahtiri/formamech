@@ -10,15 +10,16 @@ import type {
   LedgerVerify,
   Lineage,
   Measurements,
+  PageInfo,
+  PlanCheck,
+  Project,
+  ProjectFile,
+  ReferenceSolverList,
   ReuseCosts,
+  ReuseCurves,
+  RobotStatus,
   RunDetail,
   RunList,
-  ReuseCurves,
-  PageInfo,
-  Project,
-  PlanCheck,
-  ReferenceSolverList,
-  ProjectFile,
   SessionInfo,
 } from "./types";
 
@@ -109,6 +110,8 @@ export const api = {
   /** Check a plan of capability calls against the project; read-only, nothing runs or is ledgered. */
   checkPlan: (steps: { capability: string; arguments?: Record<string, unknown> }[]) =>
     request<PlanCheck>("POST", ENDPOINTS.planCheck, { steps }),
+  /** Where the project's robot stands (`robotics.robot_status`); read-only, not ledgered. */
+  robotStatus: () => request<RobotStatus>("GET", ENDPOINTS.robotStatus),
   files: (suffixes: string[] = []) =>
     request<ProjectFile[]>(
       "GET",

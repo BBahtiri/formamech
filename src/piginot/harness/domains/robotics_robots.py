@@ -26,6 +26,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from piginot.harness.artifacts import ROBOTS_DIR, beside_robot
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
@@ -69,7 +70,6 @@ _FREE = {
         "at home when it has none. For a humanoid on a stand: the joints of one arm."
     ),
 }
-ROBOTS_DIR = "robots"
 
 
 def _apply_locks(
@@ -109,7 +109,7 @@ def _finish(
 
 def run_file_for(robot_file: str) -> str:
     """Project path of the joint log of a robot's last simulated run (``<name>.run.csv``)."""
-    return visual_file_for(robot_file)[: -len(".visual.json")] + ".run.csv"
+    return beside_robot(robot_file, ".run.csv")
 
 
 def record_joint_run(
@@ -248,12 +248,7 @@ def _save_model(ctx: HarnessContext, model: Any, path: Path) -> dict[str, Any]:
 
 def visual_file_for(robot_file: str) -> str:
     """Project path of the 3D view's shapes for a saved robot (``<name>.visual.json``)."""
-    stem = (
-        robot_file[: -len(".robot.json")]
-        if robot_file.endswith(".robot.json")
-        else robot_file
-    )
-    return f"{stem}.visual.json"
+    return beside_robot(robot_file, ".visual.json")
 
 
 def _draw_mounted_part(
@@ -368,7 +363,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.import_robot",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Import your robot from a URDF or MJCF file into the project.",
             description=(
                 "Reads a URDF or MuJoCo MJCF file (revolute, continuous, prismatic and fixed joints; "
@@ -433,7 +428,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.robot_pose",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Check a pose of your robot: tool position, joint limits, holding torques and payload.",
             description=(
                 "Forward kinematics and statics of the imported robot at the given joint "
@@ -519,7 +514,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.mount_part_on_robot",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Mount the part you meshed on a link of your robot, with its real mass and inertia.",
             description=(
                 "Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, "
@@ -590,7 +585,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="control.robot_reach_clik",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Move your robot's tool to a target position with closed-loop IK, around an obstacle.",
             description=(
                 "Damped least-squares closed-loop inverse kinematics on the imported robot's exact "
@@ -694,7 +689,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="control.robot_mpc_track",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Drive your robot with torque MPC behind a safety filter that knows the payload is uncertain.",
             description=(
                 "Simulates the imported robot's rigid-body dynamics with the true payload at the "
@@ -848,7 +843,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.robot_grasp_check",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Check a grasp: will your robot hold this object with its hands or fingertips?",
             description=(
                 "The imported robot touches an object at two or more points on its links (two "

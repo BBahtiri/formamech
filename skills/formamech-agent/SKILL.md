@@ -10,7 +10,7 @@ Use this skill whenever an engineering task requires 2D/3D CAD import, finite-st
 ## Standard Autonomous Workflow
 
 1. **Discover capabilities progressively:**
-   - MCP: call `discover_capabilities` (optionally with `domain` in `discover|cad|fem|multiphysics|surrogate|optimize|ingest_validate|export|governance`).
+   - MCP: call `discover_capabilities` (optionally with `domain` in `discover|cad|fem|multiphysics|surrogate|optimize|robotics|ingest_validate|export|governance`).
    - CLI: `formamech agent capabilities --domain <domain>`.
 2. **Inspect exact schema before invoking:**
    - MCP: `describe_capability({"name": "<capability>"})`.
@@ -22,6 +22,12 @@ Use this skill whenever an engineering task requires 2D/3D CAD import, finite-st
 5. **Verify Before Reporting:**
    - Call `governance.verify_session_ledger` (and `governance.verify_receipt` when serving bundles) before presenting final engineering numbers or exported `.vtu`/`.glb`/`.fmu` artifacts.
    - Always state epistemic scope explicitly: numerical FEM verification (`ClaimLevel`) vs. physical coupon validation (`ExperimentalValidationTier`).
+
+## Working on a Robot
+
+1. Start with `robotics.robot_status`. It lists each step from the robot file to hardware as `done`, `check` (run, and the answer was no), `out_of_date` (the robot changed since) or `to_do`, and `next_steps` says what to run next and why. In an empty project it asks for `robotics.import_robot`.
+2. Mounting a part (`robotics.mount_part_on_robot`) or fitting the drives (`robotics.identify_joint_drives`) changes the robot, so runs made before it are out of date. Do these first, then the pose, motion, standing or walking, motor heat and exports.
+3. Check a longer sequence with `discover.check_plan` before running it.
 
 ## Resource & Epistemic Safety Guards (CloakFEM Circuit-Breaker)
 

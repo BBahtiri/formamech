@@ -83,7 +83,7 @@ def register_controller_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="control.mpc_track",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Track a target with a real-time MPC on a contact scenario, optionally behind the safety filter.",
             description=(
                 "Condensed linearised QP-MPC plans over a horizon with a model that assumes a nominal "
@@ -149,7 +149,7 @@ def register_controller_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="control.steer_tendon_arm_clik",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Steer a tendon-driven continuum arm to a target tip position with closed-loop shape control.",
             description=(
                 "Shape-space damped least-squares CLIK on the exact finite-rotation Cosserat backbone "
@@ -229,7 +229,7 @@ def register_controller_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="control.tactile_slip_sweep",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Find how far a tactile pad can be sheared before the contact starts to slip.",
             description=(
                 "Presses a spherical probe into the elastomer pad of fem.solve_sdf_contact_3d and "
@@ -364,7 +364,7 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.import_wrench_trace",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Bring a contact-wrench log from MuJoCo, Newton or ROS 2 into the project.",
             description=(
                 "Reads a CSV or JSON log with columns t, fx, fy, fz and optionally tx, ty, tz, converts "
@@ -655,7 +655,7 @@ def register_bridge_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.rollout_newton",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Co-simulate a compliant tool pressing a deformable object in parallel environments, one-way against two-way coupled.",
             description=(
                 "Presses a sphere into a clamped lattice or a part in B parallel environments, each to a "
