@@ -53,6 +53,11 @@ from piginot.robotics.floating_base import (
     settle_height,
     tilt_deg,
 )
+from piginot.robotics.joint_friction import (
+    FrictionCompensator,
+    friction_scope,
+    friction_summary,
+)
 from piginot.robotics.rigid_body import (
     DTYPE,
     STANDARD_GRAVITY_M_S2,
@@ -245,6 +250,10 @@ class BalanceController:
         self.anchor: FloatArray | None = (
             None  # where the contact points should stay (world, m)
         )
+        # Overcomes the joints' dry friction, on a robot that has any.
+        self.friction = (
+            FrictionCompensator(tree.friction.numpy()) if tree.has_friction else None
+        )
         self.qp = DenseQp(eps_abs=1e-4, eps_rel=1e-4, max_iter=gains.qp_max_iter)
 
     def _cost(
@@ -320,11 +329,15 @@ class BalanceController:
         jacobian: Tensor,
         com: tuple[Tensor, Tensor] | None = None,
         reference: MotionReference | None = None,
+        dt_s: float | None = None,
     ) -> BalanceStep:
         """The torques for this step, from the state and the plant's own dynamics terms.
 
         Without a ``reference`` the controller stands: the CoM goes to ``com_target_m`` and the
-        contact points stay where they were at the first step.
+        contact points stay where they were at the first step. On a robot with joint friction the
+        torques also overcome it, within the effort limits, in the direction the controller means
+        to move each joint: its planned accelerations summed over the last steps of ``dt_s`` (the
+        measured velocity without ``dt_s``). A joint that sticks has no measured velocity to go by.
         """
         t0 = time.perf_counter()
         n, pc = self.n, self.p
@@ -332,6 +345,8 @@ class BalanceController:
         qdn = qd.detach().numpy()
         m = mass_matrix.detach().numpy()
         h = bias.detach().numpy() + self.tree.damping.numpy() * qdn
+        if self.friction is not None:
+            h = h + self.friction.torque(qdn)
         jc = jacobian.detach().numpy().reshape(3 * pc, n)
         vc = jc @ qdn
         if com is None:
@@ -439,6 +454,8 @@ class BalanceController:
             hess, lin, a, np.maximum(lo_v, -big), np.minimum(hi_v, big)
         )
         qdd = result.x[:n]
+        if self.friction is not None and dt_s is not None:
+            self.friction.plan(qdn, dt_s * qdd, dt_s)
         f = result.x[n:] * s
         tau = m @ qdd + h - jc.T @ f
         tau[:6] = 0.0
@@ -617,6 +634,7 @@ def simulate_stand(
                 positions_m=pos,
                 jacobian=jac,
                 com=com_now,
+                dt_s=dt_s,
             )
             tau = torch.as_tensor(out.tau, dtype=DTYPE)
             drive_velocity = qd + dt_s * torch.as_tensor(out.qdd, dtype=DTYPE)
@@ -1014,6 +1032,7 @@ def stand_run(
         "joint_names": [j.name for j in joints],
         "joint_units": ["mm" if j.kind == "prismatic" else "deg" for j in joints],
         "effort_limits": limits,
+        "joint_friction": friction_summary(model),
         "start_joint_positions": [
             round(float(v), 6) for v in to_display(model, q_joints)
         ],
@@ -1066,7 +1085,9 @@ def stand_run(
         "native floor is a penalty spring and damper per contact point with smoothed Coulomb "
         "friction, integrated linearly implicitly; only the listed contact points touch the "
         "floor and the robot's other links do not collide with it or with each other. Joints "
-        "not on a leg are held where the run says. The native plant does not enforce joint "
+        "not on a leg are held where the run says. "
+        + friction_scope(model)
+        + "The native plant does not enforce joint "
         "ranges; MuJoCo, when it runs, does. The balance QP leaves out the dJ qd terms "
         "and is checked against the plant every step, not trusted. Numerical results of a "
         "model, not a validation of the real robot's balance."

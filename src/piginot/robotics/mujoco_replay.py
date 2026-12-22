@@ -4,8 +4,9 @@ The robot is written as MJCF by :func:`~piginot.robotics.robot_export.write_mjcf
 ``export.robot_model`` hands on), with the run's payload added as a point mass at the tool. The
 torques the run applied are replayed open loop in MuJoCo from the same start, with the same time
 step and MuJoCo's semi-implicit Euler integrator, which treats joint damping implicitly as
-FormaMech does. Contact, joint limits and joint friction are switched off in MuJoCo because the
-FormaMech run has none of them. The result is how far the two joint paths drift apart.
+FormaMech does. Contact and joint limits are switched off in MuJoCo because the FormaMech run has
+neither. Dry joint friction acts in both: FormaMech solves it exactly, MuJoCo as a constraint that is
+set here as hard as it allows. The result is how far the two joint paths drift apart.
 
 Two simulators agreeing is numerical evidence that the dynamics are computed as the robot file
 says. It says nothing about whether the file matches the real robot.
@@ -77,11 +78,25 @@ def replay_mjcf(
     option.set("integrator", "Euler")
     for flag in root.findall("option/flag"):
         option.remove(flag)
-    ET.SubElement(
-        option,
-        "flag",
-        {"contact": "disable", "limit": "disable", "frictionloss": "disable"},
-    )
+    flag = ET.SubElement(option, "flag", {"contact": "disable", "limit": "disable"})
+    rubbing = [j for j in root.iter("joint") if j.get("frictionloss") is not None]
+    if rubbing:
+        # MuJoCo's friction is a slightly soft constraint: a held joint creeps by default. A
+        # negative solref gives stiffness and damping directly, and a damping of 1/dt stops the
+        # joint within the step; the no-slip pass then takes out what softness is left.
+        for joint in rubbing:
+            joint.set("solreffriction", f"-1 {-1.0 / float(dt_s)!r}")
+            joint.set("solimpfriction", "0.9999 0.9999 0.001 0.5 2")
+        option.set("noslip_iterations", "50")
+        option.set("noslip_tolerance", "1e-12")
+        # MuJoCo finds the friction force before it makes damping implicit, so the force would
+        # not fit the step. Adding dt d to the armature is the same implicit damping, written
+        # into the mass matrix where the friction solve sees it.
+        flag.set("eulerdamp", "disable")
+        for joint in root.iter("joint"):
+            damping = float(joint.get("damping", "0"))
+            armature = float(joint.get("armature", "0"))
+            joint.set("armature", repr(armature + float(dt_s) * damping))
     return bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
@@ -196,9 +211,10 @@ def replay_report(model: RobotModel, mpc_doc: Mapping[str, Any]) -> dict[str, An
         "scope": (
             "The torques FormaMech applied, replayed open loop in MuJoCo from the same start "
             "with the same time step and semi-implicit Euler, the payload as a point mass at "
-            "the tool, and contact, joint limits and joint friction switched off as in the "
-            "FormaMech run. Agreement is numerical evidence that both compute the robot file's "
-            "dynamics the same way, not a check against the real robot. An open-loop replay "
+            "the tool, and contact and joint limits switched off as in the FormaMech run. Dry "
+            "joint friction, where the robot has it, acts in both. Agreement is numerical "
+            "evidence that both compute the robot file's dynamics the same way, not a check "
+            "against the real robot. An open-loop replay "
             "amplifies tiny differences on an unstable motion, so the gap grows with time."
         ),
     }

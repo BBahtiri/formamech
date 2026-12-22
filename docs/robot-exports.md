@@ -147,4 +147,5 @@ have no velocity limit is refused, because the node could not bound its steps.
   the CAD surface it approximates.
 - The ROS 2 package's guard logic is tested; the node itself was not run on ROS here. It is not a
   certified safety function.
-- Joint friction, contact and the robot's own link compliance are not exported.
+- Contact and the robot's own link compliance are not exported. Dry joint friction is, in URDF and
+  MJCF.

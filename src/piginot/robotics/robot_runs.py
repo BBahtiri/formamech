@@ -18,6 +18,7 @@ import hashlib
 import math
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, Final
 
 import numpy as np
@@ -29,6 +30,11 @@ from piginot.robotics.collision import (
     SelfCollision,
     boundary_triangles,
     mesh_capsules,
+)
+from piginot.robotics.joint_friction import (
+    FrictionCompensator,
+    friction_power,
+    friction_summary,
 )
 from piginot.robotics.rigid_body import (
     DynamicsUnavailableError,
@@ -61,6 +67,10 @@ PART_LINK_NAME: Final = "formamech_part"
 # Widest extra joint acceleration (rad/s^2, m/s^2 for sliders) a filter candidate may add beyond
 # the requested torque and the brake: keeps a light wrist from being kicked by a random candidate.
 _FILTER_ACCEL_BAND: Final = 20.0
+# Steps the filter's rollouts go on after the time the joints need to brake.
+_STOP_SETTLE_STEPS: Final = 5
+# Longest rollout, in filter horizons: braking that takes longer is reported, not rolled out.
+_LONGEST_ROLLOUT: Final = 4
 
 
 def _sha(doc: object) -> str:
@@ -354,6 +364,14 @@ def pose_report(
             for t, lim in zip(tau, limits, strict=True)
         ]
         known = [u for u in util if u is not None]
+        # To start a joint from rest the motor also has to break its dry friction loose.
+        rub = tree.friction.numpy()
+        starting = np.where(tau < 0.0, tau - rub, tau + rub)
+        start_util = [
+            float(abs(t) / lim)
+            for t, lim in zip(starting, limits, strict=True)
+            if math.isfinite(lim)
+        ]
         doc["dynamics"] = {
             "available": True,
             "holding_torques": [float(v) for v in tau],
@@ -367,10 +385,20 @@ def pose_report(
             "worst_utilisation": max(known) if known else None,
             "within_effort_limits": all(u <= 1.0 for u in known) if known else None,
             "max_static_payload_kg": _max_static_payload(tau0, per_kg, limits),
+            "joint_friction": [float(v) for v in rub],
+            "starting_torques": [float(v) for v in starting],
+            "can_start_moving": all(u <= 1.0 for u in start_util)
+            if start_util
+            else None,
+            "max_moving_payload_kg": _max_static_payload(
+                tau0, per_kg, np.maximum(limits - rub, 0.0)
+            ),
             "scope": (
                 "Static holding torques against gravity at this pose (no motion, no contact). "
                 "The maximum payload is the point mass at the payload offset that keeps every "
-                "joint within its effort limit while standing still."
+                "joint within its effort limit while standing still. Holding torques leave the "
+                "joints' dry friction out, which only helps to hold; the starting torques and the "
+                "largest payload the arm can start to lift from rest add it."
             ),
         }
     doc["receipt_sha256"] = _sha(doc)
@@ -743,55 +771,38 @@ def reach_target(
 # ----------------------------------------------------------------------------------------------
 
 
-# Below 1 the hold settles. Very soft gains only approach 1 (a slow joint barely moves), so the
-# bound is a hair under 1 rather than a margin that soft gains could never reach.
-_HOLD_SPECTRAL_RADIUS: Final = 0.999
+# The filter's fallback hold, as shares of the mass matrix per step: of a joint's distance to the
+# hold point, and of its speed, that one step's torque takes away. Together they settle a joint in
+# a few steps without overshoot, and stay well inside the stable range of a torque that is held
+# over the step (damping below 2, stiffness below 4 - 2 x damping).
+_HOLD_STIFFNESS_SHARE: Final = 0.4
+_HOLD_DAMPING_SHARE: Final = 0.9
 
 
-def _hold_spectral_radius(
+def hold_torque(
     tree: KinematicTree,
     q: FloatArray,
-    payload_kg: float,
-    kp: FloatArray,
-    kd: FloatArray,
+    qd: FloatArray,
+    hold_q: FloatArray,
     dt_s: float,
-) -> float:
-    """Spectral radius of one step of the PD hold, linearised about ``q`` at rest.
+    *,
+    limits: FloatArray,
+    lightest_kg: float,
+    expected_kg: float,
+) -> FloatArray:
+    """The torque ``(B, n)`` that holds the joints at ``hold_q`` from states ``(B, n)``.
 
-    The step is the simulator's: semi-implicit Euler with the joint damping implicit,
-    ``v+ = (M + dt D)^-1 (M v - dt (Kp dq + Kd v))`` and ``dq+ = dq + dt v+``. Below one, a held
-    joint settles; above one, it rings up.
+    Gravity compensation for ``expected_kg`` at the tool plus a PD whose gains are shares of the
+    mass matrix with ``lightest_kg``, inside ``limits``.
     """
-    n = q.shape[0]
-    m_mat = tree.mass_matrix(q, payload_kg=payload_kg)[0].numpy()
-    w = np.linalg.inv(m_mat + dt_s * np.diag(tree.damping.numpy()))
-    a_q = -dt_s * w @ np.diag(kp)
-    a_v = w @ (m_mat - dt_s * np.diag(kd))
-    step = np.block([[np.eye(n) + dt_s * a_q, dt_s * a_v], [a_q, a_v]])
-    return float(np.max(np.abs(np.linalg.eigvals(step))))
-
-
-def _stable_hold_gain_scale(
-    tree: KinematicTree,
-    configurations: Sequence[FloatArray],
-    payload_kg: float,
-    kp: FloatArray,
-    kd: FloatArray,
-    dt_s: float,
-) -> float:
-    """The largest factor (at most 1) on both hold gains that keeps the hold stable."""
-    scale = 1.0
-    for _ in range(60):
-        worst = max(
-            _hold_spectral_radius(tree, q, payload_kg, scale * kp, scale * kd, dt_s)
-            for q in configurations
-        )
-        if worst <= _HOLD_SPECTRAL_RADIUS:
-            return scale
-        scale *= 0.8
-    raise ValueError(
-        "the safety filter's hold cannot be made stable at this time step; reduce dt_s"
+    qt = torch.as_tensor(q, dtype=torch.float64)
+    inertia = tree.mass_matrix(qt, payload_kg=lightest_kg).numpy()
+    accel = (
+        _HOLD_STIFFNESS_SHARE / dt_s**2 * (hold_q - q) - _HOLD_DAMPING_SHARE / dt_s * qd
     )
+    gravity = tree.gravity_torques(qt, payload_kg=expected_kg).numpy()
+    pull = np.einsum("bij,bj->bi", inertia, accel)
+    return np.asarray(np.clip(gravity + pull, -limits, limits), dtype=np.float64)
 
 
 def track_with_mpc(
@@ -813,9 +824,11 @@ def track_with_mpc(
     steps: int = 120,
     dt_s: float = 0.01,
     horizon: int = 12,
-    filter_horizon: int = 15,
+    filter_horizon: int = 25,
     effort_limits: Sequence[float] | None = None,
     filter_band: float = 0.15,
+    friction_compensation: bool = True,
+    friction_range: tuple[float, float] = (0.7, 1.3),
     mujoco_check: bool = False,
 ) -> dict[str, Any]:
     """Drive the robot to target joint positions with torque MPC, optionally behind the filter.
@@ -828,10 +841,17 @@ def track_with_mpc(
     policy and keeps the monitored points above ``floor_z_mm`` and outside the keep-out sphere.
     With ``self_collision`` it also keeps the capsules around the robot's links apart (see
     :class:`~piginot.robotics.collision.SelfCollision`); they already hold the link shapes, so
-    they only have to stay apart, without the safety margin. With ``mujoco_check`` both runs are
-    replayed in MuJoCo (see :mod:`piginot.robotics.mujoco_replay`) and the result says how far
-    the paths drift apart.
+    they only have to stay apart, without the safety margin.
+
+    The joints' dry friction (from the robot file, or fitted from a log of its drives) acts in the
+    plant. The MPC plans without it; with ``friction_compensation`` the torque that overcomes it
+    in the planned direction is added to the command. The filter does not trust the friction
+    values: it rolls every payload out at both ends of ``friction_range``, as shares of them.
+
+    With ``mujoco_check`` both runs are replayed in MuJoCo (see
+    :mod:`piginot.robotics.mujoco_replay`) and the result says how far the paths drift apart.
     """
+    from piginot.robotics.cbf import CbfFilterResult
     from piginot.robotics.mpc import CondensedQpMpcConfig, CondensedQpMpcController
     from piginot.robotics.rollout_cbf import (
         RolloutBarrierSpec,
@@ -849,6 +869,12 @@ def track_with_mpc(
     low, high = (float(v) for v in payload_range_kg)
     if not 0.0 <= low <= high:
         raise ValueError("payload_range_kg must be [low, high] with 0 <= low <= high")
+    rub_low, rub_high = (float(v) for v in friction_range)
+    if not (0.0 <= rub_low <= 1.0 <= rub_high and math.isfinite(rub_high)):
+        raise ValueError(
+            "friction_range must be [low, high] shares of the robot's joint friction with "
+            "0 <= low <= 1 <= high"
+        )
     true_m = 0.5 * (low + high) if true_payload_kg is None else float(true_payload_kg)
     assumed = (
         0.5 * (low + high) if assumed_payload_kg is None else float(assumed_payload_kg)
@@ -909,10 +935,19 @@ def track_with_mpc(
     )
 
     def step_t(
-        x: torch.Tensor, u: torch.Tensor, m: torch.Tensor | float
+        x: torch.Tensor,
+        u: torch.Tensor,
+        m: torch.Tensor | float,
+        friction_scale: torch.Tensor | float = 1.0,
     ) -> torch.Tensor:
         q_next, qd_next = semi_implicit_euler_step(
-            tree, x[:, :n], x[:, n:], u, dt_s, payload_kg=m
+            tree,
+            x[:, :n],
+            x[:, n:],
+            u,
+            dt_s,
+            payload_kg=m,
+            friction_scale=friction_scale,
         )
         return torch.cat([q_next, qd_next], dim=1)
 
@@ -946,43 +981,44 @@ def track_with_mpc(
             )
         return np.asarray(margin.reshape(b, t_len), dtype=np.float64)
 
-    # Backup: hold the joints where they are when the filter is asked (a stiff PD on position),
-    # compensating gravity for the middle of the payload range, which is what the filter knows.
-    # A pure brake is not enough: with the payload uncertain, a braked arm keeps sinking. The
-    # PD is explicit in the rollout, so its gains are capped by each joint's effective inertia
-    # 1 / (M^-1)_jj at the lightest payload; a light wrist with a stiff gain would oscillate.
+    # Backup: hold the joints at the hold point with a stiff PD, compensating gravity for the
+    # middle of the payload range, which is what the filter knows. A pure brake is not enough:
+    # with the payload uncertain, a braked arm keeps sinking. The gains are shares of the mass
+    # matrix, not one number per joint, so joints that push on each other settle together. They
+    # use the lightest payload, because the torque is held over the step: a heavier arm only
+    # settles more softly, while gains made for a heavier arm would make a light wrist ring up.
     mid_payload = 0.5 * (low + high)
     m_eff = 1.0 / np.diag(
         np.linalg.inv(tree.mass_matrix(q0, payload_kg=low)[0].numpy())
     )
-    kp = np.minimum(lim / 0.1, 1.0 * m_eff / dt_s**2)
-    brake = np.minimum(2.0 * np.sqrt(kp * m_eff), 0.5 * m_eff / dt_s)
-    # The caps above treat each joint alone. On a robot with many coupled joints (a humanoid's
-    # arm hanging from its torso) the joints push on each other, and the held system can still
-    # ring up and diverge within the filter's rollouts. Scale both gains down together until the
-    # discrete held system is stable at the start and the target, at the lightest payload.
-    backup_gain_scale = _stable_hold_gain_scale(tree, (q0, q_ref), low, kp, brake, dt_s)
-    kp = kp * backup_gain_scale
-    brake = brake * backup_gain_scale
     hold = {"q": q0.copy()}
 
     def backup_torque(x: FloatArray) -> FloatArray:
-        xt = torch.tensor(np.atleast_2d(x), dtype=torch.float64)
-        q_now = xt[:, :n].numpy()
-        g = tree.gravity_torques(xt[:, :n], payload_kg=mid_payload).numpy()
-        u = g + kp * (hold["q"][None, :] - q_now) - brake * xt[:, n:].numpy()
-        return np.asarray(np.clip(u, -lim, lim))
-
-    def backup_policy(x: FloatArray) -> FloatArray:
-        return backup_torque(x)
+        q_now, qd_now = np.atleast_2d(x)[:, :n], np.atleast_2d(x)[:, n:]
+        return hold_torque(
+            tree,
+            q_now,
+            qd_now,
+            hold["q"],
+            dt_s,
+            limits=lim,
+            lightest_kg=low,
+            expected_kg=mid_payload,
+        )
 
     def step_np(x: FloatArray, u: FloatArray, d: FloatArray) -> FloatArray:
         out = step_t(
             torch.tensor(x, dtype=torch.float64),
             torch.tensor(u, dtype=torch.float64),
             torch.tensor(d[:, 0], dtype=torch.float64),
+            torch.tensor(d[:, 1], dtype=torch.float64),
         )
         return np.asarray(out.numpy())
+
+    payload_samples = (low, 0.5 * (low + high), high)
+    friction_samples = (
+        tuple(dict.fromkeys((rub_low, rub_high))) if tree.has_friction else (0.0,)
+    )
 
     filt = None
     if safety_filter:
@@ -990,16 +1026,49 @@ def track_with_mpc(
             u_min=-lim,
             u_max=lim,
             backup_action=np.zeros(n),
-            rollout_fn=make_stepwise_rollout(step_np, backup_policy),
+            rollout_fn=make_stepwise_rollout(step_np, backup_torque),
             failure_fn=margin_of,
-            disturbance_samples=np.array([[low], [0.5 * (low + high)], [high]]),
+            disturbance_samples=np.array(
+                [[p, f] for f in friction_samples for p in payload_samples]
+            ),
             spec=RolloutBarrierSpec(
                 horizon=int(filter_horizon),
                 num_candidates=10,
                 safety_margin=float(safety_margin_mm),
             ),
             dt_s=dt_s,
+            # Change the torque least by what it does to the motion: a newton metre is little for
+            # the shoulder and throws a light wrist about.
+            control_scale=np.sqrt(m_eff),
         )
+
+    def stop_point(x: FloatArray) -> FloatArray:
+        """Where the joints come to rest when they brake now, inside their limits."""
+        stop: FloatArray = np.clip(x[:n] + 0.5 * x[n:] * lin["stop_s"], lo, hi)
+        return stop
+
+    longest_rollout = _LONGEST_ROLLOUT * int(filter_horizon)
+
+    def braking_steps() -> int:
+        return math.ceil(float(np.max(lin["stop_s"])) / dt_s) + _STOP_SETTLE_STEPS
+
+    def filtered_command(
+        safety: RolloutCbfSafetyFilter, x: FloatArray, u_cmd: FloatArray
+    ) -> CbfFilterResult:
+        """Pass one torque command through the filter, with the hold at ``hold["q"]``."""
+        backup = backup_torque(x)[0]
+        # Search between the requested torque and the brake, plus a band around them, rather
+        # than the whole torque box: a candidate drawn anywhere in the box kicks joints the
+        # requested motion does not use and makes the torque chatter.
+        band = np.minimum(filter_band * lim, _FILTER_ACCEL_BAND * m_eff)
+        safety.u_min = np.maximum(-lim, np.minimum(u_cmd, backup) - band)
+        safety.u_max = np.minimum(lim, np.maximum(u_cmd, backup) + band)
+        safety.backup = backup
+        # A rollout that ends while the robot still moves fast says nothing about where it
+        # stops, so it lasts at least as long as each joint needs to brake with its own torque.
+        rollout_steps = max(int(filter_horizon), braking_steps())
+        safety.spec = replace(safety.spec, horizon=min(rollout_steps, longest_rollout))
+        return safety.filter_action(x, u_cmd)
 
     # Linear model about the current state, refreshed every control tick (LTV MPC). Around
     # gravity compensation the arm behaves like ``M(q) qdd = du - C qd - D qd``; with the
@@ -1010,17 +1079,27 @@ def track_with_mpc(
     def relinearize(x: FloatArray) -> None:
         xt = torch.tensor(x[None, :])
         g_a = gravity_assumed(xt[:, :n])
-        f0 = step_t(xt, g_a, assumed)[0].numpy()
+        f0 = step_t(xt, g_a, assumed, 0.0)[0].numpy()
         m_mat = tree.mass_matrix(xt[:, :n], payload_kg=assumed)[0].numpy()
         damp = tree.damping.numpy()
         inv = np.linalg.inv(m_mat + dt_s * np.diag(damp))
+        # Time each joint needs to stop with the torque that gravity leaves it, at the heaviest
+        # payload the filter knows of.
+        heavy = tree.mass_matrix(xt[:, :n], payload_kg=high)[0].numpy()
+        spare = np.maximum(lim - np.abs(g_a[0].numpy()), 0.1 * lim)
+        stop_s = np.abs(x[n:]) * np.diag(heavy) / spare
         a_vv = inv @ m_mat
         a = np.eye(2 * n)
         a[:n, n:] = dt_s * a_vv
         a[n:, n:] = a_vv
         b = np.vstack([dt_s * dt_s * inv, dt_s * inv])
         lin.update(
-            x0=np.asarray(x, dtype=np.float64), f0=f0, a=a, b=b, g=g_a[0].numpy()
+            x0=np.asarray(x, dtype=np.float64),
+            f0=f0,
+            a=a,
+            b=b,
+            g=g_a[0].numpy(),
+            stop_s=stop_s,
         )
 
     def linearize(
@@ -1058,28 +1137,49 @@ def track_with_mpc(
         solve_ms: list[float] = []
         filter_ms: list[float] = []
         max_speed = np.zeros(n)
+        friction_loss = np.zeros(n)
+        covers_braking = True
+        compensator = (
+            FrictionCompensator(tree.friction.numpy())
+            if tree.has_friction and friction_compensation
+            else None
+        )
         for _ in range(int(steps)):
             relinearize(x)
             g_a = lin["g"]
             ctrl.u_min = -lim - g_a
             ctrl.u_max = lim - g_a
             mpc = ctrl.step(x, x_ref)
-            u_cmd = np.clip(g_a + mpc.u_optimal, -lim, lim)
+            u_plan = g_a + mpc.u_optimal
+            if compensator is not None:
+                planned = step_t(
+                    torch.tensor(x[None, :]),
+                    torch.tensor(u_plan[None, :]),
+                    assumed,
+                    0.0,
+                )[0, n:].numpy()
+                compensator.plan(x[n:], planned - x[n:], dt_s)
+                u_plan = u_plan + compensator.torque(planned)
+            u_cmd = np.clip(u_plan, -lim, lim)
             solve_ms.append(float(mpc.solve_time_ms))
             if filtered and filt is not None:
                 # The hold point stays where the filter last let the plan through, so a robot
-                # that keeps needing the backup is pulled back there instead of creeping.
-                if not state or state[-1] in ("NOMINAL", "UNFILTERED"):
-                    hold["q"] = x[:n].copy()
-                backup = backup_torque(x)[0]
-                # Search between the requested torque and the brake, plus a band around them,
-                # rather than the whole torque box: a candidate drawn anywhere in the box kicks
-                # joints the requested motion does not use and makes the torque chatter.
-                band = np.minimum(filter_band * lim, _FILTER_ACCEL_BAND * m_eff)
-                filt.u_min = np.maximum(-lim, np.minimum(u_cmd, backup) - band)
-                filt.u_max = np.minimum(lim, np.maximum(u_cmd, backup) + band)
-                filt.backup = backup
-                res = filt.filter_action(x, u_cmd)
+                # that keeps needing the backup is pulled back there instead of creeping. It
+                # moves to where the robot can stop now after a step that needed no change, or
+                # when holding the old point no longer works. Either way a rollout must show
+                # that the point is safe: the last step was verified for the old one, and a new
+                # one that was never checked would throw that away.
+                points = [hold["q"], stop_point(x)]
+                if state and state[-1] == "NOMINAL":
+                    points.reverse()
+                covers_braking &= braking_steps() <= longest_rollout
+                tries: list[tuple[CbfFilterResult, FloatArray]] = []
+                for point in points:
+                    hold["q"] = point
+                    tries.append((filtered_command(filt, x, u_cmd), point))
+                    if tries[-1][0].min_barrier >= safety_margin_mm:
+                        break
+                res, hold["q"] = max(tries, key=lambda t: t[0].min_barrier)
                 u = res.u_safe
                 modified.append(bool(res.modified))
                 margin.append(float(res.min_barrier))
@@ -1099,6 +1199,7 @@ def track_with_mpc(
                 0
             ].numpy()
             max_speed = np.maximum(max_speed, np.abs(x[n:]))
+            friction_loss += dt_s * friction_power(tree, x[n:])
             if not np.all(np.isfinite(x)):
                 raise FloatingPointError("the simulation diverged; reduce dt_s")
         states_arr = np.array(
@@ -1150,8 +1251,11 @@ def track_with_mpc(
             "within_control_period": max(solve_ms)
             + (max(filter_ms) if filter_ms else 0.0)
             <= dt_s * 1000.0,
+            # False when a joint moved too fast to stop within the longest rollout.
+            "filter_covers_braking": covers_braking if filter_ms else None,
             "filter_modified_fraction": sum(modified) / max(len(modified), 1),
             "max_joint_speed": [float(v) for v in max_speed],
+            "friction_loss_j": [round(float(v), 6) for v in friction_loss],
             "left_joint_limits": [
                 bool(np.any(np.array(traj_q)[:, k] < lo_d[k] - 1e-6))
                 or bool(np.any(np.array(traj_q)[:, k] > hi_d[k] + 1e-6))
@@ -1198,9 +1302,14 @@ def track_with_mpc(
         if checker is None
         else {"checked": True, **checker.summary()},
         "safety_margin_mm": float(safety_margin_mm),
-        # 1 when each joint's own cap already keeps the filter's hold stable (the demo arm);
-        # below 1 when coupled joints needed softer hold gains (a humanoid's arm).
-        "backup_gain_scale": float(backup_gain_scale),
+        "joint_friction": {
+            **friction_summary(model),
+            "compensated": bool(tree.has_friction and friction_compensation),
+            # The filter only rolls out these shares of the friction.
+            "filter_range": [rub_low, rub_high]
+            if tree.has_friction and safety_filter
+            else None,
+        },
         "initial_drawing": robot_drawing(model, tree, q0),
         "closed_loop": run(filtered=safety_filter),
     }
@@ -1214,10 +1323,18 @@ def track_with_mpc(
     doc["wall_time_s"] = time.perf_counter() - t0
     doc["scope"] = (
         "Rigid-body simulation of the robot with the true payload at the tool, semi-implicit "
-        "Euler at dt_s, viscous joint damping, no joint friction, no contact. The filter's "
-        "guarantee holds for the three payload samples it rolls out, not for every payload in "
-        "the range. Floor and keep-out clearance is checked at the monitored link origins, "
-        "not the link shapes; self-collision is checked between capsules that hold the links' "
+        "Euler at dt_s, viscous joint damping, "
+        + (
+            "the joints' dry (Coulomb) friction, no gearbox give, no contact. "
+            if tree.has_friction
+            else "no dry joint friction (the robot has none), no contact. "
+        )
+        + "The filter's guarantee holds for the "
+        f"{len(payload_samples) * len(friction_samples)} payload "
+        + ("and friction " if tree.has_friction else "")
+        + "samples it rolls out, not for every value in the range. Floor and keep-out clearance "
+        "is checked at the monitored link origins, not the link shapes; self-collision is "
+        "checked between capsules that hold the links' "
         "collision shapes."
     )
     doc["receipt_sha256"] = _sha(doc)

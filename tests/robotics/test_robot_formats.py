@@ -101,7 +101,8 @@ def test_urdf_geometry_of_every_kind_is_kept_for_drawing() -> None:
         (0.0, 0.0, 1.0)
     )
     assert any("transmission" in w for w in model.warnings)
-    assert any("friction" in w for w in model.warnings)
+    slider = next(j for j in model.joints if j.name == "j2")
+    assert (slider.damping, slider.friction) == (1.0, 0.5)
 
 
 @pytest.mark.parametrize(

@@ -94,8 +94,14 @@ def make_stepwise_rollout(
         x = np.array(x, dtype=np.float64)
         traj = [x]
         for t in range(horizon):
-            u = u_first if t == 0 else backup_policy(x)
-            x = np.asarray(step_fn(x, u, dist), dtype=np.float64)
+            # A rollout that diverged stays NaN (and counts as unsafe) without being stepped on:
+            # one bad candidate must not stop the simulator for all the others.
+            alive = np.isfinite(x).all(axis=1)
+            after = np.full_like(x, np.nan)
+            if alive.any():
+                u = u_first[alive] if t == 0 else backup_policy(x[alive])
+                after[alive] = step_fn(x[alive], u, dist[alive])
+            x = after
             traj.append(x)
         return np.stack(traj, axis=1)
 
@@ -151,7 +157,11 @@ def solve_interpolation_qp(
 
 
 class RolloutCbfSafetyFilter:
-    """Derivative-free rollout CBF filter returning the standard ``CbfFilterResult``."""
+    """Derivative-free rollout CBF filter returning the standard ``CbfFilterResult``.
+
+    ``control_scale`` (one positive value per control, default 1) sets what counts as a small
+    change: the filter keeps ``(u - u_nominal) / control_scale`` small.
+    """
 
     def __init__(
         self,
@@ -164,6 +174,7 @@ class RolloutCbfSafetyFilter:
         disturbance_samples: FloatArray,
         spec: RolloutBarrierSpec | None = None,
         dt_s: float = 0.01,
+        control_scale: FloatArray | None = None,
     ) -> None:
         self.u_min = np.asarray(u_min, dtype=np.float64).reshape(-1)
         self.u_max = np.asarray(u_max, dtype=np.float64).reshape(-1)
@@ -182,6 +193,15 @@ class RolloutCbfSafetyFilter:
         self.failure_fn = failure_fn
         self.spec = RolloutBarrierSpec() if spec is None else spec
         self.dt_s = float(dt_s)
+        self.control_scale: FloatArray = (
+            np.ones_like(self.u_min)
+            if control_scale is None
+            else np.asarray(control_scale, dtype=np.float64).reshape(-1)
+        )
+        if self.control_scale.shape != self.u_min.shape or not np.all(
+            np.isfinite(self.control_scale) & (self.control_scale > 0.0)
+        ):
+            raise ValueError("control_scale needs one positive value per control")
 
     # -- candidate generation -------------------------------------------------
     def _candidates(self, u_nom: FloatArray) -> FloatArray:
@@ -229,8 +249,9 @@ class RolloutCbfSafetyFilter:
         )
         margin = self.spec.safety_margin
         cands = self._candidates(u_nom)
-        vals = self.barrier_values(x, cands)
-        nominal_value = float(self.barrier_values(x, u_nom[None, :])[0])
+        # The nominal control rides along in the candidates' batch: one rollout, not two.
+        rolled = self.barrier_values(x, np.concatenate([cands, u_nom[None, :]]))
+        vals, nominal_value = rolled[:-1], float(rolled[-1])
 
         if nominal_value >= margin:
             return self._result(
@@ -256,9 +277,9 @@ class RolloutCbfSafetyFilter:
                 "every candidate rollout diverged; fail-closed to backup action",
             )
         lam_f, slack = solve_interpolation_qp(
-            cands[finite],
+            cands[finite] / self.control_scale,
             vals[finite],
-            u_nom,
+            u_nom / self.control_scale,
             margin=margin,
             slack_penalty=self.spec.slack_penalty,
             iterations=self.spec.qp_iterations,
@@ -277,7 +298,9 @@ class RolloutCbfSafetyFilter:
 
         admissible = np.flatnonzero(vals >= margin)
         if admissible.size:
-            dist_to_nom = np.linalg.norm(cands[admissible] - u_nom, axis=1)
+            dist_to_nom = np.linalg.norm(
+                (cands[admissible] - u_nom) / self.control_scale, axis=1
+            )
             best = int(admissible[int(np.argmin(dist_to_nom))])
             return self._result(
                 ControlSafetyState.CBF_MODIFIED,

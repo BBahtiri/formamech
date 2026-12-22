@@ -19,7 +19,8 @@ diagonal ``R`` makes the contact slightly soft so the problem is strictly convex
 velocities at the end of the step are ``v_free + G lambda``: a loaded point sticks unless the
 pyramid bound is reached, an unloaded one may leave, and the floor never pulls. ``M~`` is the
 mass matrix with the drives' PD and the joint damping folded in implicitly, as in the penalty
-plant.
+plant. A joint's dry friction ``F`` is one more impulse in the same QP, on the joint itself,
+asking it to stand still and bounded by ``dt F``, so contact and friction are solved together.
 
 The floor's ``stiffness_n_per_m`` and ``damping_n_s_per_m`` do not apply here; only
 ``friction_mu`` does. With a ``sole`` (a :class:`~piginot.robotics.soft_sole.SoleLaw` measured by
@@ -36,8 +37,9 @@ from typing import Any, Final
 import numpy as np
 import torch
 
-from piginot.robotics.dense_qp import DenseQp
+from piginot.robotics.dense_qp import DenseQp, FloatArray
 from piginot.robotics.floating_base import ContactPoint, ContactState, GroundContact
+from piginot.robotics.joint_friction import solve_with_dry_friction
 from piginot.robotics.rigid_body import DTYPE, KinematicTree, Tensor
 from piginot.robotics.soft_sole import SoleLaw
 
@@ -69,6 +71,7 @@ class ImpulseContactPlant:
         self.ground = ground
         self.sole = sole
         self._spec = tuple((c.link, c.point_m) for c in self.points)
+        self._rubbing = np.flatnonzero(tree.friction.numpy() > 0.0)
         self._qp = DenseQp(eps_abs=1.0e-7, eps_rel=1.0e-6, max_iter=2000)
         self.not_converged_steps = 0
         self.steps = 0
@@ -120,13 +123,32 @@ class ImpulseContactPlant:
         near = z <= CONTACT_MARGIN_M
         impulses = np.zeros((p_count, 3))
         qd_next = qd_free
+        if tree.has_friction and not bool(near.any()):
+            qd_next = solve_with_dry_friction(
+                lhs[None], rhs[None], dt_s * tree.friction
+            )[0][0]
         if bool(near.any()):
             idx = np.flatnonzero(near)
             j_near = jac[idx].reshape(3 * idx.size, -1)
+            rubbing = self._rubbing
+            most: FloatArray = np.zeros(rubbing.size)
+            if rubbing.size:
+                # Friction rows after the contact rows: a joint impulse against its velocity,
+                # scaled so its share of G is of the size of a contact's.
+                units = torch.zeros((rubbing.size, tree.n), dtype=DTYPE)
+                units[torch.arange(rubbing.size), torch.as_tensor(rubbing)] = 1.0
+                give = torch.diagonal(units @ torch.cholesky_solve(units.T, chol))
+                floor_give = torch.diagonal(
+                    j_near @ torch.cholesky_solve(j_near.T.contiguous(), chol)
+                ).mean()
+                size = torch.sqrt(floor_give / give)
+                j_near = torch.cat([j_near, units * size[:, None]])
+                most = (dt_s * tree.friction[rubbing] / size).numpy()
             minv_jt = torch.cholesky_solve(j_near.T.contiguous(), chol)
             g = (j_near @ minv_jt).detach().numpy()
             v_free = (j_near @ qd_free).detach().numpy()
-            v_ref = np.zeros(3 * idx.size)
+            nc = 3 * idx.size
+            v_ref = np.zeros(j_near.shape[0])
             depth = -z[idx]
             self.peak_depth_m = max(self.peak_depth_m, float(depth.max()))
             soft = SOFTNESS * np.maximum(np.diag(g), 1.0e-12)
@@ -134,7 +156,7 @@ class ImpulseContactPlant:
                 # A point in the floor comes back out at BAUMGARTE of its depth per step (past
                 # the allowed rest depth); a point above it may approach no faster than closes
                 # the gap.
-                v_ref[2::3] = np.where(
+                v_ref[2:nc:3] = np.where(
                     depth > ALLOWED_DEPTH_M,
                     BAUMGARTE * (depth - ALLOWED_DEPTH_M) / dt_s,
                     np.minimum(0.0, depth / dt_s),
@@ -146,17 +168,20 @@ class ImpulseContactPlant:
                 # above the floor may approach no faster than closes the gap.
                 law = self.sole
                 denom = law.stiffness(depth) * dt_s + law.damping_n_s_per_m
-                v_ref[2::3] = np.where(
+                v_ref[2:nc:3] = np.where(
                     depth > 0.0, law.force(depth) / denom, np.minimum(0.0, depth / dt_s)
                 )
-                soft[2::3] += 1.0 / (dt_s * denom)
+                soft[2:nc:3] += 1.0 / (dt_s * denom)
             hess = g + np.diag(soft)
             lin = v_free - v_ref
             mu = self.ground.friction_mu / math.sqrt(2.0)
             k = idx.size
-            rows = np.zeros((5 * k, 3 * k))
-            lo = np.zeros(5 * k)
-            hi = np.zeros(5 * k)
+            rows = np.zeros((5 * k + rubbing.size, nc + rubbing.size))
+            lo = np.zeros(5 * k + rubbing.size)
+            hi = np.zeros(5 * k + rubbing.size)
+            if rubbing.size:
+                rows[5 * k :, nc:] = np.eye(rubbing.size)
+                lo[5 * k :], hi[5 * k :] = -most, most
             for i in range(k):
                 b = 3 * i
                 r = 5 * i
@@ -174,12 +199,15 @@ class ImpulseContactPlant:
             self.steps += 1
             if not result.converged:
                 self.not_converged_steps += 1
-            lam = result.x.reshape(k, 3)
+            lam = result.x[:nc].reshape(k, 3)
             # Keep the impulses inside the cone exactly (the solver meets it to its tolerance).
             lam[:, 2] = np.maximum(lam[:, 2], 0.0)
             lam[:, :2] = np.clip(lam[:, :2], -mu * lam[:, 2:3], mu * lam[:, 2:3])
             impulses[idx] = lam
-            qd_next = qd_free + minv_jt @ torch.as_tensor(lam.reshape(-1), dtype=DTYPE)
+            push: FloatArray = lam.reshape(-1)
+            if rubbing.size:
+                push = np.concatenate([push, np.clip(result.x[nc:], -most, most)])
+            qd_next = qd_free + minv_jt @ torch.as_tensor(push, dtype=DTYPE)
         q_next = q + dt_s * qd_next
         state = ContactState(
             forces_n=impulses / dt_s,

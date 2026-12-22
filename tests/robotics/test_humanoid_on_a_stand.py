@@ -179,25 +179,47 @@ def test_locks_that_cannot_be_honoured_are_refused(
         lock_joints_for_run(model, locked, free)
 
 
-def test_the_filter_hold_gains_are_softened_until_the_held_robot_is_stable() -> None:
+@pytest.mark.parametrize(
+    ("robot", "pose_deg"),
+    [
+        ("demo_arm_6dof", [0.0, 45.0, -100.0, 0.0, -35.0, 0.0]),
+        ("demo_biped_12dof", [0.0, 5.0, -25.0, 50.0, -25.0, -5.0] * 2),
+    ],
+)
+@pytest.mark.parametrize("payload_kg", [0.0, 1.0, 4.0])
+def test_the_filters_hold_settles_coupled_joints_at_every_payload(
+    robot: str, pose_deg: list[float], payload_kg: float
+) -> None:
+    """Joints that push on each other settle together, light or loaded, without ringing up."""
+    from piginot.robotics.rigid_body import semi_implicit_euler_step
     from piginot.robotics.robot_runs import (
-        _hold_spectral_radius,
         _payload_tree,
-        _stable_hold_gain_scale,
+        hold_torque,
     )
 
-    model = load_builtin_robot("demo_arm_6dof")
+    model = load_builtin_robot(robot)
     tree = _payload_tree(model, model.default_tool_link(), (0.0, 0.0, 0.0))
-    q = np.radians([-60.0, 45.0, -100.0, 0.0, -35.0, 0.0])
-    dt = 0.01
-    m_eff = 1.0 / np.diag(np.linalg.inv(tree.mass_matrix(q)[0].numpy()))
-    kp = m_eff / dt**2
-    kd = 0.5 * m_eff / dt
-    # Each joint's own cap is stable on the demo arm: the gains are left alone.
-    assert _hold_spectral_radius(tree, q, 0.0, kp, kd, dt) < 1.0
-    assert _stable_hold_gain_scale(tree, [q], 0.0, kp, kd, dt) == 1.0
-    # Gains three times stiffer ring up; the scale brings the hold back below one.
-    assert _hold_spectral_radius(tree, q, 0.0, 3 * kp, 3 * kd, dt) > 1.0
-    scale = _stable_hold_gain_scale(tree, [q], 0.0, 3 * kp, 3 * kd, dt)
-    assert 0.0 < scale < 1.0
-    assert _hold_spectral_radius(tree, q, 0.0, 3 * scale * kp, 3 * scale * kd, dt) < 1.0
+    n = model.dof
+    rng = np.random.default_rng(3)
+    q_hold = np.radians(pose_deg)
+    q = q_hold[None, :] + rng.uniform(-0.05, 0.05, (4, n))
+    qd = rng.uniform(-1.0, 1.0, (4, n))
+    away = []
+    for _ in range(150):
+        tau = hold_torque(
+            tree,
+            q,
+            qd,
+            q_hold,
+            0.01,
+            limits=np.full(n, 1.0e6),
+            lightest_kg=0.0,
+            expected_kg=payload_kg,
+        )
+        q_t, qd_t = semi_implicit_euler_step(
+            tree, q, qd, tau, 0.01, payload_kg=payload_kg
+        )
+        q, qd = q_t.numpy(), qd_t.numpy()
+        away.append(float(np.abs(q - q_hold).max()))
+    assert max(away) < 0.15
+    assert max(away[-20:]) < 5.0e-3 and float(np.abs(qd).max()) < 1.0e-2

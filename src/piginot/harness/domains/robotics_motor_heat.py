@@ -222,6 +222,33 @@ def _frictions(
     return joint_frictions(model, drives), ctx.relative_path(file)
 
 
+def _drives_not_in_run(
+    log: JointLog, model: Any, frictions: Mapping[str, tuple[LuGreFriction, str]]
+) -> list[str]:
+    """Say when a simulated run worked against less, or more, friction than the fitted drives have.
+
+    FormaMech's own runs use the Coulomb friction of the robot file. A drive that was fitted but
+    not written into that file is not in their torque.
+    """
+    if not str(log.note.get("source", "")).startswith("control."):
+        return []
+    apart = [
+        j.name
+        for j in model.moving_joints
+        if j.name in log.joints
+        and frictions[j.name][1] == "fitted drive"
+        and abs(frictions[j.name][0].coulomb_nm - j.friction)
+        > 0.01 * max(frictions[j.name][0].coulomb_nm, j.friction)
+    ]
+    if not apart:
+        return []
+    return [
+        f"{', '.join(apart)}: the fitted drive's Coulomb friction is not the one in the robot "
+        "file, which this run's torques work against. Fit the drives with apply_to_robot and "
+        "run the robot again"
+    ]
+
+
 def _saved_motors(
     ctx: HarnessContext, model: Any, path: Path
 ) -> dict[str, MotorThermal]:
@@ -447,6 +474,7 @@ def register_motor_heat_capabilities(reg: CapabilityRegistry) -> None:
         )
         model, path, warnings = _robot_of(ctx, args, log)
         frictions, drives_rel = _frictions(ctx, model, path)
+        warnings += _drives_not_in_run(log, model, frictions)
         run = _Run(log, model, frictions, args)
         motors, motors_rel, notes = _motors(ctx, model, path, args)
         if bool(args.get("example_motors", False)):

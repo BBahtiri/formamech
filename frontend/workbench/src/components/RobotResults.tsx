@@ -269,6 +269,7 @@ export function RobotPoseView({ result }: { result: RobotPose }) {
   const outside = result.limits.filter((l) => !l.inside_limits);
   const sv = result.position_jacobian_singular_values_mm_per_unit;
   const smallest = sv.length ? Math.min(...sv) : 0;
+  const starting = dyn.available && dyn.joint_friction?.some((f) => f > 0) ? dyn.starting_torques : undefined;
   return (
     <Card featured>
       <div className="stack">
@@ -282,6 +283,9 @@ export function RobotPoseView({ result }: { result: RobotPose }) {
               {dyn.within_effort_limits ? "holds the payload" : "a joint is over its effort limit"}
             </StatusBadge>
           ) : null}
+          {starting && dyn.available && dyn.within_effort_limits && dyn.can_start_moving === false ? (
+            <StatusBadge tone="refused">too weak to start moving</StatusBadge>
+          ) : null}
           <SelfCollisionBadge sc={result.self_collision} />
         </div>
         <div className="grid grid-3">
@@ -293,6 +297,13 @@ export function RobotPoseView({ result }: { result: RobotPose }) {
                 value={dyn.max_static_payload_kg === null ? "no limit given" : `${formatNumber(dyn.max_static_payload_kg)} kg`}
                 hint={`standing still; payload now ${formatNumber(result.payload_kg)} kg`}
               />
+              {starting ? (
+                <Stat
+                  label="Heaviest payload it can start to lift"
+                  value={dyn.max_moving_payload_kg == null ? "no limit given" : `${formatNumber(dyn.max_moving_payload_kg)} kg`}
+                  hint="from rest, against the joints' dry friction"
+                />
+              ) : null}
               <Stat
                 label="Most loaded joint"
                 value={dyn.worst_utilisation === null ? "n/a" : `${Math.round(dyn.worst_utilisation * 100)}% of its limit`}
@@ -321,6 +332,7 @@ export function RobotPoseView({ result }: { result: RobotPose }) {
               <th>Position</th>
               <th>Range</th>
               {dyn.available ? <th>Holding torque</th> : null}
+              {starting ? <th>To start moving</th> : null}
               {dyn.available ? <th>Share of limit</th> : null}
             </tr>
           </thead>
@@ -336,6 +348,11 @@ export function RobotPoseView({ result }: { result: RobotPose }) {
                 {dyn.available ? (
                   <td className="mono">
                     {formatNumber(dyn.holding_torques[k] ?? 0)} {dyn.torque_units[k]}
+                  </td>
+                ) : null}
+                {starting && dyn.available ? (
+                  <td className="mono">
+                    {formatNumber(starting[k] ?? 0)} {dyn.torque_units[k]}
                   </td>
                 ) : null}
                 {dyn.available ? (
@@ -540,6 +557,9 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
             ) : null}
             {exceeded ? <StatusBadge tone="fallback">faster than a joint&apos;s speed limit</StatusBadge> : null}
             {leftLimits ? <StatusBadge tone="fallback">left a joint&apos;s range</StatusBadge> : null}
+            {loop.filter_covers_braking === false ? (
+              <StatusBadge tone="fallback">too fast to stop within the filter&apos;s look-ahead</StatusBadge>
+            ) : null}
           </div>
           <StatusBadge tone={loop.within_control_period ? "ok" : "fallback"}>
             {loop.within_control_period ? "fast enough for real time" : "slower than the control period"}
@@ -576,21 +596,21 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
               />
             </Card>
           ) : null}
+          {run.joint_friction?.applied ? (
+            <Card>
+              <Stat
+                label="Joint friction"
+                value={run.joint_friction.compensated ? "compensated" : "not compensated"}
+                hint={`up to ${formatNumber(Math.max(...run.joint_friction.coulomb))} N m; ${formatNumber((loop.friction_loss_j ?? []).reduce((a, b) => a + b, 0))} J turned into heat; largest final joint error ${formatNumber(loop.max_joint_error_final)}${run.joint_friction.filter_range ? `; the filter covers ${Math.round((run.joint_friction.filter_range[0] ?? 0) * 100)}% to ${Math.round((run.joint_friction.filter_range[1] ?? 0) * 100)}% of it` : ""}`}
+              />
+            </Card>
+          ) : null}
           {run.mujoco_replay ? (
             <Card>
               <Stat
                 label="Replayed in MuJoCo"
                 value={<span className="mono">{`${formatNumber(run.mujoco_replay.max_tool_difference_mm)} mm`}</span>}
                 hint={`largest gap between the two tool paths, same torques open loop; MuJoCo ${run.mujoco_replay.runs.closed_loop?.mujoco_version ?? ""}, ${run.mujoco_replay.runs.closed_loop?.steps ?? 0} steps; agreement means within ${formatNumber(run.mujoco_replay.agreement_tolerance_mm)} mm`}
-              />
-            </Card>
-          ) : null}
-          {run.backup_gain_scale !== undefined && run.backup_gain_scale < 1 ? (
-            <Card>
-              <Stat
-                label="Filter's hold softened"
-                value={`${Math.round(run.backup_gain_scale * 100)}% of the gains`}
-                hint="the robot's joints push on each other, so the hold the filter falls back on was softened until it settles instead of ringing up"
               />
             </Card>
           ) : null}

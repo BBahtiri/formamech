@@ -105,7 +105,7 @@ def test_an_mpc_run_leaves_its_torques_for_the_heat_check(flow: dict[str, Any]) 
     assert log.csv_sha256 == run["sha256"]
     assert list(log.joints) == JOINTS and log.time_s.size == SWING["steps"]
     assert log.note["source"] == "control.robot_mpc_track"
-    assert log.note["friction_in_torque"] == "viscous"
+    assert log.note["friction_in_torque"] == "all"
     applied = flow["mpc"]["closed_loop"]["torque_applied"]
     assert log.tau[7].tolist() == pytest.approx(applied[7], rel=1e-6)
 
@@ -319,3 +319,22 @@ def test_the_workbench_fixture_has_the_fields_the_capabilities_return(
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
     for key in ("example", "over", "simulated", "fit"):
         assert _keys(flow[key]) == _keys(fixture[key]), key
+
+
+def test_drives_that_the_run_did_not_have_are_named(tmp_path: Path) -> None:
+    from piginot.robotics.drivetrain import drives_document, example_drives
+    from piginot.robotics.robot_model import RobotModel
+
+    h = _project(tmp_path)
+    _ok(h.invoke("control.robot_mpc_track", {**SWING, "steps": 40}))
+    robot = RobotModel.from_document(
+        json.loads((tmp_path / f"{ROBOT}.robot.json").read_text())
+    )
+    fitted = [d for d in example_drives(robot, []) if d.joint == "elbow"]
+    assert fitted[0].friction.coulomb_nm > 0.0
+    (tmp_path / f"{ROBOT}.drives.json").write_text(
+        json.dumps(drives_document(robot, fitted))
+    )
+    doc = _ok(h.invoke("robotics.motor_heat", {"example_motors": True}))
+    said = [w for w in doc["warnings"] if "apply_to_robot" in w]
+    assert len(said) == 1 and said[0].startswith("elbow: ")

@@ -114,7 +114,8 @@ def test_the_replay_file_switches_off_what_the_run_does_not_model() -> None:
     assert option.get("integrator") == "Euler"
     flag = root.find("option/flag")
     assert flag is not None
-    assert {flag.get(k) for k in ("contact", "limit", "frictionloss")} == {"disable"}
+    # Dry joint friction acts in the run, so it stays on.
+    assert dict(flag.attrib) == {"contact": "disable", "limit": "disable"}
     payload = root.find(".//body[@name='formamech_payload']/inertial")
     assert payload is not None and float(payload.get("mass", "0")) == pytest.approx(2.0)
 

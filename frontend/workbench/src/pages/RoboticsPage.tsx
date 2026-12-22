@@ -288,7 +288,8 @@ function YourRobotSteps() {
           <>
             Joint positions in degrees (mm for sliders), in joint order. It shows where the tool is, whether each joint is
             in range, how close the pose is to a singularity, the torque each joint needs to hold the arm and payload still,
-            and the heaviest payload the arm can hold at this pose.
+            and the heaviest payload the arm can hold at this pose. With joint friction in the robot (from its file or
+            fitted in step 5), also the torque to start moving and the heaviest payload it can start to lift.
           </>
         }
         initial={{ joint_positions: [0, 45, -100, 0, -35, 0], payload_kg: 2 }}
@@ -334,7 +335,8 @@ function YourRobotSteps() {
             Upload the log of the planned run (a CSV with time_s, q_ and tau_ columns per joint, and motor_ columns where
             a motor encoder is logged), or keep the simulated one. Each joint gets its rotor inertia and friction, and its
             gearbox stiffness where the motor side is logged, with a spread, and a verdict that says whether the log fixes
-            them. Identified joints are written into the robot, so the pose check, MPC and the exports below use them.
+            them. Identified joints are written into the robot, and their friction then acts in the pose check, the MPC
+            and its safety filter, the humanoid stand and walk, and the exports below.
           </>
         }
         initial={{ apply_to_robot: true }}
@@ -418,8 +420,9 @@ function YourRobotSteps() {
             Torque MPC on the robot&apos;s rigid-body dynamics, within the joints&apos; effort limits. In the example the
             controller thinks the tool carries nothing while it carries 4 kg, so the arm sags as it swings over a table at
             150 mm. The filter only knows the payload is between 0 and 4 kg, and keeps the arm off the table; the run
-            without the filter is shown alongside. It rolls the robot forward for every candidate torque, so it runs as a
-            background job of about 20 seconds.
+            without the filter is shown alongside. If the robot has joint friction, it holds each joint until the torque
+            breaks it loose; the controller pushes against it unless you switch the compensation off. The filter rolls
+            the robot forward for every candidate torque, so this runs as a background job of about 20 seconds.
           </>
         }
         initial={{
