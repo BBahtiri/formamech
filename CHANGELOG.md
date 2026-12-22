@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (a certified interval lost on some processors)
+
+- **The certified part check no longer loses its certificate when one singular value decomposition fails.** On processors with AVX-512, the routine NumPy calls (`gesdd` in OpenBLAS) can report *SVD did not converge* for a valid matrix. One such matrix made `certify.check_part_3d` fall back to the recovered stress, whose interval is an estimate, so the part was reported as not certified. It happened for 1 of 19 sample parts (the mounting lug at 8 mm). The refused matrix is now solved with LAPACK's slower QR-iteration routine; the other 18 parts keep the same numbers to the last bit.
+
 ### Added (the provenance of a file as a graph)
 
 - **Workbench: *Provenance graph* tab in the ledger panel on Certify.** Pick a file, or let it open on the newest certificate, and see the runs and file versions it was made from, back to where the trail starts, with its sign-offs: newest on top, each arrow pointing from a step to what it rests on. Selecting a step shows its details (path, hash, capability, who ran it, receipt, what it read and wrote) and marks the way back to it; any file can be traced in turn, and the view turns around to *What was made from it*. Above the picture it says in words which inputs are no longer the copy in the project, which files have no recorded origin, and which runs did not record what they read.

@@ -74,6 +74,30 @@ _REF_CENTROID: Final = np.full(3, 0.25, dtype=np.float64)
 SUB_TETS: Final = tuple((*LOCAL_FACES[s], 4) for s in range(4))
 
 
+def _svd_rows(
+    matrices: FloatArray, *, full_matrices: bool
+) -> tuple[FloatArray, FloatArray]:
+    """Singular values and right singular vectors of a matrix or a stack of them.
+
+    NumPy calls LAPACK's divide-and-conquer driver (``gesdd``), which can give up on a
+    valid rank-deficient matrix. With OpenBLAS's AVX-512 kernels one ring system in one
+    of 19 sample parts did so, which cost that part its certified interval. A refused
+    matrix is solved again with the QR-iteration driver (``gesvd``), slower and as
+    accurate; all others keep the first driver's result.
+    """
+    try:
+        _, sv, vt = np.linalg.svd(matrices, full_matrices=full_matrices)
+        return sv, vt
+    except np.linalg.LinAlgError:
+        if matrices.ndim > 2:
+            parts = [_svd_rows(m, full_matrices=full_matrices) for m in matrices]
+            return np.stack([p[0] for p in parts]), np.stack([p[1] for p in parts])
+    from scipy.linalg import svd  # type: ignore[import-untyped]
+
+    _, sv, vt = svd(matrices, full_matrices=full_matrices, lapack_driver="gesvd")
+    return sv, vt
+
+
 # ---------------------------------------------------------------------------
 # Bernstein polynomials on simplices
 # ---------------------------------------------------------------------------
@@ -794,7 +818,7 @@ def solve_linear_galerkin_3d(
     rigid[0::3, 5], rigid[1::3, 5] = -x[:, 1], x[:, 0]
     held_rows = rigid[held.reshape(-1)]
     if held_rows.shape[0]:
-        _, sv, vt = np.linalg.svd(held_rows, full_matrices=True)
+        sv, vt = _svd_rows(held_rows, full_matrices=True)
         rank = int(np.sum(sv > 1.0e-10 * max(float(sv[0]), 1.0e-300)))
         loose = rigid @ vt[rank:].T
     else:
@@ -1268,7 +1292,7 @@ def _ring_modes(
                 np.max(np.abs(mat), axis=(1, 2)), np.finfo(np.float64).tiny
             )
             mat /= scale[:, None, None]
-            _, sv, vt = np.linalg.svd(mat, full_matrices=False)
+            sv, vt = _svd_rows(mat, full_matrices=False)
             null = sv < 1.0e-10 * np.maximum(sv[:, :1], np.finfo(np.float64).tiny)
             r_idx, m_idx = np.nonzero(null)
             if r_idx.size == 0:
