@@ -377,6 +377,14 @@ describe("PartCheckResult", () => {
     expect(row).not.toHaveTextContent("certified");
   });
 
+  it("links a saved report to what it was made from", () => {
+    wrap(<PartCheckResult doc={DOC({ report_path: "study_3d/certification_3d/part_check.json" })} />);
+    expect(screen.getByRole("link", { name: "See what it was made from" })).toHaveAttribute(
+      "href",
+      "/p/certify?ledger=graph&trace=study_3d%2Fcertification_3d%2Fpart_check.json#audit-trail",
+    );
+  });
+
   it("verifies the passport through the existing capability", async () => {
     const fetchMock = vi.fn(async () => json(envelope({ verified: true, errors: [] })));
     vi.stubGlobal("fetch", fetchMock);

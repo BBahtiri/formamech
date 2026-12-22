@@ -6,6 +6,18 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (the provenance of a file as a graph)
+
+- **Workbench: *Provenance graph* tab in the ledger panel on Certify.** Pick a file, or let it open on the newest certificate, and see the runs and file versions it was made from, back to where the trail starts, with its sign-offs: newest on top, each arrow pointing from a step to what it rests on. Selecting a step shows its details (path, hash, capability, who ran it, receipt, what it read and wrote) and marks the way back to it; any file can be traced in turn, and the view turns around to *What was made from it*. Above the picture it says in words which inputs are no longer the copy in the project, which files have no recorded origin, and which runs did not record what they read.
+- **Linked from where the question comes up.** The part check result (*See what it was made from*), the sign-off form (*See what this version was made from*, for the exact hash being approved) and each version in *File lineage*. The address holds the traced file (`/p/certify?ledger=graph&trace=<path or sha256>`), so a graph can be shared.
+- It reads the same PROV-O document that *Download PROV (JSON-LD)* saves. Layout by `@dagrejs/dagre` (MIT), loaded only when the tab is opened.
+- **Ledger entries say whether a capability declares what it reads (`inputs_declared`).** An empty `used_files` used to look the same for a run that read nothing and for one whose capability does not declare its inputs. The PROV graph carries it as `fm:inputsDeclared`, and older entries without it are treated as not known. File versions in the graph also have an `rdfs:label` (*part check*, *meshed part*, or the file name).
+
+### Fixed (who made a file)
+
+- **A run that saves a file it had read, unchanged, is no longer named as its origin.** `governance.export_lineage` gave an imported file a `wasGeneratedBy` pointing at the first later run that wrote the same bytes, which also made the graph loop. Such a file now has no recorded origin.
+- **`wasDerivedFrom` names the inputs of the run that made the version**, not those of a later run that wrote identical bytes.
+
 ### Added (units checked where a call enters the harness)
 
 - **Every numeric capability argument has a known unit.** New module `piginot.harness.units` reads the unit from the argument's name (`youngs_modulus_mpa`, `load_n`, `duration_s`, `density_g_per_cm3`, `k1_n_per_mm` and the rest) against the in-house unit registry, with an explicit `units` map on `CapabilitySpec` for names that mislead (`torque_unit_scale_to_n_mm` is a plain factor). Compound units the registry does not list (`speed_mm_s`, `damping_n_s_per_mm`) and ambiguous suffixes (`_k`, `_nm`, `_min`) get no unit rather than a wrong one. `discover.describe` lists them under `units` with the dimension and the QUDT unit IRI.

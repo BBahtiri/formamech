@@ -15,13 +15,18 @@ Two ledgers record what happened in a project:
 * ``jsonld``: a PROV-O graph. Each run is a ``prov:Activity``; each file
   version is a ``prov:Entity`` named by its content (``urn:sha256:...``) with
   ``prov:wasGeneratedBy``, ``prov:used``, ``prov:wasDerivedFrom`` and
-  ``prov:wasRevisionOf``; clients and reviewers are ``prov:Agent``;
+  ``prov:wasRevisionOf``; clients and reviewers are ``prov:Agent``.
+  A run whose capability does not declare what it reads carries
+  ``fm:inputsDeclared: false``, so a trail that ends there is not taken for
+  complete;
 * ``files``: the same facts per file for people: its versions, which run made
   each one and from what, who signed it off, and whether the file on disk is
   still the version the ledger last recorded.
 
 Entries written before file hashes were recorded name their files by path only;
-they appear as ``unhashed`` and are never matched to a version by guess.
+they appear as ``unhashed`` and are never matched to a version by guess. Bytes a
+run read before any run wrote them came from outside the recorded runs: a later
+run that writes the same bytes again is not named as their origin.
 """
 
 from __future__ import annotations
@@ -73,6 +78,16 @@ SCOPE: Final = (
 
 def _entity_id(sha: str) -> str:
     return f"urn:sha256:{sha}"
+
+
+def _file_label(path: str, kind: Any) -> str:
+    """A name for people: what the file is when its kind is known, else its name."""
+    from piginot.harness.artifacts import KIND_INFO, ArtifactKind
+
+    try:
+        return KIND_INFO[ArtifactKind(str(kind))].label
+    except (KeyError, ValueError):
+        return Path(path).name
 
 
 def _client_agent(client: Mapping[str, Any] | None) -> tuple[str, str]:
@@ -190,6 +205,7 @@ def build_lineage(
             {
                 "@id": _entity_id(sha),
                 "@type": "prov:Entity",
+                "label": _file_label(path, row.get("kind")),
                 "fm:sha256": sha,
                 "fm:bytes": int(row.get("bytes", 0)),
                 "atLocation": [],
@@ -199,6 +215,7 @@ def build_lineage(
             node["atLocation"].append(path)
         if row.get("kind"):
             node["fm:kind"] = row["kind"]
+            node["label"] = _file_label(path, row["kind"])
         if row.get("tree"):
             node["fm:tree"] = True
         return str(node["@id"])
@@ -244,6 +261,8 @@ def build_lineage(
     )
     runs = 0
     hashed_runs = 0
+    #: Entities some run has read so far: whoever writes them later did not make them.
+    already_read: set[str] = set()
     for entry in harness_entries:
         if entry.get("dry_run"):
             continue
@@ -283,6 +302,8 @@ def build_lineage(
                 f.unhashed_runs.append(ref)
             continue
         hashed_runs += 1
+        if isinstance(entry.get("inputs_declared"), bool):
+            act["fm:inputsDeclared"] = entry["inputs_declared"]
         inputs: list[dict[str, Any]] = []
         input_ids: list[str] = []
         for row in used_rows or ():
@@ -291,19 +312,22 @@ def build_lineage(
             if eid is not None:
                 act["used"].append(eid)
                 input_ids.append(eid)
+                already_read.add(eid)
             if v is not None:
                 v.used_by.append(ref)
                 inputs.append({"path": v.path, "sha256": v.sha256, "kind": v.kind})
         for row in gen_rows or ():
             eid = entity(row)
             v = version_of(row)
-            if eid is not None:
-                node = graph[eid]
-                node.setdefault("wasGeneratedBy", run_id)
-                derived = [i for i in input_ids if i != eid]
-                if derived and "wasDerivedFrom" not in node:
-                    node["wasDerivedFrom"] = derived
-            if v is not None and v.made_by is None:
+            if (
+                eid is not None
+                and eid not in already_read
+                and "wasGeneratedBy" not in graph[eid]
+            ):
+                graph[eid]["wasGeneratedBy"] = run_id
+                if input_ids:
+                    graph[eid]["wasDerivedFrom"] = list(input_ids)
+            if v is not None and v.made_by is None and not v.used_by:
                 v.made_by = ref
                 v.inputs = [i for i in inputs if i["sha256"] != v.sha256]
 
@@ -385,7 +409,12 @@ def build_lineage(
             if isinstance(sha, str) and sha:
                 ent = graph.setdefault(
                     _entity_id(sha),
-                    {"@id": _entity_id(sha), "@type": "prov:Entity", "fm:sha256": sha},
+                    {
+                        "@id": _entity_id(sha),
+                        "@type": "prov:Entity",
+                        "label": str(rec.get("bundle_name")),
+                        "fm:sha256": sha,
+                    },
                 )
                 ev["used"] = [ent["@id"]]
                 for v in by_sha.get(sha, ()):

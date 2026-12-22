@@ -765,6 +765,7 @@ class FormaMechAgentHarness:
         result_sha256: str | None = None,
         used_files: list[dict[str, Any]] | None = None,
         generated_files: list[dict[str, Any]] | None = None,
+        inputs_declared: bool | None = None,
     ) -> str:
         body = {
             "schema": HARNESS_LEDGER_ENTRY_SCHEMA,
@@ -792,6 +793,9 @@ class FormaMechAgentHarness:
             body["used_files"] = used_files
         if generated_files is not None:
             body["generated_files"] = generated_files
+        # An empty ``used_files`` means "read nothing" only when this is true.
+        if inputs_declared is not None:
+            body["inputs_declared"] = inputs_declared
         entry_sha = _sha256_doc(body)
         record = {**body, "entry_sha256": entry_sha}
         with self.ledger_file.open("a", encoding="utf-8") as fh:
@@ -1163,6 +1167,7 @@ class FormaMechAgentHarness:
                 generated_files=self._generated_files(
                     ctx.emitted_artifacts, declared_out, outputs_before
                 ),
+                inputs_declared=spec.needs is not None,
             )
             self._persist_session()
             return HarnessEnvelope(
@@ -1205,6 +1210,11 @@ class FormaMechAgentHarness:
                     else self._generated_files(
                         ctx.emitted_artifacts, declared_out, outputs_before
                     )
+                ),
+                inputs_declared=(
+                    None
+                    if used_files is None or spec is None
+                    else spec.needs is not None
                 ),
             )
             self._persist_session()

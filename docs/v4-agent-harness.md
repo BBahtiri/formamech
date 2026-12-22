@@ -54,7 +54,9 @@ every FormaMech capability across 9 logical domains (`discover`, `cad`, `fem`,
   `_min`) get no unit, and a plain number keeps meaning the argument's own unit.
 * **File hashes and lineage:** each run's ledger entry records the SHA-256 of the
   files it read (`used_files`, hashed before it ran) and wrote (`generated_files`,
-  after it ran; a folder is hashed as the sorted list of its files). Entries
+  after it ran; a folder is hashed as the sorted list of its files), and whether
+  the capability declares what it reads (`inputs_declared`: when false, an empty
+  `used_files` does not mean the run read nothing). Entries
   written before this have no such fields and still verify. `governance.export_lineage`
   (also `GET /api/v1/ledger/lineage`) reads the session ledger and the serving and
   sign-off ledgers (`audit-ledger.jsonl`, `hitl-audit-ledger.jsonl`) and writes a

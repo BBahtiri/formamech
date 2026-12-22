@@ -18,7 +18,7 @@ export function CertifyPage() {
           <PartCheckSection />
           <ContractSection />
           <ReadinessCard here="certify" />
-          <section className="stack">
+          <section className="stack" id="audit-trail">
             <h2>Audit trail</h2>
             <ReferenceSolverNote verb="states its accuracy claims against" />
             <LedgerPanel />

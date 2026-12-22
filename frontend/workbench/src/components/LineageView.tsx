@@ -2,8 +2,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
-import type { LineageFile, LineageRun, LineageStatus, LineageVersion } from "../api/types";
+import type { LineageFile, LineageLedger, LineageRun, LineageStatus, LineageVersion } from "../api/types";
 import { Button, EmptyState, EpistemicBanner, ReceiptChip, Spinner, StatusBadge, type Tone } from "../kit";
+import { formatBytes, shortSha, traceHref } from "../lib/lineage";
 import { downloadText } from "../lib/robotics";
 
 /** Under the ledger key, so whatever refreshes the ledger refreshes the lineage too. */
@@ -32,13 +33,17 @@ const STATUS: Record<LineageStatus, { tone: Tone; text: string; title: string }>
   unreadable: { tone: "refused", text: "unreadable", title: "The file could not be read." },
 };
 
-const short = (sha: string) => sha.slice(0, 12);
 const when = (t: string) => t.replace("T", " ").replace("Z", "");
 
-function kib(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+/** A ledger whose hash chain does not verify, so what it says (a sign-off, a run) cannot be relied on. */
+export function BrokenLedgers({ ledgers }: { ledgers: readonly LineageLedger[] }) {
+  const broken = ledgers.filter((l) => !l.chain_intact);
+  if (broken.length === 0) return null;
+  return (
+    <div className="banner" role="alert">
+      {broken.map((l) => `${l.path}: ${l.errors.join("; ")}`).join(" · ")}
+    </div>
+  );
 }
 
 function RunRef({ run }: { run: LineageRun }) {
@@ -65,14 +70,15 @@ function VersionRow({ v, onDisk, latest }: { v: LineageVersion; onDisk: boolean;
     <li className="stack" style={{ gap: 4 }}>
       <div className="row" style={{ gap: 8 }}>
         <span className="mono" title={v.sha256}>
-          {short(v.sha256)}
+          {shortSha(v.sha256)}
         </span>
-        <span className="muted mono">{kib(v.bytes)}{v.tree ? " · folder" : ""}</span>
+        <span className="muted mono">{formatBytes(v.bytes)}{v.tree ? " · folder" : ""}</span>
         {latest ? <span className="muted">latest</span> : null}
         {onDisk ? <StatusBadge tone="ok">on disk</StatusBadge> : null}
+        <Link to={traceHref(v.sha256)}>Show in graph</Link>
       </div>
       <div className="muted">
-        Made by {v.made_by ? <RunRef run={v.made_by} /> : "no recorded run (only read)"}
+        Made by {v.made_by ? <RunRef run={v.made_by} /> : "no recorded run"}
       </div>
       {v.inputs.length > 0 ? (
         <div className="muted">
@@ -80,7 +86,7 @@ function VersionRow({ v, onDisk, latest }: { v: LineageVersion; onDisk: boolean;
           {v.inputs.map((i, n) => (
             <Fragment key={`${i.path}-${i.sha256}`}>
               {n > 0 ? ", " : ""}
-              <span className="mono">{i.path}</span> <span className="mono">@{short(i.sha256)}</span>
+              <span className="mono">{i.path}</span> <span className="mono">@{shortSha(i.sha256)}</span>
             </Fragment>
           ))}
         </div>
@@ -111,7 +117,7 @@ function FileDetail({ f }: { f: LineageFile }) {
     <div className="stack" style={{ gap: 8 }}>
       {f.status === "changed_outside_a_run" && f.disk_sha256 ? (
         <p className="muted">
-          On disk now: <span className="mono">{short(f.disk_sha256)}</span>, which no run wrote. Re-run the step that
+          On disk now: <span className="mono">{shortSha(f.disk_sha256)}</span>, which no run wrote. Re-run the step that
           makes it, or check who changed it, before you rely on it.
         </p>
       ) : null}
@@ -217,14 +223,7 @@ export function LineageView() {
           {saveError}
         </div>
       ) : null}
-      {data.ledgers.some((l) => !l.chain_intact) ? (
-        <div className="banner" role="alert">
-          {data.ledgers
-            .filter((l) => !l.chain_intact)
-            .map((l) => `${l.path}: ${l.errors.join("; ")}`)
-            .join(" · ")}
-        </div>
-      ) : null}
+      <BrokenLedgers ledgers={data.ledgers} />
       <EpistemicBanner>{data.scope}</EpistemicBanner>
       <div className="row">
         <input
