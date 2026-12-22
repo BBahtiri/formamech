@@ -35,13 +35,20 @@ from collections.abc import Sequence
 from typing import Any, Final
 
 import numpy as np
-import torch
+from numpy.typing import NDArray
 
 from piginot.robotics.dense_qp import DenseQp, FloatArray
-from piginot.robotics.floating_base import ContactPoint, ContactState, GroundContact
-from piginot.robotics.joint_friction import solve_with_dry_friction
-from piginot.robotics.rigid_body import DTYPE, KinematicTree, Tensor
+from piginot.robotics.floating_base import (
+    ContactPlant,
+    ContactPoint,
+    ContactState,
+    Drive,
+    GroundContact,
+    implicit_joint_system,
+)
+from piginot.robotics.rigid_body import KinematicTree
 from piginot.robotics.soft_sole import SoleLaw
+from piginot.robotics.tree_state import TreeState
 
 BAUMGARTE: Final = 0.2
 """Fraction of a point's depth in the floor removed per step."""
@@ -51,9 +58,29 @@ CONTACT_MARGIN_M: Final = 2.0e-3
 """A point higher than this above the floor is not considered for contact this step."""
 SOFTNESS: Final = 1.0e-3
 """Regularisation of the impulse QP relative to the diagonal of ``G``."""
+_PYRAMID_LO: Final = np.array([-np.inf, 0.0, -np.inf, 0.0, 0.0])
+_PYRAMID_HI: Final = np.array([0.0, np.inf, 0.0, np.inf, np.inf])
 
 
-class ImpulseContactPlant:
+def _pyramid_rows(points: int, rubbing: int, mu: float) -> FloatArray:
+    """Constraint rows of the impulse QP: five per point (friction pyramid), one per joint."""
+    # |x| <= mu z and |y| <= mu z as two one-sided rows each, then z itself.
+    one = np.array(
+        [
+            [1.0, 0.0, -mu],
+            [1.0, 0.0, mu],
+            [0.0, 1.0, -mu],
+            [0.0, 1.0, mu],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    rows = np.zeros((5 * points + rubbing, 3 * points + rubbing))
+    rows[: 5 * points, : 3 * points] = np.kron(np.eye(points), one)
+    rows[5 * points :, 3 * points :] = np.eye(rubbing)
+    return rows
+
+
+class ImpulseContactPlant(ContactPlant):
     """The free robot on a flat floor, stepped with contact impulses from a small QP."""
 
     name: Final = "native"
@@ -66,155 +93,143 @@ class ImpulseContactPlant:
         *,
         sole: SoleLaw | None = None,
     ) -> None:
-        self.tree = tree
-        self.points = tuple(points)
-        self.ground = ground
+        super().__init__(tree, points, ground)
         self.sole = sole
-        self._spec = tuple((c.link, c.point_m) for c in self.points)
         self._rubbing = np.flatnonzero(tree.friction.numpy() > 0.0)
-        self._qp = DenseQp(eps_abs=1.0e-7, eps_rel=1.0e-6, max_iter=2000)
+        self._friction = tree.friction.numpy()[self._rubbing]
+        self._units = np.eye(tree.n)[self._rubbing]
+        self._mu = ground.friction_mu / math.sqrt(2.0)
+        self._qp = DenseQp(eps_abs=1.0e-9, eps_rel=1.0e-9)
+        # The last step's impulses and multipliers, kept per point and joint, so a step starts
+        # from them even when another set of points is near the floor.
+        p_count, rubbing = len(self.points), self._rubbing.size
+        self._last_x = np.zeros(3 * p_count + rubbing)
+        self._last_y = np.zeros(5 * p_count + rubbing)
+        self._rows = {
+            k: _pyramid_rows(k, rubbing, self._mu) for k in range(1, p_count + 1)
+        }
         self.not_converged_steps = 0
         self.steps = 0
         self.peak_depth_m = 0.0
 
-    def contact_kinematics(
-        self, q: Tensor, qd: Tensor
-    ) -> tuple[Tensor, Tensor, Tensor]:
-        """Positions ``(P, 3)``, velocities ``(P, 3)`` and Jacobians ``(P, 3, n)`` of the points."""
-        pos, jac = self.tree.points_jacobian(q[None, :], self._spec)
-        jac = jac[0]
-        return pos[0], torch.einsum("pin,n->pi", jac, qd), jac
-
     def step(
         self,
-        q: Tensor,
-        qd: Tensor,
-        tau: Tensor,
+        state: TreeState,
+        tau: FloatArray,
         dt_s: float,
         *,
-        external: Tensor | None = None,
-        drive: tuple[Tensor, Tensor, Tensor] | None = None,
-        drive_velocity: Tensor | None = None,
-        dynamics: tuple[Tensor, Tensor, Tensor, Tensor, Tensor] | None = None,
-    ) -> tuple[Tensor, Tensor, ContactState]:
+        external: FloatArray | None = None,
+        drive: Drive | None = None,
+        drive_velocity: FloatArray | None = None,
+    ) -> tuple[FloatArray, FloatArray, ContactState]:
         """One step of ``dt_s``; the arguments mean what they do for the penalty plant."""
         tree = self.tree
-        if dynamics is None:
-            m = tree.mass_matrix(q[None, :])[0]
-            bias = tree.bias_forces(q[None, :], qd[None, :])[0]
-            pos, vel, jac = self.contact_kinematics(q, qd)
-        else:
-            m, bias, pos, vel, jac = dynamics
-        lhs = m + dt_s * torch.diag(tree.damping)
-        gen = tau - bias
-        if drive is not None:
-            kp, kd, q_ref = drive
-            lhs = lhs + dt_s * torch.diag(kd + dt_s * kp)
-            gen = gen + kp * (q_ref - q)
-            if drive_velocity is not None:
-                gen = gen + kd * drive_velocity
-        if external is not None:
-            gen = gen + external
-        rhs = m @ qd + dt_s * gen
-        chol = torch.linalg.cholesky(lhs)
-        qd_free = torch.cholesky_solve(rhs[:, None], chol)[:, 0]
-        p_count = len(self.points)
-        z = pos[:, 2].detach().numpy()
-        near = z <= CONTACT_MARGIN_M
-        impulses = np.zeros((p_count, 3))
-        qd_next = qd_free
-        if tree.has_friction and not bool(near.any()):
-            qd_next = solve_with_dry_friction(
-                lhs[None], rhs[None], dt_s * tree.friction
-            )[0][0]
-        if bool(near.any()):
-            idx = np.flatnonzero(near)
-            j_near = jac[idx].reshape(3 * idx.size, -1)
-            rubbing = self._rubbing
-            most: FloatArray = np.zeros(rubbing.size)
-            if rubbing.size:
-                # Friction rows after the contact rows: a joint impulse against its velocity,
-                # scaled so its share of G is of the size of a contact's.
-                units = torch.zeros((rubbing.size, tree.n), dtype=DTYPE)
-                units[torch.arange(rubbing.size), torch.as_tensor(rubbing)] = 1.0
-                give = torch.diagonal(units @ torch.cholesky_solve(units.T, chol))
-                floor_give = torch.diagonal(
-                    j_near @ torch.cholesky_solve(j_near.T.contiguous(), chol)
-                ).mean()
-                size = torch.sqrt(floor_give / give)
-                j_near = torch.cat([j_near, units * size[:, None]])
-                most = (dt_s * tree.friction[rubbing] / size).numpy()
-            minv_jt = torch.cholesky_solve(j_near.T.contiguous(), chol)
-            g = (j_near @ minv_jt).detach().numpy()
-            v_free = (j_near @ qd_free).detach().numpy()
-            nc = 3 * idx.size
-            v_ref = np.zeros(j_near.shape[0])
-            depth = -z[idx]
-            self.peak_depth_m = max(self.peak_depth_m, float(depth.max()))
-            soft = SOFTNESS * np.maximum(np.diag(g), 1.0e-12)
-            if self.sole is None:
-                # A point in the floor comes back out at BAUMGARTE of its depth per step (past
-                # the allowed rest depth); a point above it may approach no faster than closes
-                # the gap.
-                v_ref[2:nc:3] = np.where(
-                    depth > ALLOWED_DEPTH_M,
-                    BAUMGARTE * (depth - ALLOWED_DEPTH_M) / dt_s,
-                    np.minimum(0.0, depth / dt_s),
-                )
-            else:
-                # A sole pad: the floor's push at the end of the step is the pad's force at its
-                # depth, linearised, less its damping, F - (k dt + c) v. As a soft constraint
-                # that is v = F / (k dt + c) - lambda / (dt (k dt + c)) while it pushes; a point
-                # above the floor may approach no faster than closes the gap.
-                law = self.sole
-                denom = law.stiffness(depth) * dt_s + law.damping_n_s_per_m
-                v_ref[2:nc:3] = np.where(
-                    depth > 0.0, law.force(depth) / denom, np.minimum(0.0, depth / dt_s)
-                )
-                soft[2:nc:3] += 1.0 / (dt_s * denom)
-            hess = g + np.diag(soft)
-            lin = v_free - v_ref
-            mu = self.ground.friction_mu / math.sqrt(2.0)
-            k = idx.size
-            rows = np.zeros((5 * k + rubbing.size, nc + rubbing.size))
-            lo = np.zeros(5 * k + rubbing.size)
-            hi = np.zeros(5 * k + rubbing.size)
-            if rubbing.size:
-                rows[5 * k :, nc:] = np.eye(rubbing.size)
-                lo[5 * k :], hi[5 * k :] = -most, most
-            for i in range(k):
-                b = 3 * i
-                r = 5 * i
-                rows[r, [b, b + 2]] = (1.0, -mu)
-                rows[r + 1, [b, b + 2]] = (1.0, mu)
-                rows[r + 2, [b + 1, b + 2]] = (1.0, -mu)
-                rows[r + 3, [b + 1, b + 2]] = (1.0, mu)
-                rows[r + 4, b + 2] = 1.0
-                lo[r : r + 5] = (-np.inf, 0.0, -np.inf, 0.0, 0.0)
-                hi[r : r + 5] = (0.0, np.inf, 0.0, np.inf, np.inf)
-            big = 1.0e20
-            result = self._qp.solve(
-                hess, lin, rows, np.maximum(lo, -big), np.minimum(hi, big)
-            )
-            self.steps += 1
-            if not result.converged:
-                self.not_converged_steps += 1
-            lam = result.x[:nc].reshape(k, 3)
-            # Keep the impulses inside the cone exactly (the solver meets it to its tolerance).
-            lam[:, 2] = np.maximum(lam[:, 2], 0.0)
-            lam[:, :2] = np.clip(lam[:, :2], -mu * lam[:, 2:3], mu * lam[:, 2:3])
-            impulses[idx] = lam
-            push: FloatArray = lam.reshape(-1)
-            if rubbing.size:
-                push = np.concatenate([push, np.clip(result.x[nc:], -most, most)])
-            qd_next = qd_free + minv_jt @ torch.as_tensor(push, dtype=DTYPE)
-        q_next = q + dt_s * qd_next
-        state = ContactState(
-            forces_n=impulses / dt_s,
-            positions_m=pos.detach().numpy().copy(),
-            velocities_m_per_s=vel.detach().numpy().copy(),
+        lhs, rhs = implicit_joint_system(
+            tree, state, tau, dt_s, external, drive, drive_velocity
         )
-        return q_next, qd_next, state
+        pos = state.points_m
+        p_count = len(self.points)
+        impulses = np.zeros((p_count, 3))
+        idx = np.flatnonzero(pos[:, 2] <= CONTACT_MARGIN_M)
+        if idx.size == 0:
+            qd_next = self.joint_friction.velocities(lhs, rhs, dt_s)
+        else:
+            qd_next = self._land(state, lhs, rhs, dt_s, idx, impulses)
+        return (
+            state.q + dt_s * qd_next,
+            qd_next,
+            ContactState(impulses / dt_s, pos, state.points_velocity_m_s),
+        )
+
+    def _land(
+        self,
+        state: TreeState,
+        lhs: FloatArray,
+        rhs: FloatArray,
+        dt_s: float,
+        idx: NDArray[np.intp],
+        impulses: FloatArray,
+    ) -> FloatArray:
+        """The step's end velocities with the points ``idx`` near the floor; fills ``impulses``."""
+        k = idx.size
+        nc = 3 * k
+        rubbing = self._rubbing.size
+        coords = (3 * idx[:, None] + np.arange(3)).ravel()
+        # Friction rows after the contact rows: a joint impulse against its velocity.
+        jac = np.concatenate([state.points_jacobian[coords], self._units])
+        sol = np.linalg.solve(lhs, np.concatenate([rhs[:, None], jac.T], axis=1))
+        qd_free, minv_jt = sol[:, 0], sol[:, 1:]
+        g = jac @ minv_jt
+        v_free = jac @ qd_free
+        give = np.diag(g).copy()
+        most: FloatArray = dt_s * self._friction
+        size = np.ones(nc + rubbing)
+        if rubbing:
+            # Joint impulses are scaled so their share of G is of the size of a contact's.
+            size[nc:] = np.sqrt(give[:nc].mean() / give[nc:])
+            g = size[:, None] * g * size
+            v_free = size * v_free
+            give = give * size * size
+            most = most / size[nc:]
+        v_ref = np.zeros(nc + rubbing)
+        depth = -state.points_m[idx, 2]
+        self.peak_depth_m = max(self.peak_depth_m, float(depth.max()))
+        soft = SOFTNESS * np.maximum(give, 1.0e-12)
+        if self.sole is None:
+            # A point in the floor comes back out at BAUMGARTE of its depth per step (past
+            # the allowed rest depth); a point above it may approach no faster than closes
+            # the gap.
+            v_ref[2:nc:3] = np.where(
+                depth > ALLOWED_DEPTH_M,
+                BAUMGARTE * (depth - ALLOWED_DEPTH_M) / dt_s,
+                np.minimum(0.0, depth / dt_s),
+            )
+        else:
+            # A sole pad: the floor's push at the end of the step is the pad's force at its
+            # depth, linearised, less its damping, F - (k dt + c) v. As a soft constraint
+            # that is v = F / (k dt + c) - lambda / (dt (k dt + c)) while it pushes; a point
+            # above the floor may approach no faster than closes the gap.
+            law = self.sole
+            denom = law.stiffness(depth) * dt_s + law.damping_n_s_per_m
+            v_ref[2:nc:3] = np.where(
+                depth > 0.0, law.force(depth) / denom, np.minimum(0.0, depth / dt_s)
+            )
+            soft[2:nc:3] += 1.0 / (dt_s * denom)
+        lo = np.concatenate([np.tile(_PYRAMID_LO, k), -most])
+        hi = np.concatenate([np.tile(_PYRAMID_HI, k), most])
+        p_count = len(self.points)
+        x_at = np.concatenate([coords, 3 * p_count + np.arange(rubbing)])
+        y_at = np.concatenate(
+            [
+                (5 * idx[:, None] + np.arange(5)).ravel(),
+                5 * p_count + np.arange(rubbing),
+            ]
+        )
+        result = self._qp.solve(
+            g + np.diag(soft),
+            v_free - v_ref,
+            self._rows[k],
+            lo,
+            hi,
+            start=(self._last_x[x_at], self._last_y[y_at]),
+        )
+        self._last_x[:] = 0.0
+        self._last_y[:] = 0.0
+        self._last_x[x_at] = result.x
+        self._last_y[y_at] = result.y
+        self.steps += 1
+        if not result.converged:
+            self.not_converged_steps += 1
+        lam = result.x[:nc].reshape(k, 3)
+        # Keep the impulses inside the cone exactly (the solver meets it to its tolerance).
+        lam[:, 2] = np.maximum(lam[:, 2], 0.0)
+        side = self._mu * lam[:, 2:3]
+        lam[:, :2] = np.minimum(np.maximum(lam[:, :2], -side), side)
+        impulses[idx] = lam
+        push = np.concatenate(
+            [lam.ravel(), size[nc:] * np.clip(result.x[nc:], -most, most)]
+        )
+        return np.asarray(qd_free + minv_jt @ push, dtype=np.float64)
 
 
 def impulse_plant_info(plant: ImpulseContactPlant) -> dict[str, Any]:

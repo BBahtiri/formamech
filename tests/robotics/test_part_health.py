@@ -24,6 +24,7 @@ from piginot.robotics.part_health import (
 from piginot.robotics.rigid_body import KinematicTree
 from piginot.robotics.robot_import import load_builtin_robot
 from piginot.robotics.robot_runs import PART_LINK_NAME, mount_part
+from piginot.robotics.tree_state import TreeStateEvaluator
 
 G = 9.80665
 AL = PartMaterial("Aluminium 6061-T6", 68_900.0, 0.33, 2700.0)
@@ -146,13 +147,14 @@ def test_the_gate_trips_once_the_part_goes_over_its_limit() -> None:
     )
     tree = KinematicTree(mounted)  # pelvis pinned, as imported
     gate = PartStressGate(model=model, tree=tree, link=PART_LINK_NAME)
-    q = np.zeros(tree.n)
-    still = gate.observe(0.0, q, q, q)
+    zero = np.zeros(tree.n)
+    pose = TreeStateEvaluator(tree)(zero, zero)
+    still = gate.observe(0.0, pose, zero)
     assert 0.5 < still < 1.0
     assert gate.refusal() is None
     jolt = np.zeros(tree.n)
     jolt[tree.joint_names.index("left_knee_joint")] = 400.0  # rad/s^2 at the knee
-    assert gate.observe(0.002, q, q, jolt) > 1.0
+    assert gate.observe(0.002, pose, jolt) > 1.0
     reason = gate.refusal()
     assert reason is not None and "of its stress limit at 0.00 s" in reason
     assert gate.last_refusal is not None and gate.last_refusal["utilisation"] > 1.0

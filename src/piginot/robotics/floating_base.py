@@ -31,8 +31,8 @@ import numpy as np
 import torch
 from numpy.typing import NDArray
 
-from piginot.robotics.joint_friction import solve_with_dry_friction
-from piginot.robotics.rigid_body import DTYPE, KinematicTree, Tensor
+from piginot.robotics.joint_friction import DryFrictionStep
+from piginot.robotics.rigid_body import DTYPE, KinematicTree
 from piginot.robotics.robot_model import (
     IDENTITY,
     Joint,
@@ -42,8 +42,11 @@ from piginot.robotics.robot_model import (
     axis_angle_matrix,
     feet_named,
 )
+from piginot.robotics.tree_state import TreeState, TreeStateEvaluator
 
 FloatArray = NDArray[np.float64]
+Drive = tuple[FloatArray, FloatArray, FloatArray]
+"""A joint PD in the motor drivers: ``(kp, kd, q_ref)`` per coordinate, zero on the base."""
 
 GROUND_LINK: Final = "ground"
 FREE_BASE_JOINTS: Final = (
@@ -188,46 +191,38 @@ class ContactState:
 
 
 def _ground_forces(
-    pos: Tensor, vel: Tensor, ground: GroundContact
-) -> tuple[Tensor, Tensor, Tensor]:
+    pos: FloatArray, vel: FloatArray, ground: GroundContact
+) -> tuple[FloatArray, FloatArray, FloatArray]:
     """Forces ``(P, 3)``, their velocity derivative ``(P, 3, 3)`` and position derivative."""
     p_count = pos.shape[0]
     pen = -pos[:, 2]
-    active = pen > 0.0
-    fn = torch.clamp(
-        ground.stiffness_n_per_m * pen - ground.damping_n_s_per_m * vel[:, 2], min=0.0
+    fn = np.maximum(
+        ground.stiffness_n_per_m * pen - ground.damping_n_s_per_m * vel[:, 2], 0.0
     )
-    fn = torch.where(active, fn, torch.zeros_like(fn))
+    fn = np.where(pen > 0.0, fn, 0.0)
     vt = vel[:, :2]
-    s = torch.sqrt((vt * vt).sum(-1) + ground.smoothing_m_per_s**2)
-    ft = -ground.friction_mu * fn[:, None] * vt / s[:, None]
-    forces = torch.cat([ft, fn[:, None]], dim=1)
-    dv = torch.zeros(p_count, 3, 3, dtype=DTYPE)
-    dp = torch.zeros(p_count, 3, 3, dtype=DTYPE)
+    s = np.sqrt((vt * vt).sum(-1) + ground.smoothing_m_per_s**2)
+    forces = np.empty((p_count, 3))
+    forces[:, :2] = -ground.friction_mu * fn[:, None] * vt / s[:, None]
+    forces[:, 2] = fn
+    dv = np.zeros((p_count, 3, 3))
+    dp = np.zeros((p_count, 3, 3))
     pushing = fn > 0.0
-    eye2 = torch.eye(2, dtype=DTYPE)
-    jt = (
+    dv[:, :2, :2] = (
         -ground.friction_mu
         * fn[:, None, None]
         * (
-            eye2 / s[:, None, None]
+            np.eye(2) / s[:, None, None]
             - vt[:, :, None] * vt[:, None, :] / (s**3)[:, None, None]
         )
     )
-    dv[:, :2, :2] = jt
-    dv[:, 2, 2] = torch.where(
-        pushing, torch.full_like(fn, -ground.damping_n_s_per_m), 0.0
-    )
-    dp[:, 2, 2] = torch.where(
-        pushing, torch.full_like(fn, -ground.stiffness_n_per_m), 0.0
-    )
+    dv[:, 2, 2] = np.where(pushing, -ground.damping_n_s_per_m, 0.0)
+    dp[:, 2, 2] = np.where(pushing, -ground.stiffness_n_per_m, 0.0)
     return forces, dv, dp
 
 
-class NativeContactPlant:
-    """The free robot on the floor, stepped with linearly implicit contact and joint damping."""
-
-    name: Final = "native"
+class ContactPlant:
+    """What the plants share: the robot, its contact points and one evaluation of its state."""
 
     def __init__(
         self, tree: KinematicTree, points: Sequence[ContactPoint], ground: GroundContact
@@ -235,61 +230,47 @@ class NativeContactPlant:
         self.tree = tree
         self.points = tuple(points)
         self.ground = ground
-        self._spec = tuple((c.link, c.point_m) for c in self.points)
+        self.evaluate = TreeStateEvaluator(
+            tree, tuple((c.link, c.point_m) for c in self.points)
+        )
+        """``evaluate(q, qd)`` gives the :class:`~piginot.robotics.tree_state.TreeState`."""
+        self.joint_friction = DryFrictionStep(tree.friction.numpy())
 
-    @staticmethod
-    def _max_resolves(active: Tensor) -> int:
-        return int(active.sum()) + 1
 
-    def contact_kinematics(
-        self, q: Tensor, qd: Tensor
-    ) -> tuple[Tensor, Tensor, Tensor]:
-        """Positions ``(P, 3)``, velocities ``(P, 3)`` and Jacobians ``(P, 3, n)`` of the points."""
-        pos, jac = self.tree.points_jacobian(q[None, :], self._spec)
-        jac = jac[0]
-        return pos[0], torch.einsum("pin,n->pi", jac, qd), jac
+class NativeContactPlant(ContactPlant):
+    """The free robot on the floor, stepped with linearly implicit contact and joint damping."""
+
+    name: Final = "native"
 
     def step(
         self,
-        q: Tensor,
-        qd: Tensor,
-        tau: Tensor,
+        state: TreeState,
+        tau: FloatArray,
         dt_s: float,
         *,
-        external: Tensor | None = None,
-        drive: tuple[Tensor, Tensor, Tensor] | None = None,
-        drive_velocity: Tensor | None = None,
-        dynamics: tuple[Tensor, Tensor, Tensor, Tensor, Tensor] | None = None,
-    ) -> tuple[Tensor, Tensor, ContactState]:
-        """One step of ``dt_s``: ``tau`` are generalized forces (zero on the base coordinates).
+        external: FloatArray | None = None,
+        drive: Drive | None = None,
+        drive_velocity: FloatArray | None = None,
+    ) -> tuple[FloatArray, FloatArray, ContactState]:
+        """One step of ``dt_s`` from ``state`` (this plant's :attr:`evaluate` of ``q`` and ``qd``).
 
+        ``tau`` are generalized forces (zero on the base coordinates).
         ``external`` is an extra generalized force (a push) added to ``tau``. ``drive`` is a joint
         PD in the motor drivers, ``(kp, kd, q_ref)`` per coordinate (zero on the base): it acts as
         ``kp (q_ref - q') - kd qd'`` at the end of the step, integrated implicitly, because a drive
         runs much faster than the controller and an explicit PD on a light ankle diverges.
         ``drive_velocity`` is the drive's velocity target (zero when not given), so the damping
         term is ``kd (drive_velocity - qd')``: a torque controller uses it to have the drives track
-        the velocity it planned for the end of the step. ``dynamics`` passes ``(M, bias, contact
-        positions, velocities, Jacobians)`` at this state when the caller already computed them.
+        the velocity it planned for the end of the step.
         """
         tree = self.tree
-        if dynamics is None:
-            m = tree.mass_matrix(q[None, :])[0]
-            bias = tree.bias_forces(q[None, :], qd[None, :])[0]
-            pos, vel, jac = self.contact_kinematics(q, qd)
-        else:
-            m, bias, pos, vel, jac = dynamics
+        n = tree.n
+        pos, vel = state.points_m, state.points_velocity_m_s
+        jac = state.points_jacobian.reshape(-1, 3, n)
         forces, dv, dp = _ground_forces(pos, vel, self.ground)
-        lhs0 = m + dt_s * torch.diag(tree.damping)
-        gen0 = tau - bias
-        if drive is not None:
-            kp, kd, q_ref = drive
-            lhs0 = lhs0 + dt_s * torch.diag(kd + dt_s * kp)
-            gen0 = gen0 + kp * (q_ref - q)
-            if drive_velocity is not None:
-                gen0 = gen0 + kd * drive_velocity
-        if external is not None:
-            gen0 = gen0 + external
+        lhs0, rhs0 = implicit_joint_system(
+            tree, state, tau, dt_s, external, drive, drive_velocity
+        )
         # The floor force at the end of the step, linearised:
         # F' = F0 + dF/dv (J qd' - v) + dF/dp dt J qd'. The floor only pushes, so the points
         # that push are found as an active set: a point whose linearised normal force at the end
@@ -301,25 +282,23 @@ class NativeContactPlant:
         active = forces[:, 2] > 0.0
         k_floor = self.ground.stiffness_n_per_m
         c_floor = self.ground.damping_n_s_per_m
+        dv_vel = (dv @ vel[:, :, None])[:, :, 0]
 
-        def solve(act: Tensor) -> tuple[Tensor, Tensor, Tensor]:
-            w = act.to(DTYPE)
-            gain = (dv + dt_s * dp) * w[:, None, None]
-            lhs = lhs0 - dt_s * torch.einsum("pin,pij,pjm->nm", jac, gain, jac)
-            f_lin = (forces - torch.einsum("pij,pj->pi", dv, vel)) * w[:, None]
-            gen = gen0 + torch.einsum("pin,pi->n", jac, f_lin)
-            rhs = m @ qd + dt_s * gen
-            if tree.has_friction:
-                qd_new = solve_with_dry_friction(
-                    lhs[None], rhs[None], dt_s * tree.friction
-                )[0][0]
-            else:
-                qd_new = torch.linalg.solve(lhs, rhs)
-            v_new = torch.einsum("pin,n->pi", jac, qd_new)
+        def solve(
+            act: NDArray[np.bool_],
+        ) -> tuple[FloatArray, FloatArray, FloatArray]:
+            w = act.astype(np.float64)
+            gain_jac = ((dv + dt_s * dp) * w[:, None, None]) @ jac
+            flat = state.points_jacobian
+            lhs = lhs0 - dt_s * (flat.T @ gain_jac.reshape(-1, n))
+            f_lin = (forces - dv_vel) * w[:, None]
+            rhs = rhs0 + dt_s * (flat.T @ f_lin.reshape(-1))
+            qd_new = self.joint_friction.velocities(lhs, rhs, dt_s)
+            v_new = (flat @ qd_new).reshape(-1, 3)
             pushed = (
                 forces
-                + torch.einsum("pij,pj->pi", dv, v_new - vel)
-                + dt_s * torch.einsum("pij,pj->pi", dp, v_new)
+                + (dv @ (v_new - vel)[:, :, None])[:, :, 0]
+                + dt_s * (dp @ v_new[:, :, None])[:, :, 0]
             ) * w[:, None]
             return qd_new, v_new, pushed
 
@@ -334,25 +313,49 @@ class NativeContactPlant:
             new_active = (active & (applied[:, 2] >= 0.0)) | (
                 candidate & ~active & (would_push > 0.0)
             )
-            if bool(torch.equal(new_active, active)):
+            if bool((new_active == active).all()):
                 settled = True
                 break
             active = new_active
             qd_next, v_next, applied = solve(active)
         if not settled:
-            for _ in range(self._max_resolves(active)):
+            for _ in range(int(active.sum()) + 1):
                 pulling = active & (applied[:, 2] < 0.0)
                 if not bool(pulling.any()):
                     break
                 active = active & ~pulling
                 qd_next, v_next, applied = solve(active)
-        q_next = q + dt_s * qd_next
-        state = ContactState(
-            forces_n=applied.detach().numpy().copy(),
-            positions_m=pos.detach().numpy().copy(),
-            velocities_m_per_s=vel.detach().numpy().copy(),
-        )
-        return q_next, qd_next, state
+        q_next = state.q + dt_s * qd_next
+        return q_next, qd_next, ContactState(applied, pos, vel)
+
+
+def implicit_joint_system(
+    tree: KinematicTree,
+    state: TreeState,
+    tau: FloatArray,
+    dt_s: float,
+    external: FloatArray | None,
+    drive: Drive | None,
+    drive_velocity: FloatArray | None,
+) -> tuple[FloatArray, FloatArray]:
+    """``A`` and ``r`` of the step's velocity equation ``A qd' = r`` before any floor force.
+
+    ``A`` is the mass matrix with the joint damping and the drives' PD folded in implicitly.
+    """
+    soft = dt_s * tree.damping.numpy()
+    gen = tau - state.bias
+    if drive is not None:
+        kp, kd, q_ref = drive
+        soft = soft + dt_s * (kd + dt_s * kp)
+        gen = gen + kp * (q_ref - state.q)
+        if drive_velocity is not None:
+            gen = gen + kd * drive_velocity
+    if external is not None:
+        gen = gen + external
+    return (
+        state.mass_matrix + np.diag(soft),
+        state.mass_matrix @ state.qd + dt_s * gen,
+    )
 
 
 def settle_height(
@@ -399,14 +402,17 @@ def transform_of(q: FloatArray) -> Transform:
 __all__ = (
     "FREE_BASE_JOINTS",
     "GROUND_LINK",
+    "ContactPlant",
     "ContactPoint",
     "ContactState",
+    "Drive",
     "FallLimits",
     "GroundContact",
     "NativeContactPlant",
     "foot_contact_points",
     "free_base_model",
     "guess_feet",
+    "implicit_joint_system",
     "settle_height",
     "tilt_deg",
     "transform_of",

@@ -526,8 +526,8 @@ function YourRobotSteps() {
             boxes. A whole-body balance controller keeps the centre of mass over the feet within the joints&apos; effort
             limits while a push of 100 N for 0.1 s hits the pelvis; the same robot with every joint held stiff runs
             alongside, so you see what the controller buys. Only the legs move unless you hold or free joints. Switch on
-            the MuJoCo check to run the controller on MuJoCo&apos;s floor too. It runs as a background job of 20 to 60
-            seconds.
+            the MuJoCo check to run the controller on MuJoCo&apos;s floor too. It runs faster than real time, as a
+            background job of a few seconds.
           </>
         }
         initial={{
@@ -555,8 +555,8 @@ function YourRobotSteps() {
             about where it is, and to save them as a ROS 2 bag. Switch on the part check to follow the part you mounted in
             step 8 through the walk: its stress at every control step from its own motion, its fatigue life over the
             service steps you give, and a gate that makes the robot stand before the part goes over its limit. It takes the
-            faces that hold the part and its material from the part&apos;s design brief and spends one FEM solve. It runs as
-            a background job of one to three minutes.
+            faces that hold the part and its material from the part&apos;s design brief and spends one FEM solve. The walk
+            runs faster than real time, as a background job of a few seconds, plus the time of that solve.
           </>
         }
         initial={{

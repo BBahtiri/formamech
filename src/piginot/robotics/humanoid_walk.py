@@ -48,16 +48,18 @@ from piginot.robotics.humanoid_balance import (
     MM_PER_M,
     BalanceController,
     BalanceGains,
+    FeetWatch,
     JointTrace,
     MotionReference,
     StandPlant,
+    StepClock,
     _convex_hull,
     _drawing,
     _report,
     _sha,
-    com_and_jacobian,
     drive_gains,
     free_robot,
+    steady_steps,
     support_margin_m,
 )
 from piginot.robotics.joint_friction import friction_scope, friction_summary
@@ -87,10 +89,9 @@ SUPPORT_MARGIN_M: Final = 0.005
 _DEFAULT_FALL: Final = FallLimits()
 _DEFAULT_GROUND: Final = GroundContact()
 WALK_GAINS: Final = BalanceGains(
-    contact_band_m_s2=None,
     velocity_terms=True,
-    qp_max_iter=1000,
     posture_weight=1.0e-3,
+    internal_force_weight=0.0,
 )
 
 
@@ -774,6 +775,7 @@ class WalkTracker:
         return miss
 
 
+@steady_steps()
 def simulate_walk(
     plant: StandPlant,
     q0: FloatArray,
@@ -798,37 +800,33 @@ def simulate_walk(
     """
     tree, points, ground = plant.tree, plant.points, plant.ground
     n = tree.n
-    q = torch.as_tensor(np.asarray(q0, dtype=np.float64), dtype=DTYPE).clone()
-    qd = torch.zeros(n, dtype=DTYPE)
-    com0, jcom0, mass = com_and_jacobian(tree, q)
-    com_now = (com0, jcom0)
-    pos0, _, _ = plant.contact_kinematics(q, qd)
+    q = np.array(q0, dtype=np.float64)
+    state = plant.evaluate(q, np.zeros(n))
+    pos0 = state.points_m
+    effort_np = np.asarray(effort_limits, dtype=np.float64)
     ctrl = BalanceController(
         tree,
         points,
         friction_mu=ground.friction_mu,
-        effort_limits=effort_limits,
+        effort_limits=effort_np,
         q_posture=np.asarray(q0, dtype=np.float64),
-        com_target_m=com0.numpy(),
+        com_target_m=state.com_m,
         gains=gains,
     )
     tracker = WalkTracker(
         plan=plan,
         points=tuple(points),
-        footholds_m=pos0.numpy().copy(),
+        footholds_m=pos0.copy(),
         gate_m=gate_m,
         part_gate=part_gate,
     )
     kp, kd = drive_gains(n, "balance")
-    drive = (kp, kd, q.clone())
-    effort_np = np.asarray(effort_limits, dtype=np.float64)
+    drive = (kp, kd, q.copy())
     effort_act = effort_np[6:]
     base_height0 = float(q[2])
     steps = max(1, int(round(plan.duration_s / dt_s)))
     feet = plan.feet
-    foot_r0, _ = tree.link_poses(q[None, :], feet)
-    foot_up = foot_r0[0, :, 2, :].clone()
-    foot_yaw0 = [math.atan2(float(r_[1, 0]), float(r_[0, 0])) for r_ in foot_r0[0]]
+    watch = FeetWatch(tree, points, feet, state)
     keys = (
         "time_s",
         "base_position_m",
@@ -850,125 +848,64 @@ def simulate_walk(
     not_converged = 0
     peak_util = peak_slip = peak_foot_tilt = peak_com_err = 0.0
     fell: dict[str, Any] | None = None
-    state = None
-    frames: list[tuple[float, FloatArray]] = [(0.0, q.numpy().copy())]
-    started = time.perf_counter()
+    frames: list[tuple[float, FloatArray]] = [(0.0, q.copy())]
+    clock = StepClock(dt_s)
     k = 0
     for k in range(steps):
         t = k * dt_s
-        m = tree.mass_matrix(q[None, :])[0]
-        bias = tree.bias_forces(q[None, :], qd[None, :])[0]
-        pos, vel, jac = plant.contact_kinematics(q, qd)
-        com_v = (com_now[1] @ qd).numpy()
-        foot_rot, _ = tree.link_poses(q[None, :], feet)
-        heading = float(
-            np.mean(
-                [
-                    math.atan2(float(r_[1, 0]), float(r_[0, 0])) - yaw0
-                    for r_, yaw0 in zip(foot_rot[0], foot_yaw0, strict=True)
-                ]
-            )
-        )
         ref = tracker.reference(
             t,
-            com_now[0].numpy(),
-            com_v,
-            pos.numpy(),
-            base_yaw_rad=float(q0[3]) + heading,
+            state.com_m,
+            state.com_velocity_m_s,
+            state.points_m,
+            base_yaw_rad=float(q0[3]) + watch.heading_rad(state),
         )
-        out = ctrl.step(
-            q,
-            qd,
-            mass_matrix=m,
-            bias=bias,
-            positions_m=pos,
-            jacobian=jac,
-            com=com_now,
-            reference=ref,
-            dt_s=dt_s,
-        )
-        tau = torch.as_tensor(out.tau, dtype=DTYPE)
+        out = ctrl.step(state, reference=ref, dt_s=dt_s)
         # The drives damp toward the velocity the QP planned for the end of the step, but only
         # with the effort the QP's torque leaves free: a motor cannot exceed its limit.
         spare = np.maximum(effort_np - np.abs(out.tau), 0.0)
-        kd_np = kd.numpy()
-        reach = np.divide(spare, kd_np, out=np.zeros_like(spare), where=kd_np > 0.0)
-        step_dv = np.clip(dt_s * out.qdd, -reach, reach)
-        drive_velocity = qd + torch.as_tensor(step_dv, dtype=DTYPE)
+        reach = np.divide(spare, kd, out=np.zeros(n), where=kd > 0.0)
+        drive_velocity = state.qd + np.minimum(
+            np.maximum(dt_s * out.qdd, -reach), reach
+        )
         solve_ms.append(out.solve_ms)
         not_converged += 0 if out.converged else 1
-        q_prev, qd_prev = q, qd
-        q, qd, state = plant.step(
-            q,
-            qd,
-            tau,
-            dt_s,
-            drive=drive,
-            drive_velocity=drive_velocity,
-            dynamics=(m, bias, pos, vel, jac),
+        before = state
+        q, qd, contact = plant.step(
+            before, out.tau, dt_s, drive=drive, drive_velocity=drive_velocity
         )
-        applied = tau + kp * (drive[2] - q) - kd * qd + kd * drive_velocity
+        applied = out.tau + kp * (drive[2] - q) - kd * qd + kd * drive_velocity
         if part_gate is not None:
             # The acceleration over the step, as the plant integrated it (impulses included).
-            part_gate.observe(t, q_prev, qd_prev, (qd - qd_prev) / dt_s)
-        util = float(np.max(np.abs(applied.numpy()[6:]) / effort_act))
+            part_gate.observe(t, before, (qd - before.qd) / dt_s)
+        util = float(np.max(np.abs(applied[6:]) / effort_act))
         peak_util = max(peak_util, util)
         t_next = t + dt_s
-        qn = q.numpy()
         if trace is not None:
             trace.append(
-                (
-                    t_next,
-                    qn.copy(),
-                    qd.numpy().copy(),
-                    applied.numpy().copy(),
-                    np.asarray(state.forces_n, dtype=np.float64).copy(),
-                )
+                (t_next, q.copy(), qd.copy(), applied.copy(), contact.forces_n.copy())
             )
-        com, jcom_next, _ = com_and_jacobian(tree, q)
-        com_now = (com, jcom_next)
-        com_n = com.numpy()
-        positions = state.positions_m
+        state = plant.evaluate(q, qd)
+        com = state.com_m
+        positions = contact.positions_m
         swing = tracker.swing
-        planted = np.array(
-            [swing is None or c.link != swing.foot for c in points], dtype=bool
-        )
-        slip = float(
-            np.max(
-                np.linalg.norm(
-                    positions[planted, :2] - tracker.footholds_m[planted, :2], axis=1
-                )
-            )
-        )
+        slid = np.sqrt(((positions[:, :2] - tracker.footholds_m[:, :2]) ** 2).sum(1))
+        if swing is not None:
+            slid = slid[~watch.on_foot[feet.index(swing.foot)]]
+        slip = float(slid.max())
         peak_slip = max(peak_slip, slip)
-        down = {
-            c.link
-            for c, z in zip(points, positions[:, 2], strict=True)
-            if z <= CONTACT_GAP_M
-        }
-        touching = np.array([c.link in down for c in points], dtype=bool)
-        margin = (
-            support_margin_m(positions[touching, :2], com_n[:2])
-            if bool(touching.any())
-            else -math.inf
-        )
+        margin = support_margin_m(positions[watch.footprint(positions), :2], com[:2])
         x_ref, v_ref, _ = plan.com_at(t_next)
         if tracker.stopped is not None and tracker.stand_com_m is not None:
             x_ref = tracker.stand_com_m[:2]
-        com_err = float(np.linalg.norm(com_n[:2] - x_ref))
+        com_err = math.hypot(com[0] - x_ref[0], com[1] - x_ref[1])
         peak_com_err = max(peak_com_err, com_err)
-        com_vel = (jcom_next @ qd).numpy()
-        dcm = com_n[:2] + com_vel[:2] / plan.omega_1_s
-        tilt = tilt_deg(qn)
-        foot_r, _ = tree.link_poses(q[None, :], feet)
-        cos_feet = torch.clamp(
-            torch.einsum("fj,fj->f", foot_r[0, :, 2, :], foot_up), -1.0, 1.0
-        )
-        foot_tilt = float(torch.rad2deg(torch.arccos(cos_feet)).max())
-        peak_foot_tilt = max(peak_foot_tilt, foot_tilt)
+        dcm = com[:2] + state.com_velocity_m_s[:2] / plan.omega_1_s
+        tilt = tilt_deg(q)
+        peak_foot_tilt = max(peak_foot_tilt, watch.tilt_deg(state))
         if fell is None:
             reason = None
-            if qn[2] < fall.min_height_fraction * base_height0:
+            if q[2] < fall.min_height_fraction * base_height0:
                 reason = (
                     "the base dropped below "
                     f"{fall.min_height_fraction:.0%} of its standing height"
@@ -979,23 +916,19 @@ def simulate_walk(
                 reason = (
                     f"a stance foot slid more than {MM_PER_M * fall.max_slip_m:g} mm"
                 )
-            elif not np.all(np.isfinite(qn)):
+            elif not np.all(np.isfinite(q)):
                 reason = "the state became non-finite"
             if reason is not None:
                 fell = {"time_s": round(t_next, 4), "reason": reason}
         if len(tracker.landings) + 1 > len(frames):
-            frames.append((t_next, q.numpy().copy()))
+            frames.append((t_next, q.copy()))
         if k % record_every == 0 or k == steps - 1 or fell is not None:
-            per_foot = []
-            heights = []
-            for foot in feet:
-                idx = [i for i, c in enumerate(points) if c.link == foot]
-                per_foot.append(round(float(state.forces_n[idx, 2].sum()), 3))
-                heights.append(round(float(positions[idx, 2].min()), 6))
+            per_foot = watch.on_foot @ contact.forces_n[:, 2]
+            heights = [float(positions[on, 2].min()) for on in watch.on_foot]
             series["time_s"].append(round(t_next, 4))
-            series["base_position_m"].append([round(float(v), 6) for v in qn[:3]])
+            series["base_position_m"].append([round(float(v), 6) for v in q[:3]])
             series["tilt_deg"].append(round(tilt, 4))
-            series["com_m"].append([round(float(v), 6) for v in com_n])
+            series["com_m"].append([round(float(v), 6) for v in com])
             series["com_ref_m"].append([round(float(v), 6) for v in x_ref])
             series["zmp_ref_m"].append(
                 [round(float(v), 6) for v in plan.zmp_at(t_next)]
@@ -1008,18 +941,18 @@ def simulate_walk(
             series["support_margin_m"].append(
                 round(margin, 6) if math.isfinite(margin) else None
             )
-            series["foot_normal_force_n"].append(per_foot)
-            series["foot_height_m"].append(heights)
+            series["foot_normal_force_n"].append([round(float(v), 3) for v in per_foot])
+            series["foot_height_m"].append([round(v, 6) for v in heights])
             series["swing_foot"].append(None if swing is None else swing.foot)
             series["slip_m"].append(round(slip, 6))
             series["torque_utilisation"].append(round(util, 4))
+        clock.tick()
         if fell is not None:
             break
-    final_q = q.numpy().copy()
+    final_q = q.copy()
     frames.append((round((k + 1) * dt_s, 4), final_q.copy()))
-    centres0 = _foot_centres(points, pos0.numpy(), feet)
-    assert state is not None
-    centres1 = _foot_centres(points, state.positions_m, feet)
+    centres0 = _foot_centres(points, pos0, feet)
+    centres1 = _foot_centres(points, contact.positions_m, feet)
     advance = float(np.mean([centres1[f][0] - centres0[f][0] for f in feet]))
     landings = tracker.landings
     completed = len(landings)
@@ -1044,7 +977,7 @@ def simulate_walk(
         "duration_s": round(min(plan.duration_s, (k + 1) * dt_s), 4),
         "steps_run": k + 1,
         "dt_s": dt_s,
-        "mass_kg": round(mass, 4),
+        "mass_kg": round(ctrl.mass_kg, 4),
         "base_height_start_m": round(base_height0, 6),
         "final_base_position_m": [round(float(v), 6) for v in final_q[:3]],
         "final_tilt_deg": round(tilt_deg(final_q), 4),
@@ -1058,7 +991,8 @@ def simulate_walk(
             "not_converged_steps": not_converged,
             "steps": len(solve_ms),
         },
-        "wall_time_s": round(time.perf_counter() - started, 3),
+        "real_time": clock.summary(),
+        "wall_time_s": round(clock.wall_s, 3),
         "final_q": final_q,
         "frames_q": frames,
         "series": series,
@@ -1169,8 +1103,8 @@ def walk_run(
             sole, points=points, feet=feet2, mass_kg=robot.free.total_mass_kg
         )
     plant = ImpulseContactPlant(tree, points, ground, sole=sole_law_)
-    q_start = torch.as_tensor(robot.q0, dtype=DTYPE)
-    pos0, _, _ = plant.contact_kinematics(q_start, torch.zeros(tree.n, dtype=DTYPE))
+    still = np.zeros(tree.n)
+    pos0 = plant.evaluate(robot.q0, still).points_m
     hip = float(robot.q0[2] - pos0[:, 2].min())
     drop = 0.08 * hip if crouch_m is None else float(crouch_m)
     if not (0.0 <= drop <= 0.3 * hip):
@@ -1178,15 +1112,13 @@ def walk_run(
             f"crouch_m must be in [0, {0.3 * hip:.3f}] m (30% of the hip height)"
         )
     q0 = bent_knee_start(tree, points, robot.q0, drop)
-    qt = torch.as_tensor(q0, dtype=DTYPE)
-    pos, _, _ = plant.contact_kinematics(qt, torch.zeros(tree.n, dtype=DTYPE))
-    com, _, _ = com_and_jacobian(tree, qt)
+    start = plant.evaluate(q0, still)
     plan = plan_walk(
         gait,
         feet=feet2,
         points=points,
-        positions_m=pos.numpy(),
-        com_m=com.numpy(),
+        positions_m=start.points_m,
+        com_m=start.com_m,
         hip_height_m=hip - drop,
     )
     t0 = time.perf_counter()
@@ -1214,18 +1146,18 @@ def walk_run(
     native_info = impulse_plant_info(plant)
     free = robot.free
     joints = model.moving_joints
-    centres = _foot_centres(points, pos.numpy(), feet2)
+    centres = _foot_centres(points, start.points_m, feet2)
     footsteps = []
     for step in plan.steps:
-        start = centres[step.foot].copy()
-        centres[step.foot] = start + np.array(step.displacement_m)
+        lifted = centres[step.foot].copy()
+        centres[step.foot] = lifted + np.array(step.displacement_m)
         footsteps.append(
             {
                 "step": step.index + 1,
                 "foot": step.foot,
                 "liftoff_s": round(step.liftoff_s, 4),
                 "touchdown_s": round(step.touchdown_s, 4),
-                "from_mm": [round(MM_PER_M * float(v), 3) for v in start],
+                "from_mm": [round(MM_PER_M * float(v), 3) for v in lifted],
                 "to_mm": [round(MM_PER_M * float(v), 3) for v in centres[step.foot]],
             }
         )

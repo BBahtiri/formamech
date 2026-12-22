@@ -153,25 +153,24 @@ def test_floor_forces_and_joint_friction_are_solved_together(biped: RobotModel) 
     plant = ImpulseContactPlant(tree, robot.points, GroundContact())
     kp, kd = drive_gains(tree.n, "stiff_hold")
     dt = 0.002
-    q_ref = torch.as_tensor(robot.q0, dtype=DTYPE)
-    q, qd = q_ref.clone(), torch.zeros(tree.n, dtype=DTYPE)
+    q, qd = robot.q0.copy(), np.zeros(tree.n)
     qd[0] = 0.2  # sliding forward, so joints move while the feet are down
-    tau = torch.zeros(tree.n, dtype=DTYPE)
+    tau = np.zeros(tree.n)
+    damping = np.diag(tree.damping.numpy() + kd + dt * kp)
     sliding = stuck = 0
     for _ in range(40):
-        jac = plant.contact_kinematics(q, qd)[2]
-        m = tree.mass_matrix(q)[0]
-        lhs = m + torch.diag(dt * tree.damping + dt * kd + dt * dt * kp)
-        rhs = m @ qd + dt * (tau - tree.bias_forces(q, qd)[0] + kp * (q_ref - q))
-        q, qd, state = plant.step(q, qd, tau, dt, drive=(kp, kd, q_ref))
-        floor = torch.einsum(
-            "pin,pi->n", jac, torch.as_tensor(state.forces_n * dt, dtype=DTYPE)
-        )
+        m = tree.mass_matrix(q)[0].numpy()
+        lhs = m + dt * damping
+        rhs = m @ qd - dt * tree.bias_forces(q, qd)[0].numpy()
+        rhs += dt * kp * (robot.q0 - q)
+        now = plant.evaluate(q, qd)
+        q, qd, state = plant.step(now, tau, dt, drive=(kp, kd, robot.q0))
+        rhs += now.points_jacobian.T @ (state.forces_n * dt).ravel()
         # Given the floor forces the step found, the joints' own friction law must hold.
         alone, _ = solve_with_dry_friction(
-            lhs[None], (rhs + floor)[None], dt * tree.friction
+            torch.as_tensor(lhs)[None], torch.as_tensor(rhs)[None], dt * tree.friction
         )
-        torch.testing.assert_close(qd, alone[0], rtol=0.0, atol=2e-4)
+        np.testing.assert_allclose(qd, alone[0].numpy(), rtol=0.0, atol=2e-4)
         stuck += int((alone[0, 6:] == 0.0).sum())
         sliding += int((alone[0, 6:] != 0.0).sum())
     assert stuck > 0 and sliding > 0
