@@ -18,5 +18,6 @@ export function pageStates(project: Project | undefined): Map<string, PageState>
   add("surrogate", project.bundles.length, "surrogate bundle", "surrogate bundles");
   add("design", project.rankings?.length ?? 0, "ranking", "rankings");
   add("certify", project.part_checks?.length ?? 0, "part check", "part checks");
+  add("robotics", project.robots?.length ?? 0, "robot", "robots");
   return out;
 }

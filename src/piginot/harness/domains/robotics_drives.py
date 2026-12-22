@@ -381,7 +381,7 @@ def register_drive_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.design_joint_excitation",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Plan a run of your robot that reveals its drives' friction and stiffness.",
             description=(
                 "A periodic multi-sine trajectory per joint (Schroeder phases, each joint on its "
@@ -583,7 +583,7 @@ def register_drive_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.simulate_joint_log",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Try the drive fit without hardware: simulate the planned run with known drives.",
             description=(
                 "Runs the excitation from robotics.design_joint_excitation on the robot with "
@@ -786,7 +786,7 @@ def register_drive_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.identify_joint_drives",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Fit your robot's drives (friction, rotor inertia, gearbox stiffness) to a logged run.",
             description=(
                 "Reads a joint log CSV (time_s, q_<joint>_<unit>, tau_<joint>_<unit>, and "

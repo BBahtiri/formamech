@@ -21,6 +21,7 @@ one step is added to every dry run.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +32,7 @@ from piginot.harness.artifacts import (
     ArtifactKind,
     ArtifactNeed,
     ArtifactOutput,
+    beside_robot,
     producers_of,
 )
 from piginot.harness.registry import validate_json_schema_args
@@ -44,6 +46,7 @@ PLAN_SCHEMA: Final = "formamech.plan-check-v1"
 MAX_PLAN_STEPS: Final = 40
 DEFAULT_WORKSPACE: Final = "study_3d"
 _LAST_WORKSPACE_KEY: Final = "last_3d_workspace"
+_ROBOT_KEY: Final = "last_robot"
 
 #: How many FEM solves a step spends: (spec, arguments) -> (solves, basis).
 SolveEstimator = Callable[["CapabilitySpec", Mapping[str, Any]], tuple[int, str]]
@@ -58,6 +61,11 @@ class _PlanState:
     session: dict[str, str]
     planned: dict[str, int] = field(default_factory=dict)
     stale: dict[str, int] = field(default_factory=dict)
+
+    def robot(self, args: Mapping[str, Any]) -> str | None:
+        """The robot a step works on: the one it names, or the project's current one."""
+        raw = args.get("robot") or self.session.get(_ROBOT_KEY)
+        return _rel(str(raw)) if raw else None
 
 
 def _rel(path: str) -> str:
@@ -85,22 +93,45 @@ def _need_path(
     if isinstance(raw, str) and raw.strip():
         base = _rel(raw)
         return _join(base, info.marker) if info.marker else base
+    robot = state.robot(args)
+    if need.find is not None:
+        found = need.find(args, state.root, robot)
+        return None if found is None else _rel(found)
     if info.workspace_file is not None:
         return _join(state.workspace, info.workspace_file)
+    if info.project_file is not None:
+        return info.project_file
     if info.session_key is not None:
         current = state.session.get(info.session_key)
         if current:
             return _join(_rel(current), info.marker) if info.marker else _rel(current)
+        return None
+    if info.beside_robot is not None and robot is not None:
+        return beside_robot(robot, info.beside_robot)
     return None
 
 
-def _output_path(out: ArtifactOutput, args: Mapping[str, Any], workspace: str) -> str:
+def _output_path(
+    out: ArtifactOutput, args: Mapping[str, Any], state: _PlanState
+) -> str | None:
+    """Project-relative path the step will write, or None if only the run can tell."""
     info = KIND_INFO[out.kind]
+    workspace = state.workspace
     raw = None if out.path_arg is None else args.get(out.path_arg)
+    robot = state.robot(args)
     if isinstance(raw, str) and raw.strip():
         base = _rel(raw)
+    elif out.find is not None:
+        found = out.find(args, state.root, robot)
+        return None if found is None else _rel(found)
     elif out.default_path is not None:
         base = out.default_path
+    elif info.project_file is not None:
+        return info.project_file
+    elif info.beside_robot is not None:
+        return None if robot is None else beside_robot(robot, info.beside_robot)
+    elif out.kind is ArtifactKind.ROBOT:
+        return robot
     elif info.workspace_file is not None:
         ws_raw = None if out.workspace_arg is None else args.get(out.workspace_arg)
         ws = _rel(ws_raw) if isinstance(ws_raw, str) and ws_raw.strip() else workspace
@@ -110,8 +141,31 @@ def _output_path(out: ArtifactOutput, args: Mapping[str, Any], workspace: str) -
     return _join(base, info.marker) if info.marker else base
 
 
-def _stale_on_disk(kind: ArtifactKind, root: Path, workspace: str) -> str | None:
-    """Why an existing brief cannot be used as it is, or None when it can."""
+def _run_of_another_robot(root: Path, run: str, robot: str | None) -> str | None:
+    """Why a recorded run says nothing about the robot as it is now, or None if it does."""
+    from piginot.identify.joint_drives import read_log_note
+
+    if robot is None:
+        return None
+    try:
+        with (root / run).open(encoding="utf-8") as log:
+            note = read_log_note(log.readline())
+        now = json.loads((root / robot).read_text(encoding="utf-8")).get("model_sha256")
+    except (OSError, ValueError, AttributeError):
+        return None
+    made_for = note.get("model_sha256")
+    if made_for and now and made_for != now:
+        return "the robot changed after this run was recorded"
+    return None
+
+
+def _stale_on_disk(
+    kind: ArtifactKind, path: str, robot: str | None, state: _PlanState
+) -> str | None:
+    """Why an existing file cannot be used as it is, or None when it can."""
+    root, workspace = state.root, state.workspace
+    if kind is ArtifactKind.ROBOT_RUN:
+        return _run_of_another_robot(root, path, robot)
     if kind is not ArtifactKind.DESIGN_BRIEF:
         return None
     from piginot.ui.workbench_3d.brief_3d import brief_status
@@ -164,14 +218,17 @@ def _check_need(
             status="stale",
             from_step=state.stale[path],
             reason=(
-                f"step {state.stale[path]} replaces the part, so the {info.label} "
+                f"step {state.stale[path]} changes the robot, so the {info.label} "
+                "made before it no longer fits"
+                if info.follows_robot
+                else f"step {state.stale[path]} replaces the part, so the {info.label} "
                 "made for the old geometry no longer fits"
             ),
         )
         return row
     if (state.root / path).exists():
         why = (
-            _stale_on_disk(need.kind, state.root, state.workspace)
+            _stale_on_disk(need.kind, path, state.robot(args), state)
             if need.path_arg is None or not args.get(need.path_arg)
             else None
         )
@@ -196,17 +253,33 @@ def _apply_outputs(
     index: int,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
+
+    def outdate(old: str) -> None:
+        if old in state.planned or (state.root / old).exists():
+            state.planned.pop(old, None)
+            state.stale[old] = index
+
     for out in outputs:
-        path = _output_path(out, args, state.workspace)
+        if not out.applies(args):
+            continue
+        path = _output_path(out, args, state)
+        if path is None:
+            info = KIND_INFO[out.kind]
+            rows.append({"kind": out.kind.value, "label": info.label, "path": None})
+            continue
         if out.kind is ArtifactKind.PART_MESH:
             # A new part makes everything set up for the old geometry stale.
             ws = path.rsplit("/geometry_3d/", 1)[0] if "/geometry_3d/" in path else "."
             for info in KIND_INFO.values():
                 if info.follows_geometry and info.workspace_file is not None:
-                    old = _join(ws, info.workspace_file)
-                    if old in state.planned or (state.root / old).exists():
-                        state.planned.pop(old, None)
-                        state.stale[old] = index
+                    outdate(_join(ws, info.workspace_file))
+                elif info.follows_geometry and info.project_file is not None:
+                    outdate(info.project_file)
+        if out.kind is ArtifactKind.ROBOT:
+            # A changed robot makes the runs recorded before the change stale.
+            for info in KIND_INFO.values():
+                if info.follows_robot and info.beside_robot is not None:
+                    outdate(beside_robot(path, info.beside_robot))
         state.planned[path] = index
         state.stale.pop(path, None)
         info = KIND_INFO[out.kind]
@@ -215,6 +288,23 @@ def _apply_outputs(
             state.session[info.session_key] = folder
         rows.append({"kind": out.kind.value, "label": info.label, "path": path})
     return rows
+
+
+def _state_of(workspace_root: Path, session_state: Mapping[str, Any]) -> _PlanState:
+    """The project as it is before the first step."""
+    last_ws = session_state.get(_LAST_WORKSPACE_KEY)
+    keys = {i.session_key for i in KIND_INFO.values()}
+    return _PlanState(
+        root=workspace_root.resolve(),
+        workspace=_rel(last_ws)
+        if isinstance(last_ws, str) and last_ws
+        else DEFAULT_WORKSPACE,
+        session={
+            str(k): str(v)
+            for k, v in session_state.items()
+            if isinstance(v, str) and k in keys
+        },
+    )
 
 
 def check_plan(
@@ -231,20 +321,7 @@ def check_plan(
         raise ValueError("a plan needs at least one step")
     if len(steps) > MAX_PLAN_STEPS:
         raise ValueError(f"a plan has at most {MAX_PLAN_STEPS} steps")
-    root = workspace_root.resolve()
-    last_ws = session_state.get(_LAST_WORKSPACE_KEY)
-    session = {
-        str(k): str(v)
-        for k, v in session_state.items()
-        if isinstance(v, str) and k in {i.session_key for i in KIND_INFO.values()}
-    }
-    state = _PlanState(
-        root=root,
-        workspace=_rel(last_ws)
-        if isinstance(last_ws, str) and last_ws
-        else DEFAULT_WORKSPACE,
-        session=session,
-    )
+    state = _state_of(workspace_root, session_state)
     reports: list[dict[str, Any]] = []
     problems: list[str] = []
     used = 0
@@ -302,9 +379,12 @@ def check_plan(
             unchecked = True
             continue
         need_rows = [
-            _check_need(reg, n, args, state)
+            row
             for n in (spec.needs or ())
             if n.applies(args)
+            for row in (_check_need(reg, n, args, state),)
+            # A file the step can do without is only listed when it is there.
+            if not (n.if_present and row["status"] == "missing")
         ]
         report["needs"] = need_rows
         missing = [r for r in need_rows if r["status"] in ("missing", "stale")]
@@ -342,6 +422,28 @@ def check_plan(
     }
 
 
+def missing_inputs(
+    reg: CapabilityRegistry,
+    spec: CapabilitySpec,
+    args: Mapping[str, Any],
+    *,
+    workspace_root: Path,
+    session_state: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """The declared inputs a call with ``args`` would not find (or find out of date).
+
+    ``args`` need not be complete: this asks only whether the files are there, for a page or an
+    agent that offers the capability before anyone has filled in its arguments.
+    """
+    state = _state_of(workspace_root, session_state)
+    rows = [
+        _check_need(reg, n, args, state)
+        for n in (spec.needs or ())
+        if n.applies(args) and not n.if_present
+    ]
+    return [r for r in rows if r["status"] in ("missing", "stale")]
+
+
 def check_step(
     reg: CapabilityRegistry,
     spec: CapabilitySpec,
@@ -377,4 +479,5 @@ __all__ = (
     "SolveEstimator",
     "check_plan",
     "check_step",
+    "missing_inputs",
 )

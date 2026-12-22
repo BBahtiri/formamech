@@ -129,7 +129,7 @@ class JointLog:
         return doc
 
 
-def _read_note(text: str) -> dict[str, Any]:
+def read_log_note(text: str) -> dict[str, Any]:
     """What a log FormaMech wrote says about itself in its first line, if anything."""
     first = text.split("\n", 1)[0].strip()
     if not first.startswith(LOG_NOTE_PREFIX.strip()):
@@ -228,7 +228,7 @@ def read_joint_log(text: str, *, source: Mapping[str, Any] | None = None) -> Joi
         winding_c={j: col("winding", j) for j in order if ("winding", j) in cols},
         housing_c={j: col("housing", j) for j in order if ("housing", j) in cols},
         ambient_c=None if ambient is None else data[:, ambient].copy(),
-        note=_read_note(text),
+        note=read_log_note(text),
     )
 
 
@@ -1344,4 +1344,5 @@ __all__ = (
     "identify_joint_drives",
     "joint_log_csv",
     "read_joint_log",
+    "read_log_note",
 )

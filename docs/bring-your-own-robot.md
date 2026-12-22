@@ -7,12 +7,13 @@ kinematics, masses and limits, and with the part you designed in FormaMech mount
 
 ## The steps
 
-All nine are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
+All of them are harness capabilities, so the Workbench (**Robotics → Controllers → Your robot**), the
 CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same code.
 
 | Capability | What it does |
 |---|---|
 | `robotics.import_robot` | Reads a URDF or MJCF file from the project (or the built-in `demo_arm_6dof` or `demo_biped_12dof`) and saves it as `robots/<name>.robot.json` with a SHA-256 hash. |
+| `robotics.robot_status` | Says where the robot stands: what is done, out of date or missing, and what to run next. |
 | `robotics.robot_pose` | At given joint positions: tool position and orientation, joint limits, singular values of the position Jacobian, the torque each joint needs to hold the arm and a payload against gravity, and the heaviest payload the arm can hold there. |
 | `robotics.mount_part_on_robot` | Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, centre of mass and inertia at the density of the design brief's material (or one you give), and fixes it to a link (default: the tool). The robot file is saved again with the part. With `compliant`, the part's springs from `robotics.part_interface_stiffness` are recorded for the exports. |
 | `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
@@ -28,6 +29,31 @@ the part's stiffness, and a generated ROS 2 safety node), see
 rotor inertia and gearbox stiffness fitted to a logged run), see
 [Your robot's drives](joint-drive-identification.md). To see how long the robot can repeat an MPC
 run, a stand or a walk before a motor overheats, see [Your robot's motors](motor-heat.md).
+
+The saved robot is what the steps share. Mounting a part or fitting the drives changes that one
+file, and everything run before was run on another robot. To see where you stand, look at the robot
+card above step 1 in the Workbench, or ask for it:
+
+```bash
+formamech agent invoke robotics.robot_status --workspace ./study
+```
+
+It lists the steps from the robot file to hardware, for an arm or for a humanoid on its feet:
+
+| State | Meaning |
+|---|---|
+| `done` | Run on the robot as it is now, with the answer in one line (*holds 2 kg, at most 23.1 kg at this pose*). |
+| `check` | Run, and the answer was no: the arm cannot hold the payload, the grip slips, a motor overheats. |
+| `out_of_date` | The robot, or a file the step read, has changed since. |
+| `to_do` | Not run yet. `missing` names the files it still needs and the capabilities that make them. |
+
+`next_steps` says what to run next and why, and every robotics call returns the same list in
+`allowed_next_actions`. Before running several steps, `discover.check_plan` checks that each finds
+its files, and that no step repeats a run made before the robot changed. The status is read from
+the session ledger, so runs from the Workbench, an agent and the command line all count. It says
+what was run and what came out, not that the answers hold on the real robot. If the project has
+several robots, `{"robot": "robots/<name>.robot.json", "make_current": true}` picks the one the
+steps work on.
 
 Every result carries the `model_sha256` of the robot it ran on, so a pose check or a controller run
 can be traced to the exact model, including a mounted part.

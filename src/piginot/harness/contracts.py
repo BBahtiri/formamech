@@ -44,6 +44,7 @@ class CapabilityDomain(StrEnum):
     MULTIPHYSICS = "multiphysics"
     SURROGATE = "surrogate"
     OPTIMIZE = "optimize"
+    ROBOTICS = "robotics"
     INGEST_VALIDATE = "ingest_validate"
     EXPORT = "export"
     GOVERNANCE = "governance"

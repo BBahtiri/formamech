@@ -30,6 +30,7 @@ export const ENDPOINTS = {
   doctor: "/api/v1/doctor",
   referenceSolvers: "/api/v1/reference-solvers",
   planCheck: "/api/v1/plan/check",
+  robotStatus: "/api/v1/robot/status",
 } as const;
 
 export function fill(template: string, params: Record<string, string>): string {

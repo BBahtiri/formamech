@@ -107,6 +107,23 @@ def _touch(path: Path, mtime: float) -> None:
     os.utime(path, (mtime, mtime))
 
 
+def test_a_project_that_starts_from_a_robot_goes_on_with_the_robot(
+    tmp_path: Path,
+) -> None:
+    store = ProjectStore(tmp_path)
+    assert store.describe()["robots"] == []
+
+    _touch(tmp_path / "robots/arm.robot.json", time.time())
+    _touch(tmp_path / "robots/arm.run.csv", time.time())
+    doc = store.describe()
+    assert doc["robots"] == ["robots/arm.robot.json"]
+    assert doc["next_action"]["page"] == "robotics"
+
+    # With a part in the project as well, the part's analysis comes first.
+    _touch(tmp_path / "study_3d/geometry_3d/preview_3d.json", time.time())
+    assert store.describe()["next_action"]["page"] == "analysis"
+
+
 def test_next_action_walks_the_workflow(tmp_path: Path) -> None:
     store = ProjectStore(tmp_path)
     assert store.describe()["next_action"]["page"] == "geometry"

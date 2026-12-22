@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from piginot.harness.artifacts import saved_robots
+
 PROJECT_SCHEMA: Final = "formamech.workbench-project-v1"
 META_DIR: Final = ".formamech-workbench"
 _GEOMETRY_SUFFIXES: Final = {".step", ".stp", ".dxf", ".brep"}
@@ -345,6 +347,7 @@ class ProjectStore:
         legacy_3d = (self.root / "state_3d.json").is_file() or (
             self.root / "geometry_3d"
         ).is_dir()
+        robots = saved_robots(self.root)
         jobs_dir = self.meta_dir / "jobs"
         job_count = len(list(jobs_dir.glob("*/job.json"))) if jobs_dir.is_dir() else 0
 
@@ -360,6 +363,7 @@ class ProjectStore:
             "part_checks": part_checks,
             "rankings": rankings,
             "contracts": contracts,
+            "robots": robots,
             "stale_results": stale_results,
             "bundles": bundles,
             "receipts": receipts[:200],
@@ -375,6 +379,7 @@ class ProjectStore:
                 has_geometry=bool(previews) or legacy_2d or legacy_3d,
                 has_unmeshed_geometry=bool(geometry),
                 has_results=bool(results),
+                has_robot=bool(robots),
                 stale=bool(stale_results),
                 has_bundle=bool(bundles),
                 has_receipt=bool(receipts),
@@ -402,6 +407,7 @@ def _next_action(
     has_open_brief: bool = False,
     has_unmeshed_geometry: bool = False,
     has_open_contract: bool = False,
+    has_robot: bool = False,
 ) -> dict[str, str]:
     """One recommended next step, shown on the Home page."""
     if not has_geometry and has_unmeshed_geometry:
@@ -409,6 +415,12 @@ def _next_action(
             "page": "geometry",
             "title": "Mesh your part",
             "detail": "A CAD file is in the project but it has not been meshed, so it cannot be analysed yet.",
+        }
+    if not has_geometry and has_robot:
+        return {
+            "page": "robotics",
+            "title": "Continue with your robot",
+            "detail": "The Robotics page shows what was run on it, what is out of date and what comes next.",
         }
     if not has_geometry:
         return {

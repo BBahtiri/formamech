@@ -326,7 +326,7 @@ def register_contact_safety_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.robot_effective_mass",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="The mass a person would feel if the robot's tool hit them, at a pose.",
             description=(
                 "From the robot imported with robotics.import_robot, with any mounted part: the "
@@ -413,7 +413,7 @@ def register_contact_safety_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.contact_pressure_check",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary=(
                 "Pre-check the force and pressure your tool would put on a person "
                 "(ISO 10218-2, power and force limiting)."
@@ -626,7 +626,7 @@ def register_contact_safety_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.contact_pad_redesign",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary=(
                 "Find the least change to the tool face that passes the contact check: rounder "
                 "edges or a pad, as STEP."

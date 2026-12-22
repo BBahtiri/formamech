@@ -963,14 +963,19 @@ def load_robot_file(
     return model
 
 
-def load_builtin_robot(name: str) -> RobotModel:
-    """One of the robots that ship with FormaMech (see :data:`BUILTIN_ROBOTS`)."""
+def builtin_robot_path(name: str) -> Path:
+    """The file of a robot that ships with FormaMech (see :data:`BUILTIN_ROBOTS`)."""
     if name not in BUILTIN_ROBOTS:
         raise RobotImportError(
             f"unknown built-in robot {name!r}; choose from {sorted(BUILTIN_ROBOTS)}"
         )
-    path = _BUILTIN_DIR / BUILTIN_ROBOTS[name]
-    return parse_robot(path.read_bytes(), source_path=f"builtin:{name}")
+    return _BUILTIN_DIR / BUILTIN_ROBOTS[name]
+
+
+def load_builtin_robot(name: str) -> RobotModel:
+    """One of the robots that ship with FormaMech (see :data:`BUILTIN_ROBOTS`)."""
+    raw = builtin_robot_path(name).read_bytes()
+    return parse_robot(raw, source_path=f"builtin:{name}")
 
 
 def inertia_source_counts(model: RobotModel) -> dict[InertiaSource, int]:
@@ -1024,6 +1029,7 @@ __all__ = (
     "MAX_ROBOT_FILE_BYTES",
     "RobotImportError",
     "inertia_source_counts",
+    "builtin_robot_path",
     "load_builtin_robot",
     "load_robot_file",
     "parse_mjcf",

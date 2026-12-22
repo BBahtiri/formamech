@@ -59,10 +59,37 @@ export interface PlanNeed {
   from_step?: number;
 }
 
+export type RobotStepState = "done" | "check" | "out_of_date" | "to_do";
+
+/** One step from the robot file to hardware, as `robotics.robot_status` reports it. */
+export interface RobotStep {
+  capability: string;
+  label: string;
+  /** The question the step answers. */
+  asks: string;
+  optional: boolean;
+  state: RobotStepState;
+  /** The answer of the last run, or what changed since. */
+  detail: string | null;
+  /** Files an open step still needs, with the capabilities that make them. */
+  missing?: PlanNeed[];
+  run?: { entry_sha256: string; timestamp_utc: string; receipt_sha256: string | null };
+}
+
+export interface RobotStatus {
+  schema: string;
+  robot: { file: string; name: string; model_sha256: string | null; joints: number; stands: boolean } | null;
+  /** Every robot saved in the project. */
+  robots: string[];
+  steps: RobotStep[];
+  next_steps: { capability: string; why: string }[];
+}
+
 export interface PlanOutput {
   kind: string;
   label: string;
-  path: string;
+  /** null when only the run itself can tell (the name inside a robot file that is not there yet). */
+  path: string | null;
 }
 
 export interface PlanStepReport {
@@ -139,6 +166,8 @@ export interface Project {
   rankings?: RankingRow[];
   /** Requirement contracts, one per workspace. Absent on servers that predate them. */
   contracts?: ContractRow[];
+  /** Files of the robots saved in the project. Absent on servers that predate them. */
+  robots?: string[];
   stale_results: string[];
   bundles: string[];
   receipts: string[];

@@ -155,6 +155,11 @@ describe("project state", () => {
     const states = pageStates(project({ results: [{ path: "r.npz", mtime: 1 }], geometry: [] }));
     expect(states.get("analysis")).toEqual({ count: 1, noun: "result" });
     expect(states.has("geometry")).toBe(false);
+    expect(states.has("robotics")).toBe(false);
+    expect(pageStates(project({ robots: ["robots/arm.robot.json"] })).get("robotics")).toEqual({
+      count: 1,
+      noun: "robot",
+    });
   });
 });
 

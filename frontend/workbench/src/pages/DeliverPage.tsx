@@ -6,6 +6,7 @@ import { ExportCard } from "../components/ExportCard";
 import { FmuExport } from "../components/FmuExport";
 import { ReadinessCard } from "../components/ReadinessCard";
 import { UmatExport } from "../components/UmatExport";
+import { RobotStepLink } from "../components/RobotStepLink";
 import { EmptyState } from "../kit";
 import { useProject } from "../lib/queries";
 import { formatNumber } from "../lib/run";
@@ -111,7 +112,8 @@ export function DeliverPage() {
                   Writes the interface contract of a safety node: which topics it listens to and publishes, the message
                   types, the control rate and what it does when it cannot vouch for a command. It is a specification to
                   implement against, not generated code. For a node you can build and run, with your robot&apos;s joint
-                  limits, use step 13 under Your robot on <Link to="/p/robotics?controller=robot">Robotics</Link>.
+                  limits, use <RobotStepLink capability="export.ros2_robot_safety_package">the safety node for your robot</RobotStepLink>{" "}
+                  on Robotics.
                 </>
               }
               initial={{ node_name: "grip_guard", control_rate_hz: 200, output_dir: "exports/ros2" }}

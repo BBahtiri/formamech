@@ -524,7 +524,7 @@ def register_motor_heat_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.motor_heat",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="How long can your robot keep repeating a run before a motor overheats?",
             description=(
                 "Repeats a run and follows the winding temperature of every motor. The run is the "
@@ -762,7 +762,7 @@ def _register_warm_up(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.simulate_motor_temperature_log",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Try the motor temperature fit without hardware: simulate a warm-up.",
             description=(
                 "Writes the log a warm-up of the robot would give: the last run (or the one "
@@ -980,7 +980,7 @@ def _register_fit(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.identify_motor_thermal",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Fit your robot's motors' heat-up and cool-down to a logged warm-up.",
             description=(
                 "Reads a joint log CSV with temperatures (time_s, q_<joint>_<unit>, "

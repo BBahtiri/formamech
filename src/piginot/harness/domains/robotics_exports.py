@@ -189,7 +189,7 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.part_interface_stiffness",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Measure the 6x6 stiffness of your part between its held and loaded faces.",
             description=(
                 "Runs a linear FEM of the part meshed on the Geometry page: the faces the design "
@@ -312,7 +312,7 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.reduce_flexible_part",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Reduce your part to a flexible body for multibody simulators (Craig-Bampton).",
             description=(
                 "Reduces the part meshed on the Geometry page to a flexible body: the faces the "
@@ -479,7 +479,7 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="export.robot_model",
-            domain=CapabilityDomain.EXPORT,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Export your robot, with your part on it, as URDF, MJCF and OpenUSD with physics.",
             description=(
                 "Writes the robot imported with robotics.import_robot, including a part mounted "
@@ -586,7 +586,7 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="export.ros2_robot_safety_package",
-            domain=CapabilityDomain.EXPORT,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Generate a ROS 2 package whose node keeps your robot inside its joint limits.",
             description=(
                 "Writes an ament_python package (package.xml, setup.py, launch file, parameters, "

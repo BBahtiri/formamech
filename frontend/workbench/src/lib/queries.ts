@@ -24,6 +24,8 @@ export const useLedger = () => useQuery({ queryKey: ["ledger"], queryFn: () => a
  */
 export const useRuns = () =>
   useQuery({ queryKey: ["runs"], queryFn: () => api.runs(200), refetchInterval: 10_000 });
+/** Where the project's robot stands: what is done, out of date or missing, and what comes next. */
+export const useRobotStatus = () => useQuery({ queryKey: ["robot"], queryFn: api.robotStatus });
 export const useSession = () => useQuery({ queryKey: ["session"], queryFn: api.session });
 export const useDoctor = () => useQuery({ queryKey: ["doctor"], queryFn: api.doctor });
 export const useReferenceSolvers = () =>
@@ -62,6 +64,7 @@ const PROJECT_VIEWS = [
   "bundle-manifest",
   "reference-solvers",
   "plan",
+  "robot",
 ];
 
 /** Refresh every view that is derived from the project (new geometry, results, timings, ledger entries). */

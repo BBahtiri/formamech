@@ -1,0 +1,509 @@
+"""Where a robot in the project stands: what was run on it, what no longer fits, what is next.
+
+The robotics steps hand one saved robot to each other: a mounted part or a fitted drive changes
+that file, and every pose, run, grasp or export before the change was made for another robot.
+:func:`robot_status` walks the steps in the order a person would take them and reads the answer
+from what the project already records: the session ledger names, for each run, the robot file it
+read and its hash (:mod:`piginot.harness.artifacts`), and keeps the run's result. Nothing is
+computed again, and no step needs a record of its own.
+
+A step is ``done`` (run on the robot as it is now), ``check`` (run, and the answer was no),
+``out_of_date`` (something it read has changed since) or ``to_do``. The Workbench shows this as the
+robot card, ``robotics.robot_status`` gives it to an agent, and :func:`open_steps` turns it into
+the next steps offered after every robotics call.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, Literal
+
+from piginot.harness.artifacts import (
+    KIND_INFO,
+    ArtifactKind,
+    beside_robot,
+    saved_robots,
+)
+from piginot.harness.file_hashes import hash_project_paths
+
+if TYPE_CHECKING:
+    from piginot.harness.registry import CapabilityRegistry
+
+ROBOT_STATUS_SCHEMA: Final = "formamech.robot-status-v1"
+MAX_NEXT_STEPS: Final = 5
+
+State = Literal["done", "check", "out_of_date", "to_do"]
+#: What a result says in one line, and whether the answer is good (None: it has no yes or no).
+Headline = Callable[[Mapping[str, Any]], tuple[bool | None, str]]
+
+
+def _num(value: Any, digits: int = 1) -> str:
+    text = f"{float(value):.{digits}f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _pose(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    dyn = r.get("dynamics") or {}
+    if not dyn.get("available"):
+        return None, "tool position and limits checked; the robot file has no masses"
+    good = bool(dyn["within_effort_limits"])
+    most = dyn.get("max_static_payload_kg")
+    text = f"{'holds' if good else 'cannot hold'} {_num(r['payload_kg'])} kg"
+    if most is not None:
+        text += f", at most {_num(most)} kg at this pose"
+    return good and not r["self_collision"]["in_collision"], text
+
+
+def _mpc(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    run = r["closed_loop"]
+    clear = [
+        float(v)
+        for v in (run.get("min_clearance_mm"), run.get("min_self_clearance_mm"))
+        if v is not None
+    ]
+    unit = "°" if set(r.get("joint_units", ())) <= {"deg"} else " (° or mm)"
+    text = f"ends within {_num(run['max_joint_error_final'])}{unit} of the target"
+    if clear:
+        text = f"closest approach {_num(min(clear))} mm, {text}"
+    unfiltered = run["max_filter_ms"] is None
+    too_fast = run.get("filter_covers_braking") is False
+    if unfiltered:
+        text = f"run without the safety filter, {text}"
+    elif too_fast:
+        text = f"too fast to stop within the filter's look-ahead, {text}"
+    hit = run["violated"] or run.get("self_collided")
+    return not (hit or unfiltered or too_fast), text
+
+
+def _grasp(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    good = bool(r["holds"]) and bool(r["joint_torques"]["within_effort_limits"])
+    mass, force = _num(r["object"]["mass_kg"], 2), _num(r["grasp_force_n"])
+    if not r["holds"]:
+        return False, f"{mass} kg slips at {force} N"
+    if not good:
+        return False, f"{mass} kg at {force} N asks more torque than a joint has"
+    return True, f"holds {mass} kg at {force} N"
+
+
+def _sole(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    return (
+        None,
+        f"sinks {_num(r['one_foot_sink_mm'], 2)} mm with the weight on one foot",
+    )
+
+
+def _stand(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    run = r["balance"]
+    seconds = _num(r["duration_s"], 2)
+    return (
+        (True, f"stood for {seconds} s")
+        if run["stood"]
+        else (False, f"fell within {seconds} s")
+    )
+
+
+def _walk(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    run = r["walk"]
+    count = f"{run['steps_completed']} of {run['steps_planned']} steps"
+    good = bool(run["walked"]) and run["steps_completed"] == run["steps_planned"]
+    return good, f"{count}, {_num(1000.0 * float(run['distance_m']), 0)} mm"
+
+
+def _heat(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    if r["verdict"] == "PASS":
+        return True, "no motor reaches its limit"
+    over = r.get("first_over")
+    if over:
+        minutes = float(over["time_s"]) / 60.0
+        return False, f"{over['joint']} overheats after {_num(minutes)} min"
+    return False, "no verdict yet: give your motors' datasheet values"
+
+
+def _contact(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    failing = [name for name, s in r["summary"].items() if s["verdict"] != "pass"]
+    if failing:
+        return False, f"too much for: {', '.join(failing)}"
+    return r["verdict"] == "pass", f"within the limits for {', '.join(r['summary'])}"
+
+
+def _export(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    return None, f"files in {r['output_dir']}"
+
+
+def _node(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    return None, f"package {r['package']} in {r['output_dir']}"
+
+
+@dataclass(frozen=True, slots=True)
+class FlowStep:
+    """One step of bringing a robot from its file to hardware."""
+
+    capability: str
+    label: str
+    #: The question the step answers, shown while it is open.
+    asks: str
+    headline: Headline | None = None
+    optional: bool = False
+    #: ``None`` for every robot, or only ones that ``"stand"`` on feet, or a fixed ``"arm"``.
+    robots: Literal["stand", "arm"] | None = None
+
+
+IMPORT: Final = FlowStep(
+    "robotics.import_robot", "Robot in the project", "Which robot are you working on?"
+)
+MOUNT: Final = FlowStep(
+    "robotics.mount_part_on_robot",
+    "Your part on the robot",
+    "What does your part add to the robot's mass?",
+    optional=True,
+)
+DRIVES: Final = FlowStep(
+    "robotics.identify_joint_drives",
+    "Real joint friction",
+    "How much do the real joints rub?",
+    optional=True,
+)
+#: The steps in the order a person takes them. Import, part and drives change the robot itself,
+#: so their state is read from the robot; the others are runs of it.
+FLOW: Final[tuple[FlowStep, ...]] = (
+    IMPORT,
+    MOUNT,
+    DRIVES,
+    FlowStep(
+        "robotics.robot_pose",
+        "Pose and payload",
+        "Can it hold the payload where it has to work?",
+        _pose,
+    ),
+    FlowStep(
+        "control.robot_mpc_track",
+        "Motion with the safety filter",
+        "Does it reach the target without hitting anything?",
+        _mpc,
+        robots="arm",
+    ),
+    FlowStep(
+        "robotics.robot_grasp_check",
+        "Grasp",
+        "Will the fingers hold the object?",
+        _grasp,
+        optional=True,
+    ),
+    FlowStep(
+        "robotics.sole_pad",
+        "Soft soles",
+        "How far do the feet sink into their pads?",
+        _sole,
+        optional=True,
+        robots="stand",
+    ),
+    FlowStep(
+        "control.humanoid_stand",
+        "Standing",
+        "Does it keep its balance when pushed?",
+        _stand,
+        robots="stand",
+    ),
+    FlowStep(
+        "control.humanoid_walk",
+        "Walking",
+        "Does it get there on its own feet?",
+        _walk,
+        robots="stand",
+    ),
+    FlowStep(
+        "robotics.motor_heat",
+        "Motor heat",
+        "How long can it repeat the run before a motor overheats?",
+        _heat,
+    ),
+    FlowStep(
+        "robotics.contact_pressure_check",
+        "Contact with a person",
+        "What would the tool do to someone it touches?",
+        _contact,
+        optional=True,
+    ),
+    FlowStep(
+        "export.robot_model",
+        "Robot files for other simulators",
+        "Do you need it in MuJoCo, Isaac or ROS?",
+        _export,
+    ),
+    FlowStep(
+        "export.ros2_robot_safety_package",
+        "ROS 2 safety node",
+        "Do you want the limits guarded on the robot?",
+        _node,
+    ),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectView:
+    """What the status is read from; the harness fills it in."""
+
+    root: Path
+    registry: CapabilityRegistry
+    session_state: Mapping[str, Any]
+    ledger: Sequence[Mapping[str, Any]]
+    stored_result: Callable[[Any], Mapping[str, Any] | None]
+
+
+def _read_json(path: Path) -> dict[str, Any] | None:
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def _has_feet(robot: Mapping[str, Any]) -> bool:
+    from piginot.robotics.robot_model import feet_named
+
+    return feet_named([str(link["name"]) for link in robot["links"]]) is not None
+
+
+def _latest_run(
+    view: ProjectView, capability: str, robot: str
+) -> Mapping[str, Any] | None:
+    """The newest successful run of a capability that read this robot."""
+    for entry in view.ledger[::-1]:
+        if entry.get("capability") != capability:
+            continue
+        if not entry.get("ok") or entry.get("dry_run"):
+            continue
+        for row in entry.get("used_files") or ():
+            if row.get("kind") == ArtifactKind.ROBOT.value and row["path"] == robot:
+                return entry
+    return None
+
+
+def _changed_since(view: ProjectView, entry: Mapping[str, Any]) -> list[str]:
+    """What the run read that is not the same any more, in words."""
+    own = {row["path"] for row in entry.get("generated_files") or ()}
+    read = [r for r in entry.get("used_files") or () if r["path"] not in own]
+    now = {
+        r["path"]: r.get("sha256")
+        for r in hash_project_paths(view.root, [(r["path"], None) for r in read])
+    }
+    out: list[str] = []
+    for row in read:
+        if now.get(row["path"]) != row.get("sha256"):
+            kind = row.get("kind")
+            label = KIND_INFO[ArtifactKind(kind)].label if kind else str(row["path"])
+            if label not in out:
+                out.append(label)
+    return out
+
+
+def _run_state(
+    view: ProjectView, step: FlowStep, robot: str
+) -> tuple[State, str | None, Mapping[str, Any] | None]:
+    entry = _latest_run(view, step.capability, robot)
+    if entry is None:
+        return "to_do", None, None
+    changed = _changed_since(view, entry)
+    if changed:
+        return "out_of_date", f"the {' and the '.join(changed)} changed since", entry
+    if step.headline is None:
+        return "done", None, entry
+    result = view.stored_result(entry.get("result_sha256"))
+    if result is None:
+        return "done", "its result is no longer in the project", entry
+    try:
+        good, text = step.headline(result)
+    except (KeyError, TypeError):
+        # Kept by a version that recorded other fields: the answer cannot be read, so ask again.
+        return "out_of_date", "its result is from another version of FormaMech", entry
+    return ("check" if good is False else "done"), text, entry
+
+
+def _mounted_part(
+    view: ProjectView, robot: Mapping[str, Any]
+) -> tuple[State, str | None]:
+    parts = robot.get("mounted_parts") or []
+    if not parts:
+        return "to_do", None
+    part = parts[-1]
+    mesh = f"{part['workspace_dir']}/{KIND_INFO[ArtifactKind.PART_MESH].workspace_file}"
+    text = f"{_num(part['mass_kg'], 3)} kg on {part['parent_link']}"
+    rows = hash_project_paths(view.root, [(mesh, None)])
+    if part.get("mesh_sha256") and (
+        not rows or rows[0].get("sha256") != part["mesh_sha256"]
+    ):
+        return "out_of_date", f"{text}; the part was meshed again since"
+    return "done", text
+
+
+def _fitted_drives(
+    view: ProjectView, robot_file: str, robot: Mapping[str, Any]
+) -> tuple[State, str | None]:
+    ending = KIND_INFO[ArtifactKind.JOINT_DRIVES].beside_robot or ""
+    doc = _read_json(view.root / beside_robot(robot_file, ending))
+    moving = [j for j in robot["joints"] if j["kind"] != "fixed"]
+    from_file = sum(1 for j in moving if float(j.get("friction") or 0.0) > 0.0)
+    if doc is None:
+        return "to_do", (
+            f"{from_file} of {len(moving)} joints have friction from the robot file"
+            if from_file
+            else None
+        )
+    rubs = {j["name"]: float(j.get("friction") or 0.0) for j in moving}
+    fitted = {
+        d["joint"]: float(d["friction"]["coulomb_nm"])
+        for d in doc.get("drives", ())
+        if d.get("joint") in rubs
+    }
+    apart = [n for n, c in fitted.items() if abs(rubs[n] - c) > 0.01 * max(rubs[n], c)]
+    text = f"{len(fitted)} of {len(moving)} joints fitted to a log"
+    if apart:
+        return "check", f"{text}, but not written into the robot"
+    return "done", text
+
+
+def _row(step: FlowStep, state: State, detail: str | None) -> dict[str, Any]:
+    return {
+        "capability": step.capability,
+        "label": step.label,
+        "asks": step.asks,
+        "optional": step.optional,
+        "state": state,
+        "detail": detail,
+    }
+
+
+def current_robot(view: ProjectView, robot: str | None = None) -> str | None:
+    """The robot asked for, else the one the project works on, if its file is there."""
+    raw = robot or view.session_state.get("last_robot")
+    if not raw:
+        return None
+    rel = Path(str(raw).replace("\\", "/")).as_posix()
+    return rel if (view.root / rel).is_file() else None
+
+
+def _moving(robot: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [j for j in robot["joints"] if j["kind"] != "fixed"]
+
+
+def _steps(view: ProjectView, robot_file: str) -> list[dict[str, Any]]:
+    from piginot.harness.plan import missing_inputs
+
+    robot = _read_json(view.root / robot_file)
+    if robot is None or "links" not in robot or "joints" not in robot:
+        raise ValueError(f"{robot_file} is not a robot saved by robotics.import_robot")
+    kind = "stand" if _has_feet(robot) else "arm"
+    rows: list[dict[str, Any]] = []
+    for step in FLOW:
+        if step.robots not in (None, kind):
+            continue
+        entry: Mapping[str, Any] | None = None
+        state: State
+        detail: str | None
+        if step is IMPORT:
+            count = len(_moving(robot))
+            state = "done"
+            detail = f"{count} joint{'' if count == 1 else 's'} that move{'s' if count == 1 else ''}"
+        elif step is MOUNT:
+            state, detail = _mounted_part(view, robot)
+        elif step is DRIVES:
+            state, detail = _fitted_drives(view, robot_file, robot)
+        else:
+            state, detail, entry = _run_state(view, step, robot_file)
+        row = _row(step, state, detail)
+        if entry is not None:
+            row["run"] = {
+                "entry_sha256": entry.get("entry_sha256"),
+                "timestamp_utc": entry.get("timestamp_utc"),
+                "receipt_sha256": entry.get("receipt_sha256"),
+            }
+        if state != "done":
+            spec, _ = view.registry.get(step.capability)
+            row["missing"] = missing_inputs(
+                view.registry,
+                spec,
+                {"robot": robot_file},
+                workspace_root=view.root,
+                session_state=view.session_state,
+            )
+        rows.append(row)
+    return rows
+
+
+def _next(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Open steps that can run now, in the order of the flow; optional ones after the others.
+
+    A step that waits for a file is left out: the steps that make it come before it.
+    """
+    out: list[dict[str, Any]] = []
+    for row in sorted(rows, key=lambda r: bool(r["optional"])):
+        if row["state"] == "done" or row["missing"]:
+            continue
+        why = {
+            "out_of_date": f"{row['label']} is out of date: {row['detail']}",
+            "check": f"{row['label']} is not good yet: {row['detail']}",
+        }.get(str(row["state"]), row["asks"])
+        out.append({"capability": row["capability"], "why": why})
+    return out
+
+
+def open_steps(view: ProjectView) -> tuple[str, ...]:
+    """Capabilities to offer next for the project's current robot, most useful first."""
+    robot = current_robot(view)
+    if robot is None:
+        return (IMPORT.capability,)
+    try:
+        rows = _steps(view, robot)
+    except ValueError:
+        # The saved robot cannot be read. The call these steps follow may not even be about it,
+        # so it does not fail; importing the robot again is what helps.
+        return (IMPORT.capability,)
+    return tuple(str(n["capability"]) for n in _next(rows))
+
+
+def robot_status(view: ProjectView, robot: str | None = None) -> dict[str, Any]:
+    """The robot, each step's state, and what to do next."""
+    others = saved_robots(view.root)
+    current = current_robot(view, robot)
+    if robot and current is None:
+        raise FileNotFoundError(
+            f"robot file {robot} not found; import it with robotics.import_robot"
+        )
+    if current is None:
+        return {
+            "schema": ROBOT_STATUS_SCHEMA,
+            "robot": None,
+            "robots": others,
+            "steps": [_row(IMPORT, "to_do", None)],
+            "next_steps": [{"capability": IMPORT.capability, "why": IMPORT.asks}],
+        }
+    doc = _read_json(view.root / current) or {}
+    rows = _steps(view, current)
+    return {
+        "schema": ROBOT_STATUS_SCHEMA,
+        "robot": {
+            "file": current,
+            "name": doc["name"],
+            "model_sha256": doc.get("model_sha256"),
+            "joints": len(_moving(doc)),
+            "stands": _has_feet(doc),
+        },
+        "robots": others,
+        "steps": rows,
+        "next_steps": _next(rows)[:MAX_NEXT_STEPS],
+    }
+
+
+__all__ = (
+    "FLOW",
+    "MAX_NEXT_STEPS",
+    "ROBOT_STATUS_SCHEMA",
+    "FlowStep",
+    "ProjectView",
+    "current_robot",
+    "open_steps",
+    "robot_status",
+)

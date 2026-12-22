@@ -2,6 +2,7 @@ import { Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge } from "../kit";
 import { formatNumber } from "../lib/run";
 import type { SoleLawDoc, SolePad, SolePadSpec } from "../lib/robotics";
 import { XYChart } from "./XYChart";
+import { RobotStepLink } from "./RobotStepLink";
 
 /** Force of the law at ``depthMm`` (N): F = a d + b d^2 with d in mm. */
 export function soleForce(law: SoleLawDoc, depthMm: number): number {
@@ -88,9 +89,10 @@ export function SolePadView({ sole }: { sole: SolePad }) {
           ]}
         />
         <p className="muted">
-          Saved as <span className="mono">{sole.sole_file}</span>. Switch on soft soles in steps 9 and 10 to stand and walk on
-          this pad: the walk&apos;s floor uses the law at each sole point, the stand&apos;s floor its stiffness at the standing
-          load. MuJoCo, when it runs, keeps its own contact softness.
+          Saved as <span className="mono">{sole.sole_file}</span>. Switch on soft soles to{" "}
+          <RobotStepLink capability="control.humanoid_stand">stand</RobotStepLink> and{" "}
+          <RobotStepLink capability="control.humanoid_walk">walk</RobotStepLink> on this pad: the
+          walk&apos;s floor uses the law at each sole point, the stand&apos;s floor its stiffness at the standing load. MuJoCo, when it runs, keeps its own contact softness.
         </p>
         <ReceiptChip sha={sole.receipt_sha256} />
         <EpistemicBanner>{sole.scope}</EpistemicBanner>

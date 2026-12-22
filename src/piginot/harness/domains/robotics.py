@@ -498,7 +498,7 @@ def _register_run2_robotics_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="control.filter_rollout_cbf",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Derivative-free rollout safety filter for contact-rich control under bounded uncertainty.",
             description=(
                 "Sim2CBF-style filter: evaluates candidate controls by forward rollouts under a backup "
@@ -572,9 +572,13 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     from piginot.harness.domains.robotics_safety import (
         register_contact_safety_capabilities,
     )
+    from piginot.harness.domains.robotics_status import (
+        register_robot_status_capability,
+    )
 
     register_controller_capabilities(reg)
     register_bridge_capabilities(reg)
+    register_robot_status_capability(reg)
     register_robot_capabilities(reg)
     register_humanoid_capabilities(reg)
     register_robot_export_capabilities(reg)

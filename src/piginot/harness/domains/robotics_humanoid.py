@@ -20,6 +20,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from piginot.harness.artifacts import beside_robot
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.robotics_robots import (
     _FREE,
@@ -116,7 +117,7 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="control.humanoid_stand",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Stand your humanoid on its own feet and push it: does it keep its balance?",
             description=(
                 "Takes the humanoid imported with robotics.import_robot (its base pinned) off "
@@ -319,7 +320,7 @@ def _register_walk(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="control.humanoid_walk",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Walk your humanoid a few steps on its own feet: does it get there?",
             description=(
                 "Takes the humanoid imported with robotics.import_robot off its stand, bends "
@@ -819,7 +820,7 @@ def _record_trace(
 
 def bag_dir_for(robot_file: str) -> str:
     """Project path of the ROS 2 bag a walk saves for a robot (``<name>.walk_bag``)."""
-    return sole_file_for(robot_file)[: -len(".sole.json")] + ".walk_bag"
+    return beside_robot(robot_file, ".walk_bag")
 
 
 def _record_bag(ctx: HarnessContext, doc: dict[str, Any], bag_rel: str) -> None:
@@ -836,12 +837,7 @@ def _record_bag(ctx: HarnessContext, doc: dict[str, Any], bag_rel: str) -> None:
 
 def sole_file_for(robot_file: str) -> str:
     """Project path of the sole pad law saved for a robot (``<name>.sole.json``)."""
-    stem = (
-        robot_file[: -len(".robot.json")]
-        if robot_file.endswith(".robot.json")
-        else robot_file
-    )
-    return f"{stem}.sole.json"
+    return beside_robot(robot_file, ".sole.json")
 
 
 def _saved_sole(ctx: HarnessContext, robot_path: Path) -> dict[str, Any]:
@@ -906,7 +902,7 @@ def _register_sole_pad(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
             name="robotics.sole_pad",
-            domain=CapabilityDomain.SURROGATE,
+            domain=CapabilityDomain.ROBOTICS,
             summary="Give your humanoid's feet soft soles: how hard does the pad push back?",
             description=(
                 "Measures with the finite-strain contact FEM (fem.solve_sdf_contact_3d, 4 "
