@@ -141,21 +141,31 @@ def _output_path(
     return _join(base, info.marker) if info.marker else base
 
 
-def _run_of_another_robot(root: Path, run: str, robot: str | None) -> str | None:
-    """Why a recorded run says nothing about the robot as it is now, or None if it does."""
+def _made_for_another_robot(
+    kind: ArtifactKind, root: Path, path: str, robot: str | None
+) -> str | None:
+    """Why a run or a tested filter does not fit the robot as it is now, or None if it does."""
     from piginot.identify.joint_drives import read_log_note
 
     if robot is None:
         return None
     try:
-        with (root / run).open(encoding="utf-8") as log:
-            note = read_log_note(log.readline())
+        with (root / path).open(encoding="utf-8") as file:
+            note = (
+                json.load(file)
+                if kind is ArtifactKind.ROBOT_GUARD
+                else read_log_note(file.readline())
+            )
         now = json.loads((root / robot).read_text(encoding="utf-8")).get("model_sha256")
     except (OSError, ValueError, AttributeError):
         return None
     made_for = note.get("model_sha256")
     if made_for and now and made_for != now:
-        return "the robot changed after this run was recorded"
+        return (
+            "the robot changed after this filter was tested"
+            if kind is ArtifactKind.ROBOT_GUARD
+            else "the robot changed after this run was recorded"
+        )
     return None
 
 
@@ -164,8 +174,8 @@ def _stale_on_disk(
 ) -> str | None:
     """Why an existing file cannot be used as it is, or None when it can."""
     root, workspace = state.root, state.workspace
-    if kind is ArtifactKind.ROBOT_RUN:
-        return _run_of_another_robot(root, path, robot)
+    if kind in (ArtifactKind.ROBOT_RUN, ArtifactKind.ROBOT_GUARD):
+        return _made_for_another_robot(kind, root, path, robot)
     if kind is not ArtifactKind.DESIGN_BRIEF:
         return None
     from piginot.ui.workbench_3d.brief_3d import brief_status

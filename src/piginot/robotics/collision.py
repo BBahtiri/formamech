@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Final
 import numpy as np
 from numpy.typing import NDArray
 
+from piginot.robotics.command_guard import closest_points
 from piginot.robotics.robot_model import LinkGeometry, RobotModel, Transform
 
 if TYPE_CHECKING:
@@ -381,41 +382,8 @@ def mesh_capsules(
 def segment_distance(
     p1: FloatArray, q1: FloatArray, p2: FloatArray, q2: FloatArray
 ) -> FloatArray:
-    """Distance between segments ``p1 q1`` and ``p2 q2``, broadcast over leading axes.
-
-    Closest points as in Ericson, *Real-Time Collision Detection*, section 5.1.9, written
-    without branches so a whole batch of pairs and configurations goes at once.
-    """
-    eps = 1.0e-18
-    d1 = q1 - p1
-    d2 = q2 - p2
-    r = p1 - p2
-    a = np.einsum("...i,...i->...", d1, d1)
-    e = np.einsum("...i,...i->...", d2, d2)
-    f = np.einsum("...i,...i->...", d2, r)
-    c = np.einsum("...i,...i->...", d1, r)
-    b = np.einsum("...i,...i->...", d1, d2)
-    a_ok = a > eps
-    e_ok = e > eps
-    safe_a = np.where(a_ok, a, 1.0)
-    safe_e = np.where(e_ok, e, 1.0)
-    denom = a * e - b * b
-    s = np.where(
-        denom > eps * np.maximum(a * e, eps),
-        np.clip((b * f - c * e) / np.where(denom > 0, denom, 1.0), 0.0, 1.0),
-        0.0,
-    )
-    t = (b * s + f) / safe_e
-    s = np.where(t < 0.0, np.clip(-c / safe_a, 0.0, 1.0), s)
-    s = np.where(t > 1.0, np.clip((b - c) / safe_a, 0.0, 1.0), s)
-    t = np.clip(t, 0.0, 1.0)
-    # Degenerate segments (points).
-    s = np.where(a_ok, s, 0.0)
-    t = np.where(a_ok, t, np.clip(f / safe_e, 0.0, 1.0))
-    s = np.where(a_ok & ~e_ok, np.clip(-c / safe_a, 0.0, 1.0), s)
-    t = np.where(e_ok, t, 0.0)
-    c1 = p1 + s[..., None] * d1
-    c2 = p2 + t[..., None] * d2
+    """Distance between segments ``p1 q1`` and ``p2 q2``, broadcast over leading axes."""
+    c1, c2 = closest_points(p1, q1, p2, q2)
     return np.asarray(np.linalg.norm(c1 - c2, axis=-1), dtype=np.float64)
 
 
@@ -519,6 +487,11 @@ class SelfCollision:
     @property
     def pair_count(self) -> int:
         return int(self._ia.size)
+
+    @property
+    def pair_index(self) -> NDArray[np.int64]:
+        """The checked pairs as indices into :attr:`shapes`: ``(P, 2)``."""
+        return np.stack([self._ia, self._ib], axis=1)
 
     def _endpoints(self, q: FloatArray) -> tuple[FloatArray, FloatArray]:
         import torch

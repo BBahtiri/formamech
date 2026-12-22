@@ -3,151 +3,35 @@
 The package is code, not an interface description: ``colcon build`` it in a ROS 2 Humble or Jazzy
 workspace and ``ros2 launch <package> safety.launch.py`` runs a node that sits between a controller
 and the robot driver. Each control tick it takes the controller's joint position targets and the
-measured joint states and publishes targets that
+measured joint states, and publishes targets that keep every joint inside its position, speed and
+acceleration limits, keep the robot clear of what its guard file names (its own links, a floor, a
+keep-out sphere), and can always still stop. Without fresh states or a valid command it brakes.
 
-* stay inside the joint limits of the FormaMech robot model, less a margin;
-* move no faster than each joint's velocity limit allows in one tick;
-* hold the last safe target (fail closed) when the command is malformed or not finite, when it
-  stops arriving, or when joint states are missing or stale.
-
-It also publishes the smallest remaining distance to a limit as a fraction of half the range, so a
-supervisor can see how close the robot runs. The safety logic lives in ``safety_core.py``, which has
-no ROS imports, and the package ships its own unit tests for it. The guard enforces kinematic
-limits only: it is not a certified safety function, and the conformal contact barrier of a
-surrogate bundle is a separate runtime.
+The filter is :mod:`piginot.robotics.command_guard`, copied unchanged as ``safety_core.py``, and
+``config/guard.json`` is the guard file it runs from: the one ``control.robot_mpc_track`` tested in
+simulation when there is one. The package ships its own tests, which drive that filter with that
+file. It is not a certified safety function, and the conformal contact barrier of a surrogate
+bundle is a separate runtime.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
 from piginot.contracts.canonical import canonical_json_bytes
-from piginot.robotics.robot_model import RobotModel
+from piginot.robotics import command_guard
+from piginot.robotics.command_guard import GuardConfig
 
-ROS2_PACKAGE_SCHEMA: Final = "formamech.ros2-safety-package-v1"
+ROS2_PACKAGE_SCHEMA: Final = "formamech.ros2-safety-package-v2"
 _PKG_RE: Final = re.compile(r"^[a-z][a-z0-9_]{1,62}$")
 
 
-SAFETY_CORE = '''"""Joint-limit, rate and watchdog guard. Pure Python: no ROS imports, unit-testable anywhere."""
-
-from __future__ import annotations
-
-import math
-from dataclasses import dataclass, field
-
-STATUS_OK = "ok"
-STATUS_CLAMPED = "clamped"
-STATUS_WAITING = "waiting_for_state"
-STATUS_STALE_STATE = "stale_joint_state"
-STATUS_BAD_COMMAND = "rejected_command"
-STATUS_TIMEOUT = "command_timeout"
-
-
-@dataclass
-class GuardConfig:
-    joint_names: list[str]
-    lower: list[float]  # rad or m; -inf for a continuous joint
-    upper: list[float]
-    max_velocity: list[float]  # rad/s or m/s
-    rate_hz: float
-    margin: list[float]  # rad or m kept clear of each limit
-    command_timeout_s: float
-    state_timeout_s: float
-
-    def __post_init__(self) -> None:
-        n = len(self.joint_names)
-        for name in ("lower", "upper", "max_velocity", "margin"):
-            if len(getattr(self, name)) != n:
-                raise ValueError(f"{name} needs {n} values")
-        if not (self.rate_hz > 0.0):
-            raise ValueError("rate_hz must be positive")
-        for v in self.max_velocity:
-            if not (v > 0.0 and math.isfinite(v)):
-                raise ValueError("every max_velocity must be positive and finite")
-
-
-@dataclass
-class GuardOutput:
-    target: list[float]
-    margin_fraction: float
-    status: str
-
-
-@dataclass
-class JointLimitGuard:
-    config: GuardConfig
-    _safe: list[float] | None = field(default=None, init=False)
-    _cmd: list[float] | None = field(default=None, init=False)
-    _cmd_time: float = field(default=-math.inf, init=False)
-    _state: list[float] | None = field(default=None, init=False)
-    _state_time: float = field(default=-math.inf, init=False)
-
-    def set_state(self, now_s: float, names: list[str], positions: list[float]) -> None:
-        """Record measured positions (any joint order; extra joints are ignored)."""
-        index = {n: i for i, n in enumerate(names)}
-        try:
-            values = [float(positions[index[n]]) for n in self.config.joint_names]
-        except (KeyError, IndexError):
-            return
-        if all(math.isfinite(v) for v in values):
-            self._state, self._state_time = values, now_s
-
-    def set_command(self, now_s: float, values: list[float]) -> bool:
-        """Record a target in the configured joint order; malformed targets are refused."""
-        if len(values) != len(self.config.joint_names) or not all(
-            math.isfinite(float(v)) for v in values
-        ):
-            self._cmd = None
-            self._cmd_time = now_s
-            return False
-        self._cmd, self._cmd_time = [float(v) for v in values], now_s
-        return True
-
-    def _margin_fraction(self, target: list[float]) -> float:
-        frac = 1.0
-        c = self.config
-        for x, lo, hi in zip(target, c.lower, c.upper):
-            if math.isinf(lo) or math.isinf(hi) or hi <= lo:
-                continue
-            half = 0.5 * (hi - lo)
-            frac = min(frac, max(0.0, min(x - lo, hi - x)) / half)
-        return frac
-
-    def tick(self, now_s: float) -> GuardOutput:
-        c = self.config
-        if self._state is None:
-            return GuardOutput([], 0.0, STATUS_WAITING)
-        if self._safe is None:
-            self._safe = list(self._state)
-        if now_s - self._state_time > c.state_timeout_s:
-            return GuardOutput(list(self._safe), self._margin_fraction(self._safe), STATUS_STALE_STATE)
-        if self._cmd is None:
-            status = STATUS_BAD_COMMAND if self._cmd_time > -math.inf else STATUS_TIMEOUT
-            return GuardOutput(list(self._safe), self._margin_fraction(self._safe), status)
-        if now_s - self._cmd_time > c.command_timeout_s:
-            return GuardOutput(list(self._safe), self._margin_fraction(self._safe), STATUS_TIMEOUT)
-        dt = 1.0 / c.rate_hz
-        out: list[float] = []
-        clamped = False
-        for i, x in enumerate(self._cmd):
-            lo, hi = c.lower[i] + c.margin[i], c.upper[i] - c.margin[i]
-            y = min(max(x, lo), hi)
-            step = c.max_velocity[i] * dt
-            prev = self._safe[i]
-            y = min(max(y, prev - step), prev + step)
-            clamped = clamped or abs(y - x) > 1e-12
-            out.append(y)
-        self._safe = out
-        return GuardOutput(list(out), self._margin_fraction(out), STATUS_CLAMPED if clamped else STATUS_OK)
-'''
-
-
-SAFETY_NODE = '''"""ROS 2 node around the FormaMech joint-limit guard (generated by FormaMech)."""
+SAFETY_NODE = '''"""ROS 2 node around the FormaMech command filter (generated by FormaMech)."""
 
 from __future__ import annotations
 
@@ -156,48 +40,38 @@ from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64, Float64MultiArray, String
 
-from {pkg}.safety_core import GuardConfig, JointLimitGuard
+from {pkg}.safety_core import load_guard
 
 
 class SafetyNode(Node):
     def __init__(self) -> None:
         super().__init__("{node}")
-        p = self.declare_parameters(
-            "",
-            [
-                ("joint_names", rclpy.Parameter.Type.STRING_ARRAY),
-                ("lower", rclpy.Parameter.Type.DOUBLE_ARRAY),
-                ("upper", rclpy.Parameter.Type.DOUBLE_ARRAY),
-                ("max_velocity", rclpy.Parameter.Type.DOUBLE_ARRAY),
-                ("margin", rclpy.Parameter.Type.DOUBLE_ARRAY),
-                ("rate_hz", rclpy.Parameter.Type.DOUBLE),
-                ("command_timeout_s", rclpy.Parameter.Type.DOUBLE),
-                ("state_timeout_s", rclpy.Parameter.Type.DOUBLE),
-                ("joint_state_topic", "/joint_states"),
-                ("command_in_topic", "{cmd_in}"),
-                ("command_out_topic", "{cmd_out}"),
-                ("margin_topic", "{margin}"),
-            ],
-        )
-        v = {{x.name: x.value for x in p}}
-        self.guard = JointLimitGuard(
-            GuardConfig(
-                joint_names=list(v["joint_names"]),
-                lower=[float(x) for x in v["lower"]],
-                upper=[float(x) for x in v["upper"]],
-                max_velocity=[float(x) for x in v["max_velocity"]],
-                rate_hz=float(v["rate_hz"]),
-                margin=[float(x) for x in v["margin"]],
-                command_timeout_s=float(v["command_timeout_s"]),
-                state_timeout_s=float(v["state_timeout_s"]),
+        for name, default in (
+            ("guard_file", ""),
+            ("joint_state_topic", "/joint_states"),
+            ("command_in_topic", "{cmd_in}"),
+            ("command_out_topic", "{cmd_out}"),
+            ("margin_topic", "{margin}"),
+        ):
+            self.declare_parameter(name, default)
+        v = {{
+            name: self.get_parameter(name).value
+            for name in (
+                "guard_file",
+                "joint_state_topic",
+                "command_in_topic",
+                "command_out_topic",
+                "margin_topic",
             )
-        )
+        }}
+        self.guard = load_guard(str(v["guard_file"]))
         self.create_subscription(JointState, v["joint_state_topic"], self._on_state, 10)
         self.create_subscription(Float64MultiArray, v["command_in_topic"], self._on_cmd, 10)
         self.pub_cmd = self.create_publisher(Float64MultiArray, v["command_out_topic"], 10)
         self.pub_margin = self.create_publisher(Float64, v["margin_topic"], 10)
+        self.pub_clearance = self.create_publisher(Float64, "~/clearance_mm", 10)
         self.pub_status = self.create_publisher(String, "~/status", 10)
-        self.create_timer(1.0 / float(v["rate_hz"]), self._tick)
+        self.create_timer(1.0 / self.guard.config.rate_hz, self._tick)
 
     def _now(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
@@ -215,6 +89,8 @@ class SafetyNode(Node):
             return
         self.pub_cmd.publish(Float64MultiArray(data=out.target))
         self.pub_margin.publish(Float64(data=out.margin_fraction))
+        if out.clearance is not None:
+            self.pub_clearance.publish(Float64(data=1000.0 * out.clearance))
 
 
 def main() -> None:
@@ -232,70 +108,104 @@ if __name__ == "__main__":
 '''
 
 
-PACKAGE_TEST = '''"""Unit tests of the guard; run with pytest, no ROS needed."""
+PACKAGE_TEST = '''"""Tests of the filter with this robot's own guard file; run with pytest, no ROS needed."""
 
+import json
 import math
+from pathlib import Path
+
+import numpy as np
 
 from {pkg}.safety_core import (
     STATUS_BAD_COMMAND,
-    STATUS_CLAMPED,
-    STATUS_OK,
     STATUS_STALE_STATE,
     STATUS_TIMEOUT,
+    STATUS_WAITING,
+    CommandGuard,
     GuardConfig,
-    JointLimitGuard,
+    load_guard,
 )
+
+GUARD_FILE = Path(__file__).resolve().parents[1] / "config" / "guard.json"
 
 
 def _guard():
-    return JointLimitGuard(
-        GuardConfig(
-            joint_names=["a", "b"],
-            lower=[-1.0, -math.inf],
-            upper=[1.0, math.inf],
-            max_velocity=[1.0, 1.0],
-            rate_hz=100.0,
-            margin=[0.1, 0.0],
-            command_timeout_s=0.1,
-            state_timeout_s=0.1,
-        )
-    )
+    return load_guard(str(GUARD_FILE))
 
 
-def test_clamps_to_limits_and_rate():
-    g = _guard()
-    g.set_state(0.0, ["b", "a"], [0.0, 0.0])
-    g.set_command(0.0, [5.0, 0.005])
-    out = g.tick(0.0)
-    assert out.status == STATUS_CLAMPED
-    assert abs(out.target[0] - 0.01) < 1e-12  # one tick at 1 rad/s and 100 Hz
-    assert abs(out.target[1] - 0.005) < 1e-12
-    for k in range(200):
-        g.set_state(0.01 * k, ["a", "b"], out.target)
-        g.set_command(0.01 * k, [5.0, 0.005])
-        out = g.tick(0.01 * k)
-    assert abs(out.target[0] - 0.9) < 1e-12  # upper limit less the margin
+def _start(guard):
+    """A pose the filter calls clear, as near the middle of the joint ranges as there is one."""
+    c = guard.config
+    low = np.where(np.isfinite(c.lower), c.lower + c.limit_margin, -math.pi)
+    high = np.where(np.isfinite(c.upper), c.upper - c.limit_margin, math.pi)
+    rng = np.random.default_rng(0)
+    poses = 0.5 * (low + high) + (rng.random((4000, low.size)) - 0.5) * (high - low)
+    room = guard.geometry.clearances(poses) - guard.geometry.margins
+    clear = np.flatnonzero(room.min(axis=1) > 0.0) if room.shape[1] else np.arange(len(poses))
+    assert clear.size, "no clear pose found: the surroundings leave this robot no room"
+    reach = np.abs(poses[clear] - 0.5 * (low + high)).max(axis=1)
+    return poses[clear[int(np.argmin(reach))]], low, high
 
 
-def test_fails_closed():
-    g = _guard()
-    g.set_state(0.0, ["a", "b"], [0.2, 0.0])
-    assert g.tick(0.0).status == STATUS_TIMEOUT
-    assert not g.set_command(0.0, [float("nan"), 0.0])
-    assert g.tick(0.0).status == STATUS_BAD_COMMAND
-    g.set_command(0.0, [0.2, 0.0])
-    assert g.tick(0.0).status == STATUS_OK
-    assert g.tick(0.5).status == STATUS_STALE_STATE
+def test_random_targets_never_leave_the_limits_or_touch_anything():
+    for seed in range(3):
+        guard = _guard()
+        c = guard.config
+        q, low, high = _start(guard)
+        rng = np.random.default_rng(seed)
+        dt = 1.0 / c.rate_hz
+        speed = np.zeros(q.size)
+        target = q
+        for k in range(300):
+            if k % 60 == 0:
+                target = low + rng.random(q.size) * 1.5 * (high - low) - 0.25 * (high - low)
+            guard.set_state(k * dt, c.joint_names, q)
+            assert guard.set_command(k * dt, target)
+            new = np.array(guard.tick(k * dt).target)
+            step = (new - q) / dt
+            assert np.all(np.abs(step) <= c.max_velocity * (1.0 + 1e-6))
+            assert np.all(np.abs(step - speed) / dt <= c.max_acceleration * (1.0 + 1e-6))
+            assert np.all(new >= low - 1e-6) and np.all(new <= high + 1e-6)
+            room = guard.geometry.clearances(new[None, :])[0] - guard.geometry.margins
+            assert room.size == 0 or room.min() > -1e-4
+            q, speed = new, step
+
+
+def test_brakes_and_holds_without_a_good_command_or_state():
+    guard = _guard()
+    c = guard.config
+    q, _, _ = _start(guard)
+    dt = 1.0 / c.rate_hz
+    assert guard.tick(0.0).status == STATUS_WAITING
+    guard.set_state(0.0, c.joint_names, q)
+    assert guard.tick(0.0).status == STATUS_TIMEOUT
+    assert not guard.set_command(0.0, [math.nan] * q.size)
+    assert guard.tick(0.0).status == STATUS_BAD_COMMAND
+    assert guard.set_command(0.0, q)
+    out = guard.tick(0.0)
+    assert np.allclose(out.target, q, atol=1e-6)
+    late = dt + max(c.command_timeout_s, c.state_timeout_s)
+    assert guard.tick(late).status == STATUS_STALE_STATE
+    held = guard.tick(late + 100 * dt).target
+    assert np.allclose(held, guard.tick(late + 101 * dt).target)
+
+
+def test_the_guard_file_is_read_as_written():
+    doc = json.loads(GUARD_FILE.read_text(encoding="utf-8"))
+    config = CommandGuard(GuardConfig.from_document(doc)).config
+    assert config.joint_names == [j["name"] for j in doc["joints"]]
+    assert len(config.pairs) == len(doc["pairs"])
 '''
 
 PACKAGE_XML = """<?xml version="1.0"?>
 <package format="3">
   <name>{pkg}</name>
   <version>0.1.0</version>
-  <description>Joint-limit safety guard for {robot}, generated by FormaMech.</description>
+  <description>Safety filter for {robot}, generated by FormaMech.</description>
   <maintainer email="maintainer@example.com">maintainer</maintainer>
   <license>MIT</license>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
   <exec_depend>launch</exec_depend>
@@ -318,12 +228,12 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
-        ("share/" + package_name + "/config", ["config/limits.yaml"]),
+        ("share/" + package_name + "/config", ["config/safety.yaml", "config/guard.json"]),
         ("share/" + package_name + "/launch", ["launch/safety.launch.py"]),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    description="Joint-limit safety guard generated by FormaMech",
+    description="Safety filter generated by FormaMech",
     license="MIT",
     tests_require=["pytest"],
     entry_points={{"console_scripts": ["safety_node = {pkg}.safety_node:main"]}},
@@ -344,68 +254,57 @@ from launch_ros.actions import Node
 
 
 def generate_launch_description():
-    config = os.path.join(get_package_share_directory("{pkg}"), "config", "limits.yaml")
+    config = os.path.join(get_package_share_directory("{pkg}"), "config")
     return LaunchDescription(
-        [Node(package="{pkg}", executable="safety_node", name="{node}", parameters=[config])]
+        [
+            Node(
+                package="{pkg}",
+                executable="safety_node",
+                name="{node}",
+                parameters=[
+                    os.path.join(config, "safety.yaml"),
+                    {{"guard_file": os.path.join(config, "guard.json")}},
+                ],
+            )
+        ]
     )
 """
 
 
-def _yaml_list(values: list[Any]) -> str:
-    return "[" + ", ".join(json.dumps(v) for v in values) + "]"
+def guarded_things(guard: Mapping[str, Any]) -> list[str]:
+    """What the filter with this guard file keeps, in words."""
+    things = ["joint position, speed and acceleration limits"]
+    if guard["floor_z"] is not None:
+        things.append(f"clear of a floor at {1000.0 * guard['floor_z']:.0f} mm")
+    if guard["keep_out"] is not None:
+        things.append(
+            f"clear of a sphere of {1000.0 * guard['keep_out']['radius']:.0f} mm radius"
+        )
+    if guard["pairs"]:
+        things.append("its own links apart")
+    return things
 
 
 def generate_ros2_safety_package(
-    model: RobotModel,
+    guard: Mapping[str, Any],
     output_dir: Path,
     *,
     package_name: str,
     node_name: str,
-    control_rate_hz: float,
-    margin_fraction: float = 0.02,
-    command_timeout_s: float | None = None,
-    state_timeout_s: float | None = None,
     command_in_topic: str = "/controller/nominal_cmd",
     command_out_topic: str = "/controller/safe_cmd",
     margin_topic: str = "/formamech/limit_margin",
 ) -> dict[str, Any]:
-    """Write the package under ``output_dir / package_name`` and return its manifest."""
+    """Write the package for a guard file under ``output_dir / package_name``; its manifest."""
     if _PKG_RE.fullmatch(package_name) is None:
         raise ValueError(
             "package_name must be lower case letters, digits and '_' (ROS 2 package rules)"
         )
-    if not (math.isfinite(control_rate_hz) and 1.0 <= control_rate_hz <= 10_000.0):
-        raise ValueError("control_rate_hz must be between 1 and 10000")
-    if not (0.0 <= margin_fraction < 0.5):
-        raise ValueError("margin_fraction must be in [0, 0.5)")
-    joints = model.moving_joints
-    if not joints:
-        raise ValueError("the robot has no moving joints to guard")
-    missing = [j.name for j in joints if j.velocity_limit is None]
-    if missing:
-        raise ValueError(
-            "the guard needs a velocity limit for every joint; the robot file has none for "
-            + ", ".join(missing)
-        )
-    period = 1.0 / control_rate_hz
-    cmd_timeout = command_timeout_s if command_timeout_s is not None else 5.0 * period
-    st_timeout = state_timeout_s if state_timeout_s is not None else 5.0 * period
-    lower: list[float] = []
-    upper: list[float] = []
-    margin: list[float] = []
-    for j in joints:
-        if j.kind == "continuous" or j.lower is None or j.upper is None:
-            lower.append(-math.inf)
-            upper.append(math.inf)
-            margin.append(0.0)
-        else:
-            lower.append(float(j.lower))
-            upper.append(float(j.upper))
-            margin.append(margin_fraction * (float(j.upper) - float(j.lower)))
+    GuardConfig.from_document(guard)  # refuses a file the node could not start from
+    joints = guard["joints"]
     root = output_dir / package_name
-    pkg_dir = root / package_name
     for d in (
-        pkg_dir,
+        root / package_name,
         root / "resource",
         root / "config",
         root / "launch",
@@ -415,32 +314,19 @@ def generate_ros2_safety_package(
     fmt = {
         "pkg": package_name,
         "node": node_name,
-        "robot": model.name,
+        "robot": guard["robot"],
         "cmd_in": command_in_topic,
         "cmd_out": command_out_topic,
         "margin": margin_topic,
     }
-
-    def yaml_float(v: float) -> str:
-        return (
-            ".inf" if v == math.inf else "-.inf" if v == -math.inf else repr(float(v))
-        )
-
-    limits_yaml = "\n".join(
+    keeps = guarded_things(guard)
+    tested = guard.get("tested_in")
+    params = "\n".join(
         [
-            f"# Generated by FormaMech from robot {model.name} (model {model.model_sha256}).",
-            "# Positions in rad (revolute) or m (prismatic); velocities per second.",
+            f"# Generated by FormaMech from robot {guard['robot']} (model {guard['model_sha256']}).",
+            "# What the filter keeps clear of is in guard.json.",
             f"{node_name}:",
             "  ros__parameters:",
-            f"    joint_names: {_yaml_list([j.name for j in joints])}",
-            "    lower: [" + ", ".join(yaml_float(v) for v in lower) + "]",
-            "    upper: [" + ", ".join(yaml_float(v) for v in upper) + "]",
-            "    max_velocity: "
-            + _yaml_list([float(j.velocity_limit or 0.0) for j in joints]),
-            "    margin: [" + ", ".join(yaml_float(v) for v in margin) + "]",
-            f"    rate_hz: {float(control_rate_hz)!r}",
-            f"    command_timeout_s: {float(cmd_timeout)!r}",
-            f"    state_timeout_s: {float(st_timeout)!r}",
             f"    command_in_topic: {json.dumps(command_in_topic)}",
             f"    command_out_topic: {json.dumps(command_out_topic)}",
             f"    margin_topic: {json.dumps(margin_topic)}",
@@ -451,23 +337,39 @@ def generate_ros2_safety_package(
         [
             f"# {package_name}",
             "",
-            f"Joint-limit safety guard for `{model.name}`, generated by FormaMech from robot model "
-            f"`{model.model_sha256[:12]}`.",
+            f"Safety filter for `{guard['robot']}`, generated by FormaMech from robot model "
+            f"`{str(guard['model_sha256'])[:12]}`. It keeps: {'; '.join(keeps)}.",
+            "",
+            (
+                "This filter and this `config/guard.json` were run in simulation with "
+                f"`{tested['capability']}`."
+                if tested
+                else "This filter was not run in simulation with this `config/guard.json`."
+            ),
             "",
             "```bash",
             "colcon build --packages-select " + package_name,
             f"ros2 launch {package_name} safety.launch.py",
             "```",
             "",
-            f"Send position targets in this joint order to `{command_in_topic}` "
-            "(`std_msgs/Float64MultiArray`):",
+            f"Send position targets (rad, m) in this joint order to `{command_in_topic}` "
+            f"(`std_msgs/Float64MultiArray`), about {guard['rate_hz']:g} times a second:",
             "",
-            *[f"- `{j.name}`" for j in joints],
+            *[f"- `{j['name']}`" for j in joints],
             "",
             f"Safe targets come out on `{command_out_topic}`, the smallest remaining distance to a "
-            f"limit (fraction of half the range) on `{margin_topic}`, and the guard state on "
-            "`~/status`. Without fresh joint states or commands the node holds the last safe "
-            "target. It enforces kinematic limits only and is not a certified safety function.",
+            f"joint limit (fraction of half the range) on `{margin_topic}`, the smallest clearance "
+            "of the measured robot on `~/clearance_mm`, and the filter's state on `~/status`. "
+            "Without fresh joint states or commands the node brakes and holds.",
+            "",
+            "On `robot_not_following` the robot is far from where it was sent (blocked, switched "
+            "off or moved by hand) and the node holds its last target. Find out why, then restart "
+            "the node: it starts from where the robot stands.",
+            "",
+            "The filter follows the robot model and the surroundings in `guard.json`: it sees "
+            "nothing else, watches the floor and the sphere at the link origins, and is not a "
+            "certified safety function. Distances in the file are in metres, in the frame of the "
+            "robot's base link.",
             "",
         ]
     )
@@ -477,9 +379,12 @@ def generate_ros2_safety_package(
         "setup.cfg": SETUP_CFG.format(**fmt),
         f"resource/{package_name}": "",
         f"{package_name}/__init__.py": "",
-        f"{package_name}/safety_core.py": SAFETY_CORE,
+        f"{package_name}/safety_core.py": Path(command_guard.__file__).read_text(
+            encoding="utf-8"
+        ),
         f"{package_name}/safety_node.py": SAFETY_NODE.format(**fmt),
-        "config/limits.yaml": limits_yaml,
+        "config/safety.yaml": params,
+        "config/guard.json": canonical_json_bytes(dict(guard)).decode("utf-8"),
         "launch/safety.launch.py": LAUNCH.format(**fmt),
         "test/test_safety_core.py": PACKAGE_TEST.format(**fmt),
         "README.md": readme,
@@ -498,19 +403,22 @@ def generate_ros2_safety_package(
         "schema": ROS2_PACKAGE_SCHEMA,
         "package": package_name,
         "node_name": node_name,
-        "robot": model.name,
-        "model_sha256": model.model_sha256,
-        "control_rate_hz": float(control_rate_hz),
+        "robot": guard["robot"],
+        "model_sha256": guard["model_sha256"],
+        "control_rate_hz": float(guard["rate_hz"]),
+        "keeps": keeps,
+        "tested_in": tested,
         "joints": [
             {
-                "name": j.name,
-                "kind": j.kind,
-                "lower": None if math.isinf(lo) else lo,
-                "upper": None if math.isinf(hi) else hi,
-                "max_velocity": float(j.velocity_limit or 0.0),
-                "margin": m,
+                "name": j["name"],
+                "kind": j["kind"],
+                "lower": j["lower"],
+                "upper": j["upper"],
+                "max_velocity": j["max_velocity"],
+                "max_acceleration": j["max_acceleration"],
+                "margin": j["limit_margin"],
             }
-            for j, lo, hi, m in zip(joints, lower, upper, margin, strict=True)
+            for j in joints
         ],
         "topics": {
             "joint_states_in": "/joint_states",
@@ -518,12 +426,18 @@ def generate_ros2_safety_package(
             "command_out": command_out_topic,
             "limit_margin": margin_topic,
         },
-        "fail_closed_behavior": "hold_last_safe_target_on_bad_or_missing_command_or_stale_state",
+        "fail_closed_behavior": "brake_along_a_checked_stop_on_bad_or_missing_command_or_state",
         "files": files,
         "scope": (
-            "Generated ROS 2 code that enforces the robot model's joint position and velocity "
-            "limits with a watchdog. Not a certified safety function; it was not run on ROS here, "
-            "only its guard logic was tested."
+            "Generated ROS 2 code with the command filter of FormaMech. It sends no joint target "
+            "from which the robot model could not stop clear of what the guard file names. "
+            "Not a certified safety function; the node was not run on ROS here, the filter "
+            "in it was "
+            + (
+                "run in simulation with this guard file."
+                if tested
+                else "only unit tested."
+            )
         ),
     }
     manifest["manifest_sha256"] = hashlib.sha256(
@@ -533,4 +447,4 @@ def generate_ros2_safety_package(
     return manifest
 
 
-__all__ = ("ROS2_PACKAGE_SCHEMA", "generate_ros2_safety_package")
+__all__ = ("ROS2_PACKAGE_SCHEMA", "generate_ros2_safety_package", "guarded_things")

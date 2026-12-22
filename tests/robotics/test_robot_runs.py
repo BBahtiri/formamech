@@ -158,6 +158,57 @@ def test_the_rollout_filter_keeps_an_unexpected_payload_off_the_table(arm) -> No
     assert run["monitored_links"][0] == "forearm_link"
 
 
+def test_the_fast_filter_keeps_every_payload_off_the_table_within_the_control_period(
+    arm,  # type: ignore[no-untyped-def]
+) -> None:
+    run = track_with_mpc(
+        arm,
+        target_joint_positions=OVER_TABLE_RIGHT,
+        start_joint_positions=[-60.0, 55.0, -80.0, 0.0, -35.0, 0.0],
+        payload_range_kg=(0.0, 4.0),
+        true_payload_kg=4.0,
+        assumed_payload_kg=0.0,
+        floor_z_mm=150.0,
+        filter_type="fast",
+    )
+    filtered = run["closed_loop"]
+    assert filtered["violated"] is False
+    assert not any(filtered["velocity_limit_exceeded"])
+    assert filtered["max_joint_error_final"] < 5.0
+    assert [c["payload_kg"] for c in run["payload_checks"]] == [0.0]
+    assert not any(c["violated"] for c in run["payload_checks"])
+    assert sum(filtered["guard_status_share"].values()) == pytest.approx(1.0)
+    assert run["guard"]["floor_z"] == 0.15
+    # Long enough to arrive without being told how many steps that takes.
+    assert run["move_time_s"] / run["dt_s"] < len(filtered["joint_positions"]) <= 400
+    # The rollout filter needs hundreds of milliseconds for a step; allow a busy machine a lot.
+    assert np.median(filtered["filter_time_ms"]) < 50.0
+
+
+def test_the_fast_filter_takes_joint_limits_in_degrees(arm) -> None:  # type: ignore[no-untyped-def]
+    run = track_with_mpc(
+        arm,
+        target_joint_positions=OVER_TABLE_RIGHT,
+        start_joint_positions=OVER_TABLE_LEFT,
+        floor_z_mm=50.0,
+        filter_type="fast",
+        velocity_limits=[90.0] * 6,
+        acceleration_limits=[200.0] * 6,
+        steps=12,
+    )
+    joint = run["guard"]["joints"][0]
+    assert joint["max_velocity"] == pytest.approx(math.radians(90.0))
+    assert joint["max_acceleration"] == pytest.approx(math.radians(200.0))
+    with pytest.raises(ValueError, match="velocity_limits needs 6 positive"):
+        track_with_mpc(
+            arm,
+            target_joint_positions=OVER_TABLE_RIGHT,
+            floor_z_mm=50.0,
+            filter_type="fast",
+            velocity_limits=[90.0],
+        )
+
+
 def test_mpc_needs_effort_limits_and_a_reason_to_filter(arm) -> None:  # type: ignore[no-untyped-def]
     with pytest.raises(ValueError, match="floor_z_mm or keep_out_center_mm"):
         track_with_mpc(arm, target_joint_positions=OVER_TABLE_RIGHT, steps=5)

@@ -17,9 +17,10 @@ from __future__ import annotations
 import hashlib
 import math
 import time
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import numpy as np
 import torch
@@ -31,6 +32,13 @@ from piginot.robotics.collision import (
     boundary_triangles,
     mesh_capsules,
 )
+from piginot.robotics.command_guard import (
+    STATUS_FILTERED,
+    STOPPED,
+    CommandGuard,
+    GuardConfig,
+)
+from piginot.robotics.guard_setup import guard_document
 from piginot.robotics.joint_friction import (
     FrictionCompensator,
     friction_power,
@@ -71,6 +79,26 @@ _FILTER_ACCEL_BAND: Final = 20.0
 _STOP_SETTLE_STEPS: Final = 5
 # Longest rollout, in filter horizons: braking that takes longer is reported, not rolled out.
 _LONGEST_ROLLOUT: Final = 4
+# What the fast filter's statuses are in the terms of the other filters.
+_GUARD_STATE: Final = {
+    STATUS_FILTERED: "CBF_MODIFIED",
+    **dict.fromkeys(STOPPED, "SAFE_HOLD_OOD"),
+}
+# Share of the joints' speed and acceleration limits a move for the fast filter is planned with:
+# the rest is for getting around things and catching up.
+_PACE: Final = 0.8
+# Steps of a run when none are given: a fixed number, or long enough for the paced move.
+_DEFAULT_STEPS: Final = 100
+_LONGEST_RUN: Final = 400
+_SETTLE_S: Final = 0.3
+_PAYLOAD_CHECK_KEYS: Final = (
+    "min_clearance_mm",
+    "min_self_clearance_mm",
+    "violated",
+    "self_collided",
+    "max_joint_error_final",
+    "following_error",
+)
 
 
 def _sha(doc: object) -> str:
@@ -110,6 +138,20 @@ def to_display(model: RobotModel, q: FloatArray) -> list[float]:
         ]
     )
     return [float(v) for v in np.asarray(q, dtype=np.float64).reshape(-1) * scale]
+
+
+def speeds_to_internal(
+    model: RobotModel, name: str, values: Sequence[float]
+) -> FloatArray:
+    """Joint speeds or accelerations in degrees / millimetres to radians / metres."""
+    if len(values) != model.dof or not all(
+        math.isfinite(float(v)) and float(v) > 0.0 for v in values
+    ):
+        raise ValueError(
+            f"{name} needs {model.dof} positive values, one per moving joint (degrees, or "
+            "millimetres for a slider)"
+        )
+    return to_internal(model, values)
 
 
 def lock_joints_for_run(
@@ -805,6 +847,81 @@ def hold_torque(
     return np.asarray(np.clip(gravity + pull, -limits, limits), dtype=np.float64)
 
 
+class JointServo:
+    """The position controller inside a robot: it follows the joint positions it is sent.
+
+    It knows the robot and the payload it expects, so it feeds forward the torque that the sent
+    motion needs, and corrects the rest with the gains of :func:`hold_torque`. What it does not
+    know, the difference to the real payload and the joints' friction, shows as lag and sag.
+    """
+
+    def __init__(
+        self,
+        tree: KinematicTree,
+        q: FloatArray,
+        dt_s: float,
+        *,
+        limits: FloatArray,
+        lightest_kg: float,
+        expected_kg: float,
+    ) -> None:
+        self.tree, self.dt_s, self.limits = tree, dt_s, limits
+        self.lightest_kg, self.expected_kg = lightest_kg, expected_kg
+        self.sent = np.array(q)
+        self.speed = np.zeros_like(self.sent)
+
+    def torque(self, target: FloatArray, q: FloatArray, qd: FloatArray) -> FloatArray:
+        """The torque ``(n,)`` for this tick; ``target`` is where the joints should be after it."""
+        speed = (target - self.sent) / self.dt_s
+        gain = 1.0 / self.dt_s
+        wanted = (speed - self.speed) * gain
+        off = _HOLD_STIFFNESS_SHARE * gain**2 * (
+            self.sent - q
+        ) + _HOLD_DAMPING_SHARE * gain * (self.speed - qd)
+        qt = torch.as_tensor(q[None, :], dtype=torch.float64)
+        qdt = torch.as_tensor(qd[None, :], dtype=torch.float64)
+        known = self.tree.mass_matrix(qt, payload_kg=self.expected_kg)[0].numpy()
+        light = self.tree.mass_matrix(qt, payload_kg=self.lightest_kg)[0].numpy()
+        bias = self.tree.bias_forces(qt, qdt, payload_kg=self.expected_kg)[0].numpy()
+        damping = self.tree.damping.numpy() * speed
+        self.sent, self.speed = np.array(target), speed
+        return np.asarray(
+            np.clip(
+                bias + damping + known @ wanted + light @ off, -self.limits, self.limits
+            ),
+            dtype=np.float64,
+        )
+
+
+def _steady_move(
+    q0: FloatArray, q_ref: FloatArray, speed: FloatArray, accel: FloatArray, t_s: float
+) -> tuple[FloatArray, float]:
+    """Joint positions and speeds after ``t_s`` of a move, and how long the whole move takes.
+
+    All joints start and end together: constant acceleration, constant speed and constant
+    deceleration along the straight line in joint space, as fast as ``speed`` and ``accel`` allow.
+    """
+    way = q_ref - q0
+    far = np.abs(way)
+    if not np.any(far > 0.0):
+        return np.concatenate([q_ref, np.zeros_like(q_ref)]), 0.0
+    with np.errstate(divide="ignore"):
+        v = float(np.min(np.where(far > 0.0, speed / far, math.inf)))
+        a = float(np.min(np.where(far > 0.0, accel / far, math.inf)))
+    v = min(v, math.sqrt(a))
+    ramp = v / a
+    end = 1.0 / v + ramp
+    if t_s >= end:
+        share, rate = 1.0, 0.0
+    elif t_s < ramp:
+        share, rate = 0.5 * a * t_s**2, a * t_s
+    elif t_s < end - ramp:
+        share, rate = v * (t_s - 0.5 * ramp), v
+    else:
+        share, rate = 1.0 - 0.5 * a * (end - t_s) ** 2, a * (end - t_s)
+    return np.concatenate([q0 + share * way, rate * way]), end
+
+
 def track_with_mpc(
     model: RobotModel,
     *,
@@ -820,12 +937,15 @@ def track_with_mpc(
     keep_out_radius_mm: float = 100.0,
     self_collision: bool = True,
     safety_filter: bool = True,
+    filter_type: Literal["rollout", "fast"] = "rollout",
     safety_margin_mm: float = 5.0,
-    steps: int = 120,
+    steps: int | None = None,
     dt_s: float = 0.01,
     horizon: int = 12,
     filter_horizon: int = 25,
     effort_limits: Sequence[float] | None = None,
+    velocity_limits: Sequence[float] | None = None,
+    acceleration_limits: Sequence[float] | None = None,
     filter_band: float = 0.15,
     friction_compensation: bool = True,
     friction_range: tuple[float, float] = (0.7, 1.3),
@@ -848,6 +968,15 @@ def track_with_mpc(
     in the planned direction is added to the command. The filter does not trust the friction
     values: it rolls every payload out at both ends of ``friction_range``, as shares of them.
 
+    ``filter_type`` chooses the filter. ``"rollout"`` is the one above: it knows torques and
+    payloads, and takes many times a control period. ``"fast"`` is the filter the generated ROS 2
+    node runs (:mod:`piginot.robotics.command_guard`), in the place it has on a robot: the MPC's
+    next joint positions pass it and a joint servo follows what it lets through. It does not know
+    the payload, so the run is repeated with the lightest and the heaviest one. The result then
+    holds the ``guard`` file that was tested. ``velocity_limits`` and ``acceleration_limits``
+    (deg/s, deg/s^2; mm/s, mm/s^2 for sliders) are for this filter only; they default to the
+    robot file and to what the effort limits allow with the heaviest payload.
+
     With ``mujoco_check`` both runs are replayed in MuJoCo (see
     :mod:`piginot.robotics.mujoco_replay`) and the result says how far the paths drift apart.
     """
@@ -862,6 +991,8 @@ def track_with_mpc(
     n = model.dof
     if n == 0:
         raise ValueError("the robot has no moving joints")
+    if filter_type not in ("rollout", "fast"):
+        raise ValueError("filter_type must be 'rollout' or 'fast'")
     if not 0.0 < filter_band <= 1.0:
         raise ValueError(
             "filter_band must be in (0, 1]: a share of each joint's effort limit"
@@ -1021,7 +1152,28 @@ def track_with_mpc(
     )
 
     filt = None
-    if safety_filter:
+    guard_doc: dict[str, Any] | None = None
+    if safety_filter and filter_type == "fast":
+        guard_doc = guard_document(
+            model,
+            rate_hz=1.0 / dt_s,
+            tool_link=tool,
+            start=q0,
+            floor_z_mm=floor_z_mm,
+            keep_out_center_mm=None if keep_c is None else [float(v) for v in keep_c],
+            keep_out_radius_mm=float(keep_out_radius_mm),
+            clearance_mm=float(safety_margin_mm),
+            self_collision=checker is not None,
+            payload_kg=high,
+            effort_limits=[float(v) for v in lim],
+            velocity_limits=None
+            if velocity_limits is None
+            else speeds_to_internal(model, "velocity_limits", velocity_limits),
+            acceleration_limits=None
+            if acceleration_limits is None
+            else speeds_to_internal(model, "acceleration_limits", acceleration_limits),
+        )
+    elif safety_filter:
         filt = RolloutCbfSafetyFilter(
             u_min=-lim,
             u_max=lim,
@@ -1122,9 +1274,49 @@ def track_with_mpc(
         linearize,
     )
     x_ref = np.concatenate([q_ref, np.zeros(n)])
+    # A robot that is sent positions gets a move its joints can follow, not a step.
+    top_speed, top_accel = (
+        _PACE * np.array([float(j[key]) for j in guard_doc["joints"]])
+        if guard_doc is not None
+        else np.ones(n)
+        for key in ("max_velocity", "max_acceleration")
+    )
+
+    def reference(k: int) -> FloatArray:
+        """The planned states of the next ``horizon`` steps: ``(horizon, 2 n)``."""
+        times = dt_s * np.arange(k + 1, k + 1 + int(horizon))
+        return np.stack(
+            [_steady_move(q0, q_ref, top_speed, top_accel, t)[0] for t in times]
+        )
+
+    move_s = (
+        None
+        if guard_doc is None
+        else _steady_move(q0, q_ref, top_speed, top_accel, 0.0)[1]
+    )
+    if steps is None:
+        steps = (
+            _DEFAULT_STEPS
+            if move_s is None
+            else min(_LONGEST_RUN, math.ceil((move_s + _SETTLE_S) / dt_s))
+        )
     lo_d, hi_d = to_display(model, lo), to_display(model, hi)
 
-    def run(filtered: bool) -> dict[str, Any]:
+    def run(filtered: bool, plant_kg: float = true_m) -> dict[str, Any]:
+        guard = (
+            CommandGuard(GuardConfig.from_document(guard_doc))
+            if filtered and guard_doc is not None
+            else None
+        )
+        servo = (
+            None
+            if guard_doc is None
+            else JointServo(
+                tree, q0, dt_s, limits=lim, lightest_kg=low, expected_kg=mid_payload
+            )
+        )
+        guard_states: Counter[str] = Counter()
+        following = np.zeros(n)
         ctrl.reset()
         x = np.concatenate([q0, np.zeros(n)])
         traj_q: list[list[float]] = []
@@ -1144,12 +1336,15 @@ def track_with_mpc(
             if tree.has_friction and friction_compensation
             else None
         )
-        for _ in range(int(steps)):
-            relinearize(x)
+        for k in range(steps):
+            # A robot that is sent positions is planned from the last position sent: planning
+            # from where the servo has got to would count its lag twice.
+            x_plan = x if servo is None else np.concatenate([servo.sent, servo.speed])
+            relinearize(x_plan)
             g_a = lin["g"]
             ctrl.u_min = -lim - g_a
             ctrl.u_max = lim - g_a
-            mpc = ctrl.step(x, x_ref)
+            mpc = ctrl.step(x_plan, x_ref if servo is None else reference(k))
             u_plan = g_a + mpc.u_optimal
             if compensator is not None:
                 planned = step_t(
@@ -1162,7 +1357,30 @@ def track_with_mpc(
                 u_plan = u_plan + compensator.torque(planned)
             u_cmd = np.clip(u_plan, -lim, lim)
             solve_ms.append(float(mpc.solve_time_ms))
-            if filtered and filt is not None:
+            if servo is not None:
+                # As on a robot: the plan's next joint positions go to the filter, and the joint
+                # servo follows the target that comes out.
+                goal = step_t(
+                    torch.tensor(x_plan[None, :]),
+                    torch.tensor((g_a + mpc.u_optimal)[None, :]),
+                    assumed,
+                    0.0,
+                )[0, :n].numpy()
+                if guard is not None:
+                    tick = time.perf_counter()
+                    guard.set_state(k * dt_s, guard.config.joint_names, x[:n])
+                    guard.set_command(k * dt_s, goal)
+                    let_through = guard.tick(k * dt_s)
+                    filter_ms.append((time.perf_counter() - tick) * 1000.0)
+                    goal = np.asarray(let_through.target, dtype=np.float64)
+                    guard_states[let_through.status] += 1
+                    state.append(_GUARD_STATE.get(let_through.status, "NOMINAL"))
+                else:
+                    state.append("UNFILTERED")
+                u = servo.torque(goal, x[:n], x[n:])
+                modified.append(state[-1] not in ("NOMINAL", "UNFILTERED"))
+                margin.append(None)
+            elif filtered and filt is not None:
                 # The hold point stays where the filter last let the plan through, so a robot
                 # that keeps needing the backup is pulled back there instead of creeping. It
                 # moves to where the robot can stop now after a step that needed no change, or
@@ -1195,9 +1413,11 @@ def track_with_mpc(
             traj_q.append(to_display(model, x[:n]))
             traj_u.append([float(v) for v in u])
             traj_un.append([float(v) for v in u_cmd])
-            x = step_t(torch.tensor(x[None, :]), torch.tensor(u[None, :]), true_m)[
+            x = step_t(torch.tensor(x[None, :]), torch.tensor(u[None, :]), plant_kg)[
                 0
             ].numpy()
+            if servo is not None:
+                following = np.maximum(following, np.abs(x[:n] - servo.sent))
             max_speed = np.maximum(max_speed, np.abs(x[n:]))
             friction_loss += dt_s * friction_power(tree, x[n:])
             if not np.all(np.isfinite(x)):
@@ -1253,6 +1473,19 @@ def track_with_mpc(
             <= dt_s * 1000.0,
             # False when a joint moved too fast to stop within the longest rollout.
             "filter_covers_braking": covers_braking if filter_ms else None,
+            **(
+                {}
+                if servo is None
+                else {
+                    # How often the filter let the plan through, held it to a limit, bent it, or
+                    # stopped the robot, and how far the joints were from the target they got.
+                    "guard_status_share": {
+                        name: count / steps
+                        for name, count in sorted(guard_states.items())
+                    },
+                    "following_error": to_display(model, following),
+                }
+            ),
             "filter_modified_fraction": sum(modified) / max(len(modified), 1),
             "max_joint_speed": [float(v) for v in max_speed],
             "friction_loss_j": [round(float(v), 6) for v in friction_loss],
@@ -1302,12 +1535,13 @@ def track_with_mpc(
         if checker is None
         else {"checked": True, **checker.summary()},
         "safety_margin_mm": float(safety_margin_mm),
+        "filter_type": filter_type if safety_filter else None,
         "joint_friction": {
             **friction_summary(model),
             "compensated": bool(tree.has_friction and friction_compensation),
             # The filter only rolls out these shares of the friction.
             "filter_range": [rub_low, rub_high]
-            if tree.has_friction and safety_filter
+            if tree.has_friction and filt is not None
             else None,
         },
         "initial_drawing": robot_drawing(model, tree, q0),
@@ -1316,6 +1550,18 @@ def track_with_mpc(
     if safety_filter:
         # The same controller without the filter, so the filter's effect is visible.
         doc["unfiltered"] = run(filtered=False)
+    if guard_doc is not None:
+        doc["guard"] = guard_doc
+        # How long the move takes at the joints' own pace; a shorter run ends on the way.
+        doc["move_time_s"] = move_s
+        doc["payload_checks"] = [
+            {
+                "payload_kg": kg,
+                **{key: again[key] for key in _PAYLOAD_CHECK_KEYS},
+            }
+            for kg in sorted({low, high} - {true_m})
+            for again in (run(filtered=True, plant_kg=kg),)
+        ]
     if mujoco_check:
         from piginot.robotics.mujoco_replay import replay_report
 
@@ -1329,10 +1575,18 @@ def track_with_mpc(
             if tree.has_friction
             else "no dry joint friction (the robot has none), no contact. "
         )
-        + "The filter's guarantee holds for the "
-        f"{len(payload_samples) * len(friction_samples)} payload "
-        + ("and friction " if tree.has_friction else "")
-        + "samples it rolls out, not for every value in the range. Floor and keep-out clearance "
+        + (
+            ""
+            if not safety_filter
+            else "The filter bounds where the joints are sent; how closely the robot follows was "
+            "simulated for the payloads shown, not for every value in the range. "
+            if filter_type == "fast"
+            else "The filter's guarantee holds for the "
+            f"{len(payload_samples) * len(friction_samples)} payload "
+            + ("and friction " if tree.has_friction else "")
+            + "samples it rolls out, not for every value in the range. "
+        )
+        + "Floor and keep-out clearance "
         "is checked at the monitored link origins, not the link shapes; self-collision is "
         "checked between capsules that hold the links' "
         "collision shapes."

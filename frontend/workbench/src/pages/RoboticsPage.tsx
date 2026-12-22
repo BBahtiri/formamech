@@ -420,11 +420,13 @@ function YourRobotSteps() {
         intro={
           <>
             Torque MPC on the robot&apos;s rigid-body dynamics, within the joints&apos; effort limits. In the example the
-            controller thinks the tool carries nothing while it carries 4 kg, so the arm sags as it swings over a table at
-            150 mm. The filter only knows the payload is between 0 and 4 kg, and keeps the arm off the table; the run
-            without the filter is shown alongside. If the robot has joint friction, it holds each joint until the torque
-            breaks it loose; the controller pushes against it unless you switch the compensation off. The filter rolls
-            the robot forward for every candidate torque, so this runs as a background job of about 20 seconds.
+            arm swings over a table at 150 mm, carrying 4 kg the controller does not know of, and something that sticks
+            out of the table is in its way. The filter lifts the arm over it; the run without the filter is shown
+            alongside. If the robot has joint friction, it holds each joint until the torque breaks it loose; the
+            controller pushes against it unless you switch the compensation off. The fast filter
+            needs about 2 ms a step: it is the one you can put on the robot, and the run saves it for the ROS 2 node.
+            The rollout filter simulates the robot ahead for every candidate torque, payload and friction: more careful,
+            but far too slow for a real controller. Runs as a background job of 10 to 60 seconds.
           </>
         }
         initial={{
@@ -434,9 +436,11 @@ function YourRobotSteps() {
           true_payload_kg: 4,
           assumed_payload_kg: 0,
           floor_z_mm: 150,
+          keep_out_center_mm: [560, 0, 120],
+          keep_out_radius_mm: 90,
           safety_filter: true,
+          filter_type: "fast",
           safety_margin_mm: 5,
-          steps: 100,
         }}
         runLabel="Run the controller"
         view={(r) => (isRobotMpc(r) ? <RobotMpcView run={r} /> : null)}
@@ -570,12 +574,13 @@ function YourRobotSteps() {
         title="16. Generate a ROS 2 safety node"
         intro={
           <>
-            A ROS 2 package with a node between your controller and the robot driver: it keeps every joint target inside
-            the limits above, less a margin, and within each joint&apos;s speed limit, and holds the last safe target when
-            commands or joint states stop. Kinematic limits only; it is not a certified safety function.
+            A ROS 2 package with a node between your controller and the robot driver. It runs the fast filter you tested
+            in step 10, from the same file: joint limits, floor, keep-out sphere and the robot&apos;s own links. Without
+            such a run it knows the joint limits and the links only. It brakes when commands or joint states stop. It is
+            not a certified safety function.
           </>
         }
-        initial={{ control_rate_hz: 250, margin_fraction: 0.02 }}
+        initial={{ tested_filter: true }}
         runLabel="Generate the package"
         view={(r) => (isRos2Package(r) ? <Ros2PackageView result={r} /> : null)}
       />

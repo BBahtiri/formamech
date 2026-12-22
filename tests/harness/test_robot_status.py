@@ -18,7 +18,8 @@ from piginot.workbench_api.pages import page_for
 ARM = "robots/formamech_demo_arm.robot.json"
 POSE = {"joint_positions": [0, 45, -100, 0, -35, 0], "payload_kg": 2}
 SWING = {
-    "target_joint_positions": [20, 45, -100, 0, -35, 0],
+    "start_joint_positions": [0, 45, -100, 0, -35, 0],
+    "target_joint_positions": [10, 45, -100, 0, -35, 0],
     "floor_z_mm": 0,
     "steps": 20,
 }
@@ -161,6 +162,14 @@ def test_a_run_is_done_with_its_answer_until_the_robot_changes(
     offered = arm.robot_status()["next_steps"]
     assert offered[0]["capability"] == "robotics.robot_pose"
     assert "out of date" in offered[0]["why"]
+
+
+def test_a_move_that_stops_short_is_a_check(arm: FormaMechAgentHarness) -> None:
+    far = {**SWING, "target_joint_positions": [60, 45, -100, 0, -35, 0], "steps": 5}
+    _ok(arm, "control.robot_mpc_track", far)
+    row = _steps(arm)["control.robot_mpc_track"]
+    assert row["state"] == "check"
+    assert row["detail"].endswith("° short of the target")
 
 
 def test_an_answer_of_no_is_a_check_not_done(arm: FormaMechAgentHarness) -> None:

@@ -9,8 +9,9 @@
 * ``export.robot_model`` writes the robot imported with ``robotics.import_robot`` (with the part
   mounted on it, rigid or on its springs), or the part on its own, as URDF, MJCF and OpenUSD with
   physics, and checks the URDF and MJCF by reading them back.
-* ``export.ros2_robot_safety_package`` generates a ROS 2 package whose node guards the robot's
-  joint position and velocity limits and fails closed.
+* ``export.ros2_robot_safety_package`` generates a ROS 2 package whose node runs the safety filter
+  that ``control.robot_mpc_track`` tested on the robot (without one, its joint limits and links),
+  and brakes when commands or joint states are bad or late.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from piginot.harness.artifacts import beside_robot
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.robotics_robots import (
     _NAME_PATTERN,
@@ -143,6 +145,57 @@ def load_part_flexible(ctx: HarnessContext, mesh_sha256: str) -> dict[str, Any]:
             "robotics.reduce_flexible_part again on the current mesh"
         )
     return doc
+
+
+#: Arguments that make a new guard file, so they cannot change a tested one.
+_NEW_GUARD_ARGS = ("margin_fraction", "velocity_limits", "acceleration_limits")
+
+
+def _node_guard(
+    ctx: HarnessContext, args: Mapping[str, Any], model: Any, path: Path
+) -> dict[str, Any]:
+    """The guard file for the node: the one tested on this robot, else its own limits."""
+    from piginot.robotics.guard_setup import guard_document
+    from piginot.robotics.robot_runs import speeds_to_internal
+
+    rate = args.get("control_rate_hz")
+    saved = ctx.resolve_path(beside_robot(ctx.relative_path(path), ".guard.json"))
+    if args.get("tested_filter", True) and saved.is_file():
+        guard: dict[str, Any] = json.loads(saved.read_bytes().decode("utf-8"))
+        off = "; or set tested_filter to false for a node that knows the joint limits only"
+        if guard.get("model_sha256") != model.model_sha256:
+            raise ValueError(
+                "the robot changed after its filter was tested: run control.robot_mpc_track "
+                "with filter_type fast again" + off
+            )
+        if not guard["tested_in"]["clear"]:
+            raise ValueError(
+                "the robot touched something in the run that tested its filter: raise "
+                "safety_margin_mm and run control.robot_mpc_track again" + off
+            )
+        given = [k for k in _NEW_GUARD_ARGS if args.get(k) is not None]
+        if rate is not None and float(rate) != float(guard["rate_hz"]):
+            given.append("control_rate_hz")
+        if given:
+            raise ValueError(
+                f"{', '.join(given)} would change the filter that was tested (at "
+                f"{guard['rate_hz']:g} Hz): give it to control.robot_mpc_track instead"
+                + off
+            )
+        return guard
+    return guard_document(
+        model,
+        rate_hz=100.0 if rate is None else float(rate),
+        limit_margin_share=float(args.get("margin_fraction", 0.02)),
+        velocity_limits=None
+        if args.get("velocity_limits") is None
+        else speeds_to_internal(model, "velocity_limits", args["velocity_limits"]),
+        acceleration_limits=None
+        if args.get("acceleration_limits") is None
+        else speeds_to_internal(
+            model, "acceleration_limits", args["acceleration_limits"]
+        ),
+    )
 
 
 def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
@@ -555,16 +608,15 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
         from piginot.robotics.ros2_package import generate_ros2_safety_package
 
         model, path = _load_model(ctx, args)
+        guard = _node_guard(ctx, args, model, path)
         default_pkg = _safe_name(model.name).lower().replace("-", "_") + "_safety"
         package = str(args.get("package_name", default_pkg))
         out_dir = ctx.resolve_path(str(args.get("output_dir", "exports/ros2")))
         manifest = generate_ros2_safety_package(
-            model,
+            guard,
             Path(out_dir),
             package_name=package,
             node_name=str(args.get("node_name", package)),
-            control_rate_hz=float(args["control_rate_hz"]),
-            margin_fraction=float(args.get("margin_fraction", 0.02)),
             command_in_topic=str(
                 args.get("command_in_topic", "/controller/nominal_cmd")
             ),
@@ -587,25 +639,56 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
         CapabilitySpec(
             name="export.ros2_robot_safety_package",
             domain=CapabilityDomain.ROBOTICS,
-            summary="Generate a ROS 2 package whose node keeps your robot inside its joint limits.",
+            summary="Generate a ROS 2 node that runs the safety filter you tested on your robot.",
             description=(
                 "Writes an ament_python package (package.xml, setup.py, launch file, parameters, "
-                "node, unit tests) for the robot imported with robotics.import_robot. The node "
-                "takes joint position targets and joint states, publishes targets clamped to the "
-                "joint limits less a margin and to each joint's velocity limit per tick, holds "
-                "the last safe target when commands or joint states are bad or late, and "
-                "publishes how close it runs to a limit. Kinematic limits only; not a certified "
+                "node, tests) for the robot imported with robotics.import_robot. The node takes "
+                "joint position targets and joint states and publishes targets that keep each "
+                "joint's position, speed and acceleration limits and from which the robot can "
+                "always still stop. When control.robot_mpc_track ran with filter_type fast, the "
+                "node runs that same filter from the same file, so it also keeps clear of the "
+                "floor, the keep-out sphere and the robot's own links as tested; without such a "
+                "run it knows the joint limits and the links only. It brakes when commands or "
+                "joint states are bad or late, and publishes how close it runs. Not a certified "
                 "safety function."
             ),
             input_schema={
                 "type": "object",
-                "required": ["control_rate_hz"],
                 "properties": {
                     "robot": _ROBOT_ARG,
+                    "tested_filter": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "Ship the filter that the last control.robot_mpc_track run with "
+                            "filter_type fast tested on this robot, when there is one. Off: a "
+                            "node that knows the joint limits and the robot's links only."
+                        ),
+                    },
                     "control_rate_hz": {
                         "type": "number",
                         "minimum": 1.0,
                         "maximum": 10000.0,
+                        "description": "Default: the rate the filter was tested at, or 100 Hz.",
+                    },
+                    "velocity_limits": {
+                        "type": "array",
+                        "items": {"type": "number", "exclusiveMinimum": 0.0},
+                        "maxItems": 64,
+                        "description": (
+                            "Speed limit of each joint (degrees/s, mm/s for a slider) for a "
+                            "node without a tested filter. Default: 95% of the robot file's."
+                        ),
+                    },
+                    "acceleration_limits": {
+                        "type": "array",
+                        "items": {"type": "number", "exclusiveMinimum": 0.0},
+                        "maxItems": 64,
+                        "description": (
+                            "Acceleration limit of each joint (degrees/s^2, mm/s^2 for a "
+                            "slider) for a node without a tested filter. Default: what the "
+                            "effort limits allow."
+                        ),
                     },
                     "package_name": {
                         "type": "string",
@@ -619,8 +702,10 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
                         "type": "number",
                         "minimum": 0.0,
                         "maximum": 0.49,
-                        "default": 0.02,
-                        "description": "Margin kept from each limit, as a fraction of the range.",
+                        "description": (
+                            "Margin kept from each joint limit, as a fraction of its range, for "
+                            "a node without a tested filter. Default 0.02."
+                        ),
                     },
                     "command_in_topic": {"type": "string"},
                     "command_out_topic": {"type": "string"},

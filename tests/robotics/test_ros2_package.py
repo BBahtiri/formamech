@@ -1,38 +1,52 @@
-"""The generated ROS 2 safety package: valid Python, a working guard, and its own tests pass."""
+"""The generated ROS 2 package: valid Python that runs the tested filter from its own file."""
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
-import math
+import json
+import os
 import py_compile
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from piginot.robotics import command_guard
+from piginot.robotics.guard_setup import guard_document
 from piginot.robotics.robot_import import load_builtin_robot
 from piginot.robotics.ros2_package import (
     ROS2_PACKAGE_SCHEMA,
     generate_ros2_safety_package,
+    guarded_things,
 )
 
+TESTED = {
+    "capability": "control.robot_mpc_track",
+    "payload_range_kg": [0.0, 2.0],
+    "run_s": 1.8,
+    "acted": True,
+    "clear": True,
+    "closest_mm": 12.5,
+}
 
-def _generate(tmp_path: Path) -> tuple[dict[str, object], Path]:
+
+def _generate(
+    tmp_path: Path, tested: bool = True, **given: Any
+) -> tuple[dict[str, Any], Path, dict[str, Any]]:
     model = load_builtin_robot("demo_arm_6dof")
+    guard = guard_document(model, **{"rate_hz": 250.0, "floor_z_mm": 50.0, **given})
+    if tested:
+        guard["tested_in"] = TESTED
     manifest = generate_ros2_safety_package(
-        model,
-        tmp_path,
-        package_name="demo_arm_safety",
-        node_name="demo_arm_safety",
-        control_rate_hz=250.0,
+        guard, tmp_path, package_name="demo_arm_safety", node_name="demo_arm_safety"
     )
-    return manifest, tmp_path / "demo_arm_safety"
+    return manifest, tmp_path / "demo_arm_safety", guard
 
 
 def test_every_generated_python_file_compiles(tmp_path: Path) -> None:
-    manifest, root = _generate(tmp_path)
+    manifest, root, _ = _generate(tmp_path)
     assert manifest["schema"] == ROS2_PACKAGE_SCHEMA
     py_files = sorted(root.rglob("*.py"))
     assert {p.name for p in py_files} >= {
@@ -46,102 +60,78 @@ def test_every_generated_python_file_compiles(tmp_path: Path) -> None:
         py_compile.compile(str(path), doraise=True)
     xml = (root / "package.xml").read_text(encoding="utf-8")
     assert "<build_type>ament_python</build_type>" in xml
-    yaml = (root / "config" / "limits.yaml").read_text(encoding="utf-8")
-    assert "shoulder_pan" in yaml and "rate_hz: 250.0" in yaml
+    assert "python3-numpy" in xml
+    listed = {f["path"] for f in manifest["files"]}
+    assert "demo_arm_safety/config/guard.json" in listed
 
 
-def test_the_generated_guard_keeps_the_demo_arm_inside_its_limits(
-    tmp_path: Path,
+def test_the_node_ships_the_tested_filter_and_its_file(tmp_path: Path) -> None:
+    manifest, root, guard = _generate(tmp_path)
+    core = (root / "demo_arm_safety" / "safety_core.py").read_text(encoding="utf-8")
+    assert core == Path(command_guard.__file__).read_text(encoding="utf-8")
+    shipped = json.loads((root / "config" / "guard.json").read_text(encoding="utf-8"))
+    assert shipped["joints"] == json.loads(json.dumps(guard["joints"]))
+    assert manifest["tested_in"] == TESTED
+    assert "clear of a floor at 50 mm" in manifest["keeps"]
+    assert "control.robot_mpc_track" in (root / "README.md").read_text(encoding="utf-8")
+
+
+def test_a_filter_nobody_ran_says_so(tmp_path: Path) -> None:
+    manifest, root, _ = _generate(tmp_path, tested=False)
+    assert manifest["tested_in"] is None
+    assert "was not run in simulation" in (root / "README.md").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_what_the_node_keeps_is_named() -> None:
+    model = load_builtin_robot("demo_arm_6dof")
+    doc = guard_document(
+        model,
+        rate_hz=100.0,
+        keep_out_center_mm=[400.0, 0.0, 300.0],
+        keep_out_radius_mm=80.0,
+    )
+    words = " / ".join(guarded_things(doc))
+    assert "joint position, speed and acceleration limits" in words
+    assert "80 mm" in words and "floor" not in words
+
+
+@pytest.mark.parametrize(
+    "surroundings",
+    [
+        {"floor_z_mm": None, "self_collision": False},
+        {"floor_z_mm": 50.0, "keep_out_center_mm": [450.0, 100.0, 300.0]},
+    ],
+    ids=["limits only", "floor and sphere"],
+)
+def test_the_package_ships_tests_that_pass(
+    tmp_path: Path, surroundings: dict[str, Any]
 ) -> None:
-    manifest, root = _generate(tmp_path)
-    sys.path.insert(0, str(root))
-    try:
-        core = importlib.import_module("demo_arm_safety.safety_core")
-        joints = manifest["joints"]
-        assert isinstance(joints, list)
-        cfg = core.GuardConfig(
-            joint_names=[j["name"] for j in joints],
-            lower=[j["lower"] for j in joints],
-            upper=[j["upper"] for j in joints],
-            max_velocity=[j["max_velocity"] for j in joints],
-            rate_hz=250.0,
-            margin=[j["margin"] for j in joints],
-            command_timeout_s=0.02,
-            state_timeout_s=0.02,
-        )
-        guard = core.JointLimitGuard(cfg)
-        names = cfg.joint_names
-        q = [0.0] * len(names)
-        target = [10.0] * len(names)  # far beyond every limit
-        t = 0.0
-        out = None
-        for _ in range(2000):
-            guard.set_state(t, names, q)
-            guard.set_command(t, target)
-            out = guard.tick(t)
-            for i, (a, b) in enumerate(zip(q, out.target, strict=True)):
-                assert abs(b - a) <= cfg.max_velocity[i] / 250.0 + 1e-12
-            q = out.target
-            t += 1.0 / 250.0
-        assert out is not None and out.status == core.STATUS_CLAMPED
-        for x, hi, m in zip(q, cfg.upper, cfg.margin, strict=True):
-            assert x == pytest.approx(hi - m)
-        assert out.margin_fraction == pytest.approx(0.04)
-        # Commands stop arriving: the guard holds the last safe target.
-        held = guard.tick(t + 1.0)
-        assert held.status in (core.STATUS_TIMEOUT, core.STATUS_STALE_STATE)
-        assert held.target == q
-    finally:
-        sys.path.remove(str(root))
-        for mod in [m for m in sys.modules if m.startswith("demo_arm_safety")]:
-            del sys.modules[mod]
-
-
-def test_the_package_ships_tests_that_pass(tmp_path: Path) -> None:
-    _, root = _generate(tmp_path)
-    sys.path.insert(0, str(root))
-    try:
-        spec = importlib.util.spec_from_file_location(
-            "generated_guard_tests", root / "test" / "test_safety_core.py"
-        )
-        assert spec is not None and spec.loader is not None
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        module.test_clamps_to_limits_and_rate()
-        module.test_fails_closed()
-    finally:
-        sys.path.remove(str(root))
-        for mod in [m for m in sys.modules if m.startswith("demo_arm_safety")]:
-            del sys.modules[mod]
+    """Run as a user would, with nothing of FormaMech on the path."""
+    _, root, _ = _generate(tmp_path, **surroundings)
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "test"],
+        cwd=root,
+        env={**os.environ, "PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout[-2000:]
 
 
 def test_refusals(tmp_path: Path) -> None:
     model = load_builtin_robot("demo_arm_6dof")
+    guard = guard_document(model, rate_hz=100.0)
     with pytest.raises(ValueError, match="package_name"):
         generate_ros2_safety_package(
-            model,
-            tmp_path,
-            package_name="Bad-Name",
-            node_name="n",
-            control_rate_hz=100.0,
-        )
-    with pytest.raises(ValueError, match="control_rate_hz"):
-        generate_ros2_safety_package(
-            model,
-            tmp_path,
-            package_name="ok_pkg",
-            node_name="n",
-            control_rate_hz=math.inf,
+            guard, tmp_path, package_name="Bad-Name", node_name="n"
         )
     first = model.joints[0]
     no_velocity = replace(
         model, joints=(replace(first, velocity_limit=None), *model.joints[1:])
     )
     with pytest.raises(ValueError, match="velocity limit"):
-        generate_ros2_safety_package(
-            no_velocity,
-            tmp_path,
-            package_name="ok_pkg",
-            node_name="n",
-            control_rate_hz=100.0,
-        )
+        guard_document(no_velocity, rate_hz=100.0)

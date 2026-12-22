@@ -85,6 +85,112 @@ def test_part_to_robot_to_simulators_and_ros2(tmp_path: Path) -> None:
     assert (tmp_path / "exports/ros2/formamech_demo_arm_safety/package.xml").is_file()
 
 
+def test_the_node_runs_the_filter_the_run_tested(tmp_path: Path) -> None:
+    h = FormaMechAgentHarness(tmp_path)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    guard = tmp_path / "robots/formamech_demo_arm.guard.json"
+    swing = {
+        "target_joint_positions": [-20, 45, -100, 0, -35, 0],
+        "start_joint_positions": [-60, 45, -100, 0, -35, 0],
+        "floor_z_mm": 100,
+        "filter_type": "fast",
+    }
+
+    # Without a run there is no tested filter, and the node says so.
+    plain = _ok(h.invoke("export.ros2_robot_safety_package", {}))
+    assert plain["tested_in"] is None and plain["control_rate_hz"] == 100.0
+    node = {s["capability"]: s for s in h.robot_status()["steps"]}[
+        "export.ros2_robot_safety_package"
+    ]
+    assert node["detail"].startswith("a filter no run has tested")
+
+    # A run with joints held still tests a filter that does not know those joints.
+    held = _ok(
+        h.invoke(
+            "control.robot_mpc_track",
+            {
+                **{k: v[:5] if isinstance(v, list) else v for k, v in swing.items()},
+                "locked_joints": {"wrist_3": 0.0},
+                "steps": 5,
+            },
+        )
+    )
+    assert held["guard"]["file"] is None and not guard.exists()
+
+    run = _ok(h.invoke("control.robot_mpc_track", {**swing, "dt_s": 0.02}))
+    assert run["guard"]["file"] == "robots/formamech_demo_arm.guard.json"
+    assert run["guard"]["clear"] is True and run["guard"]["rate_hz"] == 50.0
+    # Nothing was in the way of this move, and the result does not hide it.
+    assert run["guard"]["acted"] is False
+    ros = _ok(h.invoke("export.ros2_robot_safety_package", {}))
+    assert ros["control_rate_hz"] == 50.0
+    assert ros["tested_in"]["closest_mm"] == pytest.approx(run["guard"]["closest_mm"])
+    assert "clear of a floor at 100 mm" in ros["keeps"]
+    shipped = tmp_path / "exports/ros2/formamech_demo_arm_safety/config/guard.json"
+    assert json.loads(shipped.read_text()) == json.loads(guard.read_text())
+    steps = {s["capability"]: s for s in h.robot_status()["steps"]}
+    node = steps["export.ros2_robot_safety_package"]
+    assert node["state"] == "done"
+    assert node["detail"] == "the filter you tested, in exports/ros2"
+
+    # Settings that would make it another filter are refused, not ignored.
+    for args in ({"control_rate_hz": 200}, {"margin_fraction": 0.1}):
+        env = h.invoke("export.ros2_robot_safety_package", args)
+        assert env.error_code == "INVALID_ARGUMENTS"
+        assert "would change the filter that was tested" in (env.error_message or "")
+    own = _ok(
+        h.invoke(
+            "export.ros2_robot_safety_package",
+            {
+                "tested_filter": False,
+                "control_rate_hz": 200,
+                "velocity_limits": [45] * 6,
+            },
+        )
+    )
+    assert own["tested_in"] is None and own["control_rate_hz"] == 200.0
+    assert own["joints"][0]["max_velocity"] == pytest.approx(0.785398, rel=1e-5)
+
+    # A new test outdates the package that was made from the old one.
+    _ok(h.invoke("export.ros2_robot_safety_package", {}))
+    _ok(h.invoke("control.robot_mpc_track", {**swing, "floor_z_mm": 80}))
+    steps = {s["capability"]: s for s in h.robot_status()["steps"]}
+    assert steps["export.ros2_robot_safety_package"]["state"] == "out_of_date"
+
+
+def test_a_filter_that_let_the_robot_touch_something_is_not_shipped(
+    tmp_path: Path,
+) -> None:
+    h = FormaMechAgentHarness(tmp_path)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    swing = {
+        "target_joint_positions": [-50, 45, -100, 0, -35, 0],
+        "start_joint_positions": [-60, 45, -100, 0, -35, 0],
+        "floor_z_mm": 100,
+        "filter_type": "fast",
+        "steps": 5,
+    }
+    _ok(h.invoke("control.robot_mpc_track", swing))
+    guard = tmp_path / "robots/formamech_demo_arm.guard.json"
+    doc = json.loads(guard.read_text())
+    doc["tested_in"]["clear"] = False
+    guard.write_text(json.dumps(doc))
+    env = h.invoke("export.ros2_robot_safety_package", {})
+    assert not env.ok
+    assert "touched something in the run" in (env.error_message or "")
+
+    # A robot that changed since needs a new test, and a plan says so before anything runs.
+    guard.write_text(json.dumps({**doc, "model_sha256": "0" * 64}))
+    env = h.invoke("export.ros2_robot_safety_package", {})
+    assert "robot changed after its filter was tested" in (env.error_message or "")
+    dry = h.invoke("export.ros2_robot_safety_package", {}, dry_run=True)
+    assert dry.ok
+    (need,) = [
+        n for n in (dry.result or {})["inputs"]["needs"] if n["kind"] == "robot_guard"
+    ]
+    assert need["status"] == "stale"
+
+
 def test_a_part_alone_is_exported_with_the_brief_density(tmp_path: Path) -> None:
     h = _project(tmp_path)
     _ok(h.invoke("robotics.part_interface_stiffness", {}))
@@ -167,7 +273,15 @@ FIXTURE = (
     / "robotExports.fixture.json"
 )
 # Keyed by face, format or topic name rather than by schema.
-_NAMED_KEYS = {"held_faces", "checks", "notes", "topics", "units", "material"}
+_NAMED_KEYS = {
+    "held_faces",
+    "checks",
+    "notes",
+    "topics",
+    "units",
+    "material",
+    "guard_status_share",
+}
 
 
 def _keys(doc: Any, prefix: str = "") -> set[str]:
@@ -202,9 +316,22 @@ def test_the_frontend_fixture_has_the_fields_the_runs_return(tmp_path: Path) -> 
     current["flexible_part"] = _ok(
         h.invoke("export.robot_model", {"flexible": True, "output_dir": "exports/flex"})
     )["flexible_part"]
-    current["ros2"] = _ok(
-        h.invoke("export.ros2_robot_safety_package", {"control_rate_hz": 250.0})
+    current["mpc"] = _ok(
+        h.invoke(
+            "control.robot_mpc_track",
+            {
+                "start_joint_positions": [-60, 45, -100, 0, -35, 0],
+                "target_joint_positions": [60, 45, -100, 0, -35, 0],
+                "payload_range_kg": [0, 4],
+                "floor_z_mm": 150,
+                "keep_out_center_mm": [560, 0, 120],
+                "keep_out_radius_mm": 90,
+                "filter_type": "fast",
+                "steps": 6,
+            },
+        )
     )
+    current["ros2"] = _ok(h.invoke("export.ros2_robot_safety_package", {}))
     for name, doc in current.items():
         assert _keys(fixture[name]) == _keys(doc), name
         assert fixture[name].get("schema") == doc.get("schema")

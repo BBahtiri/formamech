@@ -35,6 +35,7 @@ from numpy.typing import NDArray
 
 from piginot.contracts.canonical import canonical_json_bytes
 from piginot.robotics.cbf import CONTROL_SAFETY_MACHINE, ControlSafetyState
+from piginot.robotics.command_guard import nearest_allowed
 
 FloatArray = NDArray[np.float64]
 HOCBF_DECISION_SCHEMA: Final = "formamech.hocbf-decision-v1"
@@ -110,45 +111,6 @@ HocbfFieldFn = Callable[
 SecondOrderDynamicsFn = Callable[
     [FloatArray, FloatArray], tuple[FloatArray, FloatArray]
 ]
-
-
-def _project_halfspaces_and_box(
-    u_nom: FloatArray,
-    a_rows: list[FloatArray],
-    b_vals: list[float],
-    u_min: FloatArray | None,
-    u_max: FloatArray | None,
-    *,
-    max_iters: int = 32,
-) -> tuple[FloatArray, bool]:
-    """Dykstra-style alternating projection onto ``{u : a_i . u >= b_i} intersect [u_min, u_max]``."""
-    u = u_nom.copy()
-    if u_min is not None and u_max is not None:
-        u = np.clip(u, u_min, u_max)
-
-    if not a_rows:
-        return (u, True)
-
-    for _ in range(max_iters):
-        all_ok = True
-        for a_i, b_i in zip(a_rows, b_vals, strict=True):
-            violation = b_i - float(np.dot(a_i, u))
-            if violation > 1.0e-10:
-                denom = float(np.dot(a_i, a_i))
-                if denom <= 1.0e-18:
-                    return (u, False)
-                u = u + (violation / denom) * a_i
-                all_ok = False
-        if u_min is not None and u_max is not None:
-            u = np.clip(u, u_min, u_max)
-        if all_ok:
-            break
-
-    feasible = all(
-        float(np.dot(a_i, u)) >= b_i - 1.0e-6
-        for a_i, b_i in zip(a_rows, b_vals, strict=True)
-    )
-    return (u, feasible)
 
 
 class HigherOrderCbfSafetyFilter:
@@ -320,8 +282,13 @@ class HigherOrderCbfSafetyFilter:
                 t0=t0,
             )
 
-        u_proj, feasible = _project_halfspaces_and_box(
-            u_nom, a_rows, b_vals, self.u_min, self.u_max
+        bounded = self.u_min is not None and self.u_max is not None
+        u_proj, feasible = nearest_allowed(
+            u_nom,
+            np.array(a_rows),
+            np.array(b_vals),
+            self.u_min if bounded else np.full(u_nom.size, -np.inf),
+            self.u_max if bounded else np.full(u_nom.size, np.inf),
         )
         if not feasible:
             return self._finalize(

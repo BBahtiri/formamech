@@ -545,10 +545,2085 @@
   "volume_mm3": 5760.000000000001,
   "workspace_dir": "study_3d"
  },
+ "mpc": {
+  "assumed_payload_kg": 0.0,
+  "closed_loop": {
+   "clearance_mm": [
+    37.7614,
+    36.207,
+    36.1861,
+    36.1818,
+    39.9716,
+    43.3066,
+    19.8508,
+    11.5286,
+    51.7965,
+    42.0294,
+    37.8086,
+    36.2143,
+    35.8372
+   ],
+   "control_period_ms": 10.0,
+   "filter_covers_braking": true,
+   "filter_modified_fraction": 0.3172,
+   "filter_time_ms": [
+    2.0745,
+    1.5112,
+    1.3209,
+    1.2542,
+    1.8028,
+    1.4031,
+    1.6228,
+    1.7622,
+    1.3752,
+    2.0061,
+    1.6846,
+    1.9608,
+    2.0668
+   ],
+   "final_drawing": {
+    "link_rotations": {
+     "base_link": [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "forearm_link": [
+      0.2826,
+      -0.8682,
+      0.4079,
+      0.4944,
+      0.4963,
+      0.7136,
+      -0.822,
+      0.0,
+      0.5695
+     ],
+     "formamech_part": [
+      -0.4962,
+      -0.8682,
+      0.002,
+      -0.8682,
+      0.4962,
+      0.0049,
+      -0.0052,
+      0.0007,
+      -1.0
+     ],
+     "shoulder_link": [
+      0.4963,
+      -0.8682,
+      0.0,
+      0.8682,
+      0.4963,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "tool_flange": [
+      -0.4962,
+      -0.8682,
+      0.002,
+      -0.8682,
+      0.4962,
+      0.0049,
+      -0.0052,
+      0.0007,
+      -1.0
+     ],
+     "tool_tip": [
+      -0.4962,
+      -0.8682,
+      0.002,
+      -0.8682,
+      0.4962,
+      0.0049,
+      -0.0052,
+      0.0007,
+      -1.0
+     ],
+     "upper_arm_link": [
+      0.3517,
+      -0.8682,
+      -0.3502,
+      0.6152,
+      0.4963,
+      -0.6126,
+      0.7056,
+      0.0,
+      0.7086
+     ],
+     "wrist_1_link": [
+      0.2826,
+      -0.8677,
+      0.4089,
+      0.4944,
+      0.4971,
+      0.713,
+      -0.822,
+      0.0007,
+      0.5695
+     ],
+     "wrist_2_link": [
+      0.002,
+      -0.8677,
+      0.4971,
+      0.0049,
+      0.4971,
+      0.8677,
+      -1.0,
+      0.0007,
+      0.0052
+     ]
+    },
+    "links": {
+     "base_link": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "forearm_link": [
+      140.6679,
+      246.0743,
+      552.241
+     ],
+     "formamech_part": [
+      276.6631,
+      483.9357,
+      185.8098
+     ],
+     "shoulder_link": [
+      0.0,
+      0.0,
+      150.0
+     ],
+     "tool_flange": [
+      276.5615,
+      483.6916,
+      235.8091
+     ],
+     "tool_tip": [
+      276.6631,
+      483.9357,
+      185.8098
+     ],
+     "upper_arm_link": [
+      0.0,
+      0.0,
+      270.0
+     ],
+     "wrist_1_link": [
+      239.5941,
+      419.1287,
+      264.5506
+     ],
+     "wrist_2_link": [
+      276.3989,
+      483.301,
+      315.808
+     ]
+    },
+    "mounted_parts": [
+     "formamech_part"
+    ],
+    "segments": [
+     {
+      "a_mm": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "b_mm": [
+       0.0,
+       0.0,
+       150.0
+      ],
+      "from": "base_link",
+      "joint": "shoulder_pan",
+      "kind": "revolute",
+      "to": "shoulder_link"
+     },
+     {
+      "a_mm": [
+       0.0,
+       0.0,
+       150.0
+      ],
+      "b_mm": [
+       0.0,
+       0.0,
+       270.0
+      ],
+      "from": "shoulder_link",
+      "joint": "shoulder_lift",
+      "kind": "revolute",
+      "to": "upper_arm_link"
+     },
+     {
+      "a_mm": [
+       0.0,
+       0.0,
+       270.0
+      ],
+      "b_mm": [
+       140.6679,
+       246.0743,
+       552.241
+      ],
+      "from": "upper_arm_link",
+      "joint": "elbow",
+      "kind": "revolute",
+      "to": "forearm_link"
+     },
+     {
+      "a_mm": [
+       140.6679,
+       246.0743,
+       552.241
+      ],
+      "b_mm": [
+       239.5941,
+       419.1287,
+       264.5506
+      ],
+      "from": "forearm_link",
+      "joint": "wrist_1",
+      "kind": "revolute",
+      "to": "wrist_1_link"
+     },
+     {
+      "a_mm": [
+       239.5941,
+       419.1287,
+       264.5506
+      ],
+      "b_mm": [
+       276.3989,
+       483.301,
+       315.808
+      ],
+      "from": "wrist_1_link",
+      "joint": "wrist_2",
+      "kind": "revolute",
+      "to": "wrist_2_link"
+     },
+     {
+      "a_mm": [
+       276.3989,
+       483.301,
+       315.808
+      ],
+      "b_mm": [
+       276.5615,
+       483.6916,
+       235.8091
+      ],
+      "from": "wrist_2_link",
+      "joint": "wrist_3",
+      "kind": "revolute",
+      "to": "tool_flange"
+     },
+     {
+      "a_mm": [
+       276.5615,
+       483.6916,
+       235.8091
+      ],
+      "b_mm": [
+       276.6631,
+       483.9357,
+       185.8098
+      ],
+      "from": "tool_flange",
+      "joint": "tool_tip_fixed",
+      "kind": "fixed",
+      "to": "tool_tip"
+     },
+     {
+      "a_mm": [
+       276.6631,
+       483.9357,
+       185.8098
+      ],
+      "b_mm": [
+       276.6631,
+       483.9357,
+       185.8098
+      ],
+      "from": "tool_tip",
+      "joint": "formamech_part_mount",
+      "kind": "fixed",
+      "to": "formamech_part"
+     }
+    ]
+   },
+   "final_joint_error": [
+    0.2456,
+    0.1218,
+    0.161,
+    0.0668,
+    0.5834,
+    0.0587
+   ],
+   "following_error": [
+    0.1333,
+    0.1073,
+    0.1833,
+    0.5871,
+    2.0128,
+    0.0708
+   ],
+   "friction_loss_j": [
+    1.5015,
+    0.0048,
+    0.0023,
+    0.0021,
+    0.0051,
+    0.0
+   ],
+   "guard_status_share": {
+    "filtered": 0.3172,
+    "limited": 0.0323,
+    "ok": 0.6505
+   },
+   "joint_positions": [
+    [
+     -60.0,
+     45.0,
+     -100.0,
+     0.0,
+     -35.0,
+     0.0
+    ],
+    [
+     -54.1563,
+     44.9077,
+     -100.1382,
+     -0.4372,
+     -34.2906,
+     0.0589
+    ],
+    [
+     -41.886,
+     44.9135,
+     -100.1613,
+     -0.049,
+     -33.3813,
+     0.0665
+    ],
+    [
+     -28.9062,
+     44.9169,
+     -100.1685,
+     -0.0003,
+     -33.4506,
+     0.0505
+    ],
+    [
+     -17.6916,
+     45.1671,
+     -99.8913,
+     0.3604,
+     -33.4883,
+     0.018
+    ],
+    [
+     -10.8006,
+     45.9588,
+     -99.3471,
+     0.6576,
+     -33.6659,
+     -0.0087
+    ],
+    [
+     -6.0558,
+     46.8152,
+     -98.8233,
+     0.9229,
+     -33.8473,
+     -0.0114
+    ],
+    [
+     1.4125,
+     47.4858,
+     -98.5408,
+     0.6561,
+     -33.4877,
+     0.0326
+    ],
+    [
+     17.4051,
+     46.177,
+     -99.5258,
+     0.9468,
+     -32.8901,
+     0.0613
+    ],
+    [
+     33.728,
+     45.4006,
+     -99.9446,
+     0.7917,
+     -33.1429,
+     0.0448
+    ],
+    [
+     49.6915,
+     45.0542,
+     -100.116,
+     0.67,
+     -32.9705,
+     0.0229
+    ],
+    [
+     57.5075,
+     44.9245,
+     -100.1713,
+     0.4015,
+     -34.1957,
+     -0.0403
+    ],
+    [
+     59.9283,
+     44.8803,
+     -100.1592,
+     0.1246,
+     -34.538,
+     -0.0577
+    ]
+   ],
+   "left_joint_limits": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "max_filter_ms": 5.2724,
+   "max_joint_error_final": 0.5834,
+   "max_joint_speed": [
+    1.9517,
+    0.1806,
+    0.1403,
+    0.1497,
+    0.1952,
+    0.0097
+   ],
+   "max_solve_ms": 2.4038,
+   "min_clearance_mm": 11.3844,
+   "min_self_clearance_mm": null,
+   "modified": [
+    false,
+    false,
+    false,
+    true,
+    true,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "rollout_margin_mm": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "safety_state": [
+    "NOMINAL",
+    "NOMINAL",
+    "NOMINAL",
+    "CBF_MODIFIED",
+    "CBF_MODIFIED",
+    "CBF_MODIFIED",
+    "CBF_MODIFIED",
+    "NOMINAL",
+    "NOMINAL",
+    "NOMINAL",
+    "NOMINAL",
+    "NOMINAL",
+    "NOMINAL"
+   ],
+   "self_clearance_mm": null,
+   "self_collided": false,
+   "solve_time_ms": [
+    1.4123,
+    1.4368,
+    1.192,
+    1.0437,
+    1.6953,
+    1.1518,
+    1.6026,
+    1.382,
+    1.3276,
+    1.5813,
+    1.704,
+    1.5554,
+    2.0234
+   ],
+   "tool_mm": [
+    [
+     278.6591,
+     -482.6517,
+     187.7614
+    ],
+    [
+     326.8033,
+     -452.178,
+     186.207
+    ],
+    [
+     416.7941,
+     -373.7631,
+     186.1861
+    ],
+    [
+     489.9137,
+     -270.5164,
+     186.1818
+    ],
+    [
+     535.0764,
+     -170.7989,
+     189.9716
+    ],
+    [
+     555.6682,
+     -106.2147,
+     200.4383
+    ],
+    [
+     566.2984,
+     -60.3631,
+     211.5633
+    ],
+    [
+     572.5011,
+     13.9075,
+     219.7916
+    ],
+    [
+     540.7859,
+     169.1884,
+     201.7965
+    ],
+    [
+     467.9184,
+     312.0786,
+     192.0294
+    ],
+    [
+     363.2518,
+     427.8554,
+     187.8086
+    ],
+    [
+     299.8199,
+     470.5372,
+     186.2143
+    ],
+    [
+     279.2226,
+     482.1617,
+     185.8372
+    ]
+   ],
+   "torque_applied": [
+    [
+     8.639,
+     34.694,
+     12.6235,
+     -0.3929,
+     -0.0021,
+     -0.0004
+    ],
+    [
+     11.5555,
+     45.4181,
+     16.0917,
+     -0.427,
+     -0.325,
+     0.002
+    ],
+    [
+     1.7523,
+     45.7018,
+     15.0761,
+     -0.0385,
+     -0.6451,
+     -0.001
+    ],
+    [
+     -0.7116,
+     46.061,
+     15.5375,
+     0.0737,
+     -0.545,
+     -0.0009
+    ],
+    [
+     -7.3833,
+     47.6947,
+     17.827,
+     0.355,
+     -0.1348,
+     -0.0018
+    ],
+    [
+     -3.5773,
+     46.0373,
+     18.2753,
+     0.1722,
+     0.1348,
+     -0.0007
+    ],
+    [
+     3.3223,
+     46.712,
+     19.3817,
+     -0.1387,
+     0.3671,
+     0.0007
+    ],
+    [
+     26.1546,
+     34.8678,
+     11.0818,
+     -1.1313,
+     -0.5677,
+     0.0041
+    ],
+    [
+     0.6623,
+     47.985,
+     15.4724,
+     -0.0094,
+     -0.7466,
+     -0.0012
+    ],
+    [
+     0.8205,
+     46.9307,
+     14.522,
+     -0.0125,
+     -0.8565,
+     -0.001
+    ],
+    [
+     -22.9203,
+     46.2306,
+     14.7582,
+     1.0838,
+     -0.7541,
+     -0.0029
+    ],
+    [
+     -7.9119,
+     45.9479,
+     18.1268,
+     0.3161,
+     0.0257,
+     -0.0014
+    ],
+    [
+     -3.1202,
+     45.691,
+     17.9794,
+     0.1216,
+     0.0432,
+     -0.0002
+    ]
+   ],
+   "torque_requested": [
+    [
+     5.3925,
+     23.7631,
+     7.2401,
+     -0.303,
+     -0.0021,
+     -0.0004
+    ],
+    [
+     5.7858,
+     24.0731,
+     6.6002,
+     -0.2892,
+     -0.0527,
+     -0.0004
+    ],
+    [
+     1.1918,
+     24.2153,
+     6.2863,
+     -0.0246,
+     -0.0775,
+     -0.0001
+    ],
+    [
+     0.88,
+     24.2365,
+     6.2361,
+     -0.0069,
+     -0.0823,
+     -0.0001
+    ],
+    [
+     14.153,
+     21.9659,
+     5.25,
+     -0.7796,
+     -0.1819,
+     -0.0015
+    ],
+    [
+     35.3746,
+     19.6489,
+     4.8071,
+     -1.9943,
+     -0.1896,
+     -0.003
+    ],
+    [
+     54.1246,
+     17.6572,
+     3.9376,
+     -3.0715,
+     -0.2562,
+     -0.0042
+    ],
+    [
+     48.7488,
+     19.7528,
+     5.3526,
+     -2.7554,
+     -0.1336,
+     -0.0035
+    ],
+    [
+     32.4354,
+     25.2595,
+     6.3375,
+     -1.7982,
+     -0.124,
+     -0.0024
+    ],
+    [
+     22.429,
+     24.9258,
+     5.9786,
+     -1.2249,
+     -0.1256,
+     -0.0017
+    ],
+    [
+     -9.6237,
+     24.4992,
+     6.2513,
+     0.5577,
+     -0.0845,
+     0.0007
+    ],
+    [
+     -3.5699,
+     23.9011,
+     7.1637,
+     0.203,
+     -0.0102,
+     0.0003
+    ],
+    [
+     -1.3954,
+     23.8038,
+     7.2387,
+     0.0798,
+     -0.003,
+     0.0001
+    ]
+   ],
+   "velocity_limit_exceeded": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "violated": false,
+   "within_control_period": true
+  },
+  "dt_s": 0.01,
+  "effort_limits": [
+   150.0,
+   150.0,
+   80.0,
+   30.0,
+   30.0,
+   15.0
+  ],
+  "filter_type": "fast",
+  "floor_z_mm": 150.0,
+  "guard": {
+   "acceleration_from": "effort_limits",
+   "acted": true,
+   "capability": "control.robot_mpc_track",
+   "clear": true,
+   "closest_mm": 11.3844,
+   "file": "robots/formamech_demo_arm.guard.json",
+   "keeps": [
+    "joint position, speed and acceleration limits",
+    "clear of a floor at 150 mm",
+    "clear of a sphere of 90 mm radius"
+   ],
+   "pairs_left_out": [],
+   "payload_range_kg": [
+    0.0,
+    4.0
+   ],
+   "rate_hz": 100.0,
+   "run_s": 1.86
+  },
+  "horizon": 12,
+  "initial_drawing": {
+   "link_rotations": {
+    "base_link": [
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "forearm_link": [
+     0.2868,
+     0.866,
+     0.4096,
+     -0.4967,
+     0.5,
+     -0.7094,
+     -0.8192,
+     0.0,
+     0.5736
+    ],
+    "formamech_part": [
+     -0.5,
+     0.866,
+     0.0,
+     0.866,
+     0.5,
+     0.0,
+     -0.0,
+     0.0,
+     -1.0
+    ],
+    "shoulder_link": [
+     0.5,
+     0.866,
+     0.0,
+     -0.866,
+     0.5,
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "tool_flange": [
+     -0.5,
+     0.866,
+     0.0,
+     0.866,
+     0.5,
+     0.0,
+     -0.0,
+     0.0,
+     -1.0
+    ],
+    "tool_tip": [
+     -0.5,
+     0.866,
+     0.0,
+     0.866,
+     0.5,
+     0.0,
+     -0.0,
+     0.0,
+     -1.0
+    ],
+    "upper_arm_link": [
+     0.3536,
+     0.866,
+     -0.3536,
+     -0.6124,
+     0.5,
+     0.6124,
+     0.7071,
+     0.0,
+     0.7071
+    ],
+    "wrist_1_link": [
+     0.2868,
+     0.866,
+     0.4096,
+     -0.4967,
+     0.5,
+     -0.7094,
+     -0.8192,
+     0.0,
+     0.5736
+    ],
+    "wrist_2_link": [
+     0.0,
+     0.866,
+     0.5,
+     0.0,
+     0.5,
+     -0.866,
+     -1.0,
+     0.0,
+     0.0
+    ]
+   },
+   "links": {
+    "base_link": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "forearm_link": [
+     141.4214,
+     -244.949,
+     552.8427
+    ],
+    "formamech_part": [
+     278.6591,
+     -482.6517,
+     187.7614
+    ],
+    "shoulder_link": [
+     0.0,
+     0.0,
+     150.0
+    ],
+    "tool_flange": [
+     278.6591,
+     -482.6517,
+     237.7614
+    ],
+    "tool_tip": [
+     278.6591,
+     -482.6517,
+     187.7614
+    ],
+    "upper_arm_link": [
+     0.0,
+     0.0,
+     270.0
+    ],
+    "wrist_1_link": [
+     241.7972,
+     -418.8051,
+     266.1395
+    ],
+    "wrist_2_link": [
+     278.6591,
+     -482.6517,
+     317.7614
+    ]
+   },
+   "mounted_parts": [
+    "formamech_part"
+   ],
+   "segments": [
+    {
+     "a_mm": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "b_mm": [
+      0.0,
+      0.0,
+      150.0
+     ],
+     "from": "base_link",
+     "joint": "shoulder_pan",
+     "kind": "revolute",
+     "to": "shoulder_link"
+    },
+    {
+     "a_mm": [
+      0.0,
+      0.0,
+      150.0
+     ],
+     "b_mm": [
+      0.0,
+      0.0,
+      270.0
+     ],
+     "from": "shoulder_link",
+     "joint": "shoulder_lift",
+     "kind": "revolute",
+     "to": "upper_arm_link"
+    },
+    {
+     "a_mm": [
+      0.0,
+      0.0,
+      270.0
+     ],
+     "b_mm": [
+      141.4214,
+      -244.949,
+      552.8427
+     ],
+     "from": "upper_arm_link",
+     "joint": "elbow",
+     "kind": "revolute",
+     "to": "forearm_link"
+    },
+    {
+     "a_mm": [
+      141.4214,
+      -244.949,
+      552.8427
+     ],
+     "b_mm": [
+      241.7972,
+      -418.8051,
+      266.1395
+     ],
+     "from": "forearm_link",
+     "joint": "wrist_1",
+     "kind": "revolute",
+     "to": "wrist_1_link"
+    },
+    {
+     "a_mm": [
+      241.7972,
+      -418.8051,
+      266.1395
+     ],
+     "b_mm": [
+      278.6591,
+      -482.6517,
+      317.7614
+     ],
+     "from": "wrist_1_link",
+     "joint": "wrist_2",
+     "kind": "revolute",
+     "to": "wrist_2_link"
+    },
+    {
+     "a_mm": [
+      278.6591,
+      -482.6517,
+      317.7614
+     ],
+     "b_mm": [
+      278.6591,
+      -482.6517,
+      237.7614
+     ],
+     "from": "wrist_2_link",
+     "joint": "wrist_3",
+     "kind": "revolute",
+     "to": "tool_flange"
+    },
+    {
+     "a_mm": [
+      278.6591,
+      -482.6517,
+      237.7614
+     ],
+     "b_mm": [
+      278.6591,
+      -482.6517,
+      187.7614
+     ],
+     "from": "tool_flange",
+     "joint": "tool_tip_fixed",
+     "kind": "fixed",
+     "to": "tool_tip"
+    },
+    {
+     "a_mm": [
+      278.6591,
+      -482.6517,
+      187.7614
+     ],
+     "b_mm": [
+      278.6591,
+      -482.6517,
+      187.7614
+     ],
+     "from": "tool_tip",
+     "joint": "formamech_part_mount",
+     "kind": "fixed",
+     "to": "formamech_part"
+    }
+   ]
+  },
+  "joint_friction": {
+   "applied": false,
+   "compensated": false,
+   "coulomb": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "filter_range": null,
+   "viscous": [
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    0.5
+   ]
+  },
+  "joint_names": [
+   "shoulder_pan",
+   "shoulder_lift",
+   "elbow",
+   "wrist_1",
+   "wrist_2",
+   "wrist_3"
+  ],
+  "joint_run": {
+   "file": "robots/formamech_demo_arm.run.csv",
+   "next_step": "robotics.motor_heat",
+   "samples": 186,
+   "sha256": "9bb15ba96c66d09e7a93cfb9b5f4aca08e4bea54e3fcbcf080e2416d144ef766"
+  },
+  "joint_units": [
+   "deg",
+   "deg",
+   "deg",
+   "deg",
+   "deg",
+   "deg"
+  ],
+  "keep_out": {
+   "center_mm": [
+    560.0,
+    0.0,
+    120.0
+   ],
+   "radius_mm": 90.0
+  },
+  "model_sha256": "5f18290f530e10f897d081037e3617f9697545bebc092e0491ba61fdf43c64ac",
+  "monitored_links": [
+   "forearm_link",
+   "wrist_1_link",
+   "wrist_2_link",
+   "tool_flange",
+   "tool_tip"
+  ],
+  "move_time_s": 1.5596,
+  "payload_checks": [
+   {
+    "following_error": [
+     0.1278,
+     0.0939,
+     0.2106,
+     0.6777,
+     2.47,
+     0.0936
+    ],
+    "max_joint_error_final": 0.7263,
+    "min_clearance_mm": 12.5448,
+    "min_self_clearance_mm": null,
+    "payload_kg": 0.0,
+    "self_collided": false,
+    "violated": false
+   }
+  ],
+  "payload_offset_mm": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "payload_range_kg": [
+   0.0,
+   4.0
+  ],
+  "receipt_sha256": "37a39571958d7bfdb7b12afbcfcf82fb4a930bc34325d6061b1f2d61fcf6c8e1",
+  "robot": "formamech_demo_arm",
+  "robot_file": "robots/formamech_demo_arm.robot.json",
+  "safety_margin_mm": 5.0,
+  "schema": "formamech.robot-mpc-run-v1",
+  "scope": "Rigid-body simulation of the robot with the true payload at the tool, semi-implicit Euler at dt_s, viscous joint damping, no dry joint friction (the robot has none), no contact. The filter bounds where the joints are sent; how closely the robot follows was simulated for the payloads shown, not for every value in the range. Floor and keep-out clearance is checked at the monitored link origins, not the link shapes; self-collision is checked between capsules that hold the links' collision shapes.",
+  "self_collision": {
+   "checked": false
+  },
+  "start_joint_positions": [
+   -60.0,
+   45.0,
+   -100.0,
+   0.0,
+   -35.0,
+   0.0
+  ],
+  "target_joint_positions": [
+   60.0,
+   45.0,
+   -100.0,
+   0.0,
+   -35.0,
+   0.0
+  ],
+  "tool_link": "tool_tip",
+  "torque_units": [
+   "N m",
+   "N m",
+   "N m",
+   "N m",
+   "N m",
+   "N m"
+  ],
+  "true_payload_inside_range": true,
+  "true_payload_kg": 4.0,
+  "unfiltered": {
+   "clearance_mm": [
+    37.7614,
+    36.207,
+    36.1861,
+    36.1808,
+    36.1804,
+    -18.9416,
+    31.5311,
+    36.1537,
+    36.1508,
+    36.1494,
+    36.1306,
+    36.13,
+    36.128
+   ],
+   "control_period_ms": 10.0,
+   "filter_covers_braking": null,
+   "filter_modified_fraction": 0.0,
+   "filter_time_ms": [],
+   "final_drawing": {
+    "link_rotations": {
+     "base_link": [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "forearm_link": [
+      0.283,
+      -0.8681,
+      0.4078,
+      0.4949,
+      0.4964,
+      0.7132,
+      -0.8216,
+      0.0,
+      0.5701
+     ],
+     "formamech_part": [
+      -0.4954,
+      -0.8686,
+      0.0033,
+      -0.8686,
+      0.4955,
+      0.0058,
+      -0.0066,
+      -0.0,
+      -1.0
+     ],
+     "shoulder_link": [
+      0.4964,
+      -0.8681,
+      0.0,
+      0.8681,
+      0.4964,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "tool_flange": [
+      -0.4954,
+      -0.8686,
+      0.0033,
+      -0.8686,
+      0.4955,
+      0.0058,
+      -0.0066,
+      -0.0,
+      -1.0
+     ],
+     "tool_tip": [
+      -0.4954,
+      -0.8686,
+      0.0033,
+      -0.8686,
+      0.4955,
+      0.0058,
+      -0.0066,
+      -0.0,
+      -1.0
+     ],
+     "upper_arm_link": [
+      0.3516,
+      -0.8681,
+      -0.3504,
+      0.6148,
+      0.4964,
+      -0.6128,
+      0.706,
+      0.0,
+      0.7083
+     ],
+     "wrist_1_link": [
+      0.283,
+      -0.8681,
+      0.4078,
+      0.4949,
+      0.4964,
+      0.7132,
+      -0.8216,
+      0.0,
+      0.5701
+     ],
+     "wrist_2_link": [
+      0.0033,
+      -0.8681,
+      0.4964,
+      0.0058,
+      0.4964,
+      0.8681,
+      -1.0,
+      0.0,
+      0.0066
+     ]
+    },
+    "links": {
+     "base_link": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "forearm_link": [
+      140.6307,
+      245.9354,
+      552.3805
+     ],
+     "formamech_part": [
+      276.8052,
+      484.0776,
+      186.1281
+     ],
+     "shoulder_link": [
+      0.0,
+      0.0,
+      150.0
+     ],
+     "tool_flange": [
+      276.6409,
+      483.79,
+      236.127
+     ],
+     "tool_tip": [
+      276.8052,
+      484.0776,
+      186.1281
+     ],
+     "upper_arm_link": [
+      0.0,
+      0.0,
+      270.0
+     ],
+     "wrist_1_link": [
+      239.6721,
+      419.1393,
+      264.8197
+     ],
+     "wrist_2_link": [
+      276.3781,
+      483.3298,
+      316.1252
+     ]
+    },
+    "mounted_parts": [
+     "formamech_part"
+    ],
+    "segments": [
+     {
+      "a_mm": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "b_mm": [
+       0.0,
+       0.0,
+       150.0
+      ],
+      "from": "base_link",
+      "joint": "shoulder_pan",
+      "kind": "revolute",
+      "to": "shoulder_link"
+     },
+     {
+      "a_mm": [
+       0.0,
+       0.0,
+       150.0
+      ],
+      "b_mm": [
+       0.0,
+       0.0,
+       270.0
+      ],
+      "from": "shoulder_link",
+      "joint": "shoulder_lift",
+      "kind": "revolute",
+      "to": "upper_arm_link"
+     },
+     {
+      "a_mm": [
+       0.0,
+       0.0,
+       270.0
+      ],
+      "b_mm": [
+       140.6307,
+       245.9354,
+       552.3805
+      ],
+      "from": "upper_arm_link",
+      "joint": "elbow",
+      "kind": "revolute",
+      "to": "forearm_link"
+     },
+     {
+      "a_mm": [
+       140.6307,
+       245.9354,
+       552.3805
+      ],
+      "b_mm": [
+       239.6721,
+       419.1393,
+       264.8197
+      ],
+      "from": "forearm_link",
+      "joint": "wrist_1",
+      "kind": "revolute",
+      "to": "wrist_1_link"
+     },
+     {
+      "a_mm": [
+       239.6721,
+       419.1393,
+       264.8197
+      ],
+      "b_mm": [
+       276.3781,
+       483.3298,
+       316.1252
+      ],
+      "from": "wrist_1_link",
+      "joint": "wrist_2",
+      "kind": "revolute",
+      "to": "wrist_2_link"
+     },
+     {
+      "a_mm": [
+       276.3781,
+       483.3298,
+       316.1252
+      ],
+      "b_mm": [
+       276.6409,
+       483.79,
+       236.127
+      ],
+      "from": "wrist_2_link",
+      "joint": "wrist_3",
+      "kind": "revolute",
+      "to": "tool_flange"
+     },
+     {
+      "a_mm": [
+       276.6409,
+       483.79,
+       236.127
+      ],
+      "b_mm": [
+       276.8052,
+       484.0776,
+       186.1281
+      ],
+      "from": "tool_flange",
+      "joint": "tool_tip_fixed",
+      "kind": "fixed",
+      "to": "tool_tip"
+     },
+     {
+      "a_mm": [
+       276.8052,
+       484.0776,
+       186.1281
+      ],
+      "b_mm": [
+       276.8052,
+       484.0776,
+       186.1281
+      ],
+      "from": "tool_tip",
+      "joint": "formamech_part_mount",
+      "kind": "fixed",
+      "to": "formamech_part"
+     }
+    ]
+   },
+   "final_joint_error": [
+    0.2382,
+    0.0935,
+    0.152,
+    0.0004,
+    0.6251,
+    0.0626
+   ],
+   "following_error": [
+    0.1269,
+    0.1073,
+    0.1732,
+    0.5275,
+    1.6579,
+    0.0757
+   ],
+   "friction_loss_j": [
+    1.5016,
+    0.0,
+    0.0001,
+    0.0011,
+    0.0025,
+    0.0
+   ],
+   "guard_status_share": {},
+   "joint_positions": [
+    [
+     -60.0,
+     45.0,
+     -100.0,
+     0.0,
+     -35.0,
+     0.0
+    ],
+    [
+     -54.1563,
+     44.9077,
+     -100.1382,
+     -0.4372,
+     -34.2906,
+     0.0589
+    ],
+    [
+     -41.886,
+     44.9135,
+     -100.1613,
+     -0.049,
+     -33.3813,
+     0.0665
+    ],
+    [
+     -28.9056,
+     44.9169,
+     -100.1686,
+     -0.0011,
+     -33.4512,
+     0.0505
+    ],
+    [
+     -15.7784,
+     44.9166,
+     -100.168,
+     0.0041,
+     -33.4586,
+     0.0354
+    ],
+    [
+     -2.6513,
+     44.9162,
+     -100.17,
+     0.003,
+     -33.436,
+     0.0225
+    ],
+    [
+     10.4484,
+     44.9154,
+     -100.1701,
+     0.0014,
+     -33.4515,
+     0.0121
+    ],
+    [
+     23.5274,
+     44.9149,
+     -100.1702,
+     0.0003,
+     -33.4518,
+     0.0038
+    ],
+    [
+     36.596,
+     44.9147,
+     -100.1703,
+     -0.0,
+     -33.4529,
+     -0.0028
+    ],
+    [
+     49.5474,
+     44.9147,
+     -100.1706,
+     0.0546,
+     -33.4614,
+     -0.01
+    ],
+    [
+     58.3703,
+     44.9157,
+     -100.1721,
+     0.4138,
+     -33.956,
+     -0.0512
+    ],
+    [
+     60.034,
+     44.9073,
+     -100.1528,
+     0.0921,
+     -34.5557,
+     -0.0753
+    ],
+    [
+     60.2533,
+     44.906,
+     -100.1511,
+     0.0094,
+     -34.389,
+     -0.0669
+    ]
+   ],
+   "left_joint_limits": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "max_filter_ms": null,
+   "max_joint_error_final": 0.6251,
+   "max_joint_speed": [
+    1.5287,
+    0.0424,
+    0.0584,
+    0.1497,
+    0.1726,
+    0.0095
+   ],
+   "max_solve_ms": 3.2525,
+   "min_clearance_mm": -23.8329,
+   "min_self_clearance_mm": null,
+   "modified": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "rollout_margin_mm": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "safety_state": [
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED",
+    "UNFILTERED"
+   ],
+   "self_clearance_mm": null,
+   "self_collided": false,
+   "solve_time_ms": [
+    1.9006,
+    2.0162,
+    1.8449,
+    2.1337,
+    1.7504,
+    2.0046,
+    2.3842,
+    1.7502,
+    2.1701,
+    2.1545,
+    1.8133,
+    2.0459,
+    2.1816
+   ],
+   "tool_mm": [
+    [
+     278.6591,
+     -482.6517,
+     187.7614
+    ],
+    [
+     326.8033,
+     -452.178,
+     186.207
+    ],
+    [
+     416.7941,
+     -373.7631,
+     186.1861
+    ],
+    [
+     489.9148,
+     -270.5099,
+     186.1808
+    ],
+    [
+     538.5358,
+     -152.1719,
+     186.1804
+    ],
+    [
+     559.061,
+     -25.8891,
+     186.1677
+    ],
+    [
+     550.3438,
+     101.4867,
+     186.1589
+    ],
+    [
+     513.0993,
+     223.3936,
+     186.1537
+    ],
+    [
+     449.2941,
+     333.6263,
+     186.1508
+    ],
+    [
+     363.0897,
+     425.8099,
+     186.1494
+    ],
+    [
+     292.9816,
+     475.4427,
+     186.1306
+    ],
+    [
+     278.3441,
+     482.716,
+     186.13
+    ],
+    [
+     276.6667,
+     484.1257,
+     186.128
+    ]
+   ],
+   "torque_applied": [
+    [
+     8.639,
+     34.694,
+     12.6235,
+     -0.3929,
+     -0.0021,
+     -0.0004
+    ],
+    [
+     11.5555,
+     45.4181,
+     16.0917,
+     -0.427,
+     -0.325,
+     0.002
+    ],
+    [
+     1.7523,
+     45.7018,
+     15.0761,
+     -0.0385,
+     -0.6451,
+     -0.001
+    ],
+    [
+     0.9629,
+     45.7635,
+     15.2014,
+     -0.008,
+     -0.6181,
+     -0.001
+    ],
+    [
+     0.755,
+     45.7502,
+     15.124,
+     0.0006,
+     -0.6317,
+     -0.0009
+    ],
+    [
+     0.7083,
+     45.7545,
+     15.1375,
+     0.0024,
+     -0.6316,
+     -0.0007
+    ],
+    [
+     0.7241,
+     45.7544,
+     15.1554,
+     0.0017,
+     -0.6265,
+     -0.0006
+    ],
+    [
+     0.7426,
+     45.7532,
+     15.1578,
+     0.0009,
+     -0.6259,
+     -0.0005
+    ],
+    [
+     0.7531,
+     45.7531,
+     15.1615,
+     0.0005,
+     -0.6251,
+     -0.0004
+    ],
+    [
+     -4.9213,
+     45.7355,
+     15.3593,
+     0.2649,
+     -0.5828,
+     -0.0007
+    ],
+    [
+     -14.7846,
+     45.6631,
+     17.625,
+     0.6332,
+     -0.0713,
+     -0.0026
+    ],
+    [
+     -1.4433,
+     45.6488,
+     18.0906,
+     0.0509,
+     0.0693,
+     0.0004
+    ],
+    [
+     -0.4332,
+     45.6236,
+     17.9146,
+     0.0167,
+     0.0199,
+     0.0006
+    ]
+   ],
+   "torque_requested": [
+    [
+     5.3925,
+     23.7631,
+     7.2401,
+     -0.303,
+     -0.0021,
+     -0.0004
+    ],
+    [
+     5.7858,
+     24.0731,
+     6.6002,
+     -0.2892,
+     -0.0527,
+     -0.0004
+    ],
+    [
+     1.1918,
+     24.2153,
+     6.2863,
+     -0.0246,
+     -0.0775,
+     -0.0001
+    ],
+    [
+     0.8625,
+     24.238,
+     6.2381,
+     -0.0058,
+     -0.0813,
+     -0.0001
+    ],
+    [
+     0.7576,
+     24.2426,
+     6.2308,
+     0.0003,
+     -0.0819,
+     -0.0001
+    ],
+    [
+     0.7394,
+     24.2414,
+     6.2342,
+     0.0013,
+     -0.0817,
+     -0.0001
+    ],
+    [
+     0.7449,
+     24.2396,
+     6.2381,
+     0.001,
+     -0.0813,
+     -0.0001
+    ],
+    [
+     0.7524,
+     24.2385,
+     6.2403,
+     0.0006,
+     -0.0812,
+     -0.0001
+    ],
+    [
+     0.757,
+     24.2379,
+     6.2412,
+     0.0004,
+     -0.0811,
+     -0.0001
+    ],
+    [
+     -1.9208,
+     24.1934,
+     6.3375,
+     0.1528,
+     -0.0735,
+     0.0002
+    ],
+    [
+     -6.4453,
+     23.8149,
+     7.1138,
+     0.3768,
+     -0.0117,
+     0.0005
+    ],
+    [
+     -0.7474,
+     23.7669,
+     7.2382,
+     0.043,
+     -0.0023,
+     0.0001
+    ],
+    [
+     -0.2019,
+     23.7645,
+     7.2397,
+     0.0119,
+     -0.0021,
+     0.0
+    ]
+   ],
+   "velocity_limit_exceeded": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ],
+   "violated": true,
+   "within_control_period": true
+  },
+  "wall_time_s": 7.0495
+ },
  "ros2": {
   "artifact_paths": [
    "exports/ros2/formamech_demo_arm_safety/README.md",
-   "exports/ros2/formamech_demo_arm_safety/config/limits.yaml",
+   "exports/ros2/formamech_demo_arm_safety/config/guard.json",
+   "exports/ros2/formamech_demo_arm_safety/config/safety.yaml",
    "exports/ros2/formamech_demo_arm_safety/formamech_demo_arm_safety/__init__.py",
    "exports/ros2/formamech_demo_arm_safety/formamech_demo_arm_safety/safety_core.py",
    "exports/ros2/formamech_demo_arm_safety/formamech_demo_arm_safety/safety_node.py",
@@ -560,16 +2635,20 @@
    "exports/ros2/formamech_demo_arm_safety/test/test_safety_core.py",
    "exports/ros2/formamech_demo_arm_safety/formamech_manifest.json"
   ],
-  "control_rate_hz": 250.0,
-  "fail_closed_behavior": "hold_last_safe_target_on_bad_or_missing_command_or_stale_state",
+  "control_rate_hz": 100.0,
+  "fail_closed_behavior": "brake_along_a_checked_stop_on_bad_or_missing_command_or_state",
   "files": [
    {
     "path": "formamech_demo_arm_safety/README.md",
-    "sha256": "074deb3319a0aaef69b5966ff847d5ea4061238fc35cdd762e23fdf4a7c7a710"
+    "sha256": "2ca7b4a96b554f212549a81e5b4d63f9948cece45391c12ecbe5ec6d36fa469d"
    },
    {
-    "path": "formamech_demo_arm_safety/config/limits.yaml",
-    "sha256": "6283c409fab91994715e79e6f992599ad724641276e4a2addceb165ee818375f"
+    "path": "formamech_demo_arm_safety/config/guard.json",
+    "sha256": "525e8cd29684af51cc524d95ffbbb5d677e35a930c1f630c8106d77460aa456b"
+   },
+   {
+    "path": "formamech_demo_arm_safety/config/safety.yaml",
+    "sha256": "0b471266d4d3b17d388b9ad80d52cc9cdf190b48a32f8dac77e94a0b1d6d35d5"
    },
    {
     "path": "formamech_demo_arm_safety/formamech_demo_arm_safety/__init__.py",
@@ -577,19 +2656,19 @@
    },
    {
     "path": "formamech_demo_arm_safety/formamech_demo_arm_safety/safety_core.py",
-    "sha256": "4a84e9ae56bc5fa8a194059bc79b25a3309b7d098969e4b0b758d950f70af136"
+    "sha256": "03371dbcd70901af1df5841cb47fda12347edb7f0669e9e42d4ef45c8b8b13ec"
    },
    {
     "path": "formamech_demo_arm_safety/formamech_demo_arm_safety/safety_node.py",
-    "sha256": "82b63036bd4878f0c36d94ff4ba91da3b23fb0ee9da5c0edf0cff45049e4d48b"
+    "sha256": "6415c99a383f01682e7ca29940ab18e1940b1ef07ebcfe35162bec53efca4089"
    },
    {
     "path": "formamech_demo_arm_safety/launch/safety.launch.py",
-    "sha256": "2b0461e0673bc46fa7a9fd226e822b2e4846e5ab1fd3d14e592d9e42e122bd2f"
+    "sha256": "2c6883f8e6892b7ab5ad0c8e387d9ce845f0a9c7e38f859f95cfcd060c2c18aa"
    },
    {
     "path": "formamech_demo_arm_safety/package.xml",
-    "sha256": "7bbbb2e501d96706c9219d0dfe2c7ceb40c923c7b28bb4f7fec638b0af3e3904"
+    "sha256": "d30b69856c047302cf0ab50ead6fe09c6ad7537b482d3e2be07f4716cdb69876"
    },
    {
     "path": "formamech_demo_arm_safety/resource/formamech_demo_arm_safety",
@@ -601,72 +2680,94 @@
    },
    {
     "path": "formamech_demo_arm_safety/setup.py",
-    "sha256": "81297396bc67591a517ed3120666d7f4c9ad7cd6af9113f7c5db391828b8d7c7"
+    "sha256": "2fb135828a736d63fdafe1da5c2e8c5868207522ad0dcc23d506d57bfc69c660"
    },
    {
     "path": "formamech_demo_arm_safety/test/test_safety_core.py",
-    "sha256": "0d861268cb82053a2017d1aa3cbad6a4163154968df7b43d46ac03226621b99d"
+    "sha256": "7e6ce9dc1a6d70621925591df03d8da567c48d802b25bb5f924086d617262f0a"
    }
   ],
   "joints": [
    {
-    "kind": "revolute",
-    "lower": -3.14159265,
-    "margin": 0.12566370600000001,
-    "max_velocity": 2.0,
+    "kind": "hinge",
+    "lower": -3.1416,
+    "margin": 0.1257,
+    "max_acceleration": 10.4575,
+    "max_velocity": 1.9,
     "name": "shoulder_pan",
-    "upper": 3.14159265
+    "upper": 3.1416
    },
    {
-    "kind": "revolute",
-    "lower": -1.74532925,
-    "margin": 0.06981317,
-    "max_velocity": 2.0,
+    "kind": "hinge",
+    "lower": -1.7453,
+    "margin": 0.0698,
+    "max_acceleration": 5.215,
+    "max_velocity": 1.9,
     "name": "shoulder_lift",
-    "upper": 1.74532925
+    "upper": 1.7453
    },
    {
-    "kind": "revolute",
-    "lower": -2.61799388,
-    "margin": 0.10471975520000001,
-    "max_velocity": 2.5,
+    "kind": "hinge",
+    "lower": -2.618,
+    "margin": 0.1047,
+    "max_acceleration": 8.4424,
+    "max_velocity": 2.375,
     "name": "elbow",
-    "upper": 2.61799388
+    "upper": 2.618
    },
    {
-    "kind": "revolute",
-    "lower": -3.14159265,
-    "margin": 0.12566370600000001,
-    "max_velocity": 3.0,
+    "kind": "hinge",
+    "lower": -3.1416,
+    "margin": 0.1257,
+    "max_acceleration": 26.9579,
+    "max_velocity": 2.85,
     "name": "wrist_1",
-    "upper": 3.14159265
+    "upper": 3.1416
    },
    {
-    "kind": "revolute",
-    "lower": -2.0943951,
-    "margin": 0.083775804,
-    "max_velocity": 3.0,
+    "kind": "hinge",
+    "lower": -2.0944,
+    "margin": 0.0838,
+    "max_acceleration": 50,
+    "max_velocity": 2.85,
     "name": "wrist_2",
-    "upper": 2.0943951
+    "upper": 2.0944
    },
    {
-    "kind": "revolute",
-    "lower": -3.14159265,
-    "margin": 0.12566370600000001,
-    "max_velocity": 3.0,
+    "kind": "hinge",
+    "lower": -3.1416,
+    "margin": 0.1257,
+    "max_acceleration": 50,
+    "max_velocity": 2.85,
     "name": "wrist_3",
-    "upper": 3.14159265
+    "upper": 3.1416
    }
   ],
-  "manifest_sha256": "9959c234730a188f4ee6e0e58d0dd2ae1d22c7bdcdb6c39dac810f9ccf30c5b1",
-  "model_sha256": "40fc6aa974c0400fdfc744051aad513cefec84761f652364f27eca0676f77ae6",
+  "keeps": [
+   "joint position, speed and acceleration limits",
+   "clear of a floor at 150 mm",
+   "clear of a sphere of 90 mm radius"
+  ],
+  "manifest_sha256": "8c9a2e54b126ecfbcffddea1b55f6e8241630d12f3b585b5fe43d10307ab6a81",
+  "model_sha256": "5f18290f530e10f897d081037e3617f9697545bebc092e0491ba61fdf43c64ac",
   "node_name": "formamech_demo_arm_safety",
   "output_dir": "exports/ros2",
   "package": "formamech_demo_arm_safety",
   "robot": "formamech_demo_arm",
-  "schema": "formamech.ros2-safety-package-v1",
-  "scope": "Generated ROS 2 code that enforces the robot model's joint position and velocity limits with a watchdog. Not a certified safety function; it was not run on ROS here, only its guard logic was tested.",
+  "schema": "formamech.ros2-safety-package-v2",
+  "scope": "Generated ROS 2 code with the command filter of FormaMech. It sends no joint target from which the robot model could not stop clear of what the guard file names. Not a certified safety function; the node was not run on ROS here, the filter in it was run in simulation with this guard file.",
   "source": "robots/formamech_demo_arm.robot.json",
+  "tested_in": {
+   "acted": true,
+   "capability": "control.robot_mpc_track",
+   "clear": true,
+   "closest_mm": 11.3844,
+   "payload_range_kg": [
+    0,
+    4
+   ],
+   "run_s": 1.86
+  },
   "topics": {
    "command_in": "/controller/nominal_cmd",
    "command_out": "/controller/safe_cmd",
