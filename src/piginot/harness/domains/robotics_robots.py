@@ -324,6 +324,7 @@ def _draw_mounted_part(
 
     rel = visual_file_for(str(doc["robot_file"]))
     path = ctx.resolve_path(rel)
+    ctx.record_input(path)
     try:
         current = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -354,6 +355,7 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
         from piginot.robotics.robot_import import (
             load_builtin_robot,
             load_robot_file,
+            robot_mesh_files,
             summary_document,
         )
         from piginot.robotics.robot_runs import robot_drawing
@@ -372,10 +374,15 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 raise FileNotFoundError(
                     f"robot file {raw_path!r} not found in the project; upload it first"
                 )
+            fixed = bool(args.get("fix_floating_base", False))
+            for mesh_file in robot_mesh_files(
+                src, ctx.workspace_root, fix_floating_base=fixed
+            ):
+                ctx.record_input(mesh_file)
             model = load_robot_file(
                 src,
                 source_path=ctx.relative_path(src),
-                fix_floating_base=bool(args.get("fix_floating_base", False)),
+                fix_floating_base=fixed,
                 mesh_root=ctx.workspace_root,
             )
         else:

@@ -963,6 +963,27 @@ def load_robot_file(
     return model
 
 
+def robot_mesh_files(
+    path: Path, mesh_root: Path, *, fix_floating_base: bool = False
+) -> list[Path]:
+    """The mesh files a robot file names for its shapes that are there, inside ``mesh_root``."""
+    from piginot.robotics.collision import find_mesh
+
+    if path.stat().st_size > MAX_ROBOT_FILE_BYTES:
+        return []
+    model = parse_robot(
+        path.read_bytes(), source_path=path.name, fix_floating_base=fix_floating_base
+    )
+    names = {
+        g.mesh_file
+        for lk in model.links
+        for g in (*lk.geometry, *lk.collision)
+        if g.kind == "mesh"
+    }
+    found = (find_mesh(n, path.resolve().parent, mesh_root) for n in sorted(names))
+    return list(dict.fromkeys(f for f in found if f is not None))
+
+
 def builtin_robot_path(name: str) -> Path:
     """The file of a robot that ships with FormaMech (see :data:`BUILTIN_ROBOTS`)."""
     if name not in BUILTIN_ROBOTS:
@@ -1035,5 +1056,6 @@ __all__ = (
     "parse_mjcf",
     "parse_robot",
     "parse_urdf",
+    "robot_mesh_files",
     "summary_document",
 )

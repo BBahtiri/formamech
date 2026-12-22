@@ -498,6 +498,17 @@ def inspect_parametric_3d_bundle(bundle_dir: Path | str) -> dict[str, Any]:
     }
 
 
+def retrained_from(bundle_dir: Path | str) -> dict[str, Any] | None:
+    """The base bundle a bundle's manifest names, or ``None`` when it was trained afresh."""
+    manifest_path = Path(bundle_dir) / PARAMETRIC_3D_MANIFEST_NAME
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    origin = manifest.get("retrained_from") if isinstance(manifest, dict) else None
+    return dict(origin) if isinstance(origin, dict) else None
+
+
 def read_lineage(
     bundle_dir: Path | str,
     *,
@@ -516,13 +527,8 @@ def read_lineage(
     from piginot.training.parametric_3d_engine import load_parametric_3d_bundle
     from piginot.training.parametric_3d_red_team import RedTeamLineage
 
-    manifest_path = Path(bundle_dir) / PARAMETRIC_3D_MANIFEST_NAME
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    origin = manifest.get("retrained_from") if isinstance(manifest, dict) else None
-    if not isinstance(origin, dict):
+    origin = retrained_from(bundle_dir)
+    if origin is None:
         return None
     base_hash = str(origin.get("bundle_hash", ""))
     rel = str(origin.get("bundle_dir", ""))
@@ -585,6 +591,7 @@ __all__ = (
     "read_qualification",
     "read_red_team",
     "red_team_summary",
+    "retrained_from",
     "verified_claim_level",
     "write_discretization_check",
     "write_qualification",

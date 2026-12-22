@@ -307,12 +307,33 @@ const nodesOf = (ix: LineageIndex, ids: Iterable<string>, focus: string) => {
   };
 };
 
+/**
+ * A version that each run on the trail that read it replaced itself, such as the loads a saved brief was written
+ * into. What came later rests on what the run wrote, not on this copy, so it being replaced says nothing.
+ */
+function updatedOnTheWay(ix: LineageIndex, f: FileNode, trail: ReadonlySet<string>): boolean {
+  const readers = f.usedBy.filter((id) => trail.has(id));
+  const replaced = (id: string) => {
+    const run = ix.nodes.get(id);
+    return (
+      run?.type === "run" &&
+      run.wrote.some((w) => {
+        const next = ix.nodes.get(w);
+        return next?.type === "file" && next.id !== f.id && next.paths.some((p) => f.paths.includes(p));
+      })
+    );
+  };
+  return readers.length > 0 && readers.every(replaced);
+}
+
 export interface Origin {
   runs: RunNode[];
   /** Every file version on the way back, without the traced one. */
   files: FileNode[];
-  /** Of those, the ones whose bytes are no longer the copy in the project. */
+  /** Of those, the ones whose bytes are no longer the copy in the project, though a step on the trail relied on them. */
   outdated: FileNode[];
+  /** Of those, earlier copies that the step that read them updated itself. */
+  updated: FileNode[];
   /** Of those, the ones that could not be compared with the copy in the project (too large, or not listed). */
   notCompared: FileNode[];
   /** Of those, the ones no recorded run wrote: imported, edited outside FormaMech, or from before file hashes. */
@@ -324,10 +345,14 @@ export interface Origin {
 /** What a person should know before relying on a file, from everything it was made from (never cut short). */
 export function originOf(ix: LineageIndex, focus: string): Origin {
   const { files, runs } = nodesOf(ix, walk(ix, focus, earlier).keys(), focus);
+  const trail = new Set(runs.map((r) => r.id));
+  const gone = files.filter((f) => f.disk === "replaced" || f.disk === "changed_outside" || f.disk === "missing");
+  const updated = gone.filter((f) => f.disk === "replaced" && updatedOnTheWay(ix, f, trail));
   return {
     runs,
     files,
-    outdated: files.filter((f) => f.disk === "replaced" || f.disk === "changed_outside" || f.disk === "missing"),
+    outdated: gone.filter((f) => !updated.includes(f)),
+    updated,
     notCompared: files.filter((f) => f.disk === "unknown"),
     noOrigin: files.filter((f) => f.madeBy === null),
     openEnded: runs.filter((r) => r.inputsDeclared === false || (r.inputsDeclared === null && r.used.length === 0)),

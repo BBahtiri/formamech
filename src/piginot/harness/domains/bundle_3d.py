@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
+from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.reference_solver import resolve_for_call
 from piginot.harness.registry import CapabilityRegistry
@@ -53,6 +54,24 @@ def _retrain_designs(
             fresh.append(d)
     room = max(0, _MAX_EXTRA_DESIGNS - len(earlier))
     return fresh[:room], max(0, len(fresh) - room)
+
+
+def _record_base_bundle(ctx: HarnessContext, bundle_dir: Path) -> None:
+    """Note the bundle this one was retrained from, and its red-team report, as inputs.
+
+    Only the bundle's own manifest names them (see ``read_lineage``).
+    """
+    from piginot.training.parametric_3d_bundle_info import retrained_from
+
+    origin = retrained_from(bundle_dir)
+    if origin is None:
+        return
+    try:
+        base = ctx.resolve_path(str(origin.get("bundle_dir", "")))
+    except (ValueError, PermissionError):
+        return  # Outside the project: read_lineage does not read it either.
+    ctx.record_input(base / "bundle.json", ArtifactKind.SURROGATE_BUNDLE_3D)
+    ctx.record_input(base / "red_team.json", ArtifactKind.RED_TEAM_REPORT)
 
 
 def _discretization_solves(_ctx: Any, args: Mapping[str, Any]) -> int:
@@ -519,6 +538,7 @@ def register_bundle_3d_capabilities(reg: CapabilityRegistry) -> None:
         # An earlier report for this bundle is carried forward, so searching again
         # never lifts a fence; one that fails its checks refuses the search.
         previous, _ = read_red_team(bdir, bundle_hash=bundle.bundle_hash)
+        _record_base_bundle(ctx, bdir)
         report = red_team_parametric_3d(
             bundle,
             config=config,

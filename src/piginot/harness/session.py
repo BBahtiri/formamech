@@ -55,6 +55,7 @@ from piginot.mcp_server import ResourceLimitError, SandboxViolationError
 from piginot.reference_solvers import ReferenceSolverUnavailableError
 
 if TYPE_CHECKING:
+    from piginot.harness.artifacts import ArtifactKind
     from piginot.harness.robot_status import ProjectView
 
 _GENESIS_SHA = "0" * 64
@@ -66,6 +67,14 @@ def _utc_now() -> str:
 
 def _sha256_doc(doc: object) -> str:
     return hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
+
+
+def _with_recorded(
+    declared: Sequence[dict[str, Any]], recorded: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The declared inputs of a run, then those it reported while it ran."""
+    named = {str(r["path"]) for r in declared}
+    return [*declared, *(r for r in recorded if str(r["path"]) not in named)]
 
 
 #: Where each successful result is kept, under the session directory.
@@ -313,6 +322,7 @@ class HarnessContext:
         self._emitted_artifacts: list[str] = []
         self._receipt_sha256: str | None = None
         self._resolved_arguments: dict[str, Any] = {}
+        self._recorded_inputs: dict[str, dict[str, Any]] = {}
 
     @property
     def workspace_root(self) -> Path:
@@ -408,6 +418,34 @@ class HarnessContext:
     def consume_training_epochs(self, epochs: int) -> None:
         self.require_training_epochs(epochs)
         self._harness.training_epochs_used += epochs
+
+    def record_input(self, path: Path | str, kind: ArtifactKind | None = None) -> str:
+        """Note a project file the call reads that no argument or declaration names.
+
+        For a file found while the call runs, such as the base bundle a retrained
+        bundle's manifest points at. Call it before reading the file: the ledger
+        entry keeps the hash of the bytes as they are now, with those of the files
+        that belong to it.
+        """
+        from piginot.harness.artifacts import companion_files
+
+        rel = self.relative_path(self.resolve_path(path))
+        name = None if kind is None else kind.value
+        new = [
+            (p, k)
+            for p, k in (
+                (rel, name),
+                *((c, None) for c in companion_files(self.workspace_root, rel, name)),
+            )
+            if p not in self._recorded_inputs
+        ]
+        for row in hash_project_paths(self.workspace_root, new):
+            self._recorded_inputs[str(row["path"])] = row
+        return rel
+
+    @property
+    def recorded_inputs(self) -> tuple[dict[str, Any], ...]:
+        return tuple(self._recorded_inputs.values())
 
     def record_artifact(self, path: Path | str) -> str:
         resolved = self.resolve_path(path)
@@ -1161,7 +1199,9 @@ class FormaMechAgentHarness:
             used_files = hash_project_paths(self.workspace_root, declared_in)
             outputs_before = {
                 str(r["path"]): r.get("sha256")
-                for r in hash_project_paths(self.workspace_root, declared_out)
+                for r in hash_project_paths(
+                    self.workspace_root, self._with_companions(declared_out)
+                )
             }
             result = dict(
                 self.circuit_breaker.execute_guarded(
@@ -1193,7 +1233,7 @@ class FormaMechAgentHarness:
                 wall_time_s=dt,
                 resolved_arguments=ctx.resolved_arguments,
                 result_sha256=self._store_result(result),
-                used_files=used_files,
+                used_files=_with_recorded(used_files, ctx.recorded_inputs),
                 generated_files=self._generated_files(
                     ctx.emitted_artifacts, declared_out, outputs_before
                 ),
@@ -1233,7 +1273,11 @@ class FormaMechAgentHarness:
                 artifact_paths=ctx.emitted_artifacts,
                 wall_time_s=dt,
                 resolved_arguments=ctx.resolved_arguments,
-                used_files=used_files,
+                used_files=(
+                    None
+                    if used_files is None
+                    else _with_recorded(used_files, ctx.recorded_inputs)
+                ),
                 generated_files=(
                     None
                     if used_files is None
@@ -1270,6 +1314,7 @@ class FormaMechAgentHarness:
         self, spec: CapabilitySpec, args: Mapping[str, Any]
     ) -> tuple[list[tuple[str, str | None]], list[tuple[str, str | None]]]:
         """Project paths a call reads and may write, from its declarations."""
+        from piginot.harness.artifacts import companion_files
         from piginot.harness.plan import check_step
 
         report = check_step(
@@ -1281,17 +1326,37 @@ class FormaMechAgentHarness:
         )
         if report is None:
             return [], []
+        rows = [r for r in (*report["needs"], *report["also_reads"]) if r.get("path")]
         reads: list[tuple[str, str | None]] = [
             (str(r["path"]), str(r["kind"]))
-            for r in report["needs"]
-            if r.get("path") and r.get("status") in ("present", "stale")
+            for r in rows
+            if r.get("status") in ("present", "stale")
+        ]
+        # A part whose preview is gone still has its mesh, and the call reads that.
+        reads += [
+            (file, None)
+            for r in rows
+            if r.get("status") == "missing"
+            for file in companion_files(self.workspace_root, r["path"], r["kind"])
         ]
         writes: list[tuple[str, str | None]] = [
             (str(r["path"]), str(r["kind"]))
             for r in report["produces"]
             if r.get("path")
         ]
-        return reads, writes
+        return self._with_companions(reads), writes
+
+    def _with_companions(
+        self, files: Sequence[tuple[str, str | None]]
+    ) -> list[tuple[str, str | None]]:
+        """``files`` and the files that belong to them (a mesh beside its preview)."""
+        from piginot.harness.artifacts import companion_files
+
+        named = {p for p, _ in files}
+        extra = (
+            c for p, k in files for c in companion_files(self.workspace_root, p, k)
+        )
+        return [*files, *((c, None) for c in dict.fromkeys(extra) if c not in named)]
 
     def _generated_files(
         self,
@@ -1301,9 +1366,11 @@ class FormaMechAgentHarness:
     ) -> list[dict[str, Any]]:
         """Files the call wrote: those it recorded, and declared outputs that changed."""
         kinds = dict(declared_out)
+        # Which files belong to an output is read again: the run may have changed it.
+        written = self._with_companions(declared_out)
         rows = hash_project_paths(
             self.workspace_root,
-            [*((p, kinds.get(p)) for p in emitted), *declared_out],
+            [*((p, kinds.get(p)) for p in emitted), *written],
         )
         recorded = set(emitted)
         changed = {str(r["path"]) for r in changed_rows(before, rows)}
@@ -1403,7 +1470,10 @@ class FormaMechAgentHarness:
             name
             for name, need in consumers_of(self.registry, made)
             if name != spec.name
-            and all(n.kind in have or n.optional or n.when is not None for n in need)
+            and all(
+                n.kind in have or n.optional or n.side_input or n.when is not None
+                for n in need
+            )
         )
 
     @staticmethod

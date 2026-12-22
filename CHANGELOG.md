@@ -6,6 +6,16 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed (every run names the files it read)
+
+- **All 124 built-in capabilities declare the project files they read and write.** 70 declared nothing, so the provenance graph marked most trails as possibly incomplete. Most of the other 54 left files out while the graph showed their trails as complete: the mesh beside the part's preview, the loads and supports, a bundle's weights and its qualification and red-team reports, the design brief a sensor or contact check falls back on, the last FEM result a solve starts from.
+- **`used_files` follows the file a call really opened.** Adopting a bushing design, exporting its material card, simulating a joint log and the motor-heat steps read the file the session, the plan or the log points at; the ledger named the usual place instead.
+- **`HarnessContext.record_input`** for a file that only another file names: the base bundle of a retrained one, a STEP file listed for ranking, a robot's mesh files, the readings of each calibration case. It is hashed before it is read.
+- **Files a call uses when they are there** (`side_input`) are listed in dry runs and plan checks as `also_reads` and never block a step. The Workbench shows them on a dry run. After `design.adopt_candidate_3d`, a plan goes on with the workspace the candidate was taken into.
+- **"Inputs changed since" looks at who read the old copy.** A copy that the step reading it updated itself (saving a brief writes into the loads and supports) no longer counts as changed; one that a step relied on and something else replaced still does. The robot page names a changed part once, not once more for its mesh.
+- **The test suite checks it.** Every capability call in the tests is watched, and a test fails when a call opens a project file that its ledger entry does not name (`tests/read_guard.py`). Files opened by native code are not seen.
+- Runs recorded before this keep the shorter list they were recorded with; run a step again for a complete trail.
+
 ### Added (did the contact slip or jam?)
 
 - **`robotics.contact_log_check` reads a contact-force log from a robot test or a simulator.** New module `piginot.robotics.contact_log`: slip where the sideways force stays at the friction limit, or at the limit of your own soft fingertip, with how hard to press instead; a jam where the loaded tool stands while its command moves on. `robotics.import_wrench_trace` used to end in a plot and now leads here.

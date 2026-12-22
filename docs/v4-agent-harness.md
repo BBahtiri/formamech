@@ -57,7 +57,13 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   files it read (`used_files`, hashed before it ran) and wrote (`generated_files`,
   after it ran; a folder is hashed as the sorted list of its files), and whether
   the capability declares what it reads (`inputs_declared`: when false, an empty
-  `used_files` does not mean the run read nothing). Entries
+  `used_files` does not mean the run read nothing). Every built-in capability
+  does; a plugin's that does not is marked in the graph as a trail that may be
+  incomplete. `used_files` names every project file the call opened: the ones it
+  needs, the ones it also reads when they are there (the last FEM result as a
+  starting guess, an earlier report it replaces), the files that belong to them (a
+  mesh beside its preview, a bundle's weights) and the ones only another file names
+  (the base bundle of a retrained one). Entries
   written before this have no such fields and still verify. `governance.export_lineage`
   (also `GET /api/v1/ledger/lineage`) reads the session ledger and the serving and
   sign-off ledgers (`audit-ledger.jsonl`, `hitl-audit-ledger.jsonl`) and writes a
@@ -69,14 +75,14 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   file it says whether the file on disk is the version the ledger last recorded,
   an older one, or one no run wrote. It shows which bytes a run, receipt or
   sign-off refers to, not that they are right.
-* **Declared inputs and outputs, and a plan check:** the capabilities of the main
-  chains (geometry, brief, contract, part check and closure, ranking and adoption,
-  3D FEM, sensors, bushing, the 3D surrogate and [your robot](bring-your-own-robot.md))
-  declare which project files they
-  read and write (`artifacts` in `discover.describe`). Three things use it:
+* **Declared inputs and outputs, and a plan check:** every built-in capability
+  declares which project files it reads and writes (`artifacts` in
+  `discover.describe`; empty lists say it uses none). Four things use it:
+  * the ledger entry of each run, and with it the lineage above;
   * a dry run lists the step's inputs (`result.inputs`) with `present`, `stale`
     (made for an older part) or `missing`, and names the capability that makes
-    each missing one;
+    each missing one. `also_reads` lists files it uses when they are there; they
+    never block it;
   * `discover.check_plan` (also `POST /api/v1/plan/check` in the Workbench API)
     checks a list of steps in order, counting files the earlier steps will write,
     and adds up the FEM solves against the budget. It returns `READY`, `BLOCKED`
@@ -88,6 +94,12 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   The Workbench shows the check on Certify (*Before you run*) and on every dry
   run. It checks that files exist and match the current part, not that their
   contents are right.
+
+  A new capability gets its entry in `piginot.harness.artifacts` (a plugin sets
+  `needs` and `produces` on its `CapabilitySpec`), and calls
+  `ctx.record_input(path)` before it reads a file that only another file names. The
+  test suite watches every call it makes (`tests/read_guard.py`) and fails when one
+  opens a project file its ledger entry does not name.
 
 ## 2. Live Solver Oracles, CAD Connectors & Production Serving API (`V4-1`)
 

@@ -99,6 +99,8 @@ export interface PlanStepReport {
   workspace_dir?: string;
   argument_error?: string;
   needs?: PlanNeed[];
+  /** Files the step also reads because they are there; they never block it. */
+  also_reads?: PlanNeed[];
   produces?: PlanOutput[];
   estimated_fem_solves?: number;
   estimate_basis?: string;
@@ -122,6 +124,7 @@ export interface StepInputs {
   ready: boolean;
   workspace_dir: string | null;
   needs: PlanNeed[];
+  also_reads?: PlanNeed[];
   produces: PlanOutput[];
   problems: string[];
 }

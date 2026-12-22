@@ -769,6 +769,7 @@ def register_drive_capabilities(reg: CapabilityRegistry) -> None:
         if truth_rel:
             truth_path = ctx.resolve_path(str(truth_rel))
             if truth_path.is_file():
+                ctx.record_input(truth_path)
                 out["known_answer"] = {
                     "drives_file": truth_rel,
                     "joints": _known_answer(

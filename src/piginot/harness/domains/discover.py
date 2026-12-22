@@ -182,9 +182,12 @@ def _register_discover_capabilities(reg: CapabilityRegistry) -> None:
     )
 
     def _check_plan(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-        return ctx.harness.check_plan(list(args["steps"]))
+        report = ctx.harness.check_plan(list(args["steps"]))
+        for rel in files_looked_into(report):
+            ctx.record_input(rel)
+        return report
 
-    from piginot.harness.plan import MAX_PLAN_STEPS
+    from piginot.harness.plan import MAX_PLAN_STEPS, files_looked_into
 
     reg.register(
         CapabilitySpec(
