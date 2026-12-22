@@ -51,7 +51,11 @@ from piginot.fem.backend_3d import (
     compute_3d_element_hotspots,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.physics import consistent_tangent, energy_density, first_piola
 
@@ -531,6 +535,7 @@ def solve_3d_follower_pressure(
     for dof in target_dirichlet:
         constrained[dof] = True
     free_dofs = np.nonzero(~constrained)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free_dofs)
 
     def _assemble_internal(
         u_vec: FloatArray,
@@ -656,6 +661,7 @@ def solve_3d_follower_pressure(
                 -res_free,
                 config=lin_cfg,
                 is_symmetric=False,
+                unknowns=unknowns,
             )
             if not lin_rep.converged:
                 return failed_result(

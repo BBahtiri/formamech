@@ -24,6 +24,7 @@ from piginot.harness.convergence import (
     unsolved_outcome,
 )
 from piginot.harness.registry import CapabilityRegistry
+from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 from piginot.workbench_api.measurements import measure_costs
 from piginot.workbench_api.runs import list_runs
 
@@ -41,6 +42,7 @@ LINEAR = {
 NONLINEAR = {
     "fem.solve_3d_solid",
     "fem.solve_follower_pressure_3d",
+    "fem.solve_post_buckling_3d",
     "fem.solve_sdf_contact_3d",
     "fem.solve_snap_3d",
     "fem.solve_tendon_continuum_3d",
@@ -53,15 +55,36 @@ NONLINEAR = {
 }
 READS_THE_PART = {
     "fem.solve_3d_solid",
+    "fem.solve_post_buckling_3d",
     "multiphysics.solve_cyclic_self_heating_3d",
     "multiphysics.solve_thermo_mechanical_3d",
 }
+
+# Of those, the ones that need a load. The sample part is pulled by a set displacement.
+NEEDS_A_LOAD = {"fem.solve_post_buckling_3d"}
 
 
 def _harness(root: Path, **budget: Any) -> FormaMechAgentHarness:
     return FormaMechAgentHarness(
         root, budget=HarnessBudget(**{"max_fem_solves": 50, **budget})
     )
+
+
+def _load_the_pulled_face(harness: FormaMechAgentHarness, folder: str) -> None:
+    """A brief that clamps the held face of the sample part and pushes on the pulled one."""
+    state = Workbench3DWorkspace(harness.workspace_root / folder).load_state()
+    assert state is not None
+    face = {a["kind"]: a["face_tag"] for a in state["assignments"]}
+    brief = {
+        "workspace_dir": folder,
+        "material": {"preset": "steel-s355"},
+        "faces": [
+            {"face_tag": face["fixed"], "role": "clamped"},
+            {"face_tag": face["dirichlet"], "role": "loaded", "pressure_mpa": 1.0},
+        ],
+    }
+    env = harness.invoke("cad.set_design_brief_3d", brief)
+    assert env.ok, env.error_message
 
 
 def test_every_solve_capability_is_known_to_iterate_or_not(tmp_path: Path) -> None:
@@ -83,6 +106,8 @@ def test_a_call_with_the_defaults_converges_and_says_so(
     if capability in READS_THE_PART:
         part = {"workspace_dir": "study_3d", "template": "box", "mesh_size_mm": 9.0}
         assert harness.invoke("cad.generate_sample_3d", part).ok
+    if capability in NEEDS_A_LOAD:
+        _load_the_pulled_face(harness, "study_3d")
     env = harness.invoke(capability, {})
     assert env.ok, env.error_message
     assert env.error_code is None, env.error_message

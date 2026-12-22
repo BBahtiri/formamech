@@ -8,6 +8,7 @@ import { humanize } from "./run";
 export const ANALYSIS_TITLES: Record<string, string> = {
   "fem.solve_3d_solid": "Static stress, 3D solid",
   "fem.solve_linear_buckling_3d": "Linear buckling",
+  "fem.solve_post_buckling_3d": "Buckling and snap-through",
   "fem.solve_shell_plate_3d": "Shell and plate bending",
   "fem.solve_timoshenko_beam_3d": "Beam",
   "fem.solve_sdf_contact_3d": "Contact",

@@ -1,16 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Suspense, lazy, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
-import type { FieldSet, PreviewMesh } from "../api/types";
 import { Button, Card, EmptyState, EpistemicBanner, ReceiptChip, Spinner, Stat, StatusBadge, type Tone } from "../kit";
 import { inWorkspace } from "../lib/faceRoles";
 import { refreshProjectViews, useProject } from "../lib/queries";
 import { formatNumber } from "../lib/run";
 import { CapabilityTool } from "./CapabilityTool";
+import { PartFields } from "./PartFields";
 import { SensorLogReplay } from "./SensorLogReplay";
-
-const Viewer3D = lazy(() => import("./Viewer3D"));
 
 export type TwinVerdict = "IDENTIFIED" | "AMBIGUOUS" | "REFUSED";
 
@@ -169,30 +167,14 @@ function unloadedText(u: UnloadedFace): string {
 }
 
 function TwinFields({ doc }: { doc: SensorTwinResultDoc }) {
-  const ws = doc.workspace_dir;
-  const preview = useQuery({
-    queryKey: ["preview-mesh", ws],
-    queryFn: () => api.artifactJson<PreviewMesh>(inWorkspace(ws ?? ".", "geometry_3d/preview_3d.json")),
-    enabled: ws !== undefined && doc.fields_npz !== undefined,
-  });
-  const fields = useQuery<FieldSet>({
-    queryKey: ["fields", doc.fields_npz, doc.receipt_sha256],
-    queryFn: () => api.fields(doc.fields_npz as string),
-    enabled: doc.fields_npz !== undefined,
-    retry: false,
-  });
-  if (!doc.fields_npz) return null;
-  if (preview.isLoading || fields.isLoading) return <Spinner />;
-  if (!preview.data || !fields.data) return null;
+  if (doc.workspace_dir === undefined || doc.fields_npz === undefined) return null;
   return (
     <div className="stack" style={{ gap: 6 }}>
       <p className="muted" style={{ margin: 0 }}>
         Pick the field to draw: the stress the readings imply, its spread, or how much the readings fix it at each point
         (1 = fixed by the data, 0 = only the prior).
       </p>
-      <Suspense fallback={<Spinner />}>
-        <Viewer3D mesh={preview.data} fieldSet={fields.data} height={380} />
-      </Suspense>
+      <PartFields workspace={doc.workspace_dir} file={doc.fields_npz} version={doc.receipt_sha256} />
     </div>
   );
 }

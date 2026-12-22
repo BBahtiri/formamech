@@ -60,7 +60,11 @@ from piginot.fem.backend_3d import (
     assemble_surface_tractions_3d,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.geometry.assembly_3d import AssemblyMesh3D
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.physics import consistent_tangent, energy_density, first_piola
@@ -1038,6 +1042,7 @@ def solve_ipc_deformable_contact_3d(
     if fixed_dofs.size:
         fixed_mask[fixed_dofs] = True
     free_dofs = np.where(~fixed_mask)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free_dofs)
 
     f_ext_full = (
         assemble_surface_tractions_3d(mesh, traction_bcs).reshape(-1)
@@ -1224,6 +1229,7 @@ def solve_ipc_deformable_contact_3d(
                 -res_free,
                 config=cfg.linear_solver,
                 is_symmetric=True,
+                unknowns=unknowns,
             )
             if not lrep.converged or not np.all(np.isfinite(du_free)):
                 failure = f"linear_solve_failed_step_{step_idx}:{lrep.reason}"

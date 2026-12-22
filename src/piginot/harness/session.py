@@ -1606,6 +1606,11 @@ class FormaMechAgentHarness:
                 "export.vtu_or_glb_3d",
                 "governance.verify_session_ledger",
             ),
+            "fem.solve_post_buckling_3d": (
+                "export.vtu_or_glb_3d",
+                "fem.solve_3d_solid",
+                "certify.check_part_3d",
+            ),
             "fem.solve_snap_3d": (
                 "export.vtu_or_glb_3d",
                 "governance.verify_session_ledger",

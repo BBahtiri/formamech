@@ -22,14 +22,22 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import partial
 from typing import Any, Final
 
 import numpy as np
 import torch
 from numpy.typing import NDArray
 from scipy.linalg import eigh  # type: ignore[import-untyped]
-from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
-from scipy.sparse.linalg import eigsh  # type: ignore[import-untyped]
+from scipy.sparse import (  # type: ignore[import-untyped]
+    coo_matrix,
+    csr_matrix,
+    identity,
+)
+from scipy.sparse.linalg import (  # type: ignore[import-untyped]
+    LinearOperator,
+    eigsh,
+)
 
 from piginot.contracts import MaterialSpec
 from piginot.contracts.convergence import (
@@ -52,9 +60,16 @@ from piginot.fem.backend_3d import (
     face_node_indices_3d,
 )
 from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    FactoredTangent,
     LinearSolverConfig,
-    LinearSolverMethod,
-    solve_linear_system,
+    SingularTangentError,
+)
+from piginot.fem.tangent_assembly_3d import (
+    TangentPattern3D,
+    assemble_hyperelastic_3d,
+    rounding_of_internal_forces,
+    typical_element_size,
 )
 from piginot.fem.thermo_mechanical_3d import duffy_tet_quadrature
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
@@ -151,8 +166,12 @@ class Buckling3DResult:
         }
 
 
-class _InadmissibleDeformationError(RuntimeError):
+class InadmissibleDeformationError(RuntimeError):
     """Internal signal for det(F) <= 0 during continuation so Riks can cut back ds."""
+
+
+class NoBucklingModeError(ValueError):
+    """No load of this direction makes the part unstable."""
 
 
 def _precompute_kg_quadrature(
@@ -235,6 +254,24 @@ def _assemble_3d_geometric_stiffness(
     return (0.5 * (k_g + k_g.T)).tocsr()
 
 
+def free_dofs_of_fixed_supports(
+    mesh: CanonicalMesh3D, dirichlet_bcs: Sequence[DirichletBC3D], *, caller: str
+) -> NDArray[np.intp]:
+    """The unknowns a set of supports leaves; a support that moves is refused."""
+    comp_idx = {"x": 0, "y": 1, "z": 2}
+    constrained = np.zeros(3 * len(mesh.nodes), dtype=bool)
+    for bc in dirichlet_bcs:
+        if any(abs(float(val)) > 1.0e-15 for val in bc.values_mm):
+            raise ValueError(
+                f"{caller} requires homogeneous (zero) Dirichlet BCs; "
+                f"got non-zero values_mm={bc.values_mm!r} on {bc.name!r}"
+            )
+        nids = np.asarray(face_node_indices_3d(mesh, bc.face_tags), dtype=np.int64)
+        for comp in bc.components:
+            constrained[3 * nids + comp_idx[comp]] = True
+    return np.nonzero(~constrained)[0]
+
+
 def solve_3d_linear_buckling(
     mesh: CanonicalMesh3D,
     material: MaterialSpec,
@@ -255,10 +292,11 @@ def solve_3d_linear_buckling(
     n_dofs = 3 * n_nodes
 
     helper = TorchFemBackend3D()
-    cells, d_phys, w_vol, _, rows, cols = helper._precompute_geometry(mesh)
+    cells, d_phys, w_vol, _ = helper._element_geometry(mesh)
+    pattern = TangentPattern3D.from_cells(cells, n_nodes)
     u_zero = np.zeros(n_dofs, dtype=np.float64)
-    _, k_mat, _, _, _, _ = helper._assemble(
-        u_zero, cells, d_phys, w_vol, rows, cols, material, n_dofs
+    _, k_mat, _, _, _, _ = assemble_hyperelastic_3d(
+        u_zero, cells, d_phys, w_vol, pattern, material
     )
     k0 = (0.5 * (k_mat + k_mat.T)).tocsr()
 
@@ -273,34 +311,22 @@ def solve_3d_linear_buckling(
     if float(np.linalg.norm(f_ref)) <= 1.0e-15:
         raise ValueError("non-zero reference load is required for buckling analysis")
 
-    comp_idx = {"x": 0, "y": 1, "z": 2}
-    constrained = np.zeros(n_dofs, dtype=bool)
-    for bc in dirichlet_bcs:
-        if any(abs(float(val)) > 1.0e-15 for val in bc.values_mm):
-            raise ValueError(
-                f"solve_3d_linear_buckling requires homogeneous (zero) Dirichlet BCs; "
-                f"got non-zero values_mm={bc.values_mm!r} on {bc.name!r}"
-            )
-        nids = face_node_indices_3d(mesh, bc.face_tags)
-        for comp in bc.components:
-            c = comp_idx[comp]
-            for nid in nids:
-                constrained[3 * nid + c] = True
-    free = np.nonzero(~constrained)[0]
+    free = free_dofs_of_fixed_supports(
+        mesh, dirichlet_bcs, caller="solve_3d_linear_buckling"
+    )
     if free.size <= num_modes:
         raise ValueError("free DOF count must exceed num_modes")
 
     k0_ff = k0[free][:, free].tocsr()
-    u_f, rep = solve_linear_system(
+    stiffness = FactoredTangent(
         k0_ff,
-        f_ref[free],
-        config=LinearSolverConfig(method=LinearSolverMethod.DIRECT),
-        is_symmetric=True,
+        unknowns=DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free),
     )
-    if not rep.converged:
-        raise RuntimeError(f"pre-buckling linear solve failed: {rep.reason}")
     u_lin = np.zeros(n_dofs, dtype=np.float64)
-    u_lin[free] = u_f
+    try:
+        u_lin[free] = stiffness.solve(f_ref[free])
+    except SingularTangentError as exc:
+        raise RuntimeError(f"pre-buckling linear solve failed: {exc}") from exc
 
     cells_kg, d_phys_kg, w_vol_kg = (
         _precompute_kg_quadrature(mesh)
@@ -321,7 +347,7 @@ def solve_3d_linear_buckling(
         mu_tol = 1.0e-12 * max_abs_mu
         pos_mask = mu_all > mu_tol
         if int(np.sum(pos_mask)) < num_modes:
-            raise ValueError(
+            raise NoBucklingModeError(
                 "fewer than num_modes positive compressive buckling modes found"
             )
         pos_idx = np.nonzero(pos_mask)[0]
@@ -335,13 +361,18 @@ def solve_3d_linear_buckling(
             neg_kg_ff,
             k=k_req,
             M=k0_ff_csc,
+            Minv=LinearOperator(
+                k0_ff_csc.shape, matvec=stiffness.solve, dtype=np.float64
+            ),
             which="LA",
+            # The default start is random, and the same part would give another hash.
+            v0=np.random.default_rng(0).standard_normal(free.size),
         )
         max_abs_mu = max(float(np.max(np.abs(mu_raw))), 1.0e-30)
         mu_tol = 1.0e-12 * max_abs_mu
         pos_idx = np.nonzero(mu_raw > mu_tol)[0]
         if pos_idx.size < num_modes:
-            raise ValueError(
+            raise NoBucklingModeError(
                 "fewer than num_modes positive compressive buckling modes found"
             )
         order = pos_idx[np.argsort(mu_raw[pos_idx])[::-1][:num_modes]]
@@ -387,6 +418,9 @@ class RiksConfig:
     min_arc_length: float = 1.0e-3
     max_arc_length: float = 2.0
     normalize_load_scale: bool = False
+    # Sizes the first step by the load instead of ``arc_length``, whose unit depends on
+    # the mesh and on how far the part moves.
+    first_load_factor: float | None = None
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.arc_length) or self.arc_length <= 0.0:
@@ -408,6 +442,10 @@ class RiksConfig:
             or self.max_arc_length < self.min_arc_length
         ):
             raise ValueError("max_arc_length must be finite and >= min_arc_length")
+        if self.first_load_factor is not None and not (
+            math.isfinite(self.first_load_factor) and self.first_load_factor > 0.0
+        ):
+            raise ValueError("first_load_factor must be finite and positive")
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,7 +470,8 @@ class RiksContinuationResult:
     peak_load_factor: float
     steps: tuple[RiksStepRecord, ...]
     final_displacement: FloatArray
-    displacement_history: FloatArray  # (S+1, n_free)
+    # (S+1, n_free), or the first and the last of them where only those were kept.
+    displacement_history: FloatArray
     load_factor_history: FloatArray  # (S+1,)
     wall_time_s: float
     # Counted along the path (accepted steps over ``max_steps``), because the load itself
@@ -458,17 +497,31 @@ class RiksContinuationResult:
 
 
 def solve_riks_continuation(
-    internal_force_and_tangent: Callable[[FloatArray], tuple[FloatArray, FloatArray]],
+    internal_force_and_tangent: Callable[
+        [FloatArray], tuple[FloatArray, FloatArray | csr_matrix]
+    ],
     *,
     n_free: int,
     f_ref: FloatArray,
     config: RiksConfig | None = None,
+    linear_solver: LinearSolverConfig | None = None,
+    unknowns: DisplacementUnknowns | None = None,
+    on_step: Callable[[RiksStepRecord, FloatArray], bool] | None = None,
+    keep_displacements: bool = True,
+    rounding: Callable[[FloatArray | csr_matrix, FloatArray], float] | None = None,
 ) -> RiksContinuationResult:
     """Crisfield spherical arc-length continuation on an arbitrary nonlinear system.
 
     Traces ``f_int(u) - lambda * f_ref = 0`` with spherical constraint::
 
         ||du||^2 + psi^2 * (d_lambda)^2 * scale^2 = ds^2
+
+    ``on_step`` is called with every solved point of the path and its displacement,
+    right after the internal force was evaluated there, and ends the path there when it
+    returns ``True``. ``keep_displacements=False`` keeps only the first and the last
+    displacement, because the history of a large mesh fills the memory. ``rounding``
+    gives the residual norm that the tangent and displacement of a state round to; a
+    step that stops improving down there is solved.
     """
     t0 = time.perf_counter()
     if type(n_free) is not int or n_free < 1:
@@ -497,17 +550,36 @@ def solve_riks_continuation(
     ds = float(cfg.arc_length)
     limit_passed = False
 
-    if cfg.normalize_load_scale:
-        _, k_init = internal_force_and_tangent(u)
+    # Newton corrects what an iterative solve leaves over, so digits beyond these only
+    # cost time. A direct solve is exact anyway.
+    lin_cfg = (
+        LinearSolverConfig(rtol=1.0e-7) if linear_solver is None else linear_solver
+    )
+
+    def _factored(matrix: FloatArray | csr_matrix) -> FactoredTangent:
+        return FactoredTangent(matrix, config=lin_cfg, unknowns=unknowns)
+
+    def _load_response(matrix: FloatArray | csr_matrix) -> FloatArray:
+        """Displacement per unit of load factor, ``K^{-1} f_ref``."""
         try:
-            du_ref0 = np.linalg.solve(k_init, f_vec)
-        except np.linalg.LinAlgError:
-            du_ref0 = np.linalg.solve(
-                k_init + 1.0e-10 * np.eye(n_free, dtype=np.float64), f_vec
-            )
+            return _factored(matrix).solve(f_vec)
+        except SingularTangentError:
+            shift = 1.0e-10 * identity(n_free, dtype=np.float64, format="csr")
+            return _factored(csr_matrix(matrix) + shift).solve(f_vec)
+
+    # The tangent at ``u``; every solved step leaves the one of its own end behind.
+    _, k_t0 = internal_force_and_tangent(u)
+    du_t = _load_response(k_t0)
+    if cfg.normalize_load_scale:
+        du_ref0 = du_t
         psi2_scale = (cfg.psi**2) * max(float(np.dot(du_ref0, du_ref0)), 1.0e-20)
     else:
         psi2_scale = (cfg.psi**2) * f_norm2
+
+    min_ds, max_ds = cfg.min_arc_length, cfg.max_arc_length
+    if cfg.first_load_factor is not None:
+        ds = cfg.first_load_factor * math.sqrt(float(np.dot(du_t, du_t)) + psi2_scale)
+        min_ds, max_ds = min(min_ds, ds / 1024.0), max(max_ds, ds)
 
     u_hist: list[FloatArray] = [u.copy()]
     lam_hist: list[float] = [lam]
@@ -521,14 +593,7 @@ def solve_riks_continuation(
     while accepted < cfg.max_steps:
         if consecutive_cutbacks == 0:
             trace.start((accepted + 1) / cfg.max_steps)
-        _, k_t0 = internal_force_and_tangent(u)
-        # Tangent predictor du_t = K_t^{-1} f_ref
-        try:
-            du_t = np.linalg.solve(k_t0, f_vec)
-        except np.linalg.LinAlgError:
-            k_reg = k_t0 + 1.0e-10 * np.eye(n_free, dtype=np.float64)
-            du_t = np.linalg.solve(k_reg, f_vec)
-
+        # Tangent predictor along du_t = K_t^{-1} f_ref
         denom_pred = math.sqrt(float(np.dot(du_t, du_t)) + psi2_scale)
         dlam_p = ds / max(denom_pred, 1.0e-15)
         du_p = dlam_p * du_t
@@ -559,7 +624,7 @@ def solve_riks_continuation(
             lam_try = lam + dlam
             try:
                 f_int, k_t = internal_force_and_tangent(u_try)
-            except _InadmissibleDeformationError as exc:
+            except InadmissibleDeformationError as exc:
                 failure = str(exc)
                 break
             r_vec = lam_try * f_vec - f_int
@@ -567,18 +632,21 @@ def solve_riks_continuation(
                 failure = "non-finite residual"
                 break
             res_denom = max(abs(lam_try) * f_norm, f_norm, 1.0e-15)
-            res_norm = float(np.linalg.norm(r_vec)) / res_denom
-            trace.residual(res_norm, cfg.tolerance)
-            if res_norm <= cfg.tolerance:
+            previous, res_norm = res_norm, float(np.linalg.norm(r_vec)) / res_denom
+            tolerance = cfg.tolerance
+            if rounding is not None and max(tolerance, 0.5 * previous) < res_norm:
+                tolerance = max(tolerance, rounding(k_t, u_try) / res_denom)
+            trace.residual(res_norm, tolerance)
+            if res_norm <= tolerance:
                 converged_step = True
                 break
 
             try:
-                sol_rf = np.linalg.solve(k_t, np.column_stack((r_vec, f_vec)))
-                du_r = sol_rf[:, 0]
-                du_f = sol_rf[:, 1]
-            except np.linalg.LinAlgError:
-                failure = "singular tangent"
+                tangent = _factored(k_t)
+                du_r = tangent.solve(r_vec)
+                du_f = tangent.solve(f_vec)
+            except SingularTangentError as exc:
+                failure = f"singular tangent ({exc})"
                 break
 
             # Crisfield spherical quadratic: a * ddlam^2 + b * ddlam + c = 0
@@ -611,7 +679,7 @@ def solve_riks_continuation(
 
         if not converged_step:
             consecutive_cutbacks += 1
-            ds_next = max(0.5 * ds, cfg.min_arc_length)
+            ds_next = max(0.5 * ds, min_ds)
             if consecutive_cutbacks <= max_cutbacks and ds_next < ds - 1.0e-12:
                 ds = ds_next
                 trace.cutback()
@@ -642,21 +710,27 @@ def solve_riks_continuation(
             state = RiksSolverState.LIMIT_POINT_PASSED
             history.append(RIKS_SOLVER_MACHINE.snapshot(state))
 
-        u_hist.append(u.copy())
+        if keep_displacements:
+            u_hist.append(u.copy())
         lam_hist.append(lam)
-        step_records.append(
-            RiksStepRecord(
-                step_index=accepted,
-                load_factor=float(lam),
-                displacement_norm=float(np.linalg.norm(u)),
-                residual_norm=float(res_norm),
-                newton_iters=iters_used,
-                arc_length_used=float(ds),
-            )
+        record = RiksStepRecord(
+            step_index=accepted,
+            load_factor=float(lam),
+            displacement_norm=float(np.linalg.norm(u)),
+            residual_norm=float(res_norm),
+            newton_iters=iters_used,
+            arc_length_used=float(ds),
         )
+        step_records.append(record)
+        if on_step is not None and on_step(record, u):
+            # The caller has what it wanted, so the path is complete with this step.
+            trace.complete()
+            break
+        if accepted < cfg.max_steps:
+            du_t = _load_response(k_t)
         # Adaptive arc-length scaling
         scale = math.sqrt(cfg.desired_iters / max(iters_used, 1))
-        ds = min(cfg.max_arc_length, max(cfg.min_arc_length, ds * scale))
+        ds = min(max_ds, max(min_ds, ds * scale))
 
     if state in (RiksSolverState.STEPPING, RiksSolverState.LIMIT_POINT_PASSED):
         final_s = RiksSolverState.CONVERGED if accepted > 0 else RiksSolverState.STALLED
@@ -664,6 +738,8 @@ def solve_riks_continuation(
         state = final_s
         history.append(RIKS_SOLVER_MACHINE.snapshot(state))
 
+    if not keep_displacements and accepted > 0:
+        u_hist.append(u.copy())
     lam_arr = np.asarray(lam_hist, dtype=np.float64)
     return RiksContinuationResult(
         state=state,
@@ -763,43 +839,37 @@ def solve_3d_riks_arc_length(
     n_nodes = len(mesh.nodes)
     n_dofs = 3 * n_nodes
     helper = TorchFemBackend3D()
-    cells, d_phys, w_vol, _, rows, cols = helper._precompute_geometry(mesh)
+    cells, d_phys, w_vol, _ = helper._element_geometry(mesh)
+    pattern = TangentPattern3D.from_cells(cells, n_nodes)
     f_ref = assemble_surface_tractions_3d(mesh, traction_bcs).reshape(n_dofs)
 
-    comp_idx = {"x": 0, "y": 1, "z": 2}
-    constrained = np.zeros(n_dofs, dtype=bool)
-    for bc in dirichlet_bcs:
-        if any(abs(float(val)) > 1.0e-15 for val in bc.values_mm):
-            raise ValueError(
-                f"solve_3d_riks_arc_length requires homogeneous (zero) Dirichlet BCs; "
-                f"got non-zero values_mm={bc.values_mm!r} on {bc.name!r}"
-            )
-        nids = face_node_indices_3d(mesh, bc.face_tags)
-        for comp in bc.components:
-            c = comp_idx[comp]
-            for nid in nids:
-                constrained[3 * nid + c] = True
-    free = np.nonzero(~constrained)[0]
+    free = free_dofs_of_fixed_supports(
+        mesh, dirichlet_bcs, caller="solve_3d_riks_arc_length"
+    )
     if free.size == 0:
         raise ValueError("all DOFs are constrained for 3D Riks continuation")
 
-    def _fint_and_kt(u_f: FloatArray) -> tuple[FloatArray, FloatArray]:
+    def _fint_and_kt(u_f: FloatArray) -> tuple[FloatArray, csr_matrix]:
         u_full = np.zeros(n_dofs, dtype=np.float64)
         u_full[free] = u_f
-        f_int, k_mat, _, _, _, min_det = helper._assemble(
-            u_full, cells, d_phys, w_vol, rows, cols, material, n_dofs
+        f_int, k_mat, _, _, _, min_det = assemble_hyperelastic_3d(
+            u_full, cells, d_phys, w_vol, pattern, material
         )
         if not math.isfinite(min_det) or min_det <= 1.0e-8:
-            raise _InadmissibleDeformationError(
+            raise InadmissibleDeformationError(
                 f"inverted element encountered during 3D Riks continuation (min_det={min_det:.3e})"
             )
-        return f_int[free], k_mat[free][:, free].toarray()
+        return f_int[free], k_mat[free][:, free]
 
     return solve_riks_continuation(
         _fint_and_kt,
         n_free=int(free.size),
         f_ref=f_ref[free],
         config=config,
+        unknowns=DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free),
+        rounding=partial(
+            rounding_of_internal_forces, element_size_mm=typical_element_size(w_vol)
+        ),
     )
 
 
@@ -808,10 +878,13 @@ __all__ = (
     "RIKS_3D_RESULT_SCHEMA",
     "RIKS_SOLVER_MACHINE",
     "Buckling3DResult",
+    "InadmissibleDeformationError",
+    "NoBucklingModeError",
     "RiksConfig",
     "RiksContinuationResult",
     "RiksSolverState",
     "RiksStepRecord",
+    "free_dofs_of_fixed_supports",
     "solve_3d_linear_buckling",
     "solve_3d_riks_arc_length",
     "solve_3d_truss_riks",

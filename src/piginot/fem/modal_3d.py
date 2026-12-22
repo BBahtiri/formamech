@@ -29,6 +29,10 @@ from piginot.fem.backend_3d import (
     _tet_shape_grads_ref,
     face_node_indices_3d,
 )
+from piginot.fem.tangent_assembly_3d import (
+    TangentPattern3D,
+    assemble_hyperelastic_3d,
+)
 from piginot.fem.thermo_mechanical_3d import (
     duffy_tet_quadrature,
     tet_shape_values_ref,
@@ -161,14 +165,15 @@ def solve_3d_modal_analysis(
     n_dofs = 3 * n_nodes
 
     helper = TorchFemBackend3D()
-    cells, d_phys, w_vol, _, rows, cols = helper._precompute_geometry(mesh)
+    cells, d_phys, w_vol, _ = helper._element_geometry(mesh)
     u0 = (
         np.zeros(n_dofs, dtype=np.float64)
         if prestress_displacement is None
         else np.asarray(prestress_displacement, dtype=np.float64).reshape(n_dofs)
     )
-    _, k_mat, _, _, _, min_det = helper._assemble(
-        u0, cells, d_phys, w_vol, rows, cols, material, n_dofs
+    pattern = TangentPattern3D.from_cells(cells, n_nodes)
+    _, k_mat, _, _, _, min_det = assemble_hyperelastic_3d(
+        u0, cells, d_phys, w_vol, pattern, material
     )
     if min_det <= 1.0e-8:
         raise ValueError(

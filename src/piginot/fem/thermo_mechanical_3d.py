@@ -36,7 +36,11 @@ from piginot.fem.backend_3d import (
     assemble_surface_tractions_3d,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.physics import consistent_tangent, energy_density, first_piola
 
@@ -449,6 +453,7 @@ def solve_3d_thermo_mechanical(
     for dof in target_d:
         constrained[dof] = True
     free_dofs = np.nonzero(~constrained)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free_dofs)
 
     u = np.zeros(n_dofs, dtype=np.float64)
     total_iters = 0
@@ -519,6 +524,7 @@ def solve_3d_thermo_mechanical(
                 -res_free,
                 config=linear_solver,
                 is_symmetric=True,
+                unknowns=unknowns,
             )
             if not lin_rep.converged:
                 failure = f"linear solve failed ({lin_rep.reason})"

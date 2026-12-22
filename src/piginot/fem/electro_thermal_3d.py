@@ -53,7 +53,11 @@ from piginot.fem.backend_3d import (
     compute_3d_element_hotspots,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.fem.thermo_mechanical_3d import (
     _P1_TRI_LOAD,
     _P1_TRI_MASS,
@@ -874,6 +878,7 @@ def solve_3d_electro_thermal_mechanical(
     for dof in target_d:
         constrained[dof] = True
     free_dofs = np.nonzero(~constrained)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free_dofs)
 
     u: FloatArray = np.zeros(n_dofs, dtype=np.float64)
     total_iters = 0
@@ -927,6 +932,7 @@ def solve_3d_electro_thermal_mechanical(
                 -res_free,
                 config=linear_solver,
                 is_symmetric=True,
+                unknowns=unknowns,
             )
             if not rep.converged or not np.all(np.isfinite(du_free)):
                 failure = f"linear solve failed ({rep.reason})"

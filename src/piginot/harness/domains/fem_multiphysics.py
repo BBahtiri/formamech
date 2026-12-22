@@ -9,6 +9,11 @@ import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT, RESUME_STATE_KEY
+from piginot.harness.domains.part_inputs import (
+    PART_MATERIAL_PROPERTIES,
+    resolve_part_material,
+    save_nodal_fields,
+)
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
@@ -39,103 +44,37 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
         ls_cfg = LinearSolverConfig(
             method=LinearSolverMethod(str(args.get("linear_solver", "auto")))
         )
-        mat_art_raw = args.get("material_artifact")
-        use_active_mat = bool(args.get("use_active_material", True))
-        mat_art_path = (
-            ctx.resolve_path(str(mat_art_raw))
-            if isinstance(mat_art_raw, str) and mat_art_raw.strip()
-            else (
-                ctx.resolve_path(str(ctx.state_kv["active_material_artifact"]))
-                if (
-                    use_active_mat
-                    and isinstance(ctx.state_kv.get("active_material_artifact"), str)
-                    and not ws.active_material_path.is_file()
-                )
-                else None
-            )
-        )
         snap_mode = str(args.get("snap_mode", "auto"))
-        # The material the person stated in the design brief is the fallback when the
-        # call names no material of its own and the workspace has no identified one.
-        brief_material = None
-        brief_sha = None
-        tolerance: float | None = None
-        if (
-            mat_art_path is None
-            and "youngs_modulus_mpa" not in args
-            and "poisson_ratio" not in args
-            and not (use_active_mat and ws.active_material_path.is_file())
-        ):
-            from piginot.certify.part_check import neo_hookean_material_spec
-            from piginot.ui.workbench_3d.brief_3d import (
-                brief_in_sync,
-                load_design_brief,
-            )
-
-            loaded_brief = load_design_brief(ws)
-            if loaded_brief is not None and brief_in_sync(ws, loaded_brief[1]):
-                brief, brief_doc = loaded_brief
-                brief_material = neo_hookean_material_spec(
-                    brief.material.youngs_modulus_mpa, brief.material.poisson_ratio
-                )
-                brief_sha = str(brief_doc["brief_sha256"])
-                # A stiff metal needs the residual tolerance scaled with its modulus,
-                # the same scaling the part check uses, or Newton stalls just above 1e-9.
-                tolerance = max(
-                    1.0e-9, 1.0e-12 * max(brief.material.youngs_modulus_mpa, 1.0)
-                )
-                ctx.record_resolved_argument(
-                    "youngs_modulus_mpa", brief.material.youngs_modulus_mpa
-                )
-                ctx.record_resolved_argument(
-                    "poisson_ratio", brief.material.poisson_ratio
-                )
-                ctx.record_resolved_argument("brief_sha256", brief_sha)
-        if tolerance is None and "youngs_modulus_mpa" in args:
-            # The same modulus scaling for a modulus stated in the call: the residual
-            # floor of a stiff part grows with its modulus.
-            tolerance = max(
-                1.0e-9, 1.0e-12 * max(float(args["youngs_modulus_mpa"]), 1.0)
-            )
-        resolved_mat, _ = ws.resolve_material(
-            material=brief_material,
-            material_artifact=mat_art_path,
-            use_active_material=use_active_mat,
-            youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 100.0)),
-            poisson_ratio=float(args.get("poisson_ratio", 0.30)),
-        )
+        chosen = resolve_part_material(ctx, ws, args)
         res = ws.solve_preview_fem(
             youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 100.0)),
             poisson_ratio=float(args.get("poisson_ratio", 0.30)),
             load_steps=int(args.get("load_steps", 2)),
             linear_solver=ls_cfg,
-            material=resolved_mat,
+            material=chosen.material,
             snap_mode=snap_mode,
-            solver_tolerance=tolerance,
+            solver_tolerance=chosen.solver_tolerance,
         )
-        # Save nodal fields for downstream export capabilities. A solve that did not
-        # converge has no fields (its arrays are zero placeholders), so it writes
-        # none: the last converged result stays in place with its own timestamp, and
-        # the next solve is not warm-started from zeros.
-        fields_npz: str | None = None
-        if res.converged:
-            res_dir = ws.results_dir
-            res_dir.mkdir(parents=True, exist_ok=True)
-            npz_path = res_dir / "latest_fem_3d.npz"
-            np.savez(
-                npz_path,
-                nodal_displacement=res.nodal_displacement,
-                nodal_von_mises_mpa=res.nodal_von_mises_mpa,
+        # Exports and the next solve's starting guess read the latest result, so only a
+        # solved one goes there. The last state of a solve that stopped on the way is
+        # kept beside it, to be looked at.
+        saved: dict[str, str | None] = {"fields_npz": None, "stopped_fields_npz": None}
+        if res.converged or bool(np.any(res.nodal_displacement)):
+            key, name = (
+                ("fields_npz", "latest_fem_3d.npz")
+                if res.converged
+                else ("stopped_fields_npz", "stopped_fem_3d.npz")
             )
-            ctx.record_artifact(npz_path)
-            fields_npz = ctx.relative_path(npz_path)
+            saved[key] = save_nodal_fields(
+                ctx, ws, name, res.nodal_displacement, res.nodal_von_mises_mpa
+            )
         ctx.set_receipt(res.result_hash)
         return {
             **res.summary_document(),
-            "material_model": resolved_mat.model,
+            "material_model": chosen.material.model,
             "snap_mode": snap_mode,
-            "fields_npz": fields_npz,
-            "design_brief_sha256": brief_sha,
+            **saved,
+            "design_brief_sha256": chosen.design_brief_sha256,
         }
 
     reg.register(
@@ -152,22 +91,11 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 "type": "object",
                 "properties": {
                     "workspace_dir": {"type": "string"},
-                    "material_artifact": {"type": "string"},
-                    "use_active_material": {"type": "boolean", "default": True},
+                    **PART_MATERIAL_PROPERTIES,
                     "snap_mode": {
                         "type": "string",
                         "enum": ["auto", "on", "off"],
                         "default": "auto",
-                    },
-                    "youngs_modulus_mpa": {
-                        "type": "number",
-                        "minimum": 1.0,
-                        "maximum": 10000.0,
-                    },
-                    "poisson_ratio": {
-                        "type": "number",
-                        "minimum": 0.0,
-                        "maximum": 0.49,
                     },
                     "load_steps": {
                         "type": "integer",
@@ -185,6 +113,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                             "pcg-ilu",
                             "pcg-amg",
                             "gmres-ilu",
+                            "gmres-amg",
                         ],
                         "default": "auto",
                     },

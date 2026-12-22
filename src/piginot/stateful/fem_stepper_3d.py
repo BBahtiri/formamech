@@ -32,7 +32,11 @@ from piginot.fem.backend_3d import (
     assemble_surface_tractions_3d,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.stateful.constitutive import ConstitutiveModel
 from piginot.stateful.energy_audit import (
@@ -367,6 +371,9 @@ def solve_incremental_fem_3d_trajectory(
         for dof in target_d:
             constrained[dof] = True
         free_dofs = np.nonzero(~constrained)[0]
+        unknowns = DisplacementUnknowns(
+            np.asarray(mesh.nodes, dtype=np.float64), free_dofs
+        )
         boundary_returned = bool(
             all(abs(v) <= 1.0e-12 for v in target_d.values())
             and not np.any(f_ext != 0.0)
@@ -442,6 +449,7 @@ def solve_incremental_fem_3d_trajectory(
                 rhs_pred,
                 config=lin_cfg,
                 is_symmetric=None,
+                unknowns=unknowns,
             )
             if pred_rep.converged and np.all(np.isfinite(du_pred)):
                 for alpha_p in (1.0, 0.5, 0.25):
@@ -476,6 +484,7 @@ def solve_incremental_fem_3d_trajectory(
                     -res_free,
                     config=lin_cfg,
                     is_symmetric=None,
+                    unknowns=unknowns,
                 )
                 if not lin_rep.converged or not np.all(np.isfinite(du_free)):
                     failure = f"linear solve failed ({lin_rep.reason})"

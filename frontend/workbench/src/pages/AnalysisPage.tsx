@@ -1,19 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { AnalysisResult } from "../components/AnalysisResult";
 import { BriefNotice } from "../components/BriefNotice";
 import { MeshPanel } from "../components/MeshPanel";
 import { CapabilityRunner } from "../components/CapabilityRunner";
-import { FractureResult } from "../components/FractureResult";
 import { JobCard } from "../components/JobCard";
 import { RESUME } from "../lib/convergence";
-import { SelfHeatingResult } from "../components/SelfHeatingResult";
 import { ResultView } from "./ResultView";
-import { Card, CostChip, EmptyState, EpistemicBanner, Spinner, Stat } from "../kit";
+import { Card, CostChip, EmptyState, EpistemicBanner, Spinner } from "../kit";
 import type { Envelope } from "../api/types";
-import { formatNumber } from "../lib/run";
 import { capabilityLabel } from "../lib/labels";
 import type { FormPatch } from "../lib/robotSelection";
-import { Utilisation } from "../components/Utilisation";
 import { useCapabilities, useCapability, useProject } from "../lib/queries";
 
 const title = (name: string) => capabilityLabel(name);
@@ -23,49 +20,9 @@ const PRESETS: Record<string, Record<string, unknown>> = {
   "fem.solve_follower_pressure_3d": { pressure_mpa: 0.02, load_steps: 4 },
 };
 
-const SUMMARY_FIELDS: [string, string][] = [
-  ["max_displacement_mm", "Max displacement (mm)"],
-  ["peak_von_mises_mpa", "Peak von Mises (MPa)"],
-  ["total_strain_energy_n_mm", "Strain energy (N·mm)"],
-  ["max_fbg_microstrain", "Peak fibre strain (µε)"],
-  ["total_newton_iterations", "Newton iterations"],
-  ["iterations", "Iterations"],
-];
-
-/** The headline numbers of a solve that converged, so the result is not only a JSON blob. */
-export function SolveSummary({ env }: { env: Envelope }) {
-  const r = env.result as Record<string, unknown> | null;
-  if (!env.ok || !r || r.converged !== true) return null;
-  const stats: [string, string][] = [];
-  for (const [key, label] of SUMMARY_FIELDS) {
-    const v = r[key];
-    if (typeof v === "number" && Number.isFinite(v)) stats.push([label, formatNumber(v)]);
-  }
-  const tip = r.tip_position_mm;
-  if (Array.isArray(tip) && tip.length === 3 && tip.every((v) => typeof v === "number")) {
-    stats.unshift(["Tip position (mm)", (tip as number[]).map((v) => formatNumber(v)).join(", ")]);
-  }
-  if (stats.length === 0) return null;
-  return (
-    <div className="grid grid-3">
-      {stats.map(([label, value]) => (
-        <Stat key={label} label={label} value={value} />
-      ))}
-    </div>
-  );
-}
-
 function Runner({ name, prefill }: { name: string; prefill?: Record<string, unknown> }) {
   const { data: cap } = useCapability(name);
-  const project = useProject().data;
-  const details = (e: Envelope) => (
-    <>
-      <SolveSummary env={e} />
-      <Utilisation env={e} project={project} />
-      <SelfHeatingResult env={e} />
-      <FractureResult env={e} />
-    </>
-  );
+  const details = (e: Envelope) => <AnalysisResult env={e} />;
   const [jobId, setJobId] = useState<string | null>(null);
   const [env, setEnv] = useState<Envelope | null>(null);
   // What a run started again from its result changed, so the form shows what is running.
