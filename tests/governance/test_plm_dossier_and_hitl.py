@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import numpy as np
 import pytest
 
+from piginot.certify.passport import CREDIBILITY_PASSPORT_JSONLD_CONTEXT
 from piginot.contracts.state_machine import InvalidTransitionError
 from piginot.geometry.mesh3d import make_brick_tet4_mesh
 from piginot.governance import (
@@ -20,8 +22,10 @@ from piginot.governance import (
     ReviewerRole,
     create_hitl_signoff,
     export_plm_compliance_package,
+    plm_dossier,
     verify_plm_compliance_package,
 )
+from piginot.governance.lineage import LINEAGE_JSONLD_CONTEXT
 from piginot.serving.audit_ledger import AuditEventKind, SignedAuditLedger
 from piginot.store.dataset_3d import (
     DatasetSplit,
@@ -298,3 +302,53 @@ def test_dossier_reuse_decision_is_additive_and_hash_stable() -> None:
     # everything else is unchanged
     doc["lineage"].pop("reuse_decision")
     assert doc == legacy_doc
+
+
+def test_dossier_passport_and_lineage_share_one_jsonld_domain(tmp_path: Path) -> None:
+    exported = export_plm_compliance_package(
+        _sample_population_package(), tmp_path / "out", require_hitl_signoff=False
+    )
+    dossier = json.loads(exported.jsonld_path.read_text(encoding="utf-8"))
+    # Written out: these strings are hashed into every passport and dossier, so
+    # a change here must be a decision, not a side effect.
+    assert dossier["@context"]["@vocab"] == "https://formamech.dev/schemas/plm/v1#"
+    assert LINEAGE_JSONLD_CONTEXT["fm"] == "https://formamech.dev/schemas/lineage/v1#"
+    assert (
+        CREDIBILITY_PASSPORT_JSONLD_CONTEXT
+        == "https://formamech.dev/schemas/credibility-passport/v1"
+    )
+
+
+def test_a_dossier_exported_under_the_former_domain_still_verifies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pkg = _sample_population_package()
+    with monkeypatch.context() as before:
+        before.setattr(
+            plm_dossier,
+            "PLM_POPULATION_PACKAGE_VOCAB",
+            "https://formamech.org/schema/plm/v1#",
+        )
+        old_signoff = create_hitl_signoff(
+            artifact_id=pkg.package_id,
+            artifact_sha256=pkg.package_sha256,
+            reviewer_id="eng-07",
+            reviewer_role=ReviewerRole.VALIDITY_OWNER,
+            approved=True,
+            decision_note="Cleared for ECO release.",
+            hand_calc=HandCalculationSanityCheck(
+                hand_calc_note="Roark cantilever bending 140 MPa vs model 145 MPa",
+                hand_calc_value=140.0,
+                model_predicted_value=145.0,
+                unit="MPa",
+            ),
+        )
+        old = export_plm_compliance_package(
+            pkg, tmp_path / "old", hitl_signoff=old_signoff
+        )
+
+    checked = verify_plm_compliance_package(old.output_dir)
+    assert checked["package_sha256"] == old.package_sha256 != pkg.package_sha256
+    # The approval names the old hash, so a new export needs a new sign-off.
+    with pytest.raises(InvalidTransitionError, match="different artifact"):
+        export_plm_compliance_package(pkg, tmp_path / "new", hitl_signoff=old_signoff)

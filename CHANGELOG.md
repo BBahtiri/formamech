@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed (one JSON-LD domain for the dossier, the passport and the lineage)
+
+- **The PLM dossier's JSON-LD terms move to `https://formamech.dev/schemas/plm/v1#`** (was `https://formamech.org/schema/plm/v1#`), the domain the Credibility Passport and the file lineage already use, so a tool that loads all three sees one publisher. The domain now lives in one place, `piginot.contracts.jsonld`.
+- **Every new dossier gets a new `package_sha256`,** also for an unchanged design. Dossiers already exported still verify with `verify_plm_compliance_package`. A sign-off given for a dossier that was not exported yet names the old hash and has to be given again. The passport and lineage formats are unchanged; a passport made from a dossier records its hash and so differs with it.
+
 ### Added (did the contact slip or jam?)
 
 - **`robotics.contact_log_check` reads a contact-force log from a robot test or a simulator.** New module `piginot.robotics.contact_log`: slip where the sideways force stays at the friction limit, or at the limit of your own soft fingertip, with how hard to press instead; a jam where the loaded tool stands while its command moves on. `robotics.import_wrench_trace` used to end in a plot and now leads here.
