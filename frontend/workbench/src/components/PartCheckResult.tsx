@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Suspense, lazy, useState } from "react";
+import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { FaceSensitivityRow, FieldSet, PartCheckDoc, PartCheckScenario, PartVerdict, PreviewMesh } from "../api/types";
 import { Bar, Button, Card, EpistemicBanner, ReceiptChip, Spinner, Stat, StatusBadge, type Tone } from "../kit";
 import { inWorkspace } from "../lib/faceRoles";
+import { traceHref } from "../lib/lineage";
 import { formatNumber } from "../lib/run";
 import { downloadJson } from "./ReceiptVerify";
 
@@ -303,6 +305,7 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
               Download passport
             </Button>
           ) : null}
+          {doc.report_path ? <Link to={traceHref(doc.report_path)}>See what it was made from</Link> : null}
         </div>
         <EpistemicBanner>{doc.claim.scope}</EpistemicBanner>
       </div>

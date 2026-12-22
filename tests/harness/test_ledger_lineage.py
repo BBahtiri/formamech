@@ -156,6 +156,115 @@ def test_entries_from_before_file_hashes_are_never_matched_by_guess(
     assert doc["summary"]["runs_with_file_hashes"] == 0
 
 
+def _entry(index: int, capability: str, **fields: Any) -> dict[str, Any]:
+    return {
+        "index": index,
+        "capability": capability,
+        "ok": True,
+        "dry_run": False,
+        "entry_sha256": str(index) * 64,
+        "timestamp_utc": f"2026-12-21T1{index}:00:00Z",
+        "used_files": [],
+        "generated_files": [],
+        **fields,
+    }
+
+
+def test_a_run_that_rewrites_bytes_already_read_is_not_their_origin(
+    tmp_path: Path,
+) -> None:
+    """An imported file saved again unchanged: no run made it, and the graph has no loop."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "part.step").write_text("solid", encoding="utf-8")
+    (ws / "mesh.json").write_text("{}", encoding="utf-8")
+    part = file_hashes.hash_project_paths(ws, [("part.step", "cad_file")])
+    mesh = file_hashes.hash_project_paths(ws, [("mesh.json", "part_mesh")])
+    doc = build_lineage(
+        ws,
+        [
+            _entry(1, "cad.import_3d", used_files=part, generated_files=mesh),
+            _entry(2, "x.rewrite", used_files=mesh, generated_files=part),
+            _entry(3, "x.touch", used_files=part, generated_files=part),
+        ],
+    )
+    files = {f["path"]: f for f in doc["files"]}
+    assert files["part.step"]["versions"][0]["made_by"] is None
+    assert files["mesh.json"]["versions"][0]["made_by"]["index"] == 1
+    graph = {n["@id"]: n for n in doc["jsonld"]["@graph"]}
+    assert "wasGeneratedBy" not in graph[f"urn:sha256:{part[0]['sha256']}"]
+    assert "wasDerivedFrom" not in graph[f"urn:sha256:{part[0]['sha256']}"]
+
+
+def test_inputs_come_from_the_run_named_as_the_origin(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.json").write_text("a", encoding="utf-8")
+    (ws / "b.json").write_text("b", encoding="utf-8")
+    a = file_hashes.hash_project_paths(ws, [("a.json", None)])
+    b = file_hashes.hash_project_paths(ws, [("b.json", None)])
+    doc = build_lineage(
+        ws,
+        [
+            _entry(1, "x.make", generated_files=a),
+            _entry(2, "x.make_again", used_files=b, generated_files=a),
+        ],
+    )
+    node = {n["@id"]: n for n in doc["jsonld"]["@graph"]}[
+        f"urn:sha256:{a[0]['sha256']}"
+    ]
+    assert node["wasGeneratedBy"] == f"urn:formamech:run:{'1' * 64}"
+    assert "wasDerivedFrom" not in node
+
+
+def test_a_run_says_whether_its_inputs_were_declared(
+    project: tuple[Path, list[dict[str, Any]]],
+) -> None:
+    """No input files means "read nothing" only for a capability that declares them."""
+    ws, entries = project
+    assert [e["inputs_declared"] for e in entries[:3]] == [True, True, True]
+    h = FormaMechAgentHarness(ws.parent / "undeclared")
+    assert h.invoke("governance.verify_session_ledger", {}).ok
+    (entry,) = h.read_ledger()
+    assert entry["used_files"] == [] and entry["inputs_declared"] is False
+    # A refused run keeps the flag; one refused before its inputs were read has neither.
+    assert not h.invoke("cad.list_faces_3d", {}).ok
+    assert not h.invoke("cad.generate_sample_3d", {"template": 3}).ok
+    refused, invalid = h.read_ledger()[1:]
+    assert refused["inputs_declared"] is True
+    assert "inputs_declared" not in invalid and "used_files" not in invalid
+    assert h.verify_ledger()[0]
+    doc = build_lineage(ws, [*entries[:3], entry])
+    runs = {
+        n["fm:capability"]: n.get("fm:inputsDeclared")
+        for n in doc["jsonld"]["@graph"]
+        if "fm:CapabilityRun" in n["@type"]
+    }
+    assert runs["cad.generate_sample_3d"] is True
+    assert runs["governance.verify_session_ledger"] is False
+    # An entry from before the flag stays unknown, not "declared".
+    old = {k: v for k, v in entries[0].items() if k != "inputs_declared"}
+    (run,) = [
+        n
+        for n in build_lineage(ws, [old])["jsonld"]["@graph"]
+        if "fm:CapabilityRun" in n["@type"]
+    ]
+    assert "fm:inputsDeclared" not in run
+
+
+def test_file_versions_are_labelled_by_what_they_are(
+    project: tuple[Path, list[dict[str, Any]]],
+) -> None:
+    ws, entries = project
+    labels = {
+        n["atLocation"][0]: n["label"]
+        for n in build_lineage(ws, entries)["jsonld"]["@graph"]
+        if n["@type"] == "prov:Entity"
+    }
+    assert labels["study_3d/geometry_3d/preview_3d.json"] == "meshed part"
+    assert labels["study_3d/geometry_3d/box.step"] == "box.step"
+
+
 def test_a_signoff_points_at_the_file_version_it_approves(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()

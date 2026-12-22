@@ -929,6 +929,8 @@ export interface LedgerEntry {
   result_sha256?: string;
   /** Files the call read, hashed before it ran. Absent on entries from before file hashes. */
   used_files?: HashedFile[];
+  /** False when the capability does not declare what it reads, so an empty `used_files` proves nothing. */
+  inputs_declared?: boolean;
   /** Files the call wrote, hashed after it ran. Absent on entries from before file hashes. */
   generated_files?: HashedFile[];
 }
@@ -1003,6 +1005,33 @@ export interface LineageLedger {
   errors: string[];
 }
 
+/** One node of the PROV-O graph: a file version (`prov:Entity`), a run or sign-off (`prov:Activity`) or an agent. */
+export interface ProvNode {
+  "@id": string;
+  "@type": string | string[];
+  label?: string;
+  atLocation?: string[];
+  used?: string[];
+  wasGeneratedBy?: string;
+  wasRevisionOf?: string;
+  wasAssociatedWith?: string;
+  endedAtTime?: string;
+  "fm:sha256"?: string;
+  "fm:bytes"?: number;
+  "fm:kind"?: string;
+  "fm:tree"?: boolean;
+  "fm:capability"?: string;
+  "fm:ledgerIndex"?: number;
+  "fm:ok"?: boolean;
+  "fm:errorCode"?: string;
+  "fm:receiptSha256"?: string;
+  /** False when the capability does not declare which files it reads; absent on older entries. */
+  "fm:inputsDeclared"?: boolean;
+  "fm:verdict"?: string;
+  "fm:role"?: string;
+  "fm:trustReceiptSha256"?: string;
+}
+
 export interface Lineage {
   schema: string;
   summary: {
@@ -1018,7 +1047,7 @@ export interface Lineage {
   ledgers: LineageLedger[];
   files: LineageFile[];
   /** The W3C PROV-O graph (JSON-LD) of the same facts. */
-  jsonld: Record<string, unknown>;
+  jsonld: { "@context": Record<string, unknown>; "@graph": ProvNode[]; [key: string]: unknown };
   scope: string;
 }
 

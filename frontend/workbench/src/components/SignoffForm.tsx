@@ -1,8 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { Envelope } from "../api/types";
 import { Button, Card, StatusBadge } from "../kit";
+import { traceHref } from "../lib/lineage";
 import { FilePathInput } from "./ProjectFileWidget";
 import { ResultView } from "../pages/ResultView";
 
@@ -118,6 +120,7 @@ export function SignoffForm() {
             {sha ? `sha256 ${sha}` : path ? "Could not hash that path." : ""}
           </span>
         </label>
+        {sha ? <Link to={traceHref(sha)}>See what this version was made from</Link> : null}
         {!sha ? (
           <p className="muted">Choose the file first. The rest of the form opens once its hash is known.</p>
         ) : (

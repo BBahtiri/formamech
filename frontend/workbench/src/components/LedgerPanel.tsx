@@ -1,15 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useState } from "react";
+import { Fragment, Suspense, lazy, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import { Button, Card, EmptyState, ReceiptChip, Spinner, StatusBadge, Tabs } from "../kit";
 import type { RunOrigin } from "../api/types";
 import { useLedger } from "../lib/queries";
 import { originBadge, originText } from "../lib/runs";
+import { useHashScroll } from "../lib/scroll";
 import { LineageView } from "./LineageView";
+
+// The layout engine is only needed once someone opens the graph.
+const LineageGraph = lazy(() => import("./LineageGraph").then((m) => ({ default: m.LineageGraph })));
 
 const VIEWS = [
   { id: "runs", label: "Runs" },
   { id: "lineage", label: "File lineage" },
+  { id: "graph", label: "Provenance graph" },
 ] as const;
 type View = (typeof VIEWS)[number]["id"];
 
@@ -35,7 +41,18 @@ export function LedgerPanel() {
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<View>("runs");
+  // In the address, so a graph can be linked to from a result and shared.
+  const [params, setParams] = useSearchParams();
+  const view: View = VIEWS.find((v) => v.id === params.get("ledger"))?.id ?? "runs";
+  const setView = (next: View) =>
+    setParams(
+      (prev) => {
+        prev.set("ledger", next);
+        return prev;
+      },
+      { replace: true },
+    );
+  useHashScroll("audit-trail", Boolean(data && data.total > 0));
 
   const entries = [...(data?.entries ?? [])].reverse();
   const shown = entries.filter(
@@ -99,6 +116,10 @@ export function LedgerPanel() {
         <Tabs label="Ledger view" tabs={VIEWS} value={view} onChange={setView}>
           {view === "lineage" ? (
             <LineageView />
+          ) : view === "graph" ? (
+            <Suspense fallback={<Spinner label="Loading the graph" />}>
+              <LineageGraph />
+            </Suspense>
           ) : (
             <>
               <div className="row">
@@ -163,7 +184,7 @@ export function LedgerPanel() {
                       {open === e.entry_sha256 ? (
                         <tr>
                           <td colSpan={5}>
-                            <pre className="json">{JSON.stringify({ arguments: e.arguments, resolved_arguments: e.resolved_arguments, artifacts: e.artifact_paths, used_files: e.used_files, generated_files: e.generated_files, entry_sha256: e.entry_sha256 }, null, 2)}</pre>
+                            <pre className="json">{JSON.stringify({ arguments: e.arguments, resolved_arguments: e.resolved_arguments, artifacts: e.artifact_paths, used_files: e.used_files, inputs_declared: e.inputs_declared, generated_files: e.generated_files, entry_sha256: e.entry_sha256 }, null, 2)}</pre>
                           </td>
                         </tr>
                       ) : null}
