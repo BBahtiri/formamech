@@ -134,8 +134,8 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                 "other joints and any in locked_joints are held. The joint torques of a run that "
                 "stood are kept as robots/<name>.run.csv for robotics.motor_heat, which says how "
                 "long the motors can keep it up. Try it on the built-in "
-                "demo_biped_12dof, or a G1 or H1 imported with fix_floating_base. Runs about 10 "
-                "to 30 s."
+                "demo_biped_12dof, or a G1 or H1 imported with fix_floating_base. Takes a few "
+                "seconds; real_time in each run says how its steps compare with real time."
             ),
             input_schema={
                 "type": "object",
@@ -346,8 +346,8 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 "Goodman, Miner) and a PASS, FAIL or REFUSED verdict. The joint torques of a walk "
                 "that got there are kept as robots/<name>.run.csv for robotics.motor_heat, which "
                 "says how long the motors can keep walking. Try it on "
-                "demo_biped_12dof or a G1 or H1 imported with fix_floating_base. Runs about 20 s "
-                "to a minute."
+                "demo_biped_12dof or a G1 or H1 imported with fix_floating_base. Takes a few "
+                "seconds; real_time says how the steps compare with real time."
             ),
             input_schema={
                 "type": "object",

@@ -11,12 +11,10 @@ from dataclasses import dataclass
 
 import numpy as np
 import pytest
-import torch
 
 from piginot.robotics.floating_base import GroundContact
 from piginot.robotics.humanoid_balance import (
     FreeRobot,
-    com_and_jacobian,
     drive_gains,
     free_robot,
 )
@@ -36,7 +34,6 @@ from piginot.robotics.humanoid_walk import (
     walk_run,
 )
 from piginot.robotics.impulse_contact import ImpulseContactPlant
-from piginot.robotics.rigid_body import DTYPE
 from piginot.robotics.robot_import import load_builtin_robot
 from piginot.robotics.robot_model import RobotModel
 from piginot.robotics.state_estimation import SensorSpec
@@ -65,22 +62,20 @@ TWO_STEPS = GaitSpec(steps=2)
 def _ready(model: RobotModel, gait: GaitSpec = TWO_STEPS) -> Ready:
     robot = free_robot(model)
     plant = ImpulseContactPlant(robot.tree, robot.points, GroundContact())
-    zero = torch.zeros(robot.tree.n, dtype=DTYPE)
-    pos, _, _ = plant.contact_kinematics(torch.as_tensor(robot.q0, dtype=DTYPE), zero)
-    hip = float(robot.q0[2] - pos[:, 2].min())
+    still = np.zeros(robot.tree.n)
+    hip = float(robot.q0[2] - plant.evaluate(robot.q0, still).points_m[:, 2].min())
     q0 = bent_knee_start(robot.tree, robot.points, robot.q0, 0.08 * hip)
-    qt = torch.as_tensor(q0, dtype=DTYPE)
-    pos, _, _ = plant.contact_kinematics(qt, zero)
-    com, _, _ = com_and_jacobian(robot.tree, qt)
+    start = plant.evaluate(q0, still)
+    pos, com = start.points_m, start.com_m
     plan = plan_walk(
         gait,
         feet=(robot.feet[0], robot.feet[1]),
         points=robot.points,
-        positions_m=pos.numpy(),
-        com_m=com.numpy(),
+        positions_m=pos,
+        com_m=com,
         hip_height_m=0.92 * hip,
     )
-    return Ready(robot, q0, pos.numpy(), com.numpy(), hip, plan)
+    return Ready(robot, q0, pos, com, hip, plan)
 
 
 @pytest.fixture(scope="module")
@@ -152,11 +147,8 @@ def test_the_bent_knee_start_lowers_the_base_and_keeps_the_soles_where_they_were
 ) -> None:
     robot = ready.robot
     plant = ImpulseContactPlant(robot.tree, robot.points, GroundContact())
-    zero = torch.zeros(robot.tree.n, dtype=DTYPE)
-    before, _, _ = plant.contact_kinematics(
-        torch.as_tensor(robot.q0, dtype=DTYPE), zero
-    )
-    np.testing.assert_allclose(ready.positions_m, before.numpy(), atol=1e-4)
+    before = plant.evaluate(robot.q0, np.zeros(robot.tree.n)).points_m
+    np.testing.assert_allclose(ready.positions_m, before, atol=1e-4)
     assert robot.q0[2] - ready.q0[2] == pytest.approx(0.08 * ready.hip_m, abs=1e-6)
     np.testing.assert_allclose(
         ready.q0[[0, 1, 3, 4, 5]], robot.q0[[0, 1, 3, 4, 5]], atol=1e-6
@@ -264,13 +256,12 @@ def test_the_impulse_floor_carries_a_held_robot_and_never_pulls(ready: Ready) ->
     robot = ready.robot
     plant = ImpulseContactPlant(robot.tree, robot.points, GroundContact())
     kp, kd = drive_gains(robot.tree.n, "stiff_hold")
-    q_ref = torch.as_tensor(robot.q0, dtype=DTYPE)
-    q = q_ref.clone()
+    q = robot.q0.copy()
     q[2] += 0.003  # dropped from 3 mm, straight-legged
-    qd = torch.zeros(robot.tree.n, dtype=DTYPE)
-    tau = torch.zeros(robot.tree.n, dtype=DTYPE)
+    qd, tau = np.zeros(robot.tree.n), np.zeros(robot.tree.n)
     for _ in range(200):
-        q, qd, state = plant.step(q, qd, tau, 0.002, drive=(kp, kd, q_ref))
+        now = plant.evaluate(q, qd)
+        q, qd, state = plant.step(now, tau, 0.002, drive=(kp, kd, robot.q0))
         assert np.all(state.forces_n[:, 2] >= 0.0)
         mu = GroundContact().friction_mu / math.sqrt(2.0)
         assert np.all(
@@ -280,8 +271,8 @@ def test_the_impulse_floor_carries_a_held_robot_and_never_pulls(ready: Ready) ->
     assert state.forces_n[:, 2].sum() == pytest.approx(weight, rel=0.02)
     # It rests at most the allowed depth into the floor, plus solver slack.
     assert float(state.positions_m[:, 2].min()) > -4.0e-4
-    assert float(qd.abs().max()) < 0.05
-    assert plant.not_converged_steps <= plant.steps // 50
+    assert float(np.abs(qd).max()) < 0.05
+    assert plant.not_converged_steps == 0
 
 
 @pytest.fixture(scope="module")

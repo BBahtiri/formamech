@@ -5,7 +5,7 @@ This module turns the link's motion into the part's stress, during the run and a
 
 * **Loads.** At each control step the part's link has an angular velocity ``omega``, an angular
   acceleration ``alpha`` and a specific force ``a_o - g`` at its origin
-  (:meth:`~piginot.robotics.rigid_body.KinematicTree.link_motion`). They fix the inertial load of
+  (:class:`~piginot.robotics.tree_state.LinkMotion`). They fix the inertial load of
   every material point of the part, and of a mass it carries, through twelve coefficients
   (:func:`~piginot.fem.inertial_loads_3d.load_coefficients`).
 * **Stress.** Twelve unit stress fields of the part held at its mount faces, from one FEM
@@ -54,6 +54,7 @@ from piginot.fem.inertial_loads_3d import (
     von_mises,
 )
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D, elevate_to_tet10
+from piginot.robotics.tree_state import LinkMotion, TreeState
 
 FloatArray = NDArray[np.float64]
 
@@ -309,18 +310,17 @@ class PartStressGate:
 
     def __post_init__(self) -> None:
         mask = self.model.evaluated
-        self._stress = np.ascontiguousarray(self.model.basis.stress[:, mask, :])
+        stress = self.model.basis.stress[:, mask, :]
+        self._stress = np.ascontiguousarray(stress).reshape(stress.shape[0], -1)
+        self._motion = LinkMotion(self.tree, self.link)
         self._limit = self.model.spec.stress_limit_mpa
 
-    def observe(self, t_s: float, q: Any, qd: Any, qdd: Any) -> float:
+    def observe(self, t_s: float, state: TreeState, qdd: FloatArray) -> float:
         """Record the step's loads; returns the part's utilisation (peak stress over limit)."""
-        omega, alpha, spec = self.tree.link_motion(q, qd, qdd, self.link)
-        c = load_coefficients(
-            omega.detach().numpy(), alpha.detach().numpy(), spec.detach().numpy()
-        )[0]
+        c = load_coefficients(*self._motion(state, qdd))[0]
         self.history.append(c)
         self.times_s.append(float(t_s))
-        sigma = np.einsum("k,knv->nv", c, self._stress)
+        sigma = (c @ self._stress).reshape(-1, 6)
         util = float(np.max(von_mises(sigma))) / self._limit
         if not math.isfinite(util):
             util = math.inf

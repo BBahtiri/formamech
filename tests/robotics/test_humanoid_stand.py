@@ -102,16 +102,14 @@ def test_a_held_robot_dropped_on_the_floor_carries_its_weight_on_the_feet(
     q0[2] = settle_height(tree, points, q0) + 0.002
     plant = NativeContactPlant(tree, points, GroundContact())
     kp, kd = drive_gains(free.dof, "stiff_hold")
-    q_ref = torch.as_tensor(q0, dtype=DTYPE)
-    q = q_ref.clone()
-    qd = torch.zeros(free.dof, dtype=DTYPE)
-    tau = torch.zeros(free.dof, dtype=DTYPE)
+    q, qd, tau = q0.copy(), np.zeros(free.dof), np.zeros(free.dof)
     for _ in range(150):
-        q, qd, state = plant.step(q, qd, tau, 0.002, drive=(kp, kd, q_ref))
+        now = plant.evaluate(q, qd)
+        q, qd, state = plant.step(now, tau, 0.002, drive=(kp, kd, q0))
     weight = biped.total_mass_kg * 9.80665
     assert state.forces_n[:, 2].sum() == pytest.approx(weight, rel=0.02)
     assert np.all(state.forces_n[:, 2] >= 0.0)  # the floor only pushes
-    assert float(qd.abs().max()) < 0.05
+    assert float(np.abs(qd).max()) < 0.05
 
 
 def test_the_dense_qp_meets_the_kkt_conditions_of_a_small_problem() -> None:
@@ -181,6 +179,23 @@ def test_the_balance_controller_stands_through_a_push_and_beats_the_stiff_hold(
     # The drawing leaves out the virtual base links.
     assert "ground" not in balance["final_drawing"]["links"]
     assert "pelvis" in balance["final_drawing"]["links"]
+
+
+@pytest.mark.parametrize("push_n", [(0.0, 75.0), (-80.0, 60.0), (143.0, 0.0)])
+def test_the_feet_stay_put_under_pushes_the_robot_can_take(
+    biped: RobotModel, push_n: tuple[float, float]
+) -> None:
+    # Pushes like these unload one foot or both heels. The load must not swing from foot to foot.
+    doc = stand_run(
+        biped,
+        duration_s=1.0,
+        push=Push("pelvis", (*push_n, 0.0), start_s=0.1, duration_s=0.1),
+        compare_stiff_hold=False,
+    )
+    balance = doc["balance"]
+    assert balance["stood"] is True
+    assert balance["peak_slip_m"] < 0.006
+    assert balance["peak_foot_tilt_deg"] < 2.0
 
 
 def test_a_push_far_too_strong_is_reported_as_a_fall_with_its_reason(

@@ -62,6 +62,16 @@ describe("humanoid stand", () => {
     expect(screen.queryByText(/3d ground/)).not.toBeInTheDocument();
   });
 
+  it("says how fast the run was computed, and leaves that out for results without it", () => {
+    const real_time = { factor: 1.94, step_budget_ms: 2, mean_step_ms: 1.031, p99_step_ms: 1.8, max_step_ms: 2.5, late_steps: 3 };
+    const { unmount } = wrap(<HumanoidStandView stand={{ ...stand, balance: { ...stand.balance, real_time } }} />);
+    expect(screen.getByText("1.9x real time")).toBeInTheDocument();
+    expect(screen.getByText(/a 2 ms step took 1.031 ms on average .* slowest 2.5 ms, 3 of 150 steps over 2 ms/)).toBeInTheDocument();
+    unmount();
+    wrap(<HumanoidStandView stand={{ ...stand, balance: { ...stand.balance, real_time: undefined } }} />);
+    expect(screen.queryByText("Speed of the run")).not.toBeInTheDocument();
+  });
+
   it("says when and why a run fell, and that no polygon exists while both feet are off the floor", () => {
     const fell: HumanoidStand = {
       ...stand,

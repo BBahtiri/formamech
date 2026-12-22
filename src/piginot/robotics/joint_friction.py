@@ -16,6 +16,7 @@ it has one solution. Friction can stop a joint within the step and never pushes 
 solves for the whole batch, each correcting every joint that was put in the wrong set. A batch
 entry that has not settled after a few rounds is corrected one joint at a time, which ends for a
 positive definite ``A`` (Judice and Pires, Computers & Operations Research 21, 1994).
+:class:`DryFrictionStep` does the same for the single configuration of a real-time loop.
 :func:`friction_feed_forward` is the torque a controller that knows the friction adds to overcome
 it, and :class:`FrictionCompensator` keeps track of the direction to add it in.
 """
@@ -29,6 +30,7 @@ import numpy as np
 import torch
 from numpy.typing import NDArray
 
+from piginot.robotics.dense_qp import DenseQp
 from piginot.robotics.robot_model import RobotModel
 
 if TYPE_CHECKING:
@@ -43,6 +45,10 @@ INTENT_TIME_S: Final = 0.05
 """How long a planned joint acceleration counts towards where the joint is meant to go."""
 _BLOCK_ROUNDS: Final = 10
 _MAX_ROUNDS: Final = 2000
+_UNSETTLED: Final = (
+    "the joint friction of a step did not settle; reduce dt_s or check the masses, "
+    "inertias and friction values in the robot file"
+)
 
 
 def solve_with_dry_friction(
@@ -91,10 +97,49 @@ def solve_with_dry_friction(
             wrong &= order == (wrong * order).amax(dim=1, keepdim=True)
             new = torch.where(sign == 0.0, new, 0.0)
         sign = torch.where(wrong, new, sign)
-    raise FloatingPointError(
-        "the joint friction of a step did not settle; reduce dt_s or check the masses, "
-        "inertias and friction values in the robot file"
-    )
+    raise FloatingPointError(_UNSETTLED)
+
+
+class DryFrictionStep:
+    """The same law for one configuration, step after step, as in a control loop.
+
+    :func:`solve_with_dry_friction` starts afresh and corrects joints one by one where the floor's
+    stiffness couples them; this finds the friction impulses ``p`` as the convex problem they are,
+
+        min 0.5 p^T G p - p^T v_free  subject to  |p_j| <= L_j,
+
+    with ``G`` the velocity each impulse takes from each rubbing joint and ``v_free`` their
+    velocities without friction, starting from the impulses of the step before.
+    """
+
+    def __init__(self, friction: FloatArray) -> None:
+        friction = np.asarray(friction, dtype=np.float64)
+        self._rubbing = np.flatnonzero(friction > 0.0)
+        self._friction = friction[self._rubbing]
+        self._units = np.eye(friction.size)[:, self._rubbing]
+        self._rows = np.eye(self._rubbing.size)
+        self._qp = DenseQp(eps_abs=1.0e-9, eps_rel=1.0e-9)
+
+    def velocities(self, a: FloatArray, r: FloatArray, dt_s: float) -> FloatArray:
+        """Velocities ``(n,)`` at the end of the step for ``A v + p = r``."""
+        if self._rubbing.size == 0:
+            return np.asarray(np.linalg.solve(a, r), dtype=np.float64)
+        sol = np.linalg.solve(a, np.concatenate([r[:, None], self._units], axis=1))
+        free, give = sol[:, 0], sol[:, 1:]
+        g = give[self._rubbing]
+        # Impulses in units that give each joint the same velocity per unit.
+        unit = 1.0 / np.sqrt(np.diag(g))
+        most = dt_s * self._friction / unit
+        found = self._qp.solve(
+            unit[:, None] * g * unit,
+            -unit * free[self._rubbing],
+            self._rows,
+            -most,
+            most,
+        )
+        if not found.converged:
+            raise FloatingPointError(_UNSETTLED)
+        return np.asarray(free - give @ (unit * found.x), dtype=np.float64)
 
 
 def friction_feed_forward(
@@ -166,6 +211,7 @@ def friction_summary(model: RobotModel) -> dict[str, Any]:
 __all__ = (
     "FEED_FORWARD_SPEED",
     "INTENT_TIME_S",
+    "DryFrictionStep",
     "FrictionCompensator",
     "friction_feed_forward",
     "friction_power",
