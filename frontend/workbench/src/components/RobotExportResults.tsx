@@ -328,12 +328,13 @@ const DEG = 180 / Math.PI;
 export function Ros2PackageView({ result }: { result: Ros2Package }) {
   const range = (j: Ros2Package["joints"][number]) => {
     if (j.lower === null || j.upper === null) return "unlimited";
-    const k = j.kind === "prismatic" ? 1000 : DEG;
-    const unit = j.kind === "prismatic" ? "mm" : "deg";
+    const k = j.kind === "slide" ? 1000 : DEG;
+    const unit = j.kind === "slide" ? "mm" : "deg";
     return `${formatNumber(j.lower * k)} to ${formatNumber(j.upper * k)} ${unit}, margin ${formatNumber(j.margin * k)} ${unit}`;
   };
-  const speed = (j: Ros2Package["joints"][number]) =>
-    j.kind === "prismatic" ? `${formatNumber(j.max_velocity * 1000)} mm/s` : `${formatNumber(j.max_velocity * DEG)} deg/s`;
+  const rate = (j: Ros2Package["joints"][number], value: number, per: string) =>
+    j.kind === "slide" ? `${formatNumber(value * 1000)} mm/${per}` : `${formatNumber(value * DEG)} deg/${per}`;
+  const tested = result.tested_in;
   return (
     <Card featured>
       <div className="stack">
@@ -341,11 +342,37 @@ export function Ros2PackageView({ result }: { result: Ros2Package }) {
           <h3 style={{ margin: 0 }}>
             ROS 2 package <span className="mono">{result.package}</span>
           </h3>
-          <StatusBadge tone="unverified">guard logic tested, not run on ROS here</StatusBadge>
+          <StatusBadge tone={tested ? "ok" : "unverified"}>
+            {tested ? "the filter you tested in simulation" : "filter not tested in a run"}
+          </StatusBadge>
+          <StatusBadge tone="unverified">not run on ROS here</StatusBadge>
         </div>
+        <div>
+          <p style={{ margin: 0 }}>The node keeps:</p>
+          <ul style={{ margin: 0 }}>
+            {result.keeps.map((k) => (
+              <li key={k}>{k}</li>
+            ))}
+          </ul>
+        </div>
+        {tested ? null : (
+          <p style={{ margin: 0 }}>
+            It knows nothing of a floor or an area to keep out of. To add them,{" "}
+            <RobotStepLink capability="control.robot_mpc_track">drive the robot with the fast filter</RobotStepLink> and
+            generate the package again: the node then runs the filter you saw working.
+          </p>
+        )}
         <div className="grid grid-3">
           <Stat label="Control rate" value={`${formatNumber(result.control_rate_hz)} Hz`} />
-          <Stat label="Joints guarded" value={result.joints.length} />
+          {tested && tested.closest_mm !== null ? (
+            <Stat
+              label="Closest in the test"
+              value={`${formatNumber(tested.closest_mm)} mm`}
+              hint={`with ${tested.payload_range_kg.map((v) => formatNumber(v)).join(" to ")} kg at the tool; ${tested.acted ? "the filter changed the move" : "the filter had nothing to do"}`}
+            />
+          ) : (
+            <Stat label="Joints guarded" value={result.joints.length} />
+          )}
           <Stat label="Files" value={result.files.length} hint={result.output_dir} />
         </div>
         <pre className="mono" style={{ margin: 0 }}>
@@ -357,6 +384,7 @@ export function Ros2PackageView({ result }: { result: Ros2Package }) {
               <th>Joint</th>
               <th>Position limits</th>
               <th>Speed limit</th>
+              <th>Acceleration limit</th>
             </tr>
           </thead>
           <tbody>
@@ -364,7 +392,8 @@ export function Ros2PackageView({ result }: { result: Ros2Package }) {
               <tr key={j.name}>
                 <td className="mono">{j.name}</td>
                 <td className="mono">{range(j)}</td>
-                <td className="mono">{speed(j)}</td>
+                <td className="mono">{rate(j, j.max_velocity, "s")}</td>
+                <td className="mono">{rate(j, j.max_acceleration, "s²")}</td>
               </tr>
             ))}
           </tbody>
@@ -372,8 +401,8 @@ export function Ros2PackageView({ result }: { result: Ros2Package }) {
         <p className="muted">
           Targets in on <span className="mono">{result.topics.command_in}</span>, safe targets out on{" "}
           <span className="mono">{result.topics.command_out}</span>, the remaining margin on{" "}
-          <span className="mono">{result.topics.limit_margin}</span>. Without fresh joint states or commands the node holds the last
-          safe target.
+          <span className="mono">{result.topics.limit_margin}</span>. Without fresh joint states or commands, or when the robot
+          does not follow, the node brakes and holds.
         </p>
         <details>
           <summary>Files of the package</summary>

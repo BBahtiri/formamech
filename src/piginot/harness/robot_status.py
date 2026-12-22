@@ -57,15 +57,25 @@ def _pose(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     return good and not r["self_collision"]["in_collision"], text
 
 
+#: A move that ends this far off (degrees or mm, any joint) did not get there: the filter stops in
+#: front of an obstacle it finds no way past, or the run was too short.
+_NOT_THERE: Final = 10.0
+
+
 def _mpc(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     run = r["closed_loop"]
+    # A run with the fast filter is repeated with the lightest and the heaviest payload.
+    runs = [run, *(r.get("payload_checks") or ())]
     clear = [
         float(v)
-        for v in (run.get("min_clearance_mm"), run.get("min_self_clearance_mm"))
+        for one in runs
+        for v in (one.get("min_clearance_mm"), one.get("min_self_clearance_mm"))
         if v is not None
     ]
     unit = "°" if set(r.get("joint_units", ())) <= {"deg"} else " (° or mm)"
-    text = f"ends within {_num(run['max_joint_error_final'])}{unit} of the target"
+    short = float(run["max_joint_error_final"]) > _NOT_THERE
+    text = f"{'stops' if short else 'ends within'} {_num(run['max_joint_error_final'])}{unit} "
+    text += "short of the target" if short else "of the target"
     if clear:
         text = f"closest approach {_num(min(clear))} mm, {text}"
     unfiltered = run["max_filter_ms"] is None
@@ -74,8 +84,8 @@ def _mpc(r: Mapping[str, Any]) -> tuple[bool | None, str]:
         text = f"run without the safety filter, {text}"
     elif too_fast:
         text = f"too fast to stop within the filter's look-ahead, {text}"
-    hit = run["violated"] or run.get("self_collided")
-    return not (hit or unfiltered or too_fast), text
+    hit = any(one["violated"] or one.get("self_collided") for one in runs)
+    return not (hit or unfiltered or too_fast or short), text
 
 
 def _grasp(r: Mapping[str, Any]) -> tuple[bool | None, str]:
@@ -134,7 +144,8 @@ def _export(r: Mapping[str, Any]) -> tuple[bool | None, str]:
 
 
 def _node(r: Mapping[str, Any]) -> tuple[bool | None, str]:
-    return None, f"package {r['package']} in {r['output_dir']}"
+    tested = "the filter you tested" if r["tested_in"] else "a filter no run has tested"
+    return None, f"{tested}, in {r['output_dir']}"
 
 
 @dataclass(frozen=True, slots=True)

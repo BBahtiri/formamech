@@ -95,7 +95,7 @@
    "asks": "Does it reach the target without hitting anything?",
    "optional": false,
    "state": "done",
-   "detail": "closest approach 187.8 mm, ends within 11.2\u00b0 of the target",
+   "detail": "closest approach 187.8 mm, ends within 4.4\u00b0 of the target",
    "run": {
     "entry_sha256": "a6e3ae040d984ef43837148e611a15d84d969c2c3f8f1e6b914386cf731f09ae",
     "timestamp_utc": "2026-12-22T07:07:31Z",

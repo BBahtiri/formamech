@@ -17,6 +17,7 @@ import {
   viewBounds,
 } from "../lib/robotics";
 import { MotorHeatLink } from "./MotorHeatLink";
+import { RobotStepLink } from "./RobotStepLink";
 import { MultiLineChart } from "./MultiLineChart";
 import { RobotLinkPicker, RobotScene } from "./RobotScene";
 
@@ -529,6 +530,74 @@ function LoopOutcome({ title, loop, hasConstraint }: { title: string; loop: Robo
   );
 }
 
+/** The filter a fast run tested: what it keeps, how it did with the other payloads, and the way to the robot. */
+function TestedFilter({ run }: { run: RobotMpc }) {
+  const guard = run.guard;
+  if (!guard) return null;
+  const loop = run.closed_loop;
+  const rows = [
+    { ...loop, payload_kg: run.true_payload_kg, following_error: loop.following_error ?? [] },
+    ...(run.payload_checks ?? []),
+  ].sort((a, b) => a.payload_kg - b.payload_kg);
+  const closest = (r: (typeof rows)[number]) =>
+    [r.min_clearance_mm, r.min_self_clearance_mm].filter((v): v is number => v != null);
+  return (
+    <div className="stack">
+      <h4 style={{ margin: 0 }}>The filter this run tested</h4>
+      <p className="muted" style={{ margin: 0 }}>
+        It keeps {guard.keeps.join("; ")}, {formatNumber(guard.rate_hz)} times a second.{" "}
+        {guard.acceleration_from === "default"
+          ? "The robot file has no effort limits or masses, so each joint's acceleration limit is a cautious guess: give acceleration_limits."
+          : null}
+      </p>
+      <table className="table" aria-label="The same move with other payloads">
+        <thead>
+          <tr>
+            <th>Payload</th>
+            <th>Closest</th>
+            <th>Off target at the end</th>
+            <th>Behind the filter&apos;s target, at most</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.payload_kg}>
+              <td className="mono">{formatNumber(r.payload_kg)} kg</td>
+              <td className="mono">
+                {closest(r).length ? `${formatNumber(Math.min(...closest(r)))} mm` : "not checked"}
+                {r.violated ? " (touched)" : ""}
+              </td>
+              <td className="mono">{formatNumber(r.max_joint_error_final)}</td>
+              <td className="mono">{formatNumber(Math.max(0, ...r.following_error))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted" style={{ margin: 0 }}>
+        Joint errors in degrees (mm for sliders).
+      </p>
+      {guard.acted ? null : (
+        <p style={{ margin: 0 }}>
+          The filter had nothing to do: this move is clear by itself. To see it work, put the floor or the keep-out sphere
+          in the way.
+        </p>
+      )}
+      <p style={{ margin: 0 }}>
+        {guard.file === null ? (
+          "Joints were held still, so this filter does not know them and is not kept. Let every joint move and run it again to put it on the robot."
+        ) : guard.clear ? (
+          <>
+            Saved as <span className="mono">{guard.file}</span>.{" "}
+            <RobotStepLink capability="export.ros2_robot_safety_package">Put this filter in a ROS 2 node</RobotStepLink>
+          </>
+        ) : (
+          "The robot touched something, so the ROS 2 node does not take this filter. Raise the safety margin or lower the speed limits and run it again."
+        )}
+      </p>
+    </div>
+  );
+}
+
 /** Torque MPC on the robot: target reached or not, and how the filter kept the arm clear. */
 export function RobotMpcView({ run }: { run: RobotMpc }) {
   const loop = run.closed_loop;
@@ -572,7 +641,7 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
             <Stat
               label="Payload"
               value={`${formatNumber(run.true_payload_kg)} kg actual`}
-              hint={`planned for ${formatNumber(run.assumed_payload_kg)} kg; filter range ${formatNumber(run.payload_range_kg[0] ?? 0)} to ${formatNumber(run.payload_range_kg[1] ?? 0)} kg${run.true_payload_inside_range ? "" : " (actual is outside it: no guarantee)"}`}
+              hint={`planned for ${formatNumber(run.assumed_payload_kg)} kg; ${run.guard ? "range" : "filter range"} ${formatNumber(run.payload_range_kg[0] ?? 0)} to ${formatNumber(run.payload_range_kg[1] ?? 0)} kg${run.true_payload_inside_range ? "" : " (actual is outside it: no guarantee)"}`}
             />
           </Card>
           <Card>
@@ -584,7 +653,7 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
           </Card>
           {bare ? (
             <Card>
-              <Stat label="Filter changed the torque" value={`${Math.round(loop.filter_modified_fraction * 100)}% of the steps`} />
+              <Stat label={run.guard ? "Filter changed the move" : "Filter changed the torque"} value={`${Math.round(loop.filter_modified_fraction * 100)}% of the steps`} />
             </Card>
           ) : null}
           {selfChecked && run.self_collision?.checked ? (
@@ -703,6 +772,7 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
           </Button>
           <ReceiptChip sha={run.receipt_sha256} />
         </div>
+        <TestedFilter run={run} />
         <MotorHeatLink run={run.joint_run} what="repeating it" />
         <EpistemicBanner>
           {run.scope}

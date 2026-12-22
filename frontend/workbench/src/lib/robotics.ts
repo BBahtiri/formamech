@@ -517,6 +517,10 @@ export interface RobotLoop {
   within_control_period: boolean;
   /** False when a joint moved too fast to stop within the filter's longest rollout; null without the filter. */
   filter_covers_braking?: boolean | null;
+  /** Fast filter: share of the control ticks in each state (ok, limited, filtered, braking, ...). */
+  guard_status_share?: Record<string, number>;
+  /** Fast filter: how far each joint was behind the target it was sent, at most (deg, mm for sliders). */
+  following_error?: number[];
   filter_modified_fraction: number;
   max_joint_speed: number[];
   /** Energy each joint's friction turned into heat over the run (J). */
@@ -549,6 +553,34 @@ export interface RobotMujocoReplay {
   scope: string;
 }
 
+/** The filter a run with filter_type "fast" tested: what the generated ROS 2 node runs. */
+export interface RobotGuard {
+  /** Where it was saved for the node; null when joints were held still. */
+  file: string | null;
+  keeps: string[];
+  rate_hz: number;
+  acceleration_from: "effort_limits" | "given" | "default";
+  pairs_left_out: string[];
+  capability: string;
+  payload_range_kg: number[];
+  run_s: number;
+  /** False when the move was clear by itself, so the filter had nothing to do. */
+  acted: boolean;
+  clear: boolean;
+  closest_mm: number | null;
+}
+
+/** The same move with another payload of the range, behind the same filter. */
+export interface RobotPayloadCheck {
+  payload_kg: number;
+  min_clearance_mm: number | null;
+  min_self_clearance_mm: number | null;
+  violated: boolean;
+  self_collided: boolean;
+  max_joint_error_final: number;
+  following_error: number[];
+}
+
 export interface RobotMpc {
   schema: "formamech.robot-mpc-run-v1";
   robot: string;
@@ -572,6 +604,12 @@ export interface RobotMpc {
   monitored_links: string[];
   self_collision?: { checked: false } | ({ checked: true } & RobotSelfCollisionChecks);
   safety_margin_mm: number;
+  /** Null without a filter. */
+  filter_type?: "rollout" | "fast" | null;
+  /** Fast filter only. */
+  guard?: RobotGuard;
+  move_time_s?: number;
+  payload_checks?: RobotPayloadCheck[];
   joint_friction?: RobotJointFriction & { compensated: boolean; filter_range: number[] | null };
   initial_drawing: RobotDrawing;
   closed_loop: RobotLoop;

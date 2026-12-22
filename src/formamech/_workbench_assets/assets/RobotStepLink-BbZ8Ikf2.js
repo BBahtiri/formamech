@@ -1,0 +1,1 @@
+import{b as e,et as t,xt as n}from"./index-9FXk0kvK.js";var r=e=>e.replace(/^.*\//,``).replace(/\.robot\.json$/,``),i=e=>`vt-${e}`,a=n();function o({capability:n,children:r}){return(0,a.jsx)(t,{to:{pathname:`/p/robotics`,search:`?controller=robot`,hash:`#${i(n)}`},title:n,children:r??e(n)})}export{r as n,o as t};

@@ -1,5 +1,7 @@
 /** Results of the part stiffness, the robot export and the ROS 2 safety package. */
 
+import type { RobotGuard } from "./robotics";
+
 export interface PartStiffness {
   schema: "formamech.interface-stiffness-6x6-v1";
   dof_labels: string[];
@@ -100,12 +102,25 @@ export interface RobotExport {
 }
 
 export interface Ros2Package {
-  schema: "formamech.ros2-safety-package-v1";
+  schema: "formamech.ros2-safety-package-v2";
   package: string;
   node_name: string;
   robot: string;
   control_rate_hz: number;
-  joints: { name: string; kind: string; lower: number | null; upper: number | null; max_velocity: number; margin: number }[];
+  /** What the node's filter keeps, in words. */
+  keeps: string[];
+  /** The simulated run that tested this filter; null when none did. */
+  tested_in: Pick<RobotGuard, "capability" | "payload_range_kg" | "run_s" | "acted" | "clear" | "closest_mm"> | null;
+  /** SI units: rad, rad/s, rad/s^2 (m for a slide). */
+  joints: {
+    name: string;
+    kind: "hinge" | "slide";
+    lower: number | null;
+    upper: number | null;
+    max_velocity: number;
+    max_acceleration: number;
+    margin: number;
+  }[];
   topics: Record<string, string>;
   files: { path: string; sha256: string }[];
   output_dir: string;
@@ -119,7 +134,7 @@ const hasSchema = (r: unknown, schema: string): boolean =>
 export const isPartStiffness = (r: unknown): r is PartStiffness => hasSchema(r, "formamech.interface-stiffness-6x6-v1");
 export const isFlexiblePart = (r: unknown): r is FlexiblePart => hasSchema(r, "formamech.reduced-flexible-body-v1");
 export const isRobotExport = (r: unknown): r is RobotExport => hasSchema(r, "formamech.robot-export-v1");
-export const isRos2Package = (r: unknown): r is Ros2Package => hasSchema(r, "formamech.ros2-safety-package-v1");
+export const isRos2Package = (r: unknown): r is Ros2Package => hasSchema(r, "formamech.ros2-safety-package-v2");
 
 /** Unit of entry (row i, column j) of the 6x6 interface stiffness (translations mm, rotations rad). */
 export function stiffnessUnit(i: number, j: number): string {

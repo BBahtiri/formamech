@@ -61,6 +61,7 @@ class ArtifactKind(StrEnum):
     JOINT_DRIVES = "joint_drives"
     SOLE_PAD = "sole_pad"
     ROBOT_RUN = "robot_run"
+    ROBOT_GUARD = "robot_guard"
     WARM_UP_LOG = "warm_up_log"
     MOTOR_VALUES = "motor_values"
     CONTACT_CHECK = "contact_check"
@@ -186,6 +187,9 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         session_key="last_joint_run",
         beside_robot=".run.csv",
         follows_robot=True,
+    ),
+    ArtifactKind.ROBOT_GUARD: KindInfo(
+        "tested safety filter", None, beside_robot=".guard.json", follows_robot=True
     ),
     ArtifactKind.WARM_UP_LOG: KindInfo(
         "warm-up log",
@@ -439,7 +443,20 @@ ROBOT_ARTIFACT_IO: Final[
         ),
     ),
     # Runs of the robot
-    "control.robot_mpc_track": (needs(_ROBOT), produces(K.ROBOT_RUN)),
+    "control.robot_mpc_track": (
+        needs(_ROBOT),
+        produces(
+            K.ROBOT_RUN,
+            ArtifactOutput(
+                K.ROBOT_GUARD,
+                when=lambda a: (
+                    a.get("filter_type") == "fast"
+                    and a.get("safety_filter", True) is not False
+                    and not (a.get("locked_joints") or a.get("free_joints"))
+                ),
+            ),
+        ),
+    ),
     "robotics.robot_grasp_check": (
         needs(
             _ROBOT,
@@ -535,7 +552,17 @@ ROBOT_ARTIFACT_IO: Final[
         ),
         produces(),
     ),
-    "export.ros2_robot_safety_package": (needs(_ROBOT), produces()),
+    "export.ros2_robot_safety_package": (
+        needs(
+            _ROBOT,
+            ArtifactNeed(
+                K.ROBOT_GUARD,
+                if_present=True,
+                when=lambda a: a.get("tested_filter", True) is not False,
+            ),
+        ),
+        produces(),
+    ),
     # Logs and built-in plants that need no robot of the project
     "robotics.import_wrench_trace": (
         needs(ArtifactNeed(K.CONTACT_WRENCH_LOG, path_arg="input_path")),

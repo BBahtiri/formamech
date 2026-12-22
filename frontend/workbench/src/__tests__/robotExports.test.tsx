@@ -3,7 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { FlexiblePartView, PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
-import { RobotMountView } from "../components/RobotResults";
+import { RobotMountView, RobotMpcView } from "../components/RobotResults";
 import { capabilityLabel } from "../lib/labels";
 import {
   type FlexiblePart,
@@ -16,7 +16,7 @@ import {
   isRos2Package,
   stiffnessUnit,
 } from "../lib/robotExports";
-import type { RobotMount } from "../lib/robotics";
+import type { RobotMount, RobotMpc } from "../lib/robotics";
 import { runsAsJob } from "../lib/run";
 // Real outputs of the harness on a TPU finger and the demo arm (tests/harness/test_robot_export_capabilities.py keeps them current).
 import fixture from "./robotExports.fixture.json";
@@ -25,6 +25,7 @@ const stiffness = fixture.stiffness as unknown as PartStiffness;
 const mount = fixture.mount as unknown as RobotMount;
 const exported = fixture.export as unknown as RobotExport;
 const ros2 = fixture.ros2 as unknown as Ros2Package;
+const fastRun = fixture.mpc as unknown as RobotMpc;
 const flexible = fixture.flexible as unknown as FlexiblePart;
 const flexiblePart = fixture.flexible_part as unknown as NonNullable<RobotExport["flexible_part"]>;
 
@@ -87,9 +88,48 @@ describe("robot exports", () => {
     expect(screen.getByText(/URDF has no joint springs/)).toBeInTheDocument();
   });
 
-  it("shows the limits the ROS 2 node enforces in degrees", () => {
+  it("carries the filter a fast run tested on to the ROS 2 node", () => {
+    const { unmount } = wrap(<RobotMpcView run={fastRun} />);
+    expect(screen.getByText("Filter changed the move")).toBeInTheDocument();
+    const rows = screen.getByRole("table", { name: "The same move with other payloads" }).querySelectorAll("tbody tr");
+    expect([...rows].map((r) => r.querySelector("td")?.textContent)).toEqual(["0 kg", "4 kg"]);
+    expect(screen.getByText(/It keeps .*clear of a floor at 150 mm/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Put this filter in a ROS 2 node" })).toHaveAttribute(
+      "href",
+      "/p/robotics?controller=robot#vt-export.ros2_robot_safety_package",
+    );
+    expect(screen.queryByText(/The filter had nothing to do/)).toBeNull();
+    unmount();
+    const guard = fastRun.guard!;
+    const idle = wrap(<RobotMpcView run={{ ...fastRun, guard: { ...guard, acted: false } }} />);
+    expect(screen.getByText(/The filter had nothing to do/)).toBeInTheDocument();
+    idle.unmount();
+    const held = wrap(<RobotMpcView run={{ ...fastRun, guard: { ...guard, file: null } }} />);
+    expect(screen.getByText(/Joints were held still, so this filter/)).toBeInTheDocument();
+    held.unmount();
+    wrap(<RobotMpcView run={{ ...fastRun, guard: { ...guard, clear: false } }} />);
+    expect(screen.getByText(/the ROS 2 node does not take this filter/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Put this filter in a ROS 2 node" })).toBeNull();
+  });
+
+  it("says when no run tested the node's filter and how to test one", () => {
+    wrap(<Ros2PackageView result={{ ...ros2, tested_in: null, keeps: ros2.keeps.slice(0, 1) }} />);
+    expect(screen.getByText("filter not tested in a run")).toBeInTheDocument();
+    expect(screen.getByText("Joints guarded")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "drive the robot with the fast filter" })).toHaveAttribute(
+      "href",
+      "/p/robotics?controller=robot#vt-control.robot_mpc_track",
+    );
+  });
+
+  it("shows what the ROS 2 node keeps, with its limits in degrees", () => {
     wrap(<Ros2PackageView result={ros2} />);
-    expect(screen.getByText("guard logic tested, not run on ROS here")).toBeInTheDocument();
+    expect(screen.getByText("the filter you tested in simulation")).toBeInTheDocument();
+    expect(screen.getByText("not run on ROS here")).toBeInTheDocument();
+    expect(screen.getByText("Closest in the test")).toBeInTheDocument();
+    expect(screen.getByText("with 0 to 4 kg at the tool; the filter changed the move")).toBeInTheDocument();
+    expect(screen.getByText("clear of a floor at 150 mm")).toBeInTheDocument();
+    expect(screen.getByText(/108.9 deg\/s/, { selector: "tr:first-child td" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Limits the node enforces" }).querySelectorAll("tbody tr")).toHaveLength(6);
     expect(screen.getAllByText(/-180 to 180 deg/).length).toBeGreaterThan(0);
   });

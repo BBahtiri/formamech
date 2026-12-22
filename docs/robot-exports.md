@@ -3,7 +3,7 @@
 Once your robot is in the project and your part is mounted on it
 ([Bring your own robot](bring-your-own-robot.md)), FormaMech can hand both on to the tools you
 simulate and run them in: MuJoCo, Isaac Sim or Newton, Simscape Multibody, and ROS 2. Four
-capabilities do it, on the Robotics page (**Controllers → Your robot**, steps 6, 7, 12 and 13), the CLI,
+capabilities do it, on the Robotics page (**Controllers → Your robot**, steps 6, 7, 15 and 16), the CLI,
 the MCP server and the SDK.
 
 | Capability | What it does |
@@ -11,14 +11,14 @@ the MCP server and the SDK.
 | `robotics.part_interface_stiffness` | The part's 6x6 stiffness at its mounting interface from linear FEM, and the six springs at its elastic centre that reproduce it. Saved as `robots/part_stiffness.json`. One FEM solve unit, run as a job. |
 | `robotics.reduce_flexible_part` | The part as a reduced flexible body (Craig-Bampton): its mount and tool interfaces and the normal modes below a cutoff, each frequency checked against the full mesh. Saved as `robots/part_flexible.json`. One FEM solve unit, run as a job. |
 | `export.robot_model` | Writes the robot with its mounted part as URDF, MJCF and OpenUSD, with the part's surface as an STL, reads URDF and MJCF back and checks the dynamics, and writes a hashed manifest. |
-| `export.ros2_robot_safety_package` | Generates a ROS 2 (`ament_python`) package with a safety node that enforces the robot's joint limits, with its own tests. |
+| `export.ros2_robot_safety_package` | Generates a ROS 2 (`ament_python`) package whose node runs the safety filter you tested on your robot, with its own tests. |
 
 ```bash
 formamech agent invoke robotics.part_interface_stiffness --workspace ./study
 formamech agent invoke robotics.reduce_flexible_part --workspace ./study --args-json '{"cutoff_hz": 1000}'
 formamech agent invoke robotics.mount_part_on_robot --workspace ./study --args-json '{"compliant": true}'
 formamech agent invoke export.robot_model --workspace ./study
-formamech agent invoke export.ros2_robot_safety_package --workspace ./study --args-json '{"control_rate_hz": 250}'
+formamech agent invoke export.ros2_robot_safety_package --workspace ./study
 ```
 
 ## The part's stiffness at its mount
@@ -118,18 +118,40 @@ the exact model and part.
 
 ## The ROS 2 safety package
 
-`export.ros2_robot_safety_package` writes a buildable ROS 2 package, not a specification. Its node
-listens to target joint positions on `/controller/nominal_cmd` and to `/joint_states`, and publishes
-safe targets on `/controller/safe_cmd` and the remaining limit margin on `/formamech/limit_margin`.
-Each tick it clamps every joint to its limits less a margin (`margin_fraction` of the range) and
-limits each joint's step to its velocity limit times the control period. Without fresh joint states
-or commands (watchdog timeouts) it holds the last safe target.
+`export.ros2_robot_safety_package` writes a buildable ROS 2 package. Its node sits between your
+controller and the robot driver: it takes target joint positions on `/controller/nominal_cmd` and the
+measured ones on `/joint_states`, and publishes targets the robot can be sent on
+`/controller/safe_cmd`, the remaining limit margin on `/formamech/limit_margin`, the smallest
+clearance of the measured robot on `~/clearance_mm` and what the filter is doing on `~/status`.
 
-The guard logic lives in `safety_core.py`, plain Python with no ROS import, and the package's own
-`test/test_safety_core.py` tests it; FormaMech runs those tests when it generates the package. The
-node in `safety_node.py` wraps it with `rclpy`. Build it with `colcon build --packages-select
-<package>` and start it with `ros2 launch <package> safety.launch.py`. A robot whose moving joints
-have no velocity limit is refused, because the node could not bound its steps.
+**The node runs the filter you tested.** Drive the robot with `control.robot_mpc_track` and
+`filter_type: "fast"` first ([how that filter works](bring-your-own-robot.md#the-fast-filter-the-one-that-goes-on-the-robot)).
+The run saves the filter as `robots/<name>.guard.json`: the joint chain, the limits, the floor, the
+keep-out sphere and the links that must stay apart. The package ships that file and the same filter
+code, byte for byte, at the rate it was tested at.
+
+```bash
+formamech agent invoke control.robot_mpc_track --workspace ./study --args-json '{
+  "start_joint_positions": [-60, 45, -100, 0, -35, 0], "target_joint_positions": [60, 45, -100, 0, -35, 0],
+  "payload_range_kg": [0, 4], "floor_z_mm": 150, "filter_type": "fast"}'
+formamech agent invoke export.ros2_robot_safety_package --workspace ./study
+```
+
+- The export refuses when the robot changed after the test, when it touched something in the test,
+  or when you ask for another rate, margin or limit than the tested one: change it in the run and
+  test it again.
+- Without such a run, or with `tested_filter: false`, the node knows the joint limits
+  (`margin_fraction`, `velocity_limits`, `acceleration_limits`) and the robot's own links, but no floor
+  and no sphere, and the result says that no run has tested it.
+- Without fresh joint states or commands, with a target that is not a number, or when the robot is
+  more than 20 degrees (50 mm) from where it was sent, the node brakes along a stop it has checked,
+  and holds.
+- A robot whose file has no speed limits (MJCF has none) needs `velocity_limits`.
+
+The filter in `safety_core.py` needs NumPy and nothing of ROS or FormaMech. The package's own tests
+drive it with random targets on your robot's own `config/guard.json`. Build it with
+`colcon build --packages-select <package>` and start it with
+`ros2 launch <package> safety.launch.py`.
 
 ## Scope
 
@@ -145,7 +167,8 @@ have no velocity limit is refused, because the node could not bound its steps.
   principal axes, and the share of cross terms this drops is reported. MJCF keeps both sets of axes.
 - The part's mass properties come from its tetrahedral mesh, which is exact for the mesh, not for
   the CAD surface it approximates.
-- The ROS 2 package's guard logic is tested; the node itself was not run on ROS here. It is not a
-  certified safety function.
+- The filter in the ROS 2 package is tested in simulation; the node around it was not run on ROS
+  here, and no real robot has run it. It is not a certified safety function. It sees only what its
+  file names, and watches the floor and the sphere at the link origins, not the link shapes.
 - Contact and the robot's own link compliance are not exported. Dry joint friction is, in URDF and
   MJCF.

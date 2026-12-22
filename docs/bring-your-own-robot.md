@@ -17,7 +17,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.robot_pose` | At given joint positions: tool position and orientation, joint limits, singular values of the position Jacobian, the torque each joint needs to hold the arm and a payload against gravity, and the heaviest payload the arm can hold there. |
 | `robotics.mount_part_on_robot` | Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, centre of mass and inertia at the density of the design brief's material (or one you give), and fixes it to a link (default: the tool). The robot file is saved again with the part. With `compliant`, the part's springs from `robotics.part_interface_stiffness` are recorded for the exports. |
 | `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
-| `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. |
+| `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. `filter_type: "fast"` runs the filter of the generated ROS 2 node instead and saves it for that node ([below](#the-fast-filter-the-one-that-goes-on-the-robot)). |
 | `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
 | `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
 | `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
@@ -601,6 +601,41 @@ closest approach is 5.0 mm above it. Over 23 random swings like it (4 kg at the 
 Python implementation one filtered step takes 0.1 to 0.3 s: the run is an offline simulation and the
 Workbench runs it as a background job, and the result says that it is slower than the control period.
 
+### The fast filter: the one that goes on the robot
+
+With `filter_type: "fast"` the run is built the way a real robot is driven. The MPC plans joint
+targets, the filter changes them where it must, and a joint servo (feed-forward for the middle of the
+payload range, plus position and speed feedback) follows them. The filter works on the targets, not
+on the torques, so it needs no mass or payload at run time (`piginot.robotics.command_guard`):
+
+1. The target follows the controller within each joint's position, speed and acceleration limits. The
+   acceleration limits come from the robot's effort limits with the heaviest payload; the speed
+   limits are 95% of the robot file's, because a robot that catches up is a little faster than its
+   target. Both can be given (`velocity_limits`, `acceleration_limits`).
+2. For the floor, the keep-out sphere and the links that can touch, a second-order control barrier
+   function (`h'' + 16 h' + 64 h >= 0`, with `h` the clearance less the margin) bounds the
+   acceleration, and the smallest change that meets every bound is taken.
+3. That target is sent only if the robot could still stop from it, all joints together, clear of
+   everything and inside its limits. If not, it brakes along the stop checked the step before.
+
+What the measured robot has less than its target (sag, lag) is added to the margin. The run is
+repeated with the lightest and the heaviest payload of the range (`payload_checks`), and the filter
+is saved as `robots/<name>.guard.json`, which
+[`export.ros2_robot_safety_package`](robot-exports.md#the-ros-2-safety-package) puts in the node.
+
+On the demo arm with an unexpected 4 kg at the tool, 48 random swings over a table, half of them with
+an object on it: 14 hit the table or the object without the filter and none with it, at any payload
+checked; the smallest clearance was 4.6 mm with a 5 mm margin, because the robot itself lags its
+target. A step took 2 ms (median; 8 ms at worst, on a shared machine running Python). In 2 of the
+swings the arm stopped in front of the object: the filter keeps clear, it does not plan a way round.
+
+| | `rollout` (default) | `fast` |
+|---|---|---|
+| Acts on | torques | joint targets for the robot's own servo |
+| Knows about payload and friction | rolls the dynamics out for samples of both | through the acceleration limits and the measured lag |
+| Time per step | 0.1 to 0.3 s: simulation only | about 2 ms |
+| Goes on the robot | no | yes, as the ROS 2 node |
+
 ## Scope
 
 - Results come from the masses, inertias and limits in the robot file, which FormaMech does not check
@@ -608,8 +643,9 @@ Workbench runs it as a background job, and the result says that it is slower tha
 - Reach is kinematic: joints move as commanded, without speed limits or torques.
 - Clearance (reach and MPC) is measured on the link origins and the lines between them, not on the
   link shapes.
-- The filter's guarantee holds for the payload and friction samples it rolls out, not for every value
-  in the range.
+- The rollout filter's guarantee holds for the payload and friction samples it rolls out, not for
+  every value in the range. The fast filter bounds where the joints are sent; how closely a robot
+  follows depends on its servo, which here is a simulated one.
 - No contact in the MPC run; a mounted part is rigid.
 - The part check is quasi-static linear-elastic FEM of the part held rigidly at its mount, with a
   median S-N estimate unless you give measured fatigue data; it is not a test of the real part.

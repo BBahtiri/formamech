@@ -6,6 +6,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (the safety filter you test is the one your robot runs)
+
+- **A fast safety filter for `control.robot_mpc_track` (`filter_type: "fast"`).** New module `piginot.robotics.command_guard`: it follows the controller's joint targets within position, speed and acceleration limits, changes them as little as a second-order control barrier function for the floor, the keep-out sphere and the robot's own links asks for, and sends a target only if the robot could still stop from it clear of everything. A step takes about 2 ms instead of the 0.1 to 0.3 s of the rollout filter, which stays the default. The run drives the robot through a joint servo, is repeated with the lightest and the heaviest payload (`payload_checks`), takes `velocity_limits` and `acceleration_limits`, and saves the filter as `robots/<name>.guard.json`. On 48 random swings of the demo arm with an unexpected 4 kg, 14 hit something without the filter and none with it.
+- **`export.ros2_robot_safety_package` ships that filter.** The node used to clamp joint targets to the position and speed limits and knew nothing of the floor or of the filter you had tested. It now runs the same code from the same file, at the rate it was tested at, and refuses when the robot changed since or touched something in the test. Without a tested filter it keeps the joint limits and the robot's own links and says that no run has tested it. `control_rate_hz` is now optional; the manifest's schema is `formamech.ros2-safety-package-v2` with `keeps` and `tested_in`; the node also publishes `~/clearance_mm`.
+- **The robot's status follows it through.** The node is out of date when you test a new filter, and a move that stops more than 10 degrees (mm) short of its target is marked to check instead of done.
+- **Workbench.** Step 10 of *Your robot* has the choice of filter, how the same move went with other payloads, and *Put this filter in a ROS 2 node*. Step 16 lists what the node keeps and whether a run has tested it.
+
+### Changed
+
+- `piginot.robotics.hocbf` takes the nearest allowed control (Dykstra's projection, shared with the fast filter). It used plain alternating projection, which ends at an allowed control but not at the nearest one.
+
 ### Added (one flow for your robot)
 
 - **`robotics.robot_status`: where does your robot stand, and what next?** New module `piginot.harness.robot_status` lists the steps from the robot file to hardware (part mounted, real joint friction, pose, motion, grip, standing, walking, motor heat, contact with a person, exports) as `done` with the answer, `check` when the answer was no, `out_of_date` when the robot or a file the step read has changed since, or `to_do` with what it still needs. It is read from the session ledger, so runs from the Workbench, an agent and the CLI all count.

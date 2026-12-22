@@ -177,6 +177,8 @@ class KinematicTree:
         self.parent = tuple(parent)
         self.body_inertia = tuple(body_inertia)
         self.body_names = tuple(j.child for j in moving)
+        #: Each joint's frame in the frame of the joint it hangs on: ``(n, 3, 3)``, ``(n, 3)``.
+        self.joint_frames = (tree_r, tree_p)
         self._tree_r = torch.tensor(tree_r, dtype=DTYPE, device=self.device)
         self._tree_p = torch.tensor(tree_p, dtype=DTYPE, device=self.device)
         self._axis = torch.tensor(

@@ -107,6 +107,50 @@ def _finish(
     return doc
 
 
+def _keep_guard(
+    ctx: HarnessContext, doc: dict[str, Any], path: Path, *, keep: bool
+) -> None:
+    """Save the filter a run tested beside the robot, for the ROS 2 node, and name it.
+
+    A run with joints held still tested a filter that knows only the others, so it is not kept.
+    """
+    from piginot.contracts.canonical import canonical_json_bytes
+    from piginot.robotics.ros2_package import guarded_things
+
+    guard = dict(doc["guard"])
+    runs = [doc["closed_loop"], *doc["payload_checks"]]
+    near = [
+        float(r[key])
+        for r in runs
+        for key in ("min_clearance_mm", "min_self_clearance_mm")
+        if r[key] is not None
+    ]
+    tested = {
+        "capability": "control.robot_mpc_track",
+        "payload_range_kg": doc["payload_range_kg"],
+        "run_s": len(doc["closed_loop"]["joint_positions"]) * doc["dt_s"],
+        # Whether the filter had anything to do: a move that is clear by itself tests little.
+        "acted": doc["closed_loop"]["filter_modified_fraction"] > 0.0,
+        "clear": not any(r["violated"] for r in runs),
+        "closest_mm": min(near) if near else None,
+    }
+    doc["guard"] = {
+        "file": None,
+        "keeps": guarded_things(guard),
+        "rate_hz": guard["rate_hz"],
+        "acceleration_from": guard["acceleration_from"],
+        "pairs_left_out": guard["pairs_left_out"],
+        **tested,
+    }
+    if not keep:
+        return
+    rel = beside_robot(ctx.relative_path(path), ".guard.json")
+    out = ctx.resolve_path(rel)
+    out.write_bytes(canonical_json_bytes({**guard, "tested_in": tested}))
+    doc["guard"]["file"] = rel
+    ctx.record_artifact(out)
+
+
 def run_file_for(robot_file: str) -> str:
     """Project path of the joint log of a robot's last simulated run (``<name>.run.csv``)."""
     return beside_robot(robot_file, ".run.csv")
@@ -663,16 +707,21 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             self_collision=bool(args.get("self_collision", True)),
             safety_filter=bool(args.get("safety_filter", True)),
             safety_margin_mm=float(args.get("safety_margin_mm", 5.0)),
-            steps=int(args.get("steps", 100)),
+            steps=None if args.get("steps") is None else int(args["steps"]),
             dt_s=float(args.get("dt_s", 0.01)),
             horizon=int(args.get("horizon", 12)),
             filter_horizon=int(args.get("filter_horizon", 25)),
             effort_limits=args.get("effort_limits"),
+            filter_type=args.get("filter_type", "rollout"),
+            velocity_limits=args.get("velocity_limits"),
+            acceleration_limits=args.get("acceleration_limits"),
             friction_compensation=bool(args.get("friction_compensation", True)),
             friction_range=(rubbing[0], rubbing[1]),
             mujoco_check=bool(args.get("mujoco_check", False)),
         )
         run = doc["closed_loop"]
+        if "guard" in doc:
+            _keep_guard(ctx, doc, path, keep=not locked)
         record_joint_run(
             ctx,
             doc,
@@ -701,7 +750,10 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "link origins above floor_z_mm and outside the keep-out sphere and, with "
                 "self_collision, the robot's links apart (capsules around the collision shapes of "
                 "the robot file, such as an arm and the torso); the unfiltered run "
-                "is returned alongside for comparison. The joints' dry friction, from the robot "
+                "is returned alongside for comparison. filter_type fast runs the filter of the "
+                "generated ROS 2 node instead, saves it as robots/<name>.guard.json for "
+                "export.ros2_robot_safety_package, and repeats the run with the lightest and "
+                "the heaviest payload. The joints' dry friction, from the robot "
                 "file or fitted with robotics.identify_joint_drives, holds a joint still until "
                 "its torque breaks it loose; the controller adds the torque that overcomes it "
                 "(friction_compensation) and the filter also covers friction_range. "
@@ -710,7 +762,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "Robots whose file gives no effort limits "
                 "need effort_limits. The run's joint angles and torques are kept as "
                 "robots/<name>.run.csv, so robotics.motor_heat can say how long the motors can "
-                "keep repeating it. Runs about 10 to 60 s with the filter."
+                "keep repeating it. Runs about 10 to 60 s with the rollout filter, a few seconds "
+                "with the fast one."
             ),
             input_schema={
                 "type": "object",
@@ -774,8 +827,48 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                         ),
                     },
                     "safety_filter": {"type": "boolean", "default": True},
+                    "filter_type": {
+                        "type": "string",
+                        "enum": ["rollout", "fast"],
+                        "default": "rollout",
+                        "description": (
+                            "rollout: simulates the robot ahead with every payload and friction "
+                            "in the ranges; the most careful one, but far slower than the "
+                            "robot. fast: the filter of the ROS 2 node "
+                            "(export.ros2_robot_safety_package) in front of a joint servo, "
+                            "about 2 ms a step; what you test here is saved and is what the "
+                            "node runs."
+                        ),
+                    },
                     "safety_margin_mm": {"type": "number", "minimum": 0.0},
-                    "steps": {"type": "integer", "minimum": 5, "maximum": 400},
+                    "velocity_limits": {
+                        "type": "array",
+                        "items": {"type": "number", "exclusiveMinimum": 0.0},
+                        "maxItems": 64,
+                        "description": (
+                            "For the fast filter: the speed each joint may move at (degrees/s, "
+                            "mm/s for a slider). Default: 95% of the robot file's; MJCF files give "
+                            "none."
+                        ),
+                    },
+                    "acceleration_limits": {
+                        "type": "array",
+                        "items": {"type": "number", "exclusiveMinimum": 0.0},
+                        "maxItems": 64,
+                        "description": (
+                            "For the fast filter: how fast each joint may speed up and brake "
+                            "(degrees/s^2, mm/s^2 for a slider). Default: what the effort "
+                            "limits allow with the heaviest payload."
+                        ),
+                    },
+                    "steps": {
+                        "type": "integer",
+                        "minimum": 5,
+                        "maximum": 400,
+                        "description": (
+                            "Default: 100, or long enough to arrive with the fast filter."
+                        ),
+                    },
                     "dt_s": {"type": "number", "minimum": 0.001, "maximum": 0.05},
                     "horizon": {"type": "integer", "minimum": 2, "maximum": 40},
                     "filter_horizon": {"type": "integer", "minimum": 2, "maximum": 60},
