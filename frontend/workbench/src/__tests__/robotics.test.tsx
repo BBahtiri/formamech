@@ -300,4 +300,33 @@ describe("CapabilityRunner lists", () => {
     await userEvent.click(screen.getByRole("button", { name: "Run" }));
     expect(await screen.findAllByText("must be number")).toHaveLength(4);
   });
+
+  it("takes changes from two places on the page, each once", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const { CapabilityRunner } = await import("../components/CapabilityRunner");
+    const form: CapabilityDoc = {
+      ...cap([]),
+      input_schema: { type: "object", properties: { a: { type: "number", title: "First" }, b: { type: "number", title: "Second" } } },
+    };
+    const set = (key: string, version: number, value: number) => ({
+      version,
+      apply: (f: Record<string, unknown>) => ({ ...f, [key]: value }),
+    });
+    const client = new QueryClient();
+    const at = (patches: (ReturnType<typeof set> | null)[]) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <CapabilityRunner cap={form} initial={{ a: 1, b: 2 }} patches={patches} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(at([set("a", 1, 10), null]));
+    const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
+    expect([field("First").value, field("Second").value]).toEqual(["10", "2"]);
+    await userEvent.clear(field("First"));
+    await userEvent.type(field("First"), "7");
+    // The second source changes: the user's own value of the first stays.
+    rerender(at([set("a", 1, 10), set("b", 1, 20)]));
+    expect([field("First").value, field("Second").value]).toEqual(["7", "20"]);
+  });
 });

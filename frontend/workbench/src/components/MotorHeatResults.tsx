@@ -51,8 +51,8 @@ function Notes({ items, label }: { items: string[]; label: string }) {
 
 const RUN_NAME: Record<string, string> = {
   "control.robot_mpc_track": "the MPC run (step 10)",
-  "control.humanoid_stand": "the stand (step 13)",
-  "control.humanoid_walk": "the walk (step 14)",
+  "control.humanoid_stand": "the stand (step 14)",
+  "control.humanoid_walk": "the walk (step 15)",
 };
 
 function runName(run: RepeatedRun): string {

@@ -11,6 +11,7 @@ import torch
 from piginot.contracts import MaterialSpec, Quantity, Unit
 from piginot.fem.backend_3d import DirichletBC3D
 from piginot.fem.diff_contact_3d import (
+    ContactStep,
     RigidSdfIndenter3D,
     SdfContact3DResult,
     SdfPrimitiveKind,
@@ -153,6 +154,7 @@ def _block_contact(**kwargs: Any) -> tuple[SdfContact3DResult, list[float]]:
         radius_mm=3.0,
         penalty_mpa_per_mm=40.0,
     )
+    kwargs.setdefault("load_steps", 2 if "next_indenter" not in kwargs else 8)
     seen: list[float] = []
     res = solve_3d_sdf_contact(
         mesh,
@@ -161,7 +163,6 @@ def _block_contact(**kwargs: Any) -> tuple[SdfContact3DResult, list[float]]:
             DirichletBC3D("base", ("z_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
         ),
         indenter=ind,
-        load_steps=2,
         penetration_tol_mm=1.0e-3,
         on_load_step=lambda factor, _t, _n, _l: seen.append(factor),
         **kwargs,
@@ -213,3 +214,96 @@ def test_several_materials_refuse_what_one_solve_cannot_hold() -> None:
         _block_contact(extra_materials=(mat(1.0),), cell_material_ids=[2] * n_cells)
     with pytest.raises(ValueError, match="factor of 10000"):
         _block_contact(extra_materials=(mat(1.0e5),), cell_material_ids=[1] * n_cells)
+
+
+def _ball(depth: float, **changes: Any) -> RigidSdfIndenter3D:
+    values: dict[str, Any] = {
+        "name": "punch",
+        "kind": SdfPrimitiveKind.SPHERE,
+        "contact_face_tags": ("z_max",),
+        "center_mm": (3.0, 3.0, 6.0 - depth),
+        "radius_mm": 3.0,
+        "penalty_mpa_per_mm": 40.0,
+        **changes,
+    }
+    return RigidSdfIndenter3D(**values)
+
+
+def test_a_path_placed_step_by_step_ends_where_the_straight_one_does() -> None:
+    straight, _ = _block_contact()
+    asked: list[ContactStep | None] = []
+
+    def place(step: ContactStep | None) -> RigidSdfIndenter3D | None:
+        asked.append(step)
+        depths = (0.12, 0.3)
+        return _ball(depths[len(asked) - 1]) if len(asked) <= len(depths) else None
+
+    placed, seen = _block_contact(next_indenter=place)
+    assert placed.converged and len(seen) == 2
+    assert placed.total_contact_force_n[2] == pytest.approx(
+        straight.total_contact_force_n[2], rel=2.0e-3
+    )
+    first, last = asked[1], asked[-1]
+    assert asked[0] is None and first is not None and last is not None
+    assert first.converged and last.converged
+    assert float(last.contact_node_forces_n[:, 2].sum()) == pytest.approx(
+        float(last.total_contact_force_n[2])
+    )
+    assert abs(first.total_contact_force_n[2]) < abs(last.total_contact_force_n[2])
+
+
+def test_a_step_that_does_not_converge_goes_back_and_asks_again() -> None:
+    # Nearly through the block in one go, with a very stiff contact.
+    too_far = _ball(2.8, penalty_mpa_per_mm=4000.0)
+    asked: list[ContactStep | None] = []
+
+    def place(step: ContactStep | None) -> RigidSdfIndenter3D | None:
+        asked.append(step)
+        path = (_ball(0.12), too_far, _ball(0.3))
+        return path[len(asked) - 1] if len(asked) <= len(path) else None
+
+    res, seen = _block_contact(next_indenter=place)
+    failed = asked[2]
+    assert failed is not None and not failed.converged
+    assert asked[1] is not None
+    assert failed.contact_node_forces_n == pytest.approx(asked[1].contact_node_forces_n)
+    assert res.converged and len(seen) == 2
+    straight, _ = _block_contact()
+    assert res.total_contact_force_n[2] == pytest.approx(
+        straight.total_contact_force_n[2], rel=2.0e-3
+    )
+
+    # Giving up after the failed step is a solve that did not converge.
+    asked.clear()
+    gave_up, _ = _block_contact(next_indenter=lambda s: too_far if s is None else None)
+    assert not gave_up.converged and gave_up.reason != "converged"
+    # So is running out of steps on it.
+    no_end, _ = _block_contact(next_indenter=lambda s: too_far, load_steps=2)
+    assert not no_end.converged and no_end.reason != "converged"
+    with pytest.raises(ValueError, match="must place the first load step"):
+        _block_contact(next_indenter=lambda s: None)
+
+
+def test_friction_switched_on_after_the_press_starts_from_rest() -> None:
+    """Pressing spreads the surface; only the slip after friction comes on is resisted."""
+    asked: list[ContactStep | None] = []
+
+    def place(step: ContactStep | None) -> RigidSdfIndenter3D | None:
+        asked.append(step)
+        path = (
+            _ball(0.15),
+            _ball(0.3),
+            _ball(0.3, friction_mu=0.5),
+            _ball(0.3, friction_mu=0.5, tangential_shift_mm=(0.02, 0.0, 0.0)),
+        )
+        return path[len(asked) - 1] if len(asked) <= len(path) else None
+
+    res, _ = _block_contact(next_indenter=place)
+    assert res.converged
+    smooth, held, dragged = asked[2], asked[3], asked[4]
+    assert smooth is not None and held is not None and dragged is not None
+    assert held.contact_node_forces_n == pytest.approx(
+        smooth.contact_node_forces_n, abs=1.0e-3
+    )
+    pulled = float(dragged.total_contact_force_n[0])
+    assert 0.01 < pulled < 0.5 * abs(float(dragged.total_contact_force_n[2]))

@@ -27,8 +27,9 @@ import { SelfCheckView } from "../components/SelfCheckResults";
 import { isSelfCheck } from "../lib/selfCheck";
 import { HumanoidStandView } from "../components/HumanoidStandView";
 import { HumanoidWalkView } from "../components/HumanoidWalkView";
+import { FingertipPadView } from "../components/FingertipPadView";
 import { SolePadView } from "../components/SolePadView";
-import { isHumanoidStand, isHumanoidWalk, isRobotGrip, isSolePad, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
+import { isFingertipPad, isHumanoidStand, isHumanoidWalk, isRobotGrip, isSolePad, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { FlexiblePartView, PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
 import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "../components/JointDriveResults";
 import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
@@ -260,6 +261,7 @@ function YourRobotSteps() {
   const grip = sel?.patchFor(true);
   const { hash, key } = useLocation();
   const [rest, setRest] = useState<FormPatch | null>(null);
+  const [tip, setTip] = useState<FormPatch | null>(null);
   // Links from a result or another page name the group of steps they mean (#motor-heat).
   useEffect(() => scrollToGroup(hash.slice(1)), [hash, key]);
   return (
@@ -271,7 +273,7 @@ function YourRobotSteps() {
         intro={
           <>
             Upload a URDF or MuJoCo MJCF file with the file picker, or keep the built-in six-joint demo arm (or pick the
-            demo biped to try steps 13 and 14). The robot is
+            demo biped to try steps 14 and 15). The robot is
             saved in the project with a hash, and every step below works on that saved robot. Its meshes are saved for the
             3D view, where you can pick a hand or fingertip for the grip check or a joint to hold still. Anything FormaMech cannot
             model faithfully (a floating base, ball joints, included files) is refused with the reason, and what it leaves
@@ -284,7 +286,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.robot_pose"
-        {...(holds ? { patch: holds } : {})}
+        patches={[holds]}
         title="2. Check a pose and a payload"
         intro={
           <>
@@ -369,7 +371,7 @@ function YourRobotSteps() {
             reduces the same mesh to its two interfaces (the brief&apos;s held faces as the mount, the loaded faces as the
             tool) and the normal modes below a cutoff frequency in Hz, and checks each frequency against the full mesh. Set
             the cutoff above what your drives and contacts excite. If the modes allowed are not enough, it says so and gives
-            the full mesh&apos;s frequencies instead. The export in step 15 writes the body for Simscape Multibody.
+            the full mesh&apos;s frequencies instead. The export in step 16 writes the body for Simscape Multibody.
           </>
         }
         initial={{ cutoff_hz: 1000, tolerance: 0.01, max_modes: 40 }}
@@ -393,7 +395,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="control.robot_reach_clik"
-        {...(holds ? { patch: holds } : {})}
+        patches={[holds]}
         title="9. Reach a target around an obstacle"
         intro={
           <>
@@ -415,7 +417,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="control.robot_mpc_track"
-        {...(holds ? { patch: holds } : {})}
+        patches={[holds]}
         title="10. Drive it with MPC behind the safety filter"
         intro={
           <>
@@ -446,19 +448,54 @@ function YourRobotSteps() {
         view={(r) => (isRobotMpc(r) ? <RobotMpcView run={r} /> : null)}
       />
       <CapabilityTool
+        capability="robotics.fingertip_pad"
+        title="11. Put your own soft fingertip on it (optional)"
+        intro={
+          <>
+            A soft fingertip starts to slip at its edge well before friction alone says it should. This presses an object
+            into the part of this project, flat or domed, and drags it sideways until half the contact slips, at three
+            squeezes. The design brief on the Geometry page says the rest: the faces it holds sit on the finger, the face it
+            loads touches the object, and its material is the rubber. The result is saved beside the robot, and step 12 grips
+            with it. Mesh the part with quadratic tetrahedra, fine where it touches and coarse elsewhere: 2000 nodes take
+            about a minute, 4000 are the most.
+          </>
+        }
+        initial={{ object_radius_mm: 30, squeeze_force_n: 20, friction_mu: 0.6 }}
+        runLabel="Measure the fingertip"
+        view={(r) =>
+          isFingertipPad(r) ? (
+            <FingertipPadView
+              tip={r}
+              onUse={() =>
+                setTip((p) => ({
+                  version: (p?.version ?? 0) + 1,
+                  apply: (form) => ({
+                    ...form,
+                    own_fingertip: true,
+                    tactile: false,
+                    friction_mu: r.friction_mu,
+                    object_radius_mm: r.object_radius_mm,
+                  }),
+                }))
+              }
+            />
+          ) : null
+        }
+      />
+      <CapabilityTool
         capability="robotics.robot_grasp_check"
-        {...(grip ? { patch: grip } : {})}
-        title="11. Check a grip"
+        patches={[grip, tip]}
+        title="12. Check a grip"
         intro={
           <>
             Two or more points on the robot&apos;s links touch an object: two fingertips, or both hands around a box. Each
             squeezes towards the object with the grip force (N) and they share its weight and acceleration. You get how
             close each contact is to slipping, the smallest squeeze that holds, and the joint torques for the grip at this
             pose. Switch on tactile to solve the worst contact as a soft pad with the contact FEM (up to 11 solves, about
-            ten seconds): it shows how much of the contact already slips before the grip lets go. The pad material can come
-            from the design brief of the part on the Geometry page. The example is a two-finger gripper on the demo
-            arm: two contacts 40 mm either side of the tool tip around a 0.5 kg ball. For a humanoid, name its left and
-            right hand links.
+            ten seconds): it shows how much of the contact already slips before the grip lets go. That is a flat built-in
+            pad; to check your own fingertip from step 11 instead, switch on that one, and the smallest squeeze your pads
+            hold at comes with it. The example is a two-finger gripper on the demo arm: two contacts 40 mm either side of
+            the tool tip around a 0.5 kg ball. For a humanoid, name its left and right hand links.
           </>
         }
         initial={{
@@ -481,13 +518,13 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.sole_pad"
-        title="12. Give the feet soft soles"
+        title="13. Give the feet soft soles"
         intro={
           <>
             Optional, for a humanoid: a pad of rubber or foam bonded under each foot. The contact FEM presses the patch of
             sole around one contact point at four depths and fits how hard it pushes back; a thin pad of nearly
             incompressible rubber is several times stiffer than its modulus alone suggests, because it cannot bulge. The law
-            is saved beside the robot, and steps 13 and 14 stand and walk on it when you switch on soft soles. The pad&apos;s
+            is saved beside the robot, and steps 14 and 15 stand and walk on it when you switch on soft soles. The pad&apos;s
             material can come from the design brief. Spends 4 FEM solves, about 15 to 30 seconds.
           </>
         }
@@ -497,8 +534,8 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="control.humanoid_stand"
-        {...(holds ? { patch: holds } : {})}
-        title="13. Stand a humanoid on its own feet"
+        patches={[holds]}
+        title="14. Stand a humanoid on its own feet"
         intro={
           <>
             For a humanoid: import the built-in demo biped in step 1, or a G1 or H1 with fix floating base on. Its pelvis
@@ -522,11 +559,11 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="control.humanoid_walk"
-        {...(holds ? { patch: holds } : {})}
-        title="14. Walk a humanoid"
+        patches={[holds]}
+        title="15. Walk a humanoid"
         intro={
           <>
-            The same humanoid as in step 13 takes a few steps forward on a flat floor. The legs bend a little first, then a
+            The same humanoid as in step 14 takes a few steps forward on a flat floor. The legs bend a little first, then a
             footstep plan and a centre-of-mass path from ZMP preview control drive the whole-body balance controller, which
             steers the capture point and swings each foot in turn. Before every lift-off a step gate checks that the stance
             foot alone can still steer the robot; if it cannot, the robot keeps both feet down and stands instead of
@@ -555,7 +592,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="export.robot_model"
-        title="15. Export the robot to MuJoCo, Isaac and ROS"
+        title="16. Export the robot to MuJoCo, Isaac and ROS"
         intro={
           <>
             Writes the robot with your part on it as URDF, MJCF and OpenUSD with physics: full inertias, joint limits,
@@ -571,7 +608,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="export.ros2_robot_safety_package"
-        title="16. Generate a ROS 2 safety node"
+        title="17. Generate a ROS 2 safety node"
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver. It runs the fast filter you tested
@@ -587,7 +624,7 @@ function YourRobotSteps() {
       <h3 id="contact-with-a-person">Contact with a person (ISO 10218-2 pre-check)</h3>
       <CapabilityTool
         capability="robotics.robot_effective_mass"
-        title="17. The robot's effective mass at the tool"
+        title="18. The robot's effective mass at the tool"
         intro={
           <>
             The mass a person would feel if the tool hit them: from the robot&apos;s rigid-body model with your part on it,
@@ -601,7 +638,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.contact_pressure_check"
-        title="18. Pre-check the force and pressure on a person"
+        title="19. Pre-check the force and pressure on a person"
         intro={
           <>
             Takes your part&apos;s contact face (the face its design brief loads, unless you name one) as rigid, with the
@@ -611,7 +648,7 @@ function YourRobotSteps() {
             edges, the corners), and gives the highest speed that stays within them. FormaMech ships no body-region
             values: add each region the tool may touch with its force and pressure limits, effective mass, spring
             constant and soft layer, and where they come from (the standard you work to, your risk assessment). The
-            robot&apos;s effective mass comes from step 17 unless you type one. One solve per region, a few minutes each,
+            robot&apos;s effective mass comes from step 18 unless you type one. One solve per region, a few minutes each,
             as a background job.
           </>
         }
@@ -626,13 +663,13 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.contact_pad_redesign"
-        title="19. Find the least change that passes"
+        title="20. Find the least change that passes"
         intro={
           <>
-            Tries changes to the contact face of step 18, least change first: rounder edges, then a compliant pad over
+            Tries changes to the contact face of step 19, least change first: rounder edges, then a compliant pad over
             the face, thin and stiff first, then softer, then thicker. Each change is solved first on the body region that
             failed worst, and only a change that passes there is tried on the others. A pad that passes is written as a
-            STEP file to bond onto the face; rounder edges are a radius to set in your CAD. Run step 18 again on the
+            STEP file to bond onto the face; rounder edges are a radius to set in your CAD. Run step 19 again on the
             changed tool before you measure.
           </>
         }
@@ -643,12 +680,12 @@ function YourRobotSteps() {
       <h3 id="motor-heat">Motor heat: how long can it keep going?</h3>
       <CapabilityTool
         capability="robotics.motor_heat"
-        {...(rest ? { patch: rest } : {})}
-        title="20. Repeat a run until a motor gets too hot"
+        patches={[rest]}
+        title="21. Repeat a run until a motor gets too hot"
         intro={
           <>
             A joint that is strong enough for a move can still overheat when the robot repeats it for a shift. This takes
-            the last run of step 10, 13 or 14 (a walk repeats one steady stride), or a joint log of the real robot, and
+            the last run of step 10, 14 or 15 (a walk repeats one steady stride), or a joint log of the real robot, and
             follows the winding of every motor: which one reaches its limit first and after how long, what each settles at,
             and the shortest rest per cycle that keeps the robot going. Enter your motors from their datasheets once; they
             are kept in the project. Until then made-up motors show how the check works, and it gives no verdict. The
@@ -668,7 +705,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.simulate_motor_temperature_log"
-        title="21. Try the temperature fit in simulation (optional)"
+        title="22. Try the temperature fit in simulation (optional)"
         intro={
           <>
             Datasheet values hold for a bare motor on a test flange; inside your robot it sheds heat through the joint
@@ -683,14 +720,14 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.identify_motor_thermal"
-        title="22. Fit the motors to a warm-up log"
+        title="23. Fit the motors to a warm-up log"
         intro={
           <>
             Upload a log of the robot warming up and cooling down (a CSV with time_s, q_ and tau_ columns per joint,
             winding_ or housing_ temperatures in °C and ambient_c, over ten minutes or more), or keep the simulated one.
             Each motor gets the heat capacities of its winding and housing and how well heat leaves them, with a spread,
             and a verdict that says whether the log fixes them. Values fitted to a real log replace the datasheet&apos;s in
-            step 20; those of a simulated log do not.
+            step 21; those of a simulated log do not.
           </>
         }
         initial={{}}

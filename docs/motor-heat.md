@@ -9,8 +9,8 @@ policies on a Unitree Go2 reported a learned baseline that shut down from heat a
 
 FormaMech takes a run your project already has, repeats it, and follows the winding temperature of
 every motor: which one passes its limit first and when, and the shortest rest that makes the run
-sustainable. Three capabilities do it, on the Robotics page (**Controllers → Your robot**, steps 20
-to 22), the CLI, the MCP server and the SDK.
+sustainable. Three capabilities do it, on the Robotics page (**Controllers → Your robot**, steps 21
+to 23), the CLI, the MCP server and the SDK.
 
 | Capability | What it does |
 |---|---|

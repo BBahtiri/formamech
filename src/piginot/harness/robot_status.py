@@ -88,14 +88,30 @@ def _mpc(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     return not (hit or unfiltered or too_fast or short), text
 
 
+def _fingertip(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    top = r["levels"][-1]
+    return None, (
+        f"slips at {_num(top['half_slip_tangential_force_n'], 2)} N when squeezed with "
+        f"{_num(top['normal_force_n'])} N"
+    )
+
+
 def _grasp(r: Mapping[str, Any]) -> tuple[bool | None, str]:
-    good = bool(r["holds"]) and bool(r["joint_torques"]["within_effort_limits"])
     mass, force = _num(r["object"]["mass_kg"], 2), _num(r["grasp_force_n"])
+    pad, twist = r.get("tactile") or {}, r.get("twist") or {}
     if not r["holds"]:
         return False, f"{mass} kg slips at {force} N"
-    if not good:
+    if pad.get("pad_holds") is False:
+        return False, f"{mass} kg slips off the fingertips at {force} N"
+    if twist.get("checked") and not twist["holds"]:
+        return False, f"{mass} kg swivels between the fingers at {force} N"
+    if not r["joint_torques"]["within_effort_limits"]:
         return False, f"{mass} kg at {force} N asks more torque than a joint has"
-    return True, f"holds {mass} kg at {force} N"
+    if not pad.get("own_fingertip"):
+        return True, f"holds {mass} kg at {force} N"
+    if not pad["available"]:
+        return False, f"your fingertips were not measured at {force} N"
+    return True, f"holds {mass} kg at {force} N on your fingertips"
 
 
 def _sole(r: Mapping[str, Any]) -> tuple[bool | None, str]:
@@ -195,6 +211,13 @@ FLOW: Final[tuple[FlowStep, ...]] = (
         "Does it reach the target without hitting anything?",
         _mpc,
         robots="arm",
+    ),
+    FlowStep(
+        "robotics.fingertip_pad",
+        "Your fingertip",
+        "When does your own soft pad start to slip?",
+        _fingertip,
+        optional=True,
     ),
     FlowStep(
         "robotics.robot_grasp_check",

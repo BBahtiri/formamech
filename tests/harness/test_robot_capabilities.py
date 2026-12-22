@@ -9,8 +9,10 @@ from typing import Any
 import pytest
 
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
+from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 from piginot.workbench_api.pages import page_for
 from tests.part_mesh_helpers import box_part_mesh, write_part_study
+from tests.robotics.test_fingertip import dome
 from tests.robotics.test_robot_import import ARM_MJCF, BRANCH_URDF
 
 CAPABILITIES = (
@@ -20,6 +22,25 @@ CAPABILITIES = (
     "control.robot_reach_clik",
     "control.robot_mpc_track",
 )
+
+FINGERTIP_FIXTURE = (
+    Path(__file__).resolve().parents[2]
+    / "frontend/workbench/src/__tests__/fingertipPad.fixture.json"
+)
+FINGERTIP_BRIEF: dict[str, Any] = {
+    "workspace_dir": "study_3d",
+    "faces": [
+        {"face_tag": "z_min", "role": "clamped"},
+        {"face_tag": "z_max", "role": "loaded", "force_n": [0, 0, -5]},
+    ],
+    "material": {
+        "name": "Silicone",
+        "youngs_modulus_mpa": 0.8,
+        "poisson_ratio": 0.45,
+        "density_g_per_cm3": 1.1,
+        "allowable_von_mises_mpa": 5.0,
+    },
+}
 
 
 def _harness(tmp_path: Path) -> FormaMechAgentHarness:
@@ -344,6 +365,68 @@ def test_a_grip_is_checked_on_the_saved_robot_and_the_pad_spends_fem_solves(
     small = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=4))
     refused = small.invoke("robotics.robot_grasp_check", {**args, "tactile": True})
     assert not refused.ok and refused.error_code is not None
+
+
+def test_your_own_fingertip_is_measured_once_and_read_by_every_grasp_check(
+    tmp_path: Path,
+) -> None:
+    Workbench3DWorkspace(tmp_path / "study_3d").import_canonical_mesh(
+        dome(), source="fingertip"
+    )
+    h = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=20))
+    imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    assert "robotics.fingertip_pad" in imported["next_steps"]
+    assert page_for("robotics.fingertip_pad") == "robotics"
+    args: dict[str, Any] = {
+        "joint_positions": [0, 45, -100, 0, -35, 0],
+        "contacts": [
+            {"link": "tool_tip", "point_mm": [0, 40, 0]},
+            {"link": "tool_tip", "point_mm": [0, -40, 0]},
+        ],
+        "object_mass_kg": 0.5,
+        "grasp_force_n": 10,
+        "own_fingertip": True,
+    }
+    missing = h.invoke("robotics.robot_grasp_check", args)
+    assert not missing.ok and "robotics.fingertip_pad" in (missing.error_message or "")
+    # Without a brief it says so: which faces hold the pad and which one touches.
+    no_brief = h.invoke("robotics.fingertip_pad", {})
+    assert not no_brief.ok and "design brief" in (no_brief.error_message or "")
+
+    _ok(h.invoke("cad.set_design_brief_3d", FINGERTIP_BRIEF))
+    dry = h.invoke("robotics.fingertip_pad", {}, dry_run=True)
+    assert dry.ok and dry.document()["result"]["estimated_fem_solves"] == 3
+    pad = _ok(h.invoke("robotics.fingertip_pad", {"squeeze_force_n": 16}))
+    assert pad["fingertip_file"] == "robots/formamech_demo_arm.fingertip.json"
+    assert json.loads((tmp_path / pad["fingertip_file"]).read_text()) == {
+        k: v for k, v in pad.items() if k != "robot_file"
+    }
+    assert pad["material"]["source"] == "design brief"
+    assert pad["contact_faces"] == ["z_max"] and pad["bonded_faces"] == ["z_min"]
+    assert h.fem_solves_used == 3
+
+    grasp = _ok(h.invoke("robotics.robot_grasp_check", args))
+    assert grasp["friction_mu"] == 0.6 and grasp["object"]["radius_mm"] == 30.0
+    assert grasp["tactile"]["fingertip_receipt_sha256"] == pad["receipt_sha256"]
+    assert grasp["tactile"]["pads_hold_from"]["grasp_force_n"] > 4.0
+    assert h.fem_solves_used == 3
+    steps = {s["capability"]: s for s in h.robot_status(None)["steps"]}
+    assert "slips at" in str(steps["robotics.fingertip_pad"])
+    assert "on your fingertips" in str(steps["robotics.robot_grasp_check"])
+
+    # The Workbench views are tested on recorded results; regenerate them from the calls above
+    # when a field changes, and update frontend/workbench/src/lib/robotics.ts.
+    recorded = json.loads(FINGERTIP_FIXTURE.read_text(encoding="utf-8"))
+    assert recorded["pad"].keys() == pad.keys()
+    assert recorded["pad"]["levels"][0].keys() == pad["levels"][0].keys()
+    assert recorded["grasp"].keys() == grasp.keys()
+    assert recorded["grasp"]["tactile"].keys() == grasp["tactile"].keys()
+
+    # A squeeze the pad cannot carry still counts the solve it took.
+    soft = h.invoke("robotics.fingertip_pad", {"squeeze_force_n": 3000})
+    assert not soft.ok
+    assert "lower squeeze_force_n" in (soft.error_message or "")
+    assert h.fem_solves_used == 4
 
 
 def test_a_humanoid_stands_through_a_push_on_its_own_feet(tmp_path: Path) -> None:

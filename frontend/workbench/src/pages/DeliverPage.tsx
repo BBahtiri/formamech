@@ -66,7 +66,7 @@ export function DeliverPage() {
               <span>
                 Before a collaborative cell is measured, pre-check the force and pressure your tool&apos;s contact face would put
                 on each body region against the limits you enter, and get a pad that passes as a STEP file.{" "}
-                <Link to="/p/robotics?controller=robot#contact-with-a-person">Open steps 17 to 19 on Robotics</Link>
+                <Link to="/p/robotics?controller=robot#contact-with-a-person">Open these steps on Robotics</Link>
               </span>
             </div>
             <CapabilityTool

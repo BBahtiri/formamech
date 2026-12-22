@@ -28,7 +28,8 @@ Use this skill whenever an engineering task requires 2D/3D CAD import, finite-st
 1. Start with `robotics.robot_status`. It lists each step from the robot file to hardware as `done`, `check` (run, and the answer was no), `out_of_date` (the robot changed since) or `to_do`, and `next_steps` says what to run next and why. In an empty project it asks for `robotics.import_robot`.
 2. Mounting a part (`robotics.mount_part_on_robot`) or fitting the drives (`robotics.identify_joint_drives`) changes the robot, so runs made before it are out of date. Do these first, then the pose, motion, standing or walking, motor heat and exports.
 3. To put the safety filter on the robot, run `control.robot_mpc_track` with `filter_type: "fast"` and the floor, sphere and payload range of the real cell, then `export.ros2_robot_safety_package`: the node runs the filter that run tested. Change limits, margin or rate in the run, not in the export.
-4. Check a longer sequence with `discover.check_plan` before running it.
+4. For soft fingers, mesh the fingertip and set its design brief, run `robotics.fingertip_pad` once for the object's radius, friction and largest squeeze, then `robotics.robot_grasp_check` with `own_fingertip: true` for each pose or object. Take the squeeze from `tactile.pads_hold_from`: `holds` and `min_grasp_force_n` come from friction at a point and are too small for a soft pad.
+5. Check a longer sequence with `discover.check_plan` before running it.
 
 ## Resource & Epistemic Safety Guards (CloakFEM Circuit-Breaker)
 

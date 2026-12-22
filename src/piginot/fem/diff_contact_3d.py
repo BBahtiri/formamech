@@ -14,7 +14,7 @@ import hashlib
 import math
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final
 
@@ -225,6 +225,21 @@ class RigidSdfIndenter3D:
 
 
 @dataclass(frozen=True, slots=True)
+class ContactStep:
+    """The last converged load step, for a caller that places the next one from it.
+
+    ``converged`` is off when the step just tried did not converge and the body went back to
+    this one, so that the caller can try a smaller step.
+    """
+
+    contact_node_indices: tuple[int, ...]
+    contact_node_forces_n: FloatArray  # (N_contact, 3) force on body per contact node
+    contact_node_displacement_mm: FloatArray  # (N_contact, 3)
+    total_contact_force_n: FloatArray  # (3,)
+    converged: bool = True
+
+
+@dataclass(frozen=True, slots=True)
 class SdfContact3DResult:
     """Converged (or failed) 3D SDF rigid-indenter contact FEM solution."""
 
@@ -287,6 +302,7 @@ def assemble_sdf_contact_3d(
     lambda_n: FloatArray,
     *,
     psd_projection: bool = False,
+    landed_mm: FloatArray | None = None,
 ) -> tuple[
     FloatArray,
     csr_matrix,
@@ -298,7 +314,12 @@ def assemble_sdf_contact_3d(
     FloatArray,
     float,
 ]:
-    """Assemble exact 3D Augmented-Lagrangian SDF contact force, wrench & tangent."""
+    """Assemble exact 3D Augmented-Lagrangian SDF contact force, wrench & tangent.
+
+    ``landed_mm`` holds, per contact node, its displacement relative to the indenter where it
+    landed on it; friction then resists the slip since that point, not since the undeformed
+    body.
+    """
     n_dofs = int(u_vec.shape[0])
     f_c = np.zeros(n_dofs, dtype=np.float64)
     rows: list[int] = []
@@ -358,6 +379,8 @@ def assemble_sdf_contact_3d(
                 dn_dx = ((eye3 - np.outer(n_vec, n_vec)) @ h_phi) / g_norm
                 # Relative slip displacement of body w.r.t. indenter shift
                 u_rel = u_i - shift
+                if landed_mm is not None:
+                    u_rel = u_rel - landed_mm[k]
                 u_dot_n = float(np.dot(u_rel, n_vec))
                 u_t = u_rel - u_dot_n * n_vec
                 ut_norm = float(np.linalg.norm(u_t))
@@ -502,6 +525,8 @@ def solve_3d_sdf_contact(
     | None = None,
     extra_materials: Sequence[MaterialSpec] = (),
     cell_material_ids: Sequence[int] | None = None,
+    next_indenter: Callable[[ContactStep | None], RigidSdfIndenter3D | None]
+    | None = None,
 ) -> SdfContact3DResult:
     """Solve 3D nonlinear ``TET4``/``TET10`` FEM under general SDF indenter contact.
 
@@ -514,6 +539,18 @@ def solve_3d_sdf_contact(
     of ``contact_node_indices``) and the internal force at every node from the cells of
     ``material`` alone (N, ``(n_nodes, 3)``: at an interface with another material, the force
     that material puts on this one), so a caller can read force-depth curves from one solve.
+
+    ``next_indenter``, if given, places the indenter instead of the straight path from
+    ``initial_center_mm``: it is called before each load step with the converged step before it
+    (``None`` before the first) and returns the indenter where it stands in this step, or
+    ``None`` to finish there. After a step that did not converge it is asked again, with the
+    body back at the last converged step, and may try a smaller one; ``None`` then ends the
+    solve as not converged. ``load_steps`` is then the most steps it may take, prescribed
+    displacements and tractions act in full from the first step, and ``indenter`` still names
+    the contact faces. Each placement may have its own friction, and friction resists the slip
+    of a node since it landed on the indenter or since friction was switched on (its position in
+    the last step without either), so a surface that spreads before it is held does not count
+    as slipping.
     """
     t0 = time.perf_counter()
     if mesh.cell_type not in (CellType3D.TET4, CellType3D.TET10):
@@ -556,7 +593,6 @@ def solve_3d_sdf_contact(
     n_elem, n_loc = cells.shape
     n_edof = 3 * n_loc
     lin_cfg = LinearSolverConfig() if linear_solver is None else linear_solver
-    has_friction = indenter_eff.friction_mu > 0.0
 
     f_ext_full = (assemble_surface_tractions_3d(mesh, traction_bcs).reshape(-1)) * s_fac
     comp_idx = {"x": 0, "y": 1, "z": 2}
@@ -673,17 +709,75 @@ def solve_3d_sdf_contact(
         f_i, _, _, _, _, det_c = _assemble_internal(u_c, with_tangent=False)
         if det_c <= 1.0e-5:
             return float("inf")
-        f_cc = assemble_sdf_contact_3d(nodes_np, u_c, contact_nids, ind, lam)[0]
+        f_cc = assemble_sdf_contact_3d(
+            nodes_np, u_c, contact_nids, ind, lam, landed_mm=landed
+        )[0]
         return float(np.linalg.norm((f_i + f_cc - f_e)[free_dofs]))
 
+    def _failed(*, folded: bool) -> SdfContact3DResult:
+        """What is known where the solve stopped, marked as not converged."""
+        return SdfContact3DResult(
+            converged=False,
+            mesh_id=mesh.mesh_id,
+            indenter_name=indenter.name,
+            indenter_kind=indenter.kind.value,
+            nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
+            nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
+            quadrature_peak_von_mises_mpa=0.0,
+            contact_node_indices=contact_nids,
+            contact_node_forces_n=last_nforces / s_fac,
+            contact_node_gaps_mm=last_gaps,
+            total_contact_force_n=(
+                last_cforce[0] / s_fac,
+                last_cforce[1] / s_fac,
+                last_cforce[2] / s_fac,
+            ),
+            total_contact_moment_n_mm=(
+                last_cmoment[0] / s_fac,
+                last_cmoment[1] / s_fac,
+                last_cmoment[2] / s_fac,
+            ),
+            max_penetration_mm=last_max_pen,
+            active_contact_nodes=last_active,
+            slip_fraction=last_slip,
+            min_det_f=last_min_det,
+            total_strain_energy_n_mm=0.0,
+            final_residual_norm=float("inf") if folded else last_res / s_fac,
+            total_newton_iterations=total_newton,
+            al_iterations=al_done,
+            wall_time_s=time.perf_counter() - t0,
+            reason=(
+                "non-positive det(F) during 3D SDF contact solve"
+                if folded
+                else f"Newton did not converge (res={last_res / s_fac:.3e})"
+            ),
+        )
+
     u_prev: FloatArray = u.copy()  # the converged state one load step back
+    placed_from: ContactStep | None = None
+    folded = False
+    landed: FloatArray | None = (
+        None if next_indenter is None else np.zeros((len(contact_nids), 3))
+    )
     for step_idx in range(1, load_steps + 1):
         factor = float(step_idx) / float(load_steps)
+        if next_indenter is None:
+            step_ind = indenter_eff.at_factor(factor)
+        else:
+            placed = next_indenter(placed_from)
+            if placed is None:
+                if placed_from is None:
+                    raise ValueError("next_indenter must place the first load step")
+                break
+            step_ind = replace(
+                placed, penalty_mpa_per_mm=placed.penalty_mpa_per_mm * s_fac
+            )
+            factor = 1.0
+        has_friction = step_ind.friction_mu > 0.0
         f_ext = factor * f_ext_full
         u_conv = u.copy()
         for dof, val in target_dirichlet.items():
             u[dof] = factor * val
-        step_ind = indenter_eff.at_factor(factor)
         if step_idx > 1:
             # Start Newton from the last two steps' trend when that is nearer equilibrium
             # than the last step itself: the indenter moves by the same amount each step,
@@ -696,7 +790,8 @@ def solve_3d_sdf_contact(
                 u, step_ind, lambda_n, f_ext
             ):
                 u = u_pred
-        u_prev = u_conv
+        u_before, u_prev = u_prev, u_conv
+        lambda_conv, step_conv, folded = lambda_n, False, False
 
         for al_it in range(1, max_al_iterations + 1):
             al_done = al_it
@@ -704,39 +799,12 @@ def solve_3d_sdf_contact(
             for _ in range(max_newton_iterations):
                 total_newton += 1
                 f_int, k_mat, p_np, f_np, energy, min_det = _assemble_internal(u)
+                last_min_det = min_det
                 if min_det <= 1.0e-8:
-                    return SdfContact3DResult(
-                        converged=False,
-                        mesh_id=mesh.mesh_id,
-                        indenter_name=indenter.name,
-                        indenter_kind=indenter.kind.value,
-                        nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                        nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                        quadrature_peak_von_mises_mpa=0.0,
-                        contact_node_indices=contact_nids,
-                        contact_node_forces_n=last_nforces / s_fac,
-                        contact_node_gaps_mm=last_gaps,
-                        total_contact_force_n=(
-                            last_cforce[0] / s_fac,
-                            last_cforce[1] / s_fac,
-                            last_cforce[2] / s_fac,
-                        ),
-                        total_contact_moment_n_mm=(
-                            last_cmoment[0] / s_fac,
-                            last_cmoment[1] / s_fac,
-                            last_cmoment[2] / s_fac,
-                        ),
-                        max_penetration_mm=last_max_pen,
-                        active_contact_nodes=last_active,
-                        slip_fraction=last_slip,
-                        min_det_f=min_det,
-                        total_strain_energy_n_mm=0.0,
-                        final_residual_norm=float("inf"),
-                        total_newton_iterations=total_newton,
-                        al_iterations=al_done,
-                        wall_time_s=time.perf_counter() - t0,
-                        reason="non-positive det(F) during 3D SDF contact solve",
-                    )
+                    if next_indenter is not None:
+                        folded = True
+                        break
+                    return _failed(folded=True)
                 (
                     f_c,
                     k_c,
@@ -748,7 +816,7 @@ def solve_3d_sdf_contact(
                     nforces,
                     slip_frac,
                 ) = assemble_sdf_contact_3d(
-                    nodes_np, u, contact_nids, step_ind, lambda_n
+                    nodes_np, u, contact_nids, step_ind, lambda_n, landed_mm=landed
                 )
                 f_tot = f_int + f_c
                 k_tot = (k_mat + k_c).tocsr()
@@ -785,6 +853,7 @@ def solve_3d_sdf_contact(
                     _step_ind: RigidSdfIndenter3D = step_ind,
                     _lam: FloatArray = lambda_n,
                     _f_ext: FloatArray = f_ext,
+                    _landed: FloatArray | None = landed,
                 ) -> tuple[float, float, float]:
                     f_ic, _, _, _, e_ic, det_ic = _assemble_internal(
                         u_cand, with_tangent=False
@@ -792,7 +861,12 @@ def solve_3d_sdf_contact(
                     if det_ic <= 1.0e-5:
                         return float("inf"), float("inf"), det_ic
                     f_cc, _, _, _, _, _, g_cc, _, _ = assemble_sdf_contact_3d(
-                        nodes_np, u_cand, contact_nids, _step_ind, _lam
+                        nodes_np,
+                        u_cand,
+                        contact_nids,
+                        _step_ind,
+                        _lam,
+                        landed_mm=_landed,
                     )
                     r_cc = float(np.linalg.norm((f_ic + f_cc - _f_ext)[free_dofs]))
                     eps_c = float(_step_ind.penalty_mpa_per_mm)
@@ -905,43 +979,44 @@ def solve_3d_sdf_contact(
                         break
 
             if not step_conv:
-                return SdfContact3DResult(
-                    converged=False,
-                    mesh_id=mesh.mesh_id,
-                    indenter_name=indenter.name,
-                    indenter_kind=indenter.kind.value,
-                    nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                    nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                    quadrature_peak_von_mises_mpa=0.0,
-                    contact_node_indices=contact_nids,
-                    contact_node_forces_n=last_nforces / s_fac,
-                    contact_node_gaps_mm=last_gaps,
-                    total_contact_force_n=(
-                        last_cforce[0] / s_fac,
-                        last_cforce[1] / s_fac,
-                        last_cforce[2] / s_fac,
-                    ),
-                    total_contact_moment_n_mm=(
-                        last_cmoment[0] / s_fac,
-                        last_cmoment[1] / s_fac,
-                        last_cmoment[2] / s_fac,
-                    ),
-                    max_penetration_mm=last_max_pen,
-                    active_contact_nodes=last_active,
-                    slip_fraction=last_slip,
-                    min_det_f=last_min_det,
-                    total_strain_energy_n_mm=0.0,
-                    final_residual_norm=last_res / s_fac,
-                    total_newton_iterations=total_newton,
-                    al_iterations=al_done,
-                    wall_time_s=time.perf_counter() - t0,
-                    reason=f"Newton did not converge (res={last_res / s_fac:.3e})",
-                )
+                if next_indenter is not None:
+                    break
+                return _failed(folded=False)
             if last_max_pen <= penetration_tol_mm:
                 break
             lambda_n = np.asarray(
-                np.maximum(0.0, lambda_n - indenter_eff.penalty_mpa_per_mm * last_gaps),
+                np.maximum(0.0, lambda_n - step_ind.penalty_mpa_per_mm * last_gaps),
                 dtype=np.float64,
+            )
+        if next_indenter is not None and not step_conv:
+            # Back to the last converged step, for the caller to try a smaller one from it.
+            u, u_prev, lambda_n = u_conv, u_before, lambda_conv
+            placed_from = (
+                replace(placed_from, converged=False)
+                if placed_from is not None
+                else ContactStep(
+                    contact_node_indices=contact_nids,
+                    contact_node_forces_n=np.zeros((len(contact_nids), 3)),
+                    contact_node_displacement_mm=np.zeros((len(contact_nids), 3)),
+                    total_contact_force_n=np.zeros(3),
+                    converged=False,
+                )
+            )
+            continue
+        if landed is not None:
+            free = np.linalg.norm(last_nforces, axis=1) <= 0.0
+            if not has_friction:
+                free[:] = True
+            relative = u.reshape(n_nodes, 3)[list(contact_nids)] - np.asarray(
+                step_ind.tangential_shift_mm, dtype=np.float64
+            )
+            landed = np.where(free[:, None], relative, landed)
+            placed_from = ContactStep(
+                contact_node_indices=contact_nids,
+                contact_node_forces_n=np.asarray(last_nforces, dtype=np.float64)
+                / s_fac,
+                contact_node_displacement_mm=u.reshape(n_nodes, 3)[list(contact_nids)],
+                total_contact_force_n=np.asarray(last_cforce, dtype=np.float64) / s_fac,
             )
         if on_load_step is not None:
             base_cells = np.arange(n_elem) if group_cells is None else group_cells[0]
@@ -961,6 +1036,9 @@ def solve_3d_sdf_contact(
                 np.asarray(last_nforces, dtype=np.float64) / s_fac,
                 f0 / s_fac,
             )
+
+    if placed_from is not None and not placed_from.converged:
+        return _failed(folded=folded)  # out of steps right after one that failed
 
     u_nodal = u.reshape(n_nodes, 3)
     p_phys = last_p / s_fac
@@ -1040,6 +1118,7 @@ def diffmjx_straight_through_contact_force(
 
 __all__ = (
     "SDF_CONTACT_3D_SCHEMA",
+    "ContactStep",
     "RigidSdfIndenter3D",
     "SdfContact3DResult",
     "SdfPrimitiveKind",
