@@ -51,6 +51,7 @@ describe("humanoid walk", () => {
     expect(screen.getByText("Native floor")).toBeInTheDocument();
     expect(screen.getAllByText(/^2 of 2 steps, \d+(\.\d+)? mm$/).length).toBe(2);
     expect(screen.getByText("Gap to the MuJoCo walk")).toBeInTheDocument();
+    expect(screen.getByText(`${walk.walk.real_time?.factor.toFixed(1)}x real time`)).toBeInTheDocument();
     expect(screen.getByRole("img", { name: /The walk from above: 2 footholds/ })).toBeInTheDocument();
     expect(screen.getByLabelText("Sideways sway: centre of mass, capture point and planned ZMP over time")).toBeInTheDocument();
     expect(screen.getByLabelText("Height of each sole above the floor over time")).toBeInTheDocument();

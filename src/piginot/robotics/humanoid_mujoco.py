@@ -28,17 +28,19 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 import numpy as np
-import torch
 from numpy.typing import NDArray
 
 from piginot.robotics.floating_base import (
     FREE_BASE_JOINTS,
+    ContactPlant,
     ContactPoint,
     ContactState,
+    Drive,
     GroundContact,
 )
-from piginot.robotics.rigid_body import DTYPE, KinematicTree, Tensor
+from piginot.robotics.rigid_body import KinematicTree
 from piginot.robotics.robot_model import RobotModel
+from piginot.robotics.tree_state import TreeState
 
 FloatArray = NDArray[np.float64]
 
@@ -152,7 +154,7 @@ def stand_mjcf(
     return bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
-class MujocoContactPlant:
+class MujocoContactPlant(ContactPlant):
     """The free robot on MuJoCo's floor, with the same interface as the native plant."""
 
     name: Final = "mujoco"
@@ -165,20 +167,17 @@ class MujocoContactPlant:
         ground: GroundContact,
         *,
         dt_s: float,
-        drive_kp: Tensor,
-        drive_kd: Tensor,
+        drive_kp: FloatArray,
+        drive_kd: FloatArray,
     ) -> None:
         """``drive_kp`` and ``drive_kd`` are the drive gains per coordinate of ``tree`` (zero on
         the base), the same the run passes to :meth:`step`."""
         import mujoco  # type: ignore[import-untyped,import-not-found,unused-ignore]  # no stubs
 
+        super().__init__(tree, points, ground)
         self._mj = mujoco
-        self.tree = tree
-        self.points = tuple(points)
-        self.ground = ground
-        self._spec = tuple((c.link, c.point_m) for c in self.points)
-        self._kp = drive_kp.detach().numpy().copy()
-        self._kd = drive_kd.detach().numpy().copy()
+        self._kp = drive_kp.copy()
+        self._kd = drive_kd.copy()
         gains = {
             name: (float(self._kp[k]), float(self._kd[k]))
             for k, name in enumerate(tree.joint_names)
@@ -219,14 +218,6 @@ class MujocoContactPlant:
             for i in range(len(self.points))
         }
         self._floor = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, _FLOOR)
-        self._started = False
-
-    def contact_kinematics(
-        self, q: Tensor, qd: Tensor
-    ) -> tuple[Tensor, Tensor, Tensor]:
-        pos, jac = self.tree.points_jacobian(q[None, :], self._spec)
-        jac = jac[0]
-        return pos[0], torch.einsum("pin,n->pi", jac, qd), jac
 
     def _forces(self) -> FloatArray:
         mj = self._mj
@@ -248,57 +239,41 @@ class MujocoContactPlant:
 
     def step(
         self,
-        q: Tensor,
-        qd: Tensor,
-        tau: Tensor,
+        state: TreeState,
+        tau: FloatArray,
         dt_s: float,
         *,
-        external: Tensor | None = None,
-        drive: tuple[Tensor, Tensor, Tensor] | None = None,
-        drive_velocity: Tensor | None = None,
-        dynamics: tuple[Tensor, Tensor, Tensor, Tensor, Tensor] | None = None,
-    ) -> tuple[Tensor, Tensor, ContactState]:
+        external: FloatArray | None = None,
+        drive: Drive | None = None,
+        drive_velocity: FloatArray | None = None,
+    ) -> tuple[FloatArray, FloatArray, ContactState]:
         """One MuJoCo step; ``drive`` must carry the gains the plant was built with."""
         mj = self._mj
         if abs(dt_s - self.dt_s) > 1e-12:
             raise ValueError("the MuJoCo plant was built for another time step")
         d = self.data
-        d.qpos[self._qadr] = q.detach().numpy()
-        d.qvel[self._vadr] = qd.detach().numpy()
-        gen = tau.detach().numpy().copy()
-        if external is not None:
-            gen = gen + external.detach().numpy()
+        d.qpos[self._qadr] = state.q
+        d.qvel[self._vadr] = state.qd
         d.qfrc_applied[:] = 0.0
-        d.qfrc_applied[self._vadr] = gen
+        d.qfrc_applied[self._vadr] = tau if external is None else tau + external
         ctrl = np.zeros(self.model.nu)
         if drive is not None:
-            kp, kd, q_ref = (v.detach().numpy() for v in drive)
-            for a, k in enumerate(self._act_coord):
-                if not (
-                    np.isclose(kp[k], self._kp[k]) and np.isclose(kd[k], self._kd[k])
-                ):
-                    raise ValueError(
-                        "the drive gains differ from those the MuJoCo plant was built with"
-                    )
-                target = kp[k] * q_ref[k]
-                if drive_velocity is not None:
-                    target += kd[k] * float(drive_velocity[k])
-                ctrl[a] = target
+            kp, kd, q_ref = drive
+            if not (np.allclose(kp, self._kp) and np.allclose(kd, self._kd)):
+                raise ValueError(
+                    "the drive gains differ from those the MuJoCo plant was built with"
+                )
+            target = kp * q_ref
+            if drive_velocity is not None:
+                target = target + kd * drive_velocity
+            ctrl = target[self._act_coord]
         d.ctrl[:] = ctrl
-        if dynamics is not None:
-            pos, vel = dynamics[2], dynamics[3]
-        else:
-            pos, vel, _ = self.contact_kinematics(q, qd)
-        mj.mj_step(self.model, self.data)
-        forces = self._forces()
-        q_next = torch.as_tensor(d.qpos[self._qadr].copy(), dtype=DTYPE)
-        qd_next = torch.as_tensor(d.qvel[self._vadr].copy(), dtype=DTYPE)
-        state = ContactState(
-            forces_n=forces,
-            positions_m=pos.detach().numpy().copy(),
-            velocities_m_per_s=vel.detach().numpy().copy(),
+        mj.mj_step(self.model, d)
+        return (
+            np.array(d.qpos[self._qadr], dtype=np.float64),
+            np.array(d.qvel[self._vadr], dtype=np.float64),
+            ContactState(self._forces(), state.points_m, state.points_velocity_m_s),
         )
-        return q_next, qd_next, state
 
 
 def plant_info(plant: MujocoContactPlant) -> dict[str, Any]:

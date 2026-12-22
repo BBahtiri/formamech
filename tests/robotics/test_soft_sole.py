@@ -9,7 +9,6 @@ import math
 
 import numpy as np
 import pytest
-import torch
 
 from piginot.robotics.floating_base import GroundContact
 from piginot.robotics.humanoid_balance import (
@@ -19,7 +18,6 @@ from piginot.robotics.humanoid_balance import (
     stand_run,
 )
 from piginot.robotics.impulse_contact import ImpulseContactPlant
-from piginot.robotics.rigid_body import DTYPE
 from piginot.robotics.robot_import import load_builtin_robot
 from piginot.robotics.robot_model import RobotModel
 from piginot.robotics.soft_sole import (
@@ -147,12 +145,11 @@ def test_on_soft_soles_the_floor_carries_the_robot_at_the_pads_sink(
     )
     plant = ImpulseContactPlant(robot.tree, robot.points, GroundContact(), sole=law)
     kp, kd = drive_gains(robot.tree.n, "stiff_hold")
-    q_ref = torch.as_tensor(robot.q0, dtype=DTYPE)
-    q = q_ref.clone()
-    qd = torch.zeros(robot.tree.n, dtype=DTYPE)
-    tau = torch.zeros(robot.tree.n, dtype=DTYPE)
+    q = robot.q0.copy()
+    qd, tau = np.zeros(robot.tree.n), np.zeros(robot.tree.n)
     for _ in range(400):
-        q, qd, state = plant.step(q, qd, tau, 0.002, drive=(kp, kd, q_ref))
+        now = plant.evaluate(q, qd)
+        q, qd, state = plant.step(now, tau, 0.002, drive=(kp, kd, robot.q0))
         assert np.all(state.forces_n[:, 2] >= 0.0)
     weight = robot.free.total_mass_kg * GRAVITY
     assert state.forces_n[:, 2].sum() == pytest.approx(weight, rel=0.02)
@@ -161,7 +158,7 @@ def test_on_soft_soles_the_floor_carries_the_robot_at_the_pads_sink(
     sinks = -state.positions_m[:, 2]
     expected = np.array([law.depth_at(float(f)) for f in loads])
     np.testing.assert_allclose(sinks, expected, atol=0.1 * float(expected.max()))
-    assert float(qd.abs().max()) < 0.05
+    assert float(np.abs(qd).max()) < 0.05
     assert plant.peak_depth_m > 0.0
 
 

@@ -11,6 +11,14 @@ All notable changes to this project are recorded here. The format follows
 - **The PLM dossier's JSON-LD terms move to `https://formamech.dev/schemas/plm/v1#`** (was `https://formamech.org/schema/plm/v1#`), the domain the Credibility Passport and the file lineage already use, so a tool that loads all three sees one publisher. The domain now lives in one place, `piginot.contracts.jsonld`.
 - **Every new dossier gets a new `package_sha256`,** also for an unchanged design. Dossiers already exported still verify with `verify_plm_compliance_package`. A sign-off given for a dossier that was not exported yet names the old hash and has to be given again. The passport and lineage formats are unchanged; a passport made from a dossier records its hash and so differs with it.
 
+### Changed (the humanoid runs in real time)
+
+- **`control.humanoid_stand` and `control.humanoid_walk` now run faster than real time.** A 2 ms step of the G1's walk takes about 1 ms on one CPU core instead of 8.5 ms, the simulated floor included, and all 29 joints still fit. Four steps take about 3 seconds to compute instead of 24, and joint friction, soft soles, sensors, a mounted part and MuJoCo as the floor stay faster than real time too ([How it runs in real time](docs/bring-your-own-robot.md#how-it-runs-in-real-time)).
+- **Each run says how fast it was.** `real_time` gives the speed against real time, the mean, 99th percentile and slowest step, and how many steps took longer than they simulate. The Workbench shows it as *Speed of the run*.
+- **The balance QP is now solved exactly, so results change a little.** The earlier solver stopped at a looser tolerance. The G1's worst landing over four steps goes from 9.7 mm to 0.2 mm off its spot, and its most loaded joint from its limit to 63% of it.
+- **Pushes no longer make the load swing between the feet.** The controller keeps the floor forces that cancel out small (`internal_force_weight`). Of 24 pushes on the demo biped, from the front, the back and the sides, it now falls at 3 instead of 9, and its feet slide less than 8 mm instead of up to 50 mm. The strongest forward push the G1 takes stays the same.
+- New modules `piginot.robotics.tree_state` (the robot's state in one pass) and a rewritten `piginot.robotics.dense_qp` (a proximal Newton method, no new dependency). The floors' `step` and the balance controller now take that state and NumPy arrays instead of tensors.
+
 ### Added (did the contact slip or jam?)
 
 - **`robotics.contact_log_check` reads a contact-force log from a robot test or a simulator.** New module `piginot.robotics.contact_log`: slip where the sideways force stays at the friction limit, or at the limit of your own soft fingertip, with how hard to press instead; a jam where the loaded tool stands while its command moves on. `robotics.import_wrench_trace` used to end in a plot and now leads here.

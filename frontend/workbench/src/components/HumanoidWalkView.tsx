@@ -6,6 +6,7 @@ import { MotorHeatLink } from "./MotorHeatLink";
 import { MultiLineChart } from "./MultiLineChart";
 import { PartHealthView } from "./PartHealthView";
 import { RobotScene } from "./RobotScene";
+import { RunSpeedStat } from "./RunSpeedStat";
 import { soleLine } from "./SolePadView";
 import { StateEstimateView } from "./StateEstimateView";
 
@@ -180,6 +181,7 @@ export function HumanoidWalkView({ walk }: { walk: HumanoidWalk }) {
               hint={`${formatNumber(run.mass_kg)} kg robot${walk.payload ? `, carrying ${formatNumber(walk.payload.mass_kg)} kg on ${walk.payload.link}` : ""}`}
             />
           </Card>
+          {run.real_time ? <RunSpeedStat speed={run.real_time} steps={run.qp.steps} /> : null}
           <Card>
             <Stat
               label="Balance QP per step"

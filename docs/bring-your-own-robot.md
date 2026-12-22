@@ -360,11 +360,13 @@ dropped from the step. By default only the legs move: arms, waist and head are h
 `locked_joints` holds more.
 
 The balance controller (module `piginot.robotics.humanoid_balance`) solves one QP per step for
-the joint accelerations and the floor forces at the contact points, with a small ADMM solver
-(`piginot.robotics.dense_qp`, the OSQP iteration, warm-started). The base rows of the equations of
-motion hold exactly, the motor torques stay inside the effort limits and each floor force inside
-its friction pyramid. The objective keeps the centre of mass over the middle of the feet, the
-pelvis upright, the feet where they stood and the joints near their start. The torques go to the
+the joint accelerations and the floor forces at the contact points, with a small dense solver
+(`piginot.robotics.dense_qp`, see [How it runs in real time](#how-it-runs-in-real-time)). The base
+rows of the equations of motion hold exactly, the motor torques stay inside the effort limits and
+each floor force inside its friction pyramid. The objective keeps the centre of mass over the middle
+of the feet, the pelvis upright, the feet where they stood and the joints near their start. It also
+keeps small the part of the floor forces that cancels out between the points, which no other goal
+sees: left open, a push from the side makes the load swing from foot to foot. The torques go to the
 plant, whose floor makes its own forces, so the QP is checked against the plant at every step; the
 drives damp each joint towards the velocity the QP planned. The stiff-hold baseline holds every
 joint at its start angle with a stiff PD (300 N m/rad, 10 N m s/rad), the way a robot without a
@@ -381,15 +383,14 @@ point, MuJoCo's `implicitfast` integrator and elliptic friction cones. The resul
 plants reached the same verdict and how far the pelvis paths drift apart.
 
 On the G1 with arms and waist held (18 coordinates, 35 kg, 8 contact points), the balance
-controller holds it for 2 s with a lean of 0.01 degrees and 0.3 mm of foot slip, while the stiff hold
-leans 6 degrees in the first second because the centre of mass is not over the feet. Through a
-push of 120 N for 0.1 s on the pelvis the balance controller stays up: the lean peaks at 2.2
-degrees and is back to 0.01 degrees at 2 s. The centre of mass comes within 21 mm of the toes and
-the soles rock at most 1.1 degrees. The stiff hold rolls a foot past 20 degrees and
-falls at 1.25 s. MuJoCo reaches the same verdict, with the pelvis paths at most 8 mm apart and 1.3
-mm apart at the end; its softer floor lets the feet slide up to 12 mm where the native floor allows
-0.3 mm. One step takes about 15 ms on one CPU (the QP about 1 ms), so a 2 s run is a background job
-of about 15 s per controller.
+controller holds it for 2 s with a lean of 0.01 degrees and 0.01 mm of foot slip, while the stiff
+hold leans 6 degrees in the first second because the centre of mass is not over the feet. Through a
+push of 118 N forward for 0.1 s on the pelvis, close to the most it can take, the balance controller
+stays up: the lean peaks at 2.2 degrees and is back to 0.01 degrees 2.4 s after the push. The centre
+of mass comes within 26 mm of the toes and the soles rock at most 0.9 degrees. The stiff hold rolls a
+foot past 20 degrees and falls 0.76 s after the push starts. MuJoCo reaches the same verdict, with
+the pelvis paths at most 7.3 mm apart and 0.6 mm apart at the end; its softer floor lets the feet
+slide up to 1.9 mm where the native floor allows 0.1 mm.
 
 The QP leaves out the `dJ qd` terms of its tasks, which are small at standing speeds, and it plans
 with the floor forces it chooses, not the floor's spring, so the plant's forces can differ from the
@@ -426,10 +427,10 @@ dependence are left out. MuJoCo, when it runs, keeps its own contact softness, a
 On the G1 (35 kg, four points per foot, an 85 x 30 mm patch each), a 6 mm rubber pad at 3 MPa
 sinks 0.035 mm with the whole weight on one foot, at 2489 N/mm per point, 1.9 times stiffer than
 `E A / h`. An 8 mm foam pad at 0.5 MPa sinks 0.30 mm at 302 N/mm, 1.7 times `E A / h`; the four FEM
-solves take about 11 s. On the foam pad the G1 walks the same four 60 mm steps, 180.3 mm, with
-every landing within 1.5 mm of its foothold (9.7 mm on the bare floor), the stance feet sliding 0.18
-mm and the most loaded joint at 66% of its effort limit (its limit on the bare floor); the floor
-presses at most 0.63 mm into the pad.
+solves take about 11 s. On the foam pad the G1 walks the same four 60 mm steps, 179.6 mm, as well as
+on the bare floor: every landing is within 0.2 mm of its foothold, the stance feet slide 0.25 mm and
+the most loaded joint reaches 63% of its effort limit. The floor presses at most 0.57 mm into the
+pad.
 
 ## Walking a humanoid
 
@@ -475,25 +476,60 @@ result says whether both walked the same steps and how far apart the pelvis path
 adds a carried mass (kg) to a link at an offset (mm).
 
 On the built-in `demo_biped_12dof`, two steps of 60 mm walk 59.9 mm on the native floor, with each
-foot landing within 0.3 mm of its planned spot and the stance feet sliding 0.1 mm; MuJoCo walks
-the same two steps, 0.8 mm further, with its softer floor letting the stance feet slide 5.6 mm.
-One step of 2 ms takes 10 to 15 ms on one CPU (the balance QP about 4 ms of it), so two steps on
-the demo biped take about 30 s per floor and four steps under a minute. On the G1 with arms and waist held, four steps of 60 mm
-(35 kg, 8 sole points, 63 mm knee bend) walk 181.6 mm on the native floor at 0.06 m/s: the centre
-of mass stays within 4 mm of its plan, the stance feet slide 0.4 mm and the worst landing is 9.7 mm
-from its planned spot. The most loaded joint reaches its effort limit; the drive damping, which is
-integrated implicitly, goes 0.6% past it for a step. MuJoCo walks the same four steps 1.2 mm
-further, with the pelvis paths at most 6.6 mm apart, landings within 1.1 mm and 21 mm of stance-foot
-slide on its softer floor. The plan's own ZMP is within 6.6 mm of its reference. A faster gait, six
-steps of 100 mm with 0.5 s on one foot and 0.15 s on both, walks 501.7 mm at 0.13 m/s on the
-native floor, with the centre of mass within 11 mm of its plan and the most loaded joint at 83% of
-its limit.
+foot landing within 0.1 mm of its planned spot and the stance feet sliding 0.04 mm; MuJoCo walks
+the same two steps, 0.3 mm less far, with its softer floor letting the stance feet slide 4.1 mm.
+On the G1 with arms and waist held, four steps of 60 mm (35 kg, 8 sole points, 63 mm knee bend) walk
+179.7 mm on the native floor at 0.06 m/s: the centre of mass stays within 0.8 mm of its plan, the
+stance feet slide 0.08 mm, the worst landing is 0.2 mm from its planned spot and the most loaded
+joint reaches 63% of its effort limit. MuJoCo walks the same four steps 0.9 mm less far, with the
+pelvis paths at most 6.8 mm apart, landings within 0.5 mm and 14 mm of stance-foot slide on its
+softer floor. The plan's own ZMP is within 6.6 mm of its reference. A faster gait, six steps of 100
+mm with 0.5 s on one foot and 0.15 s on both, walks 498.9 mm at 0.13 m/s on the native floor, with
+the centre of mass within 0.9 mm of its plan and the most loaded joint at 77% of its limit.
 
 The plan is fixed before the walk: the footsteps do not move when the robot is pushed, so the gate
 stops the walk where a real controller would step to catch itself. The floor is flat and rigid,
 only the sole points touch it, the links do not collide with each other, and the native plant does
 not enforce joint ranges (MuJoCo does). These are numbers
 from the robot file, not a validation of the real robot's gait.
+
+## How it runs in real time
+
+A balance controller on a robot has to answer once per step, every step. Each run of
+`control.humanoid_stand` and `control.humanoid_walk` measures whether it could: `real_time` gives
+the simulated time over the computing time (`factor`, 1 is real time), the mean, 99th percentile and
+longest step in milliseconds against the step's length, and how many steps took longer than they
+simulate (`late_steps`). A step is all of it: the robot's state, the balance QP, the floor and the
+record that the charts are drawn from. The Workbench shows it as *Speed of the run*.
+
+On one core of a shared 2.1 GHz Xeon, with the default 2 ms step and the native floor, two runs of
+each:
+
+| Run | Mean step | 99 of 100 steps within | Slowest step | Real time |
+|---|---|---|---|---|
+| Demo biped, two steps | 0.9 to 1.0 ms | 1.3 to 1.8 ms | 3.4 ms | 2.1x to 2.3x |
+| G1, legs only, four steps | 0.9 to 1.1 ms | 1.4 to 2.0 ms | 4.8 ms | 1.9x to 2.2x |
+| G1, all 29 joints, four steps | 1.0 to 1.3 ms | 1.6 to 2.1 ms | 3.1 ms | 1.5x to 1.9x |
+| G1, legs only, standing through a push | 0.8 ms | 1.2 ms | 1.9 ms | 2.6x to 2.7x |
+
+On average a step fits its 2 ms with room to spare, but a walk still has between 1 and 53 steps that
+do not. This is Python on a general-purpose operating system, which can pause a program at any time:
+fast enough to try gaits quickly and to run beside another simulator, not a hard real-time
+controller. On a walk, the balance controller itself takes about a quarter of the step.
+
+Three things make a step this short:
+
+* **The state in one pass** (`piginot.robotics.tree_state`). The mass matrix, the bias forces, the
+  sole points and the centre of mass with their Jacobians and drifts share most of their work and are
+  computed together, as a few stacked matrix products. The tests hold them against
+  `KinematicTree`, which stays the general, batched and differentiable version.
+* **An exact QP that starts from the last step** (`piginot.robotics.dense_qp`). A proximal method of
+  multipliers with a semismooth Newton solver and an exact line search, as in QPALM and ProxQP. The
+  forces that push at one step are nearly always those of the step before, so one linear solve is
+  usually the whole work, and the answer is exact to rounding. The floor's impulses and the joint
+  friction are solved the same way.
+* **No pauses.** Python's garbage collector stays off during a run: a full collection takes about
+  100 ms, 50 steps' worth.
 
 ## What the robot's own sensors tell it
 
@@ -548,11 +584,11 @@ estimate against the truth over time and where the bag is under the walk's resul
 
 With the default sensors (gyro noise 0.1 deg/s and bias 0.2 deg/s, accelerometer noise
 0.02 m/s^2 and bias 0.05 m/s^2, 14-bit encoders, 1 N of force/torque noise), the demo biped's two
-steps keep the tilt estimate within 0.25 deg and the pelvis within 3.7 mm of the truth, and the
-ankle sensors call contact right 97.7% of the time; the misses are the few steps around each
+steps keep the tilt estimate within 0.25 deg and the pelvis within 3.8 mm of the truth, and the
+ankle sensors call contact right 98.7% of the time; the misses are the few steps around each
 touchdown and lift-off where the foot carries less than the threshold. On the G1 with arms and waist
-held, the four 60 mm steps keep the tilt within 0.33 deg and the pelvis within 6.3 mm; the robot
-thinks its pelvis moved 164.5 mm where it moved 167.7 mm, and its heading drifts 1.1 deg, the gyro
+held, the four 60 mm steps keep the tilt within 0.32 deg and the pelvis within 6.0 mm; the robot
+thinks its pelvis moved 165.1 mm where it moved 167.9 mm, and its heading drifts 1.1 deg, the gyro
 bias about the vertical over the 5.7 s walk. The bag holds 17,100 messages, and an independent
 rosbag2 reader (`rosbags`, not a FormaMech dependency) reads every topic back.
 
@@ -581,7 +617,7 @@ What it takes from the project:
 How it is computed (module `piginot.robotics.part_health`, with `piginot.fem.inertial_loads_3d`):
 the load on a rigid body in a moving frame is linear in twelve numbers of its link's motion, the
 specific force `a - g` at the link origin and the matrix `S(alpha) + S(omega)^2`
-(`KinematicTree.link_motion`, from the Newton-Euler pass). The part is solved once for each of the
+(`piginot.robotics.tree_state.LinkMotion`, from the state the controller already has). The part is solved once for each of the
 twelve unit loads with its mount held (a TET4 mesh is raised to quadratic TET10 on the same corners),
 so the stress at every control step is a sum of twelve fields, cheap enough to check before each
 lift-off. If the part's limit is reached, the walk's step gate keeps the feet down and the robot
@@ -605,8 +641,8 @@ rigid hold makes the stress depend on the mesh, so those nodes are left out of t
 result says how high they read: check the real joint, its bolts or its fillet, on its own.
 
 On the demo biped, an 80 x 10 x 6 mm bracket of 6061-T6 clamped by one end to the pelvis, with 0.5
-kg at its free end, peaks at 7.0 MPa during two 50 mm steps, 4% of its 184 MPa limit; its first
-frequency of 61 Hz is about ten times the 6.3 Hz band of its load, and the fatigue damage is
+kg at its free end, peaks at 6.9 MPa during two 50 mm steps, 4% of its 184 MPa limit; its first
+frequency of 61 Hz is about ten times the 6.4 Hz band of its load, and the fatigue damage is
 negligible. With the allowable set to 10 MPa (a limit of 6.7 MPa), the gate stops the walk before
 the second step at 2.07 s, the robot stands, and the verdict is `FAIL`. In the Workbench the card
 *The part on pelvis* under *Walk a humanoid* shows the peak against the limit, the life, the
