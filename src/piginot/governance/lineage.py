@@ -40,13 +40,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from piginot.contracts.jsonld import FORMAMECH_LD_DOMAIN
+
 if TYPE_CHECKING:
     from piginot.harness.file_hashes import HashBudget
 
 LINEAGE_SCHEMA: Final = "formamech.lineage-v1"
 
-#: The FormaMech JSON-LD terms live under one domain, the passport's.
-FORMAMECH_LD_DOMAIN: Final = "https://formamech.dev/schemas/"
 LINEAGE_VOCAB: Final = f"{FORMAMECH_LD_DOMAIN}lineage/v1#"
 
 LINEAGE_JSONLD_CONTEXT: Final[Mapping[str, Any]] = {

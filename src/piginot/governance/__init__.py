@@ -13,6 +13,7 @@ from piginot.governance.hitl_signoff import (
 from piginot.governance.plm_dossier import (
     EU_AI_ACT_ANNEX_IV_VERSION,
     PLM_POPULATION_PACKAGE_SCHEMA,
+    PLM_POPULATION_PACKAGE_VOCAB,
     DesignPopulationPackage,
     DesignVariantSummary,
     PlmExportResult,
@@ -25,6 +26,7 @@ __all__ = (
     "HITL_SIGNOFF_MACHINE",
     "HITL_SIGNOFF_SCHEMA",
     "PLM_POPULATION_PACKAGE_SCHEMA",
+    "PLM_POPULATION_PACKAGE_VOCAB",
     "DesignPopulationPackage",
     "DesignVariantSummary",
     "HandCalculationSanityCheck",

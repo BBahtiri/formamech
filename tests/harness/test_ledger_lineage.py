@@ -109,10 +109,6 @@ def test_the_jsonld_uses_prov_and_the_formamech_domain() -> None:
     ctx = LINEAGE_JSONLD_CONTEXT
     assert ctx["prov"] == "http://www.w3.org/ns/prov#"
     assert str(ctx["fm"]).startswith(FORMAMECH_LD_DOMAIN)
-    from piginot.certify.passport import CREDIBILITY_PASSPORT_JSONLD_CONTEXT
-
-    # One domain for FormaMech's JSON-LD terms: the passport's.
-    assert str(CREDIBILITY_PASSPORT_JSONLD_CONTEXT).startswith(FORMAMECH_LD_DOMAIN)
     for term in (
         "used",
         "wasGeneratedBy",
