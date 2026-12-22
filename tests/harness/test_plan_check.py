@@ -18,6 +18,7 @@ from piginot.harness.artifacts import (
 )
 from piginot.harness.catalog import build_default_registry
 from piginot.harness.registry import CapabilityRegistry
+from tests.harness_helpers import register_undeclared
 
 
 @pytest.fixture
@@ -60,12 +61,24 @@ def test_describe_shows_needs_and_produces() -> None:
     assert [n["kind"] for n in doc["artifacts"]["needs"]] == [
         "part_mesh",
         "design_brief",
+        "loads_and_supports",
+        "requirement_contract",
+    ]
+    # The last two are read when they are there and never block the call.
+    assert [n.get("side_input", False) for n in doc["artifacts"]["needs"]] == [
+        False,
+        False,
+        True,
+        True,
     ]
     assert doc["artifacts"]["produces"][0]["kind"] == "part_check"
-    assert (
-        build_default_registry().describe("optimize.topology_simp_3d")["artifacts"]
-        is None
-    )
+    # Reading nothing is a declaration too; a plugin that says nothing has none.
+    reg = build_default_registry()
+    assert reg.describe("optimize.topology_simp_3d")["artifacts"] == {
+        "needs": [],
+        "produces": [],
+    }
+    assert reg.describe(register_undeclared(reg))["artifacts"] is None
 
 
 def test_the_brief_to_closure_chain_is_ready_when_built_in_order(
@@ -168,7 +181,7 @@ def test_unknown_capability_and_bad_arguments_block(
 def test_undeclared_steps_are_unchecked_not_ready(
     harness: FormaMechAgentHarness,
 ) -> None:
-    report = _plan(harness, ("governance.verify_session_ledger", {}))
+    report = _plan(harness, (register_undeclared(harness.registry), {}))
     assert report["verdict"] == "UNCHECKED"
     assert report["steps"][0]["status"] == "undeclared"
 
@@ -226,7 +239,7 @@ def test_dry_run_reports_its_inputs(harness: FormaMechAgentHarness) -> None:
         "design_brief": "missing",
     }
     # An undeclared capability's dry run carries no inputs block.
-    env = harness.invoke("governance.verify_session_ledger", {}, dry_run=True)
+    env = harness.invoke(register_undeclared(harness.registry), {}, dry_run=True)
     assert env.ok and "inputs" not in env.result
 
 
@@ -243,7 +256,7 @@ def test_next_actions_add_what_the_outputs_make_ready(
     assert "design.rank_candidates_3d" in nxt
     assert "certify.close_contract_3d" not in nxt
     assert len(nxt) <= 8
-    undeclared, _ = reg.get("optimize.topology_simp_3d")
+    undeclared, _ = reg.get(register_undeclared(reg))
     assert isinstance(undeclared, CapabilitySpec)
     assert harness._suggest_next(undeclared)
 

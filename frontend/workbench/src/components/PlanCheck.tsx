@@ -55,11 +55,12 @@ function NeedRow({ need }: { need: PlanNeed }) {
 
 /** The inputs block of a dry run: what the run will read and whether each is there. */
 export function StepInputsView({ inputs }: { inputs: StepInputs }) {
+  const also = inputs.also_reads ?? [];
   return (
     <section className="stack" style={{ gap: 6 }} aria-label="What this run needs">
       <span className="eyebrow">What this run needs{inputs.workspace_dir ? ` (in ${inputs.workspace_dir})` : ""}</span>
       {inputs.needs.length === 0 ? (
-        <span className="muted">Nothing from the project.</span>
+        <span className="muted">{also.length === 0 ? "Nothing from the project." : "Nothing it cannot run without."}</span>
       ) : (
         <ul className="stack" style={{ gap: 4, margin: 0, paddingLeft: 0, listStyle: "none" }}>
           {inputs.needs.map((n) => (
@@ -67,6 +68,11 @@ export function StepInputsView({ inputs }: { inputs: StepInputs }) {
           ))}
         </ul>
       )}
+      {also.length > 0 ? (
+        <span className="muted">
+          Also reads: {also.map((n) => (n.status === "stale" ? `${n.label} (${NEED_WORD.stale})` : n.label)).join(", ")}.
+        </span>
+      ) : null}
       {inputs.produces.length > 0 ? (
         <span className="muted">
           Writes: {inputs.produces.map((o) => o.label).join(", ")}.

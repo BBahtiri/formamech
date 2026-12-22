@@ -175,6 +175,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         from piginot.bundle.problem import PortableProblem
         from piginot.cli import parse_request
         from piginot.serving import ServingMode, load_recipe, serve
+        from piginot.serving.hybrid import recipe_path
 
         bpath = ctx.resolve_path(str(args["bundle_path"]))
         bundle = load_bundle(bpath)
@@ -187,11 +188,10 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         is_portable = isinstance(
             getattr(bundle.model, "problem", None), PortableProblem
         )
-        recipe = (
-            load_recipe(bundle, bpath)
-            if (mode is not ServingMode.FAST and not is_portable)
-            else None
-        )
+        recipe = None
+        if mode is not ServingMode.FAST and not is_portable:
+            ctx.record_input(recipe_path(bpath))
+            recipe = load_recipe(bundle, bpath)
         snap_mode = str(args.get("snap_mode", "auto"))
         served = serve(
             bundle,
@@ -1113,6 +1113,8 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         from piginot.governance.lineage import build_lineage, lineage_jsonld_bytes
 
         ledgers = args.get("audit_ledgers")
+        for rel in ledgers or ():
+            ctx.record_input(str(rel))
         doc = build_lineage(
             ctx.workspace_root,
             ctx.harness.read_ledger(),
@@ -1755,6 +1757,8 @@ def _register_v4_fleet_continual_capabilities(reg: CapabilityRegistry) -> None:
             replay_max_records=int(args.get("replay_max_records", 64)),
             require_hitl_signoff=bool(args.get("require_hitl_signoff", False)),
         )
+        pointer_p = wd_p / "active-checkpoint.json"
+        ctx.record_input(pointer_p)  # Left by an earlier cycle in this folder.
         res = run_continual_cycle_from_spec(
             cycle_id=cycle_id,
             active_checkpoint_dir=active_dir,
@@ -1769,7 +1773,6 @@ def _register_v4_fleet_continual_capabilities(reg: CapabilityRegistry) -> None:
             config=cfg,
         )
         ctx.set_receipt(res.receipt_sha256)
-        pointer_p = wd_p / "active-checkpoint.json"
         if pointer_p.is_file():
             ctx.record_artifact(pointer_p)
         doc = res.document()

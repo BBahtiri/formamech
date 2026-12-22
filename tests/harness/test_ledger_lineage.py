@@ -16,6 +16,7 @@ from piginot.governance.lineage import (
 )
 from piginot.harness import FormaMechAgentHarness, file_hashes
 from piginot.serving.audit_ledger import AuditEventKind, SignedAuditLedger
+from tests.harness_helpers import register_undeclared
 
 
 def _sha(path: Path) -> str:
@@ -65,10 +66,14 @@ def test_a_run_records_the_hash_of_what_it_read_before_it_ran(
     _ws, entries = project
     listed = entries[1]
     assert listed["capability"] == "cad.list_faces_3d"
-    (used,) = listed["used_files"]
     made = {r["path"]: r["sha256"] for r in entries[0]["generated_files"]}
-    assert used["path"] == "study_3d/geometry_3d/preview_3d.json"
-    assert used["sha256"] == made[used["path"]]
+    # The part is its preview and its mesh; its loads are read beside them.
+    assert [r["path"] for r in listed["used_files"]] == [
+        "study_3d/geometry_3d/preview_3d.json",
+        "study_3d/state_3d.json",
+        "study_3d/geometry_3d/mesh_3d.json",
+    ]
+    assert all(r["sha256"] == made[r["path"]] for r in listed["used_files"])
     assert listed["generated_files"] == []
 
 
@@ -93,7 +98,10 @@ def test_lineage_links_versions_runs_and_inputs(
         new_node["wasGeneratedBy"] == f"urn:formamech:run:{entries[2]['entry_sha256']}"
     )
     run = graph[f"urn:formamech:run:{entries[1]['entry_sha256']}"]
-    assert run["used"] == [f"urn:sha256:{oldest['sha256']}"]
+    assert run["used"] == [
+        f"urn:sha256:{r['sha256']}" for r in entries[1]["used_files"]
+    ]
+    assert f"urn:sha256:{oldest['sha256']}" in run["used"]
     assert "prov:Activity" in run["@type"]
 
 
@@ -220,7 +228,8 @@ def test_a_run_says_whether_its_inputs_were_declared(
     ws, entries = project
     assert [e["inputs_declared"] for e in entries[:3]] == [True, True, True]
     h = FormaMechAgentHarness(ws.parent / "undeclared")
-    assert h.invoke("governance.verify_session_ledger", {}).ok
+    undeclared = register_undeclared(h.registry)
+    assert h.invoke(undeclared, {}).ok
     (entry,) = h.read_ledger()
     assert entry["used_files"] == [] and entry["inputs_declared"] is False
     # A refused run keeps the flag; one refused before its inputs were read has neither.
@@ -237,7 +246,7 @@ def test_a_run_says_whether_its_inputs_were_declared(
         if "fm:CapabilityRun" in n["@type"]
     }
     assert runs["cad.generate_sample_3d"] is True
-    assert runs["governance.verify_session_ledger"] is False
+    assert runs[undeclared] is False
     # An entry from before the flag stays unknown, not "declared".
     old = {k: v for k, v in entries[0].items() if k != "inputs_declared"}
     (run,) = [
