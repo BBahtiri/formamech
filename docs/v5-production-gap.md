@@ -68,6 +68,8 @@ open-source V&V dataset protocols.
   Exports JSON-LD, ReqIF 1.2 XML, EU AI Act Annex IV Markdown, and SHA-256 manifests
   gated by the cryptographic `HITL_SIGNOFF_MACHINE` (`DRAFT -> PENDING_HUMAN_REVIEW ->
   APPROVED | REJECTED_WITH_FEEDBACK`), also wired into `ContinualQualificationLoop`.
+  The JSON-LD terms sit under `https://formamech.dev/schemas/`, like those of the
+  Credibility Passport and the file lineage.
 
 ## 5. Multi-Material 3D Electro-Thermal-Mechanical Solver & Vector-BC Operator (V5-5)
 

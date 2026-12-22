@@ -23,12 +23,14 @@ from typing import Any, Final
 from xml.etree import ElementTree as ET
 
 from piginot.contracts.canonical import canonical_json_bytes
+from piginot.contracts.jsonld import FORMAMECH_LD_DOMAIN
 from piginot.governance.hitl_signoff import (
     HitlSignoffRecord,
     require_valid_hitl_signoff,
 )
 
 PLM_POPULATION_PACKAGE_SCHEMA: Final = "formamech.plm-population-package-v1"
+PLM_POPULATION_PACKAGE_VOCAB: Final = f"{FORMAMECH_LD_DOMAIN}plm/v1#"
 EU_AI_ACT_ANNEX_IV_VERSION: Final = "EU-2024-1689-Annex-IV"
 
 
@@ -140,14 +142,14 @@ class DesignPopulationPackage:
     def document(self) -> dict[str, Any]:
         doc = self._core_document()
         if self.reuse_decision is not None:
-            # Additive: omitted when unset so legacy package hashes stay bit-identical.
+            # Additive: omitted when unset, so it only changes the hash where it is used.
             doc["lineage"]["reuse_decision"] = dict(self.reuse_decision)
         return doc
 
     def _core_document(self) -> dict[str, Any]:
         return {
             "@context": {
-                "@vocab": "https://formamech.org/schema/plm/v1#",
+                "@vocab": PLM_POPULATION_PACKAGE_VOCAB,
                 "eu_ai_act": "https://eur-lex.europa.eu/eli/reg/2024/1689/oj#",
             },
             "@type": "DesignPopulationPackage",
@@ -452,6 +454,7 @@ def plm_package_to_credibility_passport(
 __all__ = (
     "EU_AI_ACT_ANNEX_IV_VERSION",
     "PLM_POPULATION_PACKAGE_SCHEMA",
+    "PLM_POPULATION_PACKAGE_VOCAB",
     "DesignPopulationPackage",
     "DesignVariantSummary",
     "PlmExportResult",

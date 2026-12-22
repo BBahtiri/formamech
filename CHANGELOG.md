@@ -22,6 +22,11 @@ All notable changes to this project are recorded here. The format follows
 - **The tactile probe and the soft arm's shape model used a shape that had not converged.** They now refuse.
 - `fem.solve_follower_pressure_3d` did not converge on its own default problem with the default 2 load steps; the default is now 4.
 
+### Changed (one JSON-LD domain for the dossier, the passport and the lineage)
+
+- **The PLM dossier's JSON-LD terms move to `https://formamech.dev/schemas/plm/v1#`** (was `https://formamech.org/schema/plm/v1#`), the domain the Credibility Passport and the file lineage already use, so a tool that loads all three sees one publisher. The domain now lives in one place, `piginot.contracts.jsonld`.
+- **Every new dossier gets a new `package_sha256`,** also for an unchanged design. Dossiers already exported still verify with `verify_plm_compliance_package`. A sign-off given for a dossier that was not exported yet names the old hash and has to be given again. The passport and lineage formats are unchanged; a passport made from a dossier records its hash and so differs with it.
+
 ### Changed (every run names the files it read)
 
 - **All 124 built-in capabilities declare the project files they read and write.** 70 declared nothing, so the provenance graph marked most trails as possibly incomplete. Most of the other 54 left files out while the graph showed their trails as complete: the mesh beside the part's preview, the loads and supports, a bundle's weights and its qualification and red-team reports, the design brief a sensor or contact check falls back on, the last FEM result a solve starts from.

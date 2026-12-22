@@ -75,7 +75,8 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   `prov:Activity`, file versions are `prov:Entity` named `urn:sha256:<hash>` with
   `wasGeneratedBy`, `used`, `wasDerivedFrom` and `wasRevisionOf`, and a sign-off
   uses the file version it approves. Its own terms sit under
-  `https://formamech.dev/schemas/`, the Credibility Passport's domain. For each
+  `https://formamech.dev/schemas/`, the domain the Credibility Passport and the PLM
+  dossier (`piginot.governance`) use too. For each
   file it says whether the file on disk is the version the ledger last recorded,
   an older one, or one no run wrote. It shows which bytes a run, receipt or
   sign-off refers to, not that they are right.
