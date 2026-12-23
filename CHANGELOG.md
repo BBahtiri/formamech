@@ -6,6 +6,19 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (teach the solver your part)
+
+- **Every further static solve of a part in about a third of the iterations.** `surrogate.teach_solver_3d` solves the part on a coarse mesh under loads around its own, learns from that where a solve ends, and from then on the stress analysis, the part check and the candidate ranking start there ([Teach the solver your part](docs/teach-the-solver.md)). The results are the same: over 96 loads it had not seen they differ by less than 1e-9, each took at most 54 % of the iterations, and none lost its solution.
+- **A dry run says when it has paid off,** from the time of the last static solve. Dry runs of any capability can now carry such `details`.
+- **A start is chosen, not trusted.** The solver takes the prediction or the last solution, whichever has less energy, gives up a start that leads nowhere after 12 iterations, and solves again from the undeformed part. `start` in the result says what happened.
+- **Workbench.** *Teach the solver your part* on Surrogate and in the next steps of a static solve, with a solve before and after. Each static solve says where it started.
+- **A check that anyone can repeat** (`scripts/verify_trained_start.py`).
+
+### Fixed (teach the solver your part)
+
+- **A surrogate whose prediction was no good start could cost the exact answer.** When the FEM fallback of `surrogate.predict_parametric_3d` did not converge from the prediction, the unchecked surrogate answer was served. It is now solved again from the undeformed part (`serving_path: "cold_newton_3d"`).
+- **A solve from a start no longer takes a first step that raises the energy,** which threw some good starts far off.
+
 ### Added (at which load does your part break?)
 
 - **The breaking load of the part in your project.** `multiphysics.solve_phase_field_fracture_3d` takes `workspace_dir`: it raises the loads of the design brief until the part breaks and says at which load that is, where the crack starts, which way it goes and whether anything warns you before ([At which load does your part break?](docs/breaking-load.md)). It ran on a built-in brick only. The crack is followed past the highest load, also where it runs by itself, and the mesh gets finer ahead of it.

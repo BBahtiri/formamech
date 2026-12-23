@@ -43,6 +43,7 @@ from piginot.fem.backend_3d import (
     DirichletBC3D,
     FemRequest3D,
     FemResult3D,
+    Solver3D,
     TorchFemBackend3D,
     TractionBC3D,
 )
@@ -214,6 +215,8 @@ class ScenarioOutcome:
     total_strain_energy_mj: float
     result_hash: str
     newton_iterations: int
+    #: Where the solver started, when it had been taught the part.
+    start: Mapping[str, Any] | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -236,6 +239,7 @@ class ScenarioOutcome:
             "total_strain_energy_mj": _finite(self.total_strain_energy_mj),
             "result_hash": self.result_hash,
             "newton_iterations": int(self.newton_iterations),
+            **({"start": dict(self.start)} if self.start is not None else {}),
         }
 
 
@@ -444,7 +448,7 @@ class PartCheckReport:
 
 
 def _solve(
-    backend: TorchFemBackend3D,
+    backend: Solver3D,
     *,
     request_id: str,
     mesh: CanonicalMesh3D,
@@ -515,6 +519,7 @@ def _outcome(
         total_strain_energy_mj=float(res.total_strain_energy_n_mm),
         result_hash=res.result_hash,
         newton_iterations=int(res.total_newton_iterations),
+        start=res.start,
     )
 
 
@@ -558,7 +563,7 @@ def run_part_check(
     artifact_name: str = "3d-part",
     provenance: Mapping[str, str] | None = None,
     charge: Callable[[int], None] | None = None,
-    backend: TorchFemBackend3D | None = None,
+    backend: Solver3D | None = None,
 ) -> PartCheckReport:
     """Run the full check on one meshed part and return a hashed, receipt-bound report.
 

@@ -155,6 +155,9 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   volumetric-deviatoric split). On your own part, past the highest load:
   `multiphysics.solve_phase_field_fracture_3d`
   ([At which load does your part break?](breaking-load.md)).
+* **Trained start (`surrogate.teach_solver_3d`):** a model of your part tells every
+  static solve where to start, which saves about two thirds of its iterations and
+  leaves the result as it is ([Teach the solver your part](teach-the-solver.md)).
 
 ## 5. Multi-Topology 3D Operators & Verified Generative Design (`V4-4`)
 

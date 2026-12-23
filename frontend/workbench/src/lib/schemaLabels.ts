@@ -117,6 +117,10 @@ const CHOICES: Record<string, Record<string, string>> = {
     staggered: "In turn (staggered)",
     monolithic: "Both at once (monolithic BFGS)",
   },
+  trained_start: {
+    auto: "Yes, when it was taught this part",
+    off: "No",
+  },
   tool_shape: {
     ball: "Ball",
     roller: "Roller",

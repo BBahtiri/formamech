@@ -15,7 +15,8 @@ one. Five analyses answer this on the part you already have in the project.
 
 For a brittle part that cracks before it yields, see [At which load does your part
 break?](breaking-load.md), and for one that gives way sideways or snaps through,
-[Buckling and snap-through](buckling-and-snap-through.md).
+[Buckling and snap-through](buckling-and-snap-through.md). If you solve the same part statically again and
+again, [teach the solver your part](teach-the-solver.md).
 
 ## Run one
 

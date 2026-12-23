@@ -172,6 +172,35 @@ def test_a_fallback_that_does_not_converge_says_so_and_claims_no_bound(
     assert _tier(rep) not in ("DWR_BOUNDED", "DISCRETE_FEM_VERIFIED")
 
 
+class _LosesItsWay:
+    """A solver that finds the solution only from the undeformed part."""
+
+    def solve(self, request: Any, **kwargs: Any) -> Any:
+        res = TorchFemBackend3D().solve(request)
+        started = kwargs.get("initial_displacement") is not None
+        return dataclasses.replace(res, converged=not started)
+
+
+@pytest.mark.parametrize("snap_mode", ["off", "on"])
+def test_a_prediction_that_is_no_start_does_not_cost_the_fallback(
+    trained: tuple[Path, Parametric3DBundle], instance: Any, snap_mode: str
+) -> None:
+    rep = predict_parametric_3d(
+        trained[1],
+        _DESIGN,
+        mode="certified",
+        dwr_tolerance=1.0e-9,
+        backend=_LosesItsWay(),  # type: ignore[arg-type]
+        snap_mode=snap_mode,
+        instance=instance,
+    )
+    assert rep.serving_path == "cold_newton_3d"
+    assert _tier(rep) == "DISCRETE_FEM_VERIFIED"
+    assert rep.fem_result is not None and rep.fem_result.start is not None
+    assert rep.fem_result.start["repeated_from_undeformed_part"] is True
+    assert rep.fem_result.start["not_used"] == ["surrogate_prediction"]
+
+
 def test_the_tolerance_must_be_positive(
     trained: tuple[Path, Parametric3DBundle], instance: Any
 ) -> None:

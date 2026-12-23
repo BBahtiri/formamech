@@ -424,6 +424,18 @@ export interface DesignBriefDoc {
   brief_sha256: string;
 }
 
+/** Where a static solve started, and what became of the starts it did not use. */
+export interface SolveStart {
+  from: "trained_model" | "earlier_solution" | "undeformed_part";
+  not_used: string[];
+  repeated_from_undeformed_part: boolean;
+  iterations_lost?: number;
+  model_sha256?: string;
+  median_cold_iterations?: number | null;
+  outside_training?: string[];
+  model_does_not_fit?: string;
+}
+
 export interface PartCheckScenario {
   name: "nominal" | "overload" | "direction_shift";
   load_factor: number;
@@ -435,6 +447,8 @@ export interface PartCheckScenario {
   safety_factor: number | null;
   min_det_f: number | null;
   max_displacement_mm: number | null;
+  /** Only when the solver had been taught the part. */
+  start?: SolveStart | null;
 }
 
 export interface FaceSensitivityRow {

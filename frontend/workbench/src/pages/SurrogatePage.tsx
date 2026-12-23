@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { CapabilityRunner } from "../components/CapabilityRunner";
+import { CapabilityTool } from "../components/CapabilityTool";
 import { JobCard } from "../components/JobCard";
 import { ParametricExplorer } from "../components/ParametricExplorer";
 import { ReuseGate } from "../components/ReuseGate";
 import { SessionCard } from "../components/SessionCard";
+import { TEACH_SOLVER, TaughtSolverResult } from "../components/TaughtSolver";
 import { Spinner } from "../kit";
 import { useCapability } from "../lib/queries";
+import { useHashScroll } from "../lib/scroll";
 import { PageView } from "./PageView";
 
 function Train() {
@@ -34,6 +37,30 @@ function Train() {
   );
 }
 
+/** Make the exact solves of the project's part faster, whatever the loads. */
+function TeachSolver() {
+  const { data: cap } = useCapability(TEACH_SOLVER);
+  useHashScroll("teach-solver", cap !== undefined);
+  return (
+    <div id="teach-solver">
+      <CapabilityTool
+        capability={TEACH_SOLVER}
+        title="Teach the solver your part"
+        intro={
+          <p>
+            For a part you will solve again and again under changing loads. The solver practises on a coarse mesh of it,
+            and from then on the static stress analysis, the part check and the candidate ranking start close to their
+            answer. The results stay the same, only the iterations get fewer. A dry run says how long it takes and
+            after how many solves it has paid off.
+          </p>
+        }
+        runLabel="Teach the solver"
+        view={(result) => <TaughtSolverResult result={result} />}
+      />
+    </div>
+  );
+}
+
 /** Surrogate hub: predict, train, decide whether to reuse, then everything else. */
 export function SurrogatePage() {
   return (
@@ -47,6 +74,7 @@ export function SurrogatePage() {
             <ParametricExplorer />
             <Train />
           </section>
+          <TeachSolver />
           <ReuseGate />
         </>
       }

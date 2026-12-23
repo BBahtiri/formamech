@@ -173,6 +173,7 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
   const stresses = doc.scenarios.map((s) => s.stress_for_sf_mpa ?? 0);
   const max = Math.max(req.allowable_von_mises_mpa, ...stresses) * 1.1;
   const tier0 = Object.entries(doc.tier0);
+  const taught = doc.scenarios.filter((s) => s.start && s.start.from !== "undeformed_part").length;
   return (
     <Card featured>
       <div className="stack">
@@ -241,6 +242,12 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
               The tick is the stress at which the safety factor equals the target. The turned loads are held out: the
               part was not adjusted to them.
             </span>
+            {taught > 0 ? (
+              <span className="muted">
+                {taught} of {doc.scenarios.length} loads were solved from what the solver was taught about this part, to
+                the same tolerance as without it.
+              </span>
+            ) : null}
           </div>
         ) : null}
 

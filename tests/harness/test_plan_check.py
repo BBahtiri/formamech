@@ -63,11 +63,13 @@ def test_describe_shows_needs_and_produces() -> None:
         "design_brief",
         "loads_and_supports",
         "requirement_contract",
+        "taught_solver",
     ]
-    # The last two are read when they are there and never block the call.
+    # The last three are read when they are there and never block the call.
     assert [n.get("side_input", False) for n in doc["artifacts"]["needs"]] == [
         False,
         False,
+        True,
         True,
         True,
     ]

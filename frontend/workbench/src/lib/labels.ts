@@ -105,6 +105,7 @@ const OTHER_TITLES: Record<string, string> = {
   "surrogate.predict_parametric_3d": "Predict a new design",
   "surrogate.predict_verified": "Predict with a verified surrogate",
   "surrogate.qualify_parametric_3d": "Qualify a surrogate",
+  "surrogate.teach_solver_3d": "Teach the solver your part",
   "surrogate.train_parametric_3d": "Train a surrogate",
   "validate.discover_neural_femu": "Discover a material model (FEMU)",
   "validate.experimental_vv10": "Validate against experiments (V&V 10)",
@@ -124,9 +125,10 @@ export function capabilityLabel(name: string): string {
   return humanize(tail.replace(/_3d$/, " (3D)").replace(/_2d$/, " (2D)"));
 }
 
-/** Where a capability is run in the Workbench: the Analysis picker for analyses, its own form otherwise. */
+/** Where a capability is run in the Workbench: the Analysis picker for analyses, its section on a page, or its own form. */
 export function capabilityHref(name: string): string {
   if (ANALYSIS_TITLES[name]) return `/p/analysis?physics=${encodeURIComponent(name)}`;
+  if (name === "surrogate.teach_solver_3d") return "/p/surrogate#teach-solver";
   return `/c/${encodeURIComponent(name)}`;
 }
 

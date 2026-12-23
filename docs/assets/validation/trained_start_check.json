@@ -1,0 +1,99 @@
+{
+  "rubber_loads": {
+    "nodes": 1576,
+    "family": {
+      "load_from": 0.2,
+      "load_to": 1.5,
+      "turn_deg": 15.0,
+      "shift": 0.25,
+      "proportions": 0.0
+    },
+    "training_solves": 16,
+    "training_seconds": 101.2,
+    "held_out": 30,
+    "median_cold_iterations": 18.0,
+    "median_trained_iterations": 5.0,
+    "median_prediction_error": 0.005681164231213218,
+    "largest_difference": 2.5363311017774507e-10,
+    "convergence_lost": 0,
+    "median_times_fewer": 3.55,
+    "least_times_fewer": 1.8571428571428572,
+    "median_cold_seconds": 1.8897158740001032,
+    "median_trained_seconds": 0.5526173844991717,
+    "largest_displacement_mm": 26.387805278947045,
+    "not_started_from_model": 0
+  },
+  "rubber_shapes": {
+    "nodes": 1576,
+    "family": {
+      "load_from": 0.2,
+      "load_to": 1.5,
+      "turn_deg": 15.0,
+      "shift": 0.25,
+      "proportions": 0.1
+    },
+    "training_solves": 30,
+    "training_seconds": 124.6,
+    "held_out": 30,
+    "median_cold_iterations": 18.0,
+    "median_trained_iterations": 6.0,
+    "median_prediction_error": 0.026472450054831988,
+    "largest_difference": 6.982384662872526e-10,
+    "convergence_lost": 0,
+    "median_times_fewer": 3.0,
+    "least_times_fewer": 2.0,
+    "median_cold_seconds": 2.1472545084998274,
+    "median_trained_seconds": 0.6695331134978915,
+    "largest_displacement_mm": 28.695541913140012,
+    "not_started_from_model": 0
+  },
+  "stiff_plastic": {
+    "nodes": 1576,
+    "family": {
+      "load_from": 0.2,
+      "load_to": 1.5,
+      "turn_deg": 15.0,
+      "shift": 0.25,
+      "proportions": 0.0
+    },
+    "training_solves": 16,
+    "training_seconds": 51.3,
+    "held_out": 30,
+    "median_cold_iterations": 10.0,
+    "median_trained_iterations": 3.0,
+    "median_prediction_error": 0.000499163724021933,
+    "largest_difference": 2.9110482717145077e-12,
+    "convergence_lost": 0,
+    "median_times_fewer": 3.3333333333333335,
+    "least_times_fewer": 2.0,
+    "median_cold_seconds": 0.9706871130001673,
+    "median_trained_seconds": 0.3186611905002792,
+    "largest_displacement_mm": 1.9079059375218252,
+    "not_started_from_model": 0
+  },
+  "finer_mesh": {
+    "nodes": 4577,
+    "family": {
+      "load_from": 0.2,
+      "load_to": 1.5,
+      "turn_deg": 15.0,
+      "shift": 0.25,
+      "proportions": 0.0
+    },
+    "training_solves": 16,
+    "training_seconds": 20.6,
+    "held_out": 6,
+    "median_cold_iterations": 16.5,
+    "median_trained_iterations": 5.0,
+    "median_prediction_error": 0.010143466134029815,
+    "largest_difference": 1.9772111086099542e-10,
+    "convergence_lost": 0,
+    "median_times_fewer": 3.3,
+    "least_times_fewer": 2.1666666666666665,
+    "median_cold_seconds": 11.418969487998766,
+    "median_trained_seconds": 3.1786071969982004,
+    "largest_displacement_mm": 26.01539320235171,
+    "not_started_from_model": 0,
+    "taught_on_nodes": 1576
+  }
+}

@@ -54,6 +54,7 @@ class ArtifactKind(StrEnum):
     RUBBER_CYCLES = "rubber_cycles"
     TOOL_CONTACT = "tool_contact"
     SUDDEN_LOAD = "sudden_load"
+    TAUGHT_SOLVER = "taught_solver"
     SENSOR_READINGS = "sensor_readings"
     SENSOR_LAYOUT = "sensor_layout"
     SENSOR_LOG = "sensor_log"
@@ -203,6 +204,11 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ),
     ArtifactKind.SUDDEN_LOAD: _history(
         "part under a sudden load", "sudden_load", "farthest", "end", "stopped"
+    ),
+    ArtifactKind.TAUGHT_SOLVER: KindInfo(
+        "what the solver was taught about the part",
+        "part_model_3d/report.json",
+        with_files=("model.npz",),
     ),
     ArtifactKind.SENSOR_READINGS: KindInfo(
         "sensor readings", "identification/simulated_readings.csv"
@@ -754,6 +760,11 @@ _LOADS = ArtifactNeed(K.LOADS_AND_SUPPORTS, side_input=True)
 _ANY_BRIEF = ArtifactNeed(K.DESIGN_BRIEF, side_input=True)
 _ANY_PART = ArtifactNeed(K.PART_MESH, side_input=True)
 _ANY_CONTRACT = ArtifactNeed(K.REQUIREMENT_CONTRACT, side_input=True)
+_TAUGHT_SOLVER = ArtifactNeed(
+    K.TAUGHT_SOLVER,
+    when=lambda a: a.get("trained_start") != "off",
+    side_input=True,
+)
 
 
 # The part with its supports, loads and material, as its analyses read it.
@@ -1110,7 +1121,7 @@ BUILTIN_ARTIFACT_IO: Final[
         produces(K.REQUIREMENT_CONTRACT),
     ),
     "certify.check_part_3d": (
-        needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _ANY_CONTRACT),
+        needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _ANY_CONTRACT, _TAUGHT_SOLVER),
         produces(K.PART_CHECK),
     ),
     "certify.evaluate_contract_3d": (
@@ -1133,7 +1144,7 @@ BUILTIN_ARTIFACT_IO: Final[
         produces(K.CONTRACT_CLOSURE),
     ),
     "design.rank_candidates_3d": (
-        needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS),
+        needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _TAUGHT_SOLVER),
         produces(K.CANDIDATE_RANKING),
     ),
     "design.adopt_candidate_3d": (
@@ -1155,8 +1166,13 @@ BUILTIN_ARTIFACT_IO: Final[
                 when=lambda a: a.get("snap_mode") != "off",
                 side_input=True,
             ),
+            _TAUGHT_SOLVER,
         ),
         produces(K.FEM_RESULT_3D),
+    ),
+    "surrogate.teach_solver_3d": (
+        needs(*_LOADED_PART),
+        produces(K.TAUGHT_SOLVER),
     ),
     "fem.solve_post_buckling_3d": (needs(*_LOADED_PART), produces(K.POST_BUCKLING)),
     "fem.solve_follower_pressure_3d": (
