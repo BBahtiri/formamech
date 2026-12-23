@@ -1129,6 +1129,51 @@ def _sole_ground(
     return floor, summary
 
 
+@dataclass(frozen=True, slots=True)
+class StandSetup:
+    """What a stand starts from: the robot on its feet and the floor under them."""
+
+    model: RobotModel  # its base pinned
+    robot: FreeRobot
+    ground: GroundContact
+    sole: dict[str, Any] | None  # what the report says about the sole pad, if any
+
+
+def set_up_stand(
+    model: RobotModel,
+    *,
+    feet: Sequence[str] | None = None,
+    start_joint_positions: FloatArray | None = None,
+    duration_s: float = 2.0,
+    dt_s: float = 0.002,
+    ground: GroundContact = _DEFAULT_GROUND,
+    effort_limits: Sequence[float] | None = None,
+    sole: Mapping[str, Any] | None = None,
+) -> StandSetup:
+    """Check the inputs of :func:`stand_run` and stand the robot on its floor."""
+    if not (0.0 < dt_s <= 0.01):
+        raise ValueError(
+            "dt_s must be in (0, 0.01] s: the floor contact needs a small step"
+        )
+    if not (0.0 < duration_s <= 10.0):
+        raise ValueError("duration_s must be in (0, 10] s")
+
+    def standing(floor: GroundContact) -> FreeRobot:
+        return free_robot(
+            model,
+            feet=feet,
+            start_joint_positions=start_joint_positions,
+            effort_limits=effort_limits,
+            ground=floor,
+        )
+
+    robot = standing(ground)
+    if sole is None:
+        return StandSetup(model, robot, ground, None)
+    ground, summary = _sole_ground(sole, robot, ground)
+    return StandSetup(model, standing(ground), ground, summary)
+
+
 def stand_run(
     model: RobotModel,
     *,
@@ -1157,29 +1202,17 @@ def stand_run(
     """
     from piginot.robotics.robot_runs import to_display
 
-    if not (0.0 < dt_s <= 0.01):
-        raise ValueError(
-            "dt_s must be in (0, 0.01] s: the floor contact needs a small step"
-        )
-    if not (0.0 < duration_s <= 10.0):
-        raise ValueError("duration_s must be in (0, 10] s")
-    robot = free_robot(
+    setup = set_up_stand(
         model,
         feet=feet,
         start_joint_positions=start_joint_positions,
-        effort_limits=effort_limits,
+        duration_s=duration_s,
+        dt_s=dt_s,
         ground=ground,
+        effort_limits=effort_limits,
+        sole=sole,
     )
-    sole_floor: dict[str, Any] | None = None
-    if sole is not None:
-        ground, sole_floor = _sole_ground(sole, robot, ground)
-        robot = free_robot(
-            model,
-            feet=feet,
-            start_joint_positions=start_joint_positions,
-            effort_limits=effort_limits,
-            ground=ground,
-        )
+    robot, ground, sole_floor = setup.robot, setup.ground, setup.sole
     free, tree, points, q0 = robot.free, robot.tree, robot.points, robot.q0
     feet, effort, limits, q_joints = (
         robot.feet,
@@ -1327,6 +1360,8 @@ __all__ = (
     "CONTACT_GAP_M",
     "STAND_SCHEMA",
     "leg_joints",
+    "StandSetup",
+    "set_up_stand",
     "stand_run",
     "BalanceController",
     "BalanceGains",

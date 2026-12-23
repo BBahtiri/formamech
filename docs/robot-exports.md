@@ -1,10 +1,10 @@
-# Hand your robot and part on: URDF, MJCF, USD and ROS 2
+# Hand your robot and part on: URDF, MJCF, USD, ROS 2 and C
 
 Once your robot is in the project and your part is mounted on it
 ([Bring your own robot](bring-your-own-robot.md)), FormaMech can hand both on to the tools you
-simulate and run them in: MuJoCo, Isaac Sim or Newton, Simscape Multibody, and ROS 2. Four
-capabilities do it, on the Robotics page (**Controllers → Your robot**, steps 6, 7, 15 and 16), the CLI,
-the MCP server and the SDK.
+simulate and run them in: MuJoCo, Isaac Sim or Newton, Simscape Multibody, ROS 2, and the computer
+of a humanoid. Five capabilities do it, on the Robotics page (**Controllers → Your robot**, steps 6,
+7 and 16 to 18), the CLI, the MCP server and the SDK.
 
 | Capability | What it does |
 |---|---|
@@ -12,6 +12,7 @@ the MCP server and the SDK.
 | `robotics.reduce_flexible_part` | The part as a reduced flexible body (Craig-Bampton): its mount and tool interfaces and the normal modes below a cutoff, each frequency checked against the full mesh. Saved as `robots/part_flexible.json`. One FEM solve unit, run as a job. |
 | `export.robot_model` | Writes the robot with its mounted part as URDF, MJCF and OpenUSD, with the part's surface as an STL, reads URDF and MJCF back and checks the dynamics, and writes a hashed manifest. |
 | `export.ros2_robot_safety_package` | Generates a ROS 2 (`ament_python`) package whose node runs the safety filter you tested on your robot, with its own tests. |
+| `export.humanoid_controller_c99` | Writes the balance or walking controller you tested on your humanoid as C code for the robot's own computer, checks it against the tested run and lets it drive the simulated robot. |
 
 ```bash
 formamech agent invoke robotics.part_interface_stiffness --workspace ./study
@@ -153,6 +154,59 @@ drive it with random targets on your robot's own `config/guard.json`. Build it w
 `colcon build --packages-select <package>` and start it with
 `ros2 launch <package> safety.launch.py`.
 
+## The humanoid's controller as C code
+
+`control.humanoid_stand` and `control.humanoid_walk` run the whole-body controller in Python.
+`export.humanoid_controller_c99` writes the same controller as C99, for the computer on the robot.
+Every control step it takes the joint positions and speeds and the pose and velocity of the base,
+and gives each motor a torque, a velocity and a damping, which is what the usual drive command
+(position, velocity, kp, kd, torque) takes with kp = 0. It uses no heap, no files and no library
+but the C maths library.
+
+```bash
+formamech agent invoke control.humanoid_walk --workspace ./study --args-json '{"steps": 4}'
+formamech agent invoke export.humanoid_controller_c99 --workspace ./study --args-json '{"mujoco_check": true}'
+```
+
+**You export what you tested.** A stand or walk that got there is kept as
+`robots/<name>.controller.json`; one that fell or stopped is not, and leaves the last good one in
+place. The export sets that run up again, with its gait, friction, held joints, push and soft soles,
+and checks the C code before it writes anything:
+
+1. The run is repeated with the Python controller, and the state and the commands of every step are
+   recorded.
+2. The C code is compiled and gets the recorded states. Every torque has to be within 0.0001 N m of
+   the recorded one.
+3. The C code drives the simulated robot itself through the whole run, and with `mujoco_check` once
+   more in MuJoCo, on another floor and with another integrator.
+
+The export refuses when the robot changed or the sole pad was measured again after the test, and when
+the C code does not do what was tested. It needs `gcc` or `clang` for the check. Without one it
+writes the folder, and the result says that the code was not compiled.
+
+| In `exports/controller/<name>/` | |
+|---|---|
+| `controller/` | The controller, four files. `controller.h` is all you call: `fmc_init` once, then `fmc_step` every control step. |
+| `test/` | The recorded run and a program that sends it through the controller. Run it on the robot's computer: it says whether the build there gives the same torques, and how long a step takes. |
+| `CMakeLists.txt`, `package.xml` | Builds with CMake, and as a package in a ROS 2 workspace (`colcon build`). |
+| `README.md` | How to connect it, the order of the joints with their start positions, and what was tested. |
+
+What the C code does by itself:
+
+- The robot may stand anywhere and face any way: the first step lays the plan under its feet.
+- It does not start from a wrong pose. A joint more than 0.05 rad from its start position, a foot
+  that is not flat, or a robot that moves gives `FMC_FAULT_START` and no torque.
+- The [step gate](bring-your-own-robot.md#walking-a-humanoid) is in it: a foot stays on the floor when
+  lifting it would be unsafe.
+- When the robot falls or a state is not a number, it switches the torques off, and the drives only
+  damp until you call `fmc_init` again.
+
+On the Unitree G1 with arms and waist held, the C code walks the four steps of 60 mm by itself:
+179.7 mm on FormaMech's floor, as the Python controller does, and 178.8 mm in MuJoCo. Its torques
+are within 0.00001 N m of Python's. A step takes 0.1 ms on average and 0.4 ms at most on one core of
+a 2.8 GHz Xeon, where 2 ms are available, and the controller needs 67 kB of memory. With all 29 joints
+of the G1 moving it walks two steps of 60 mm on both floors, in 0.3 ms per control step.
+
 ## Scope
 
 - The stiffness is from linear FEM on your mesh, numerically verified against beam theory, not
@@ -170,5 +224,9 @@ drive it with random targets on your robot's own `config/guard.json`. Build it w
 - The filter in the ROS 2 package is tested in simulation; the node around it was not run on ROS
   here, and no real robot has run it. It is not a certified safety function. It sees only what its
   file names, and watches the floor and the sphere at the link origins, not the link shapes.
+- The C controller is tested in simulation, not on a robot. There it got the exact pose and velocity
+  of the base; on the robot they come from a state estimator that you provide. It keeps the effort
+  limits but does not know the joints' position and speed limits, it does not watch the stress in a
+  mounted part, and the walk is part of the code: test another one and export it again.
 - Contact and the robot's own link compliance are not exported. Dry joint friction is, in URDF and
   MJCF.

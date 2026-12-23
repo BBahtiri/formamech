@@ -52,57 +52,134 @@ _FEET = {
 }
 
 
+#: Arguments that decide what a run reports or checks beside it, not what the controller does.
+_NOT_THE_CONTROLLER = frozenset(
+    {
+        "robot",
+        "compare_stiff_hold",
+        "mujoco_check",
+        "sensors",
+        "sensor_settings",
+        "part_health",
+        "part_health_settings",
+    }
+)
+
+
+def hold_joints(
+    saved: Any, args: Mapping[str, Any]
+) -> tuple[Any, list[str], list[dict[str, Any]]]:
+    """The robot of a stand or walk, its feet and the joints held still.
+
+    By default only the legs move: arms, waist and head are held at home, and a leg joint named in
+    ``locked_joints`` is held too.
+    """
+    from piginot.robotics.floating_base import guess_feet
+    from piginot.robotics.humanoid_balance import leg_joints
+    from piginot.robotics.robot_runs import lock_joints_for_run
+
+    feet = [str(f) for f in args.get("feet") or guess_feet(saved)]
+    free = args.get("free_joints")
+    if free is None:
+        held = set(args.get("locked_joints") or {})
+        free = [n for n in leg_joints(saved, feet) if n not in held]
+    model, locked = lock_joints_for_run(
+        saved,
+        locked_joints=args.get("locked_joints"),
+        free_joints=[str(n) for n in free],
+    )
+    return model, feet, locked
+
+
+def _start(
+    model: Any, feet: list[str], sole: Mapping[str, Any] | None, args: Mapping[str, Any]
+) -> dict[str, Any]:
+    """What a stand and a walk both start from, as arguments of their set-up."""
+    from piginot.robotics.floating_base import GroundContact
+    from piginot.robotics.robot_runs import to_internal
+
+    start = args.get("start_joint_positions")
+    return {
+        "feet": feet,
+        "start_joint_positions": None if start is None else to_internal(model, start),
+        "dt_s": float(args.get("dt_s", 0.002)),
+        "ground": GroundContact(friction_mu=float(args.get("friction_mu", 0.8))),
+        "effort_limits": args.get("effort_limits"),
+        "sole": sole,
+    }
+
+
+def stand_setup(
+    model: Any, feet: list[str], sole: Mapping[str, Any] | None, args: Mapping[str, Any]
+) -> tuple[dict[str, Any], Any]:
+    """The set-up of ``control.humanoid_stand`` with these arguments, and its push."""
+    from piginot.robotics.humanoid_balance import Push
+
+    push_args = args.get("push")
+    push = None
+    if push_args:
+        force = [float(v) for v in push_args["force_n"]]
+        push = Push(
+            link=str(push_args.get("link") or model.base_link),
+            force_n=(force[0], force[1], force[2]),
+            start_s=float(push_args.get("start_s", 0.5)),
+            duration_s=float(push_args.get("duration_s", 0.1)),
+            point_m=_mm_to_m(push_args.get("point_mm")),
+        )
+    duration = float(args.get("duration_s", 2.0))
+    return {**_start(model, feet, sole, args), "duration_s": duration}, push
+
+
+def walk_setup(
+    model: Any, feet: list[str], sole: Mapping[str, Any] | None, args: Mapping[str, Any]
+) -> tuple[dict[str, Any], float]:
+    """The set-up of ``control.humanoid_walk`` with these arguments, and its step gate (m)."""
+    from piginot.robotics.humanoid_walk import GaitSpec, Payload
+
+    load = args.get("payload")
+    crouch = args.get("crouch_mm")
+    first = args.get("first_foot")
+    setup = {
+        **_start(model, feet, sole, args),
+        "gait": GaitSpec(
+            steps=int(args.get("steps", 4)),
+            step_length_m=float(args.get("step_length_mm", 60.0)) / 1000.0,
+            single_support_s=float(args.get("single_support_s", 0.6)),
+            double_support_s=float(args.get("double_support_s", 0.2)),
+            swing_height_m=float(args.get("swing_height_mm", 40.0)) / 1000.0,
+            first_foot=None if first is None else str(first),
+        ),
+        "crouch_m": None if crouch is None else float(crouch) / 1000.0,
+        "payload": None
+        if not load
+        else Payload(
+            link=str(load.get("link") or model.base_link),
+            mass_kg=float(load["mass_kg"]),
+            offset_m=_mm_to_m(load.get("offset_mm")),
+        ),
+    }
+    return setup, float(args.get("gate_mm", 20.0)) / 1000.0
+
+
 def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
     def _stand(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-        from piginot.robotics.floating_base import FallLimits, GroundContact, guess_feet
-        from piginot.robotics.humanoid_balance import Push, leg_joints, stand_run
-        from piginot.robotics.robot_runs import lock_joints_for_run, to_internal
+        from piginot.robotics.humanoid_balance import stand_run
 
         saved, path = _load_model(ctx, args)
-        feet = [str(f) for f in args.get("feet") or guess_feet(saved)]
-        free = args.get("free_joints")
-        if free is None:
-            # By default only the legs move; arms, waist and head are held at home, and a
-            # leg joint named in locked_joints is held too.
-            held = set(args.get("locked_joints") or {})
-            free = [n for n in leg_joints(saved, feet) if n not in held]
-        model, locked = lock_joints_for_run(
-            saved,
-            locked_joints=args.get("locked_joints"),
-            free_joints=None if free is None else [str(n) for n in free],
-        )
-        push_args = args.get("push")
-        push = None
-        if push_args:
-            force = [float(v) for v in push_args["force_n"]]
-            push = Push(
-                link=str(push_args.get("link") or model.base_link),
-                force_n=(force[0], force[1], force[2]),
-                start_s=float(push_args.get("start_s", 0.5)),
-                duration_s=float(push_args.get("duration_s", 0.1)),
-                point_m=_mm_to_m(push_args.get("point_mm")),
-            )
+        model, feet, locked = hold_joints(saved, args)
+        sole = saved_sole(ctx, path) if args.get("soft_soles") else None
+        setup, push = stand_setup(model, feet, sole, args)
         trace: JointTrace = []
         doc = stand_run(
             model,
-            feet=feet,
-            start_joint_positions=(
-                None
-                if args.get("start_joint_positions") is None
-                else to_internal(model, args["start_joint_positions"])
-            ),
-            duration_s=float(args.get("duration_s", 2.0)),
-            dt_s=float(args.get("dt_s", 0.002)),
+            **setup,
             push=push,
-            ground=GroundContact(friction_mu=float(args.get("friction_mu", 0.8))),
-            effort_limits=args.get("effort_limits"),
             compare_stiff_hold=bool(args.get("compare_stiff_hold", True)),
             mujoco_check=bool(args.get("mujoco_check", False)),
-            fall=FallLimits(),
-            sole=_saved_sole(ctx, path) if args.get("soft_soles") else None,
             joint_trace=trace,
         )
         if doc["balance"]["stood"]:
+            _keep_controller(ctx, doc, "stand", path, saved, args)
             _record_trace(
                 ctx,
                 doc,
@@ -239,66 +316,27 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
 
 def _register_walk(reg: CapabilityRegistry) -> None:
     def _walk(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-        from piginot.robotics.floating_base import GroundContact, guess_feet
-        from piginot.robotics.humanoid_balance import leg_joints
-        from piginot.robotics.humanoid_walk import GaitSpec, Payload, walk_run
-        from piginot.robotics.robot_runs import lock_joints_for_run, to_internal
+        from piginot.robotics.humanoid_walk import walk_run
 
         saved, path = _load_model(ctx, args)
-        feet = [str(f) for f in args.get("feet") or guess_feet(saved)]
-        free = args.get("free_joints")
-        if free is None:
-            held = set(args.get("locked_joints") or {})
-            free = [n for n in leg_joints(saved, feet) if n not in held]
-        model, locked = lock_joints_for_run(
-            saved,
-            locked_joints=args.get("locked_joints"),
-            free_joints=[str(n) for n in free],
-        )
-        payload_args = args.get("payload")
-        payload = None
-        if payload_args:
-            payload = Payload(
-                link=str(payload_args.get("link") or model.base_link),
-                mass_kg=float(payload_args["mass_kg"]),
-                offset_m=_mm_to_m(payload_args.get("offset_mm")),
-            )
+        model, feet, locked = hold_joints(saved, args)
+        sole = saved_sole(ctx, path) if args.get("soft_soles") else None
+        setup, gate_m = walk_setup(model, feet, sole, args)
         part_model = (
-            part_health_model(ctx, saved, payload, args.get("part_health_settings"))
+            part_health_model(
+                ctx, saved, setup["payload"], args.get("part_health_settings")
+            )
             if args.get("part_health")
             else None
         )
-        crouch = args.get("crouch_mm")
         spec = sensor_spec(bool(args.get("sensors")), args.get("sensor_settings"))
         bag_rel = None if spec is None else bag_dir_for(ctx.relative_path(path))
-        gait = GaitSpec(
-            steps=int(args.get("steps", 4)),
-            step_length_m=float(args.get("step_length_mm", 60.0)) / 1000.0,
-            single_support_s=float(args.get("single_support_s", 0.6)),
-            double_support_s=float(args.get("double_support_s", 0.2)),
-            swing_height_m=float(args.get("swing_height_mm", 40.0)) / 1000.0,
-            first_foot=None
-            if args.get("first_foot") is None
-            else str(args["first_foot"]),
-        )
         trace: JointTrace = []
         doc = walk_run(
             model,
-            feet=feet,
-            start_joint_positions=(
-                None
-                if args.get("start_joint_positions") is None
-                else to_internal(model, args["start_joint_positions"])
-            ),
-            gait=gait,
-            crouch_m=None if crouch is None else float(crouch) / 1000.0,
-            dt_s=float(args.get("dt_s", 0.002)),
-            ground=GroundContact(friction_mu=float(args.get("friction_mu", 0.8))),
-            effort_limits=args.get("effort_limits"),
-            payload=payload,
+            **setup,
             mujoco_check=bool(args.get("mujoco_check", False)),
-            gate_m=float(args.get("gate_mm", 20.0)) / 1000.0,
-            sole=_saved_sole(ctx, path) if args.get("soft_soles") else None,
+            gate_m=gate_m,
             sensors=spec,
             ros2_bag_dir=None if bag_rel is None else ctx.resolve_path(bag_rel),
             part_health=part_model,
@@ -307,6 +345,7 @@ def _register_walk(reg: CapabilityRegistry) -> None:
         if bag_rel is not None:
             _record_bag(ctx, doc, bag_rel)
         if doc["walk"]["walked"]:
+            _keep_controller(ctx, doc, "walk", path, saved, args)
             _record_trace(
                 ctx,
                 doc,
@@ -531,7 +570,14 @@ def _mm_to_m(values: Any) -> tuple[float, float, float]:
     return (v[0], v[1], v[2])
 
 
-__all__ = ("register_humanoid_capabilities",)
+__all__ = (
+    "controller_file_for",
+    "hold_joints",
+    "register_humanoid_capabilities",
+    "saved_sole",
+    "stand_setup",
+    "walk_setup",
+)
 
 
 _SENSOR_SETTINGS_ARG: dict[str, Any] = {
@@ -822,6 +868,48 @@ def _record_trace(
     )
 
 
+def controller_file_for(robot_file: str) -> str:
+    """Project path of the last stand or walk that got there (``<name>.controller.json``)."""
+    return beside_robot(robot_file, ".controller.json")
+
+
+def _keep_controller(
+    ctx: HarnessContext,
+    doc: dict[str, Any],
+    motion: str,
+    path: Path,
+    saved: Any,
+    args: Mapping[str, Any],
+) -> None:
+    """Save what this run tested beside the robot, for ``export.humanoid_controller_c99``.
+
+    Only a run that got there is kept, so the export has a controller that worked.
+    """
+    from piginot.contracts.canonical import canonical_json_bytes
+    from piginot.robotics.controller_export import outcome
+
+    rel = controller_file_for(ctx.relative_path(path))
+    record = {
+        "schema": "formamech.humanoid-controller-v1",
+        "motion": motion,
+        "robot": saved.name,
+        "model_sha256": saved.model_sha256,
+        "arguments": {k: v for k, v in args.items() if k not in _NOT_THE_CONTROLLER},
+        "sole_receipt_sha256": (
+            (doc.get("sole") or doc["floor"].get("sole")) or {}
+        ).get("receipt_sha256"),
+        "tested_in": {
+            "capability": f"control.humanoid_{motion}",
+            "text": outcome(doc["walk" if motion == "walk" else "balance"])["text"],
+            "part_checked": bool(args.get("part_health")),
+        },
+    }
+    out = ctx.resolve_path(rel)
+    out.write_bytes(canonical_json_bytes(record))
+    ctx.record_artifact(out)
+    doc["controller"] = {"file": rel, "next_step": "export.humanoid_controller_c99"}
+
+
 def bag_dir_for(robot_file: str) -> str:
     """Project path of the ROS 2 bag a walk saves for a robot (``<name>.walk_bag``)."""
     return beside_robot(robot_file, ".walk_bag")
@@ -844,7 +932,8 @@ def sole_file_for(robot_file: str) -> str:
     return beside_robot(robot_file, ".sole.json")
 
 
-def _saved_sole(ctx: HarnessContext, robot_path: Path) -> dict[str, Any]:
+def saved_sole(ctx: HarnessContext, robot_path: Path) -> dict[str, Any]:
+    """The sole pad law that ``robotics.sole_pad`` measured for this robot."""
     path = ctx.resolve_path(sole_file_for(ctx.relative_path(robot_path)))
     if not path.is_file():
         raise FileNotFoundError(

@@ -184,6 +184,19 @@ def _contact_log(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     return True, text + (", no jam" if jam["checked"] else "; jams not checked")
 
 
+def _controller(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    checks, where = r["checks"], f"in {r['output_dir']}"
+    if not checks["compiled"]:
+        return None, f"C code {where}, not compiled here: run its test on your computer"
+    other = checks["mujoco"]
+    if other is not None and not other["passed"]:
+        return False, f"the C code does not get there in MuJoCo: {other['text']}"
+    took = checks["step_time_ms"]
+    return True, (
+        f"C code {where}: {checks['native']['text']}, {_num(took['mean'], 2)} ms per step"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class FlowStep:
     """One step of bringing a robot from its file to hardware."""
@@ -292,6 +305,13 @@ FLOW: Final[tuple[FlowStep, ...]] = (
         "ROS 2 safety node",
         "Do you want the limits guarded on the robot?",
         _node,
+    ),
+    FlowStep(
+        "export.humanoid_controller_c99",
+        "Controller as C code",
+        "Do you want this controller on the robot's own computer?",
+        _controller,
+        robots="stand",
     ),
     FlowStep(
         "robotics.contact_log_check",

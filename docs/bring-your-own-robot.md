@@ -26,8 +26,8 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. With `part_health`, the part mounted on the robot is checked through the walk: its stress at every control step, its fatigue life, and a gate that stands the robot before the part goes over its limit. See [Walking a humanoid](#walking-a-humanoid), [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it) and [The part on a walking robot](#the-part-on-a-walking-robot). |
 
 To hand the robot and the part on to MuJoCo, Isaac Sim, Newton or ROS 2 (URDF, MJCF and USD with
-the part's stiffness, and a generated ROS 2 safety node), see
-[Hand your robot and part on](robot-exports.md). To give the robot its real drives (friction,
+the part's stiffness, and a generated ROS 2 safety node), or to get the humanoid's controller as C
+code, see [Hand your robot and part on](robot-exports.md). To give the robot its real drives (friction,
 rotor inertia and gearbox stiffness fitted to a logged run), see
 [Your robot's drives](joint-drive-identification.md). To see how long the robot can repeat an MPC
 run, a stand or a walk before a motor overheats, see [Your robot's motors](motor-heat.md).
@@ -531,7 +531,9 @@ late ones fall on other steps in every run. They are this computer pausing or sl
 which a general-purpose operating system may do at any time. `paused_steps` counts the late steps
 whose own computing time did fit (not on Windows, which does not measure it finely enough). So this
 is a controller that is fast enough for every step, not a guarantee that a desktop computer lets it
-run: a real robot needs a computer with a real-time operating system for that.
+run: a real robot needs a computer with a real-time operating system for that. For the robot itself,
+[get the controller as C code](robot-exports.md#the-humanoids-controller-as-c-code): it is the same
+controller, and a step of it takes about a tenth of a millisecond.
 
 What makes a step this short:
 

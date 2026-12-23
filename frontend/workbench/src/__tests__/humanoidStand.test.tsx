@@ -110,4 +110,11 @@ describe("humanoid stand", () => {
     expect(screen.getByText("both feet left the floor")).toBeInTheDocument();
     expect(screen.getByText(/no support polygon to chart/)).toBeInTheDocument();
   });
+
+  it("leads to the controller as C code when the robot stood", () => {
+    const controller = { file: "robots/r.controller.json", next_step: "export.humanoid_controller_c99" };
+    wrap(<HumanoidStandView stand={{ ...stand, controller }} />);
+    expect(screen.getByRole("link", { name: "Get it as C code for the robot" })).toBeInTheDocument();
+    expect(screen.getByText("robots/r.controller.json")).toBeInTheDocument();
+  });
 });

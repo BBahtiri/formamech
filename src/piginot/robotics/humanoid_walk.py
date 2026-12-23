@@ -49,6 +49,7 @@ from piginot.robotics.humanoid_balance import (
     BalanceController,
     BalanceGains,
     FeetWatch,
+    FreeRobot,
     JointTrace,
     MotionReference,
     StandPlant,
@@ -71,8 +72,10 @@ from piginot.robotics.rigid_body import DTYPE, STANDARD_GRAVITY_M_S2, KinematicT
 from piginot.robotics.robot_model import RobotModel
 from piginot.robotics.soft_sole import SoleLaw
 from piginot.robotics.state_estimation import SensorSpec, sense_and_estimate
+from piginot.robotics.tree_state import TreeStateEvaluator
 
 if TYPE_CHECKING:
+    from piginot.robotics.impulse_contact import ImpulseContactPlant
     from piginot.robotics.part_health import PartHealthModel, PartStressGate
 
 FloatArray = NDArray[np.float64]
@@ -1063,6 +1066,96 @@ def _walk_report(
     return out
 
 
+@dataclass(frozen=True, slots=True)
+class WalkSetup:
+    """What a walk starts from: the robot with its knees bent, its floor and the plan."""
+
+    model: RobotModel  # its base pinned, with the payload
+    robot: FreeRobot
+    ground: GroundContact
+    sole_law: SoleLaw | None
+    crouch_m: float
+    q0: FloatArray
+    plan: WalkPlan
+
+    def plant(self) -> ImpulseContactPlant:
+        """A new native floor with the robot on it."""
+        from piginot.robotics.impulse_contact import ImpulseContactPlant
+
+        return ImpulseContactPlant(
+            self.robot.tree, self.robot.points, self.ground, sole=self.sole_law
+        )
+
+
+def set_up_walk(
+    model: RobotModel,
+    *,
+    feet: Sequence[str] | None = None,
+    start_joint_positions: FloatArray | None = None,
+    gait: GaitSpec = GaitSpec(),
+    crouch_m: float | None = None,
+    dt_s: float = 0.002,
+    ground: GroundContact = _DEFAULT_GROUND,
+    effort_limits: Sequence[float] | None = None,
+    payload: Payload | None = None,
+    sole: Mapping[str, Any] | None = None,
+) -> WalkSetup:
+    """Check the inputs of :func:`walk_run`, bend the knees and plan the walk."""
+    if not (0.0 < dt_s <= 0.005):
+        raise ValueError("dt_s must be in (0, 0.005] s: a walk needs a small step")
+    gait.check()
+    if payload is not None:
+        from piginot.robotics.mujoco_replay import with_payload
+
+        model.link(payload.link)
+        if not (0.0 < payload.mass_kg <= 100.0):
+            raise ValueError("payload mass_kg must be in (0, 100] kg")
+        model = with_payload(
+            model,
+            payload.link,
+            payload.mass_kg,
+            [MM_PER_M * v for v in payload.offset_m],
+        )
+    robot = free_robot(
+        model,
+        feet=feet,
+        start_joint_positions=start_joint_positions,
+        effort_limits=effort_limits,
+        ground=ground,
+    )
+    if len(robot.feet) != 2:
+        raise ValueError("a walk needs exactly two feet")
+    feet2 = (robot.feet[0], robot.feet[1])
+    tree, points = robot.tree, robot.points
+    law = None
+    if sole is not None:
+        from piginot.robotics.soft_sole import sole_law
+
+        law = sole_law(
+            sole, points=points, feet=feet2, mass_kg=robot.free.total_mass_kg
+        )
+    evaluate = TreeStateEvaluator(tree, tuple((c.link, c.point_m) for c in points))
+    still = np.zeros(tree.n)
+    pos0 = evaluate(robot.q0, still).points_m
+    hip = float(robot.q0[2] - pos0[:, 2].min())
+    drop = 0.08 * hip if crouch_m is None else float(crouch_m)
+    if not (0.0 <= drop <= 0.3 * hip):
+        raise ValueError(
+            f"crouch_m must be in [0, {0.3 * hip:.3f}] m (30% of the hip height)"
+        )
+    q0 = bent_knee_start(tree, points, robot.q0, drop)
+    start = evaluate(q0, still)
+    plan = plan_walk(
+        gait,
+        feet=feet2,
+        points=points,
+        positions_m=start.points_m,
+        com_m=start.com_m,
+        hip_height_m=hip - drop,
+    )
+    return WalkSetup(model, robot, ground, law, drop, q0, plan)
+
+
 def walk_run(
     model: RobotModel,
     *,
@@ -1093,63 +1186,28 @@ def walk_run(
     watches the part's stress, and the report gains the part's peak stress, fatigue and verdict.
     ``joint_trace`` (a list) receives the native walk's joint positions and torques at every step.
     """
-    from piginot.robotics.impulse_contact import ImpulseContactPlant, impulse_plant_info
+    from piginot.robotics.impulse_contact import impulse_plant_info
     from piginot.robotics.robot_runs import to_display
 
-    if not (0.0 < dt_s <= 0.005):
-        raise ValueError("dt_s must be in (0, 0.005] s: a walk needs a small step")
-    gait.check()
     if part_health is not None:
         _check_part_payload(model, part_health, payload)
-    if payload is not None:
-        from piginot.robotics.mujoco_replay import with_payload
-
-        model.link(payload.link)
-        if not (0.0 < payload.mass_kg <= 100.0):
-            raise ValueError("payload mass_kg must be in (0, 100] kg")
-        model = with_payload(
-            model,
-            payload.link,
-            payload.mass_kg,
-            [MM_PER_M * v for v in payload.offset_m],
-        )
-    robot = free_robot(
+    setup = set_up_walk(
         model,
         feet=feet,
         start_joint_positions=start_joint_positions,
-        effort_limits=effort_limits,
+        gait=gait,
+        crouch_m=crouch_m,
+        dt_s=dt_s,
         ground=ground,
+        effort_limits=effort_limits,
+        payload=payload,
+        sole=sole,
     )
-    if len(robot.feet) != 2:
-        raise ValueError("a walk needs exactly two feet")
-    feet2 = (robot.feet[0], robot.feet[1])
-    tree, points = robot.tree, robot.points
-    sole_law_ = None
-    if sole is not None:
-        from piginot.robotics.soft_sole import sole_law
-
-        sole_law_ = sole_law(
-            sole, points=points, feet=feet2, mass_kg=robot.free.total_mass_kg
-        )
-    plant = ImpulseContactPlant(tree, points, ground, sole=sole_law_)
-    still = np.zeros(tree.n)
-    pos0 = plant.evaluate(robot.q0, still).points_m
-    hip = float(robot.q0[2] - pos0[:, 2].min())
-    drop = 0.08 * hip if crouch_m is None else float(crouch_m)
-    if not (0.0 <= drop <= 0.3 * hip):
-        raise ValueError(
-            f"crouch_m must be in [0, {0.3 * hip:.3f}] m (30% of the hip height)"
-        )
-    q0 = bent_knee_start(tree, points, robot.q0, drop)
-    start = plant.evaluate(q0, still)
-    plan = plan_walk(
-        gait,
-        feet=feet2,
-        points=points,
-        positions_m=start.points_m,
-        com_m=start.com_m,
-        hip_height_m=hip - drop,
-    )
+    model, robot, plan, q0 = setup.model, setup.robot, setup.plan, setup.q0
+    drop, sole_law_ = setup.crouch_m, setup.sole_law
+    plant = setup.plant()
+    feet2, tree, points = plan.feet, robot.tree, robot.points
+    start = plant.evaluate(q0, np.zeros(tree.n))
     t0 = time.perf_counter()
     senses = sensors is not None or ros2_bag_dir is not None
     samples: (
@@ -1398,9 +1456,11 @@ __all__ = (
     "GaitSpec",
     "Payload",
     "WalkPlan",
+    "WalkSetup",
     "WalkTracker",
     "bent_knee_start",
     "plan_walk",
+    "set_up_walk",
     "simulate_walk",
     "walk_run",
 )

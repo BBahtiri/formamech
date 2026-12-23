@@ -7,6 +7,7 @@ import type { CapabilitySummary } from "../api/types";
  * takes about a minute on a CPU although it solves no FEM system, and the robot MPC, whose
  * safety filter rolls the robot's dynamics forward for every candidate torque, and the C99 edge
  * export, which serves a few hundred surrogate predictions and compiles and times the C, and the
+ * humanoid controller export, which runs the tested walk again and once more with the C code, and the
  * joint-drive simulation and fit, which step the robot's drives through a whole logged run, and
  * the motor warm-up simulation and fit, whose logs last an hour.
  */
@@ -16,6 +17,7 @@ const SLOW_BUT_ZERO_SOLVE = new Set([
   "control.humanoid_stand",
   "control.humanoid_walk",
   "export.c99_edge_runtime",
+  "export.humanoid_controller_c99",
   "robotics.simulate_joint_log",
   "robotics.identify_joint_drives",
   "robotics.simulate_motor_temperature_log",
