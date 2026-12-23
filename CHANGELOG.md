@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (the humanoid's controller as C code)
+
+- **`export.humanoid_controller_c99`: put the stand or walk you tested on the robot's own computer.** It writes the whole-body balance and walking controller as C99 without a heap or any library but the C maths library, for your robot, its gait and its soles. The folder builds with CMake or as a package in a ROS 2 workspace, and has a test to run on the robot's computer and a README on how to connect it ([The humanoid's controller as C code](docs/robot-exports.md#the-humanoids-controller-as-c-code)).
+- **Checked before it is written.** The C code has to give the torques of the tested run at every step, and then drives the simulated robot through that run by itself, with `mujoco_check` also in MuJoCo. On the Unitree G1 it walks the same four steps as the Python controller (180 mm, and 179 mm in MuJoCo) in 0.1 ms per control step.
+- **Made for a real start.** The robot may stand anywhere and face any way. A wrong start pose is refused, and the torques go off when the robot falls.
+- **Connected.** A stand or walk that gets there is kept for the export and links to it. The robot's status lists the export as a step and says when the robot changed since. In the Workbench it is step 18 on *Robotics*; the steps after it move up by one.
+
 ### Fixed (release readiness after a part changed)
 
 - **An approval counts only for the file it was given for.** *Release readiness* on Certify and Deliver said "ready to release" as soon as the project held any approved sign-off, also after the CAD file was replaced. It now compares the approved file, and every file it was made from, with the copies in the project, names what changed and links to it in the provenance graph. A later rejection of the same file takes its approval back, and a sign-off in an altered ledger does not count.

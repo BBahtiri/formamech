@@ -826,6 +826,8 @@ export interface HumanoidStandRun {
 export interface HumanoidStand {
   schema: "formamech.humanoid-stand-v1";
   joint_run?: JointRun;
+  /** Where the controller is kept for its export as C code, when the robot got there. */
+  controller?: { file: string; next_step: string };
   robot_file?: string;
   robot_file_model_sha256?: string;
   robot: string;
@@ -927,6 +929,8 @@ export interface HumanoidWalkRun {
 export interface HumanoidWalk {
   schema: "formamech.humanoid-walk-v1";
   joint_run?: JointRun;
+  /** Where the controller is kept for its export as C code, when the robot got there. */
+  controller?: { file: string; next_step: string };
   robot_file?: string;
   robot_file_model_sha256?: string;
   robot: string;

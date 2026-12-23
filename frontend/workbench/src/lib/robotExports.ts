@@ -128,6 +128,61 @@ export interface Ros2Package {
   scope: string;
 }
 
+/** What a stand or walk came to; `passed` when the robot got there. */
+interface ControllerOutcome {
+  passed: boolean;
+  text: string;
+  /** Of a walk. */
+  steps_completed?: number;
+  distance_mm?: number;
+}
+
+/** A run with the C controller in charge of the simulated robot. */
+interface ControllerDrive extends ControllerOutcome {
+  /** Why the C controller switched itself off, or null. */
+  fault: string | null;
+  max_torque_difference_nm: number;
+  most_solver_steps: number;
+  not_converged_steps: number;
+  /** How far the robot was at most from the run it is compared with. */
+  path_gap_mm: number;
+}
+
+/** export.humanoid_controller_c99: the controller of a tested stand or walk as C code. */
+export interface ControllerCode {
+  schema: "formamech.humanoid-controller-c99-v1";
+  package: string;
+  motion: "walk" | "stand";
+  robot: string;
+  robot_file: string;
+  model_sha256: string;
+  control_period_s: number;
+  joints: { index: number; name: string; start: number; unit: string; effort_limit: number; effort_unit: string }[];
+  /** Joints the tested run held still: the robot has to hold them too. */
+  held_joints: { joint: string; position: number; unit: string }[];
+  feet: string[];
+  /** Paths below `output_dir`. */
+  files: { path: string; sha256: string }[];
+  not_tested: string[];
+  /** The tested run again, with the Python controller. */
+  python: ControllerOutcome;
+  checks:
+    | { compiled: false; reason: string }
+    | {
+        compiled: true;
+        compiler: string;
+        machine: string;
+        replay: string;
+        native: ControllerDrive;
+        mujoco: ControllerDrive | null;
+        memory_bytes: number;
+        step_time_ms: { mean: number; p99: number; max: number; available: number };
+      };
+  tested_in: { capability: string; text: string; part_checked: boolean };
+  output_dir: string;
+  manifest_sha256: string;
+}
+
 const hasSchema = (r: unknown, schema: string): boolean =>
   typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === schema;
 
@@ -135,6 +190,7 @@ export const isPartStiffness = (r: unknown): r is PartStiffness => hasSchema(r, 
 export const isFlexiblePart = (r: unknown): r is FlexiblePart => hasSchema(r, "formamech.reduced-flexible-body-v1");
 export const isRobotExport = (r: unknown): r is RobotExport => hasSchema(r, "formamech.robot-export-v1");
 export const isRos2Package = (r: unknown): r is Ros2Package => hasSchema(r, "formamech.ros2-safety-package-v2");
+export const isControllerCode = (r: unknown): r is ControllerCode => hasSchema(r, "formamech.humanoid-controller-c99-v1");
 
 /** Unit of entry (row i, column j) of the 6x6 interface stiffness (translations mm, rotations rad). */
 export function stiffnessUnit(i: number, j: number): string {

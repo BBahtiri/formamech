@@ -113,7 +113,8 @@ export function DeliverPage() {
                   types, the control rate and what it does when it cannot vouch for a command. It is a specification to
                   implement against, not generated code. For a node you can build and run, with your robot&apos;s joint
                   limits, use <RobotStepLink capability="export.ros2_robot_safety_package">the safety node for your robot</RobotStepLink>{" "}
-                  on Robotics.
+                  on Robotics. A humanoid&apos;s balance or walking controller is there too,{" "}
+                  <RobotStepLink capability="export.humanoid_controller_c99">as C code for its own computer</RobotStepLink>.
                 </>
               }
               initial={{ node_name: "grip_guard", control_rate_hz: 200, output_dir: "exports/ros2" }}
