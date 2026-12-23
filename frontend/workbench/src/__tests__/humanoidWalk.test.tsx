@@ -133,4 +133,16 @@ describe("humanoid walk", () => {
     wrap(<HumanoidWalkView walk={bare} />);
     expect(screen.queryByRole("region", { name: "What the robot's own sensors tell it" })).toBeNull();
   });
+
+  it("leads to the controller as C code from a walk that got there, and only from one", () => {
+    const next_step = "export.humanoid_controller_c99";
+    const { unmount } = wrap(<HumanoidWalkView walk={{ ...walk, controller: { file: "robots/r.controller.json", next_step } }} />);
+    expect(screen.getByRole("link", { name: "Get it as C code for the robot" })).toHaveAttribute(
+      "href",
+      `/p/robotics?controller=robot#vt-${next_step}`,
+    );
+    unmount();
+    wrap(<HumanoidWalkView walk={walk} />);
+    expect(screen.queryByRole("link", { name: "Get it as C code for the robot" })).toBeNull();
+  });
 });

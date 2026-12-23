@@ -30,6 +30,7 @@ import { FingertipPadView } from "../components/FingertipPadView";
 import { SolePadView } from "../components/SolePadView";
 import { isFingertipPad, isHumanoidStand, isHumanoidWalk, isRobotGrip, isSolePad, isRobotImport, isRobotMount, isRobotMpc, isRobotPose, isRobotReach } from "../lib/robotics";
 import { FlexiblePartView, PartStiffnessView, RobotExportView, Ros2PackageView } from "../components/RobotExportResults";
+import { ControllerCodeView } from "../components/ControllerCodeView";
 import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "../components/JointDriveResults";
 import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
 import { MotorHeatView, MotorThermalFitView, WarmUpLogView } from "../components/MotorHeatResults";
@@ -37,7 +38,7 @@ import { isMotorHeat, isMotorThermalFit, isWarmUpLog } from "../lib/motorHeat";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { ContactCheckView, EffectiveMassView, PadDesignView } from "../components/ContactSafetyResults";
 import { isContactCheck, isEffectiveMass, isPadDesign } from "../lib/contactSafety";
-import { isFlexiblePart, isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
+import { isControllerCode, isFlexiblePart, isPartStiffness, isRobotExport, isRos2Package } from "../lib/robotExports";
 import { Tabs } from "../kit";
 import { type FormPatch, RobotSelectionProvider, useRobotSelection } from "../lib/robotSelection";
 import { scrollToGroup } from "../lib/scrollToGroup";
@@ -604,10 +605,26 @@ function YourRobotSteps() {
         runLabel="Generate the package"
         view={(r) => (isRos2Package(r) ? <Ros2PackageView result={r} /> : null)}
       />
+      <CapabilityTool
+        capability="export.humanoid_controller_c99"
+        title="18. Get the humanoid's controller as C code"
+        intro={
+          <>
+            Takes the last stand or walk of step 14 or 15 that got there and writes its controller as C code for the
+            robot&apos;s computer: joint positions, speeds and the base&apos;s motion in, a torque for every motor out. The C
+            code is compared with the tested controller at every control step, then drives the simulated robot through the
+            same run by itself. The folder builds with CMake or in a ROS 2 workspace. Your robot has to supply the
+            base&apos;s position, tilt and speed from its own estimator.
+          </>
+        }
+        initial={{ mujoco_check: false }}
+        runLabel="Write the C code"
+        view={(r) => (isControllerCode(r) ? <ControllerCodeView result={r} /> : null)}
+      />
       <h3 id="contact-with-a-person">Contact with a person (ISO 10218-2 pre-check)</h3>
       <CapabilityTool
         capability="robotics.robot_effective_mass"
-        title="18. The robot's effective mass at the tool"
+        title="19. The robot's effective mass at the tool"
         intro={
           <>
             The mass a person would feel if the tool hit them: from the robot&apos;s rigid-body model with your part on it,
@@ -621,7 +638,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.contact_pressure_check"
-        title="19. Pre-check the force and pressure on a person"
+        title="20. Pre-check the force and pressure on a person"
         intro={
           <>
             Takes your part&apos;s contact face (the face its design brief loads, unless you name one) as rigid, with the
@@ -631,7 +648,7 @@ function YourRobotSteps() {
             edges, the corners), and gives the highest speed that stays within them. FormaMech ships no body-region
             values: add each region the tool may touch with its force and pressure limits, effective mass, spring
             constant and soft layer, and where they come from (the standard you work to, your risk assessment). The
-            robot&apos;s effective mass comes from step 18 unless you type one. One solve per region, a few minutes each,
+            robot&apos;s effective mass comes from step 19 unless you type one. One solve per region, a few minutes each,
             as a background job.
           </>
         }
@@ -646,13 +663,13 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.contact_pad_redesign"
-        title="20. Find the least change that passes"
+        title="21. Find the least change that passes"
         intro={
           <>
-            Tries changes to the contact face of step 19, least change first: rounder edges, then a compliant pad over
+            Tries changes to the contact face of step 20, least change first: rounder edges, then a compliant pad over
             the face, thin and stiff first, then softer, then thicker. Each change is solved first on the body region that
             failed worst, and only a change that passes there is tried on the others. A pad that passes is written as a
-            STEP file to bond onto the face; rounder edges are a radius to set in your CAD. Run step 19 again on the
+            STEP file to bond onto the face; rounder edges are a radius to set in your CAD. Run step 20 again on the
             changed tool before you measure.
           </>
         }
@@ -664,7 +681,7 @@ function YourRobotSteps() {
       <CapabilityTool
         capability="robotics.motor_heat"
         patches={[rest]}
-        title="21. Repeat a run until a motor gets too hot"
+        title="22. Repeat a run until a motor gets too hot"
         intro={
           <>
             A joint that is strong enough for a move can still overheat when the robot repeats it for a shift. This takes
@@ -688,7 +705,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.simulate_motor_temperature_log"
-        title="22. Try the temperature fit in simulation (optional)"
+        title="23. Try the temperature fit in simulation (optional)"
         intro={
           <>
             Datasheet values hold for a bare motor on a test flange; inside your robot it sheds heat through the joint
@@ -703,14 +720,14 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="robotics.identify_motor_thermal"
-        title="23. Fit the motors to a warm-up log"
+        title="24. Fit the motors to a warm-up log"
         intro={
           <>
             Upload a log of the robot warming up and cooling down (a CSV with time_s, q_ and tau_ columns per joint,
             winding_ or housing_ temperatures in °C and ambient_c, over ten minutes or more), or keep the simulated one.
             Each motor gets the heat capacities of its winding and housing and how well heat leaves them, with a spread,
             and a verdict that says whether the log fixes them. Values fitted to a real log replace the datasheet&apos;s in
-            step 21; those of a simulated log do not.
+            step 22; those of a simulated log do not.
           </>
         }
         initial={{}}

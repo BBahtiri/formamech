@@ -46,6 +46,13 @@ All notable changes to this project are recorded here. The format follows
 
 - **The advice after an unsolved run on a part named arguments of the built-in test piece,** such as `load_steps`. It now names those that a run on a part takes.
 
+### Added (the humanoid's controller as C code)
+
+- **`export.humanoid_controller_c99`: put the stand or walk you tested on the robot's own computer.** It writes the whole-body balance and walking controller as C99 without a heap or any library but the C maths library, for your robot, its gait and its soles. The folder builds with CMake or as a package in a ROS 2 workspace, and has a test to run on the robot's computer and a README on how to connect it ([The humanoid's controller as C code](docs/robot-exports.md#the-humanoids-controller-as-c-code)).
+- **Checked before it is written.** The C code has to give the torques of the tested run at every step, and then drives the simulated robot through that run by itself, with `mujoco_check` also in MuJoCo. On the Unitree G1 it walks the same four steps as the Python controller (180 mm, and 179 mm in MuJoCo) in 0.1 ms per control step.
+- **Made for a real start.** The robot may stand anywhere and face any way. A wrong start pose is refused, and the torques go off when the robot falls.
+- **Connected.** A stand or walk that gets there is kept for the export and links to it. The robot's status lists the export as a step and says when the robot changed since. In the Workbench it is step 18 on *Robotics*; the steps after it move up by one.
+
 ### Added (bend, squeeze, dent or hit your own part)
 
 - **Five nonlinear analyses run on the part in your project,** with the mesh, supports, loads and material of its design brief: plasticity (`multiphysics.solve_stateful_j2_3d`), pressure that turns with the surface (`fem.solve_follower_pressure_3d`), rubber that softens and relaxes under repeated load (`fem.solve_visco_hysteresis_3d`), a tool or another part pressed in (`fem.solve_sdf_contact_3d`) and a load that comes at once (`multiphysics.solve_transient_dynamics_3d`). They ran on built-in test pieces only. Each answers in sentences, with a load curve, the states of the part and their fields for the viewer and for export ([Bend, squeeze, dent or hit your own part](docs/analyses-on-your-part.md)).

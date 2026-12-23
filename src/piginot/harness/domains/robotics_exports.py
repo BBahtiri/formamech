@@ -12,6 +12,9 @@
 * ``export.ros2_robot_safety_package`` generates a ROS 2 package whose node runs the safety filter
   that ``control.robot_mpc_track`` tested on the robot (without one, its joint limits and links),
   and brakes when commands or joint states are bad or late.
+* ``export.humanoid_controller_c99`` writes the balance or walking controller that
+  ``control.humanoid_stand`` or ``control.humanoid_walk`` tested as C code for the robot's own
+  computer, and walks the simulated robot with that C code before it hands it over.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from piginot.harness.artifacts import beside_robot
+from piginot.harness.artifacts import ArtifactKind, beside_robot
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.robotics_robots import (
     _NAME_PATTERN,
@@ -718,6 +721,158 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
             tags=("export", "ros2", "safety", "robotics", "codegen"),
         ),
         _ros2,
+    )
+    _register_controller_export(reg)
+
+
+def _tested_motion(
+    ctx: HarnessContext, saved: Any, path: Path
+) -> tuple[Any, dict[str, Any], list[dict[str, Any]], list[str]]:
+    """The last stand or walk that got there, set up again: the motion, its record, the joints it
+    held still, and what of it the C code leaves out."""
+    from piginot.harness.domains.robotics_humanoid import (
+        controller_file_for,
+        hold_joints,
+        saved_sole,
+        sole_file_for,
+        stand_setup,
+        walk_setup,
+    )
+    from piginot.robotics.controller_export import TestedMotion
+    from piginot.robotics.humanoid_balance import set_up_stand
+    from piginot.robotics.humanoid_walk import set_up_walk
+
+    file = ctx.resolve_path(controller_file_for(ctx.relative_path(path)))
+    if not file.is_file():
+        raise FileNotFoundError(
+            f"no stand or walk of {ctx.relative_path(path)} has got there yet: run "
+            "control.humanoid_walk or control.humanoid_stand first"
+        )
+    record: dict[str, Any] = json.loads(file.read_text(encoding="utf-8"))
+    again = f"run {record['tested_in']['capability']} again"
+    if record["model_sha256"] != saved.model_sha256:
+        raise ValueError(f"the robot changed after its controller was tested: {again}")
+    args = record["arguments"]
+    notes: list[str] = []
+    sole = None
+    if args.get("soft_soles"):
+        ctx.record_input(sole_file_for(ctx.relative_path(path)), ArtifactKind.SOLE_PAD)
+        sole = saved_sole(ctx, path)
+        if sole["receipt_sha256"] != record["sole_receipt_sha256"]:
+            raise ValueError(
+                f"the sole pad was measured again after the controller was tested: {again}"
+            )
+    if record["tested_in"]["part_checked"]:
+        notes.append(
+            "The mounted part's stress. In the tested walk the step gate also watched it; the C "
+            "controller does not."
+        )
+    model, feet, held = hold_joints(saved, args)
+    if record["motion"] == "walk":
+        setup, gate_m = walk_setup(model, feet, sole, args)
+        motion = TestedMotion(
+            set_up_walk(model, **setup), dt_s=setup["dt_s"], gate_m=gate_m
+        )
+    else:
+        setup, push = stand_setup(model, feet, sole, args)
+        motion = TestedMotion(
+            set_up_stand(model, **setup),
+            dt_s=setup["dt_s"],
+            duration_s=setup["duration_s"],
+            push=push,
+        )
+    return motion, record, held, notes
+
+
+def _register_controller_export(reg: CapabilityRegistry) -> None:
+    def _controller(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.robotics.controller_export import MANIFEST_NAME, export_controller
+
+        saved, path = _load_model(ctx, args)
+        motion, record, held, notes = _tested_motion(ctx, saved, path)
+        default = f"{_safe_name(saved.name).lower().replace('-', '_')}_{motion.motion}"
+        package = str(args.get("package_name", default))
+        out_dir = ctx.resolve_path(str(args.get("output_dir", "exports/controller")))
+        doc = export_controller(
+            motion,
+            out_dir,
+            package=package,
+            model_sha256=saved.model_sha256,
+            held_joints=held,
+            mujoco_check=bool(args.get("mujoco_check", False)),
+            notes=notes,
+        )
+        files = [ctx.record_artifact(out_dir / f["path"]) for f in doc["files"]]
+        files.append(ctx.record_artifact(out_dir / package / MANIFEST_NAME))
+        ctx.set_receipt(str(doc["manifest_sha256"]))
+        return {
+            **doc,
+            "robot_file": ctx.relative_path(path),
+            "tested_in": record["tested_in"],
+            "output_dir": ctx.relative_path(out_dir),
+            "artifact_paths": files,
+        }
+
+    reg.register(
+        CapabilitySpec(
+            name="export.humanoid_controller_c99",
+            domain=CapabilityDomain.ROBOTICS,
+            summary="Get your humanoid's balance or walking controller as C code for the robot.",
+            description=(
+                "Writes the controller of the last control.humanoid_walk or "
+                "control.humanoid_stand run that got there as C99: every control step it takes "
+                "the joint positions and speeds and the base's pose and velocity, and gives each "
+                "motor its torque. No heap, no library but the C maths library, and about a "
+                "tenth of a millisecond per step on a desktop computer. Before the folder is "
+                "handed over, the C code is compiled and compared with the Python controller at "
+                "every step of the tested run, and then drives the simulated robot itself "
+                "through that run (with mujoco_check also in MuJoCo); it is refused when it "
+                "does not get there. Without a C compiler (gcc or clang) the folder is written "
+                "unchecked and says so. The folder builds with CMake or as a package in a ROS 2 "
+                "workspace and has a test to run on the robot's computer, a README on how to "
+                "connect it, and the joint order and start position. The controller refuses to "
+                "start from a wrong pose, keeps a foot down when lifting it would be unsafe, and "
+                "switches the torques off when the robot falls. The base's pose and velocity "
+                "have to come from your own state estimator. Not tested on a real robot."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "robot": _ROBOT_ARG,
+                    "mujoco_check": {
+                        "type": "boolean",
+                        "default": False,
+                        "title": "Also drive the robot with the C code in MuJoCo",
+                        "description": (
+                            "Repeats the run with the C controller and MuJoCo's floor and "
+                            "integrator. Needs pip install 'formamech[sim-mujoco]'."
+                        ),
+                    },
+                    "package_name": {
+                        "type": "string",
+                        "pattern": r"^[a-z][a-z0-9_]{1,62}$",
+                        "description": "Default: the robot's name with _walk or _stand.",
+                    },
+                    "output_dir": {
+                        "type": "string",
+                        "description": "Default: exports/controller.",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.ZERO_SOLVE,
+            tags=(
+                "export",
+                "c99",
+                "embedded",
+                "controller",
+                "humanoid",
+                "robotics",
+                "codegen",
+                "ros2",
+            ),
+        ),
+        _controller,
     )
 
 
