@@ -263,6 +263,20 @@ def test_the_advice_fits_what_stopped_the_solve() -> None:
         refused is not None and "correct what the reason names" in refused.recovery_hint
     )
 
+    # A finer step would only take longer: what is named makes the call shorter.
+    late = unsolved_outcome(
+        _spec(
+            load_steps={"type": "integer", "default": 5},
+            contact_mesh_size_mm={"type": "number"},
+        ),
+        {},
+        _result(StopCause.TIME_LIMIT, reached=0.4),
+    )
+    assert late is not None and late.suggested_arguments is None
+    assert "Use a coarser mesh, raise contact_mesh_size_mm" in late.recovery_hint
+    assert "fewer load_steps" in late.recovery_hint
+    assert "--max-call-seconds" in late.recovery_hint
+
     path = unsolved_outcome(
         _spec(load_history={"type": "array"}), {}, _result(StopCause.DIVERGED)
     )

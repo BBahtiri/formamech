@@ -116,6 +116,19 @@ def _general_advice(spec: CapabilitySpec) -> str:
     return text[0].upper() + text[1:] + "."
 
 
+def _faster(spec: CapabilitySpec) -> str:
+    """What to change where the time for one call ran out."""
+    properties = spec.input_schema.get("properties", {})
+    options = ["use a coarser mesh"]
+    if "contact_mesh_size_mm" in properties:
+        options.append("raise contact_mesh_size_mm")
+    steps = next((n for n in _STEP_ARGUMENTS if n in properties), None)
+    if steps is not None:
+        options.append(f"ask for fewer {steps}")
+    options.append("give each call more time (--max-call-seconds)")
+    return f"{', '.join(options[:-1])}, or {options[-1]}.".capitalize()
+
+
 def _how(suggested: Mapping[str, Any]) -> str:
     return " and ".join(f"{k}={v!r}" for k, v in suggested.items())
 
@@ -169,6 +182,8 @@ def unsolved_outcome(
             "More iterations will not help: apply less load, or change the supports or "
             "the shape."
         )
+    elif stopped_by is StopCause.TIME_LIMIT:
+        advice = _faster(spec)
     elif stopped_by is StopCause.REFUSED:
         advice = "Nothing was solved: correct what the reason names and call it again."
     else:

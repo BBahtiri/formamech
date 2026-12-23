@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import sys
 import threading
@@ -329,6 +330,13 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
 
 # Next steps offered after a call: the curated ones, topped up from the graph.
 _MAX_NEXT_ACTIONS = 8
+_AFTER_PART_HISTORY = (
+    "export.vtu_or_glb_3d",
+    "fem.solve_3d_solid",
+    "certify.check_part_3d",
+)
+# Of the time for one call. The rest is for reading the part and writing the result.
+_SOLVE_TIME_SHARE = 0.85
 
 
 class HarnessContext:
@@ -340,6 +348,15 @@ class HarnessContext:
         self._receipt_sha256: str | None = None
         self._resolved_arguments: dict[str, Any] = {}
         self._recorded_inputs: dict[str, dict[str, Any]] = {}
+        self._started = time.perf_counter()
+
+    @property
+    def stop_at(self) -> float:
+        """Reading of ``time.perf_counter()`` at which a long solve should end.
+
+        It leaves the call enough time to write down what was solved by then.
+        """
+        return self._started + _SOLVE_TIME_SHARE * self._harness.seconds_per_call
 
     @property
     def workspace_root(self) -> Path:
@@ -362,6 +379,10 @@ class HarnessContext:
 
     def relative_path(self, path: Path) -> str:
         return path.resolve().relative_to(self.workspace_root).as_posix()
+
+    @property
+    def max_dofs(self) -> int:
+        return self._harness.budget.max_dofs
 
     def check_dofs(self, n_dofs: int) -> None:
         if n_dofs > self._harness.budget.max_dofs:
@@ -535,6 +556,7 @@ class FormaMechAgentHarness:
         # How long an invocation waits while another process of the same project
         # runs one. The default lets a queued job wait out one full call.
         self.session_lock_timeout_s: float = float(self.budget.max_call_wall_time_s)
+        self._call_time_limit_s: float | None = None
         self._thread_lock = threading.RLock()
         self._lock_depth = 0
 
@@ -631,6 +653,29 @@ class FormaMechAgentHarness:
         if (root / ".formamech-agent" / "session.json").is_file():
             return cls.resume(root, registry=registry, client=client)
         return cls(root, registry=registry, budget=budget, client=client)
+
+    @property
+    def seconds_per_call(self) -> float:
+        """How long one call may take in this process."""
+        if self._call_time_limit_s is None:
+            return float(self.budget.max_call_wall_time_s)
+        return self._call_time_limit_s
+
+    def limit_calls_to(self, seconds: float) -> None:
+        """Set how long one call may take in this process, whatever the session says.
+
+        A job in the background can take longer than a call that someone waits for. The
+        session keeps its own limit, which its other clients go by.
+        """
+        if not (math.isfinite(seconds) and seconds > 0.0):
+            raise ValueError("the time for one call must be finite and positive")
+        self._call_time_limit_s = float(seconds)
+        self._guard_calls()
+
+    def _guard_calls(self) -> None:
+        self.circuit_breaker = AgentResourceCircuitBreaker(
+            replace(self.budget, max_call_wall_time_s=self.seconds_per_call)
+        )
 
     @contextmanager
     def _session_locked(self) -> Iterator[None]:
@@ -1049,7 +1094,7 @@ class FormaMechAgentHarness:
                 self.total_wall_time_s = float(raw["total_wall_time_s"])
                 # The budget is the session's: a grant another client made counts here.
                 self.budget = HarnessBudget.from_document(raw["budget"])
-                self.circuit_breaker = AgentResourceCircuitBreaker(self.budget)
+                self._guard_calls()
                 self._artifacts = [str(p) for p in raw.get("artifacts", ())]
                 self._state_kv = dict(raw.get("state_kv", {}))
                 self._last_receipt_sha256 = raw.get("last_receipt_sha256")
@@ -1275,7 +1320,7 @@ class FormaMechAgentHarness:
                     else unsolved.recovery_hint
                 ),
                 allowed_next_actions=(
-                    self._suggest_next(spec)
+                    self._suggest_next(spec, args)
                     if unsolved is None
                     else unsolved.next_actions
                 ),
@@ -1470,12 +1515,16 @@ class FormaMechAgentHarness:
             robot = path.relative_to(self.workspace_root).as_posix()
         return robot_status(self._robot_view(), robot)
 
-    def _suggest_next(self, spec: CapabilitySpec) -> tuple[str, ...]:
+    def _suggest_next(
+        self, spec: CapabilitySpec, args: Mapping[str, Any] | None = None
+    ) -> tuple[str, ...]:
         """Curated next steps, then those the call's outputs make ready.
 
         After a robotics call the curated steps are the ones still open for this robot.
         """
         curated = self._curated_next(spec)
+        if curated is _AFTER_PART_HISTORY and not (args or {}).get("workspace_dir"):
+            curated = ()  # it ran on a test piece, so there is no part to go on with
         if spec.domain is CapabilityDomain.ROBOTICS:
             from piginot.harness.robot_status import MAX_NEXT_STEPS, open_steps
 
@@ -1611,6 +1660,11 @@ class FormaMechAgentHarness:
                 "fem.solve_3d_solid",
                 "certify.check_part_3d",
             ),
+            "fem.solve_follower_pressure_3d": _AFTER_PART_HISTORY,
+            "fem.solve_sdf_contact_3d": _AFTER_PART_HISTORY,
+            "fem.solve_visco_hysteresis_3d": _AFTER_PART_HISTORY,
+            "multiphysics.solve_stateful_j2_3d": _AFTER_PART_HISTORY,
+            "multiphysics.solve_transient_dynamics_3d": _AFTER_PART_HISTORY,
             "fem.solve_snap_3d": (
                 "export.vtu_or_glb_3d",
                 "governance.verify_session_ledger",

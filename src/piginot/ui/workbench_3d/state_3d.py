@@ -78,7 +78,7 @@ def _sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _surface_face_groups_from_mesh(
+def surface_face_groups(
     mesh: CanonicalMesh3D, kinds: Mapping[str, str] | None = None
 ) -> list[dict[str, Any]]:
     nodes = np.asarray(mesh.nodes, dtype=np.float64)
@@ -309,9 +309,7 @@ class Workbench3DWorkspace:
             element_type=element_type,
         )
         mesh = imp.mesh
-        face_groups = _surface_face_groups_from_mesh(
-            mesh, {f.name: f.kind for f in imp.faces}
-        )
+        face_groups = surface_face_groups(mesh, {f.name: f.kind for f in imp.faces})
         bbox_faces = classify_faces_by_bbox(imp)
 
         # Persist mesh + preview
@@ -397,7 +395,7 @@ class Workbench3DWorkspace:
         mm); every other tagged face starts free. The 3D analyses then run on it unchanged.
         """
         self._ensure_dirs()
-        face_groups = _surface_face_groups_from_mesh(mesh, kinds)
+        face_groups = surface_face_groups(mesh, kinds)
         mesh_doc = {
             "nodes": [[float(x), float(y), float(z)] for x, y, z in mesh.nodes],
             "cells": [[int(i) for i in c] for c in mesh.cells],

@@ -7,6 +7,16 @@ from typing import Any
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT
+from piginot.harness.domains.part_inputs import (
+    PartOrTestPiece,
+)
+from piginot.harness.domains.part_load_histories import (
+    PRESSURE_PROPERTIES,
+    RUBBER_PROPERTIES,
+    cycle_rubber_part,
+    put_part_under_pressure,
+)
+from piginot.harness.domains.part_pressing import CONTACT_PROPERTIES, press_into_part
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
@@ -62,43 +72,51 @@ def _register_v6_robotics_capabilities(reg: CapabilityRegistry) -> None:
         )
         return res.summary_document()
 
+    follower_pressure_3d_arguments = PartOrTestPiece(
+        PRESSURE_PROPERTIES,
+        {
+            "lx_mm": {"type": "number", "minimum": 2.0},
+            "ly_mm": {"type": "number", "minimum": 2.0},
+            "lz_mm": {"type": "number", "minimum": 1.0},
+            "nx": {"type": "integer", "minimum": 1, "maximum": 8},
+            "ny": {"type": "integer", "minimum": 1, "maximum": 8},
+            "nz": {"type": "integer", "minimum": 1, "maximum": 4},
+            "youngs_modulus_mpa": {"type": "number", "minimum": 0.05},
+            "poisson_ratio": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 0.49,
+            },
+            "pressure_mpa": {"type": "number"},
+            "load_steps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 4,
+            },
+        },
+    )
     reg.register(
         CapabilitySpec(
             name="fem.solve_follower_pressure_3d",
             domain=CapabilityDomain.FEM,
-            summary="Solve 3D finite-strain TET10 FEM under configuration-dependent follower pressure.",
-            description="Computes exact Nanson's-law 3D follower pressure equilibrium and unsymmetric load stiffness.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "lx_mm": {"type": "number", "minimum": 2.0},
-                    "ly_mm": {"type": "number", "minimum": 2.0},
-                    "lz_mm": {"type": "number", "minimum": 1.0},
-                    "nx": {"type": "integer", "minimum": 1, "maximum": 8},
-                    "ny": {"type": "integer", "minimum": 1, "maximum": 8},
-                    "nz": {"type": "integer", "minimum": 1, "maximum": 4},
-                    "youngs_modulus_mpa": {"type": "number", "minimum": 0.05},
-                    "poisson_ratio": {
-                        "type": "number",
-                        "minimum": 0.0,
-                        "maximum": 0.49,
-                    },
-                    "pressure_mpa": {"type": "number"},
-                    "load_steps": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 4,
-                    },
-                },
-                "additionalProperties": False,
-            },
+            summary="Load your part with a pressure that stays square to its surface as it bends.",
+            description=(
+                "With workspace_dir: the pressures of the design brief turn with the surface (Nanson's "
+                "law, with the unsymmetric load stiffness), and the result says how far that differs "
+                "from loads that keep their direction. Without workspace_dir: a clamped TET10 test "
+                "piece under pressure on its top face."
+            ),
+            input_schema=follower_pressure_3d_arguments.schema,
             output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("robotics", "follower-pressure", "soft-robotics", "3d", "v6"),
         ),
-        _solve_follower_3d,
+        follower_pressure_3d_arguments.handler(
+            put_part_under_pressure,
+            _solve_follower_3d,
+        ),
     )
 
     def _solve_tendon_continuum(
@@ -197,52 +215,58 @@ def _register_v6_robotics_capabilities(reg: CapabilityRegistry) -> None:
             "fem_wall_time_s": sample.fem_wall_time_s,
         }
 
+    sdf_contact_3d_arguments = PartOrTestPiece(
+        CONTACT_PROPERTIES,
+        {
+            "youngs_modulus_mpa": {"type": "number", "minimum": 0.01},
+            "poisson_ratio": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 0.49,
+            },
+            "probe_x_mm": {"type": "number"},
+            "probe_y_mm": {"type": "number"},
+            "depth_mm": {"type": "number", "minimum": 0.05, "maximum": 2.5},
+            "shear_dx_mm": {"type": "number"},
+            "shear_dy_mm": {"type": "number"},
+            "indenter_radius_mm": {"type": "number", "minimum": 0.5},
+            "indenter_kind": {
+                "type": "string",
+                "enum": [
+                    "sphere",
+                    "flat_punch",
+                    "cylinder_pin",
+                    "box",
+                    "wedge_edge",
+                ],
+            },
+            "load_steps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 2,
+            },
+        },
+    )
     reg.register(
         CapabilitySpec(
             name="fem.solve_sdf_contact_3d",
             domain=CapabilityDomain.FEM,
-            summary="Solve 3D TET10 elastomer SDF contact and extract per-taxel wrench & slip ratio.",
-            description="Supports sphere, flat_punch, cylinder_pin, box, and wedge_edge rigid indenters with Coulomb friction.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "youngs_modulus_mpa": {"type": "number", "minimum": 0.01},
-                    "poisson_ratio": {
-                        "type": "number",
-                        "minimum": 0.0,
-                        "maximum": 0.49,
-                    },
-                    "probe_x_mm": {"type": "number"},
-                    "probe_y_mm": {"type": "number"},
-                    "depth_mm": {"type": "number", "minimum": 0.05, "maximum": 2.5},
-                    "shear_dx_mm": {"type": "number"},
-                    "shear_dy_mm": {"type": "number"},
-                    "indenter_radius_mm": {"type": "number", "minimum": 0.5},
-                    "indenter_kind": {
-                        "type": "string",
-                        "enum": [
-                            "sphere",
-                            "flat_punch",
-                            "cylinder_pin",
-                            "box",
-                            "wedge_edge",
-                        ],
-                    },
-                    "load_steps": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 100,
-                        "default": 2,
-                    },
-                },
-                "additionalProperties": False,
-            },
+            summary="Press a rigid tool, or another part of the project, into your part.",
+            description=(
+                "With workspace_dir: presses a ball, roller, punch, block or plate, or another meshed "
+                "part that deforms as well (tool_part_dir), into a face to a depth or to a force, with "
+                "a finer mesh where they touch, and gives the contact pressure, the area, the stress "
+                "and, for a metal, the dent that stays. Frictionless. Without workspace_dir: a probe on "
+                "an elastomer test pad with Coulomb friction, with its wrench and slip ratio."
+            ),
+            input_schema=sdf_contact_3d_arguments.schema,
             output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("robotics", "tactile", "sdf-contact", "elastomer", "3d", "v6"),
         ),
-        _solve_sdf_contact,
+        sdf_contact_3d_arguments.handler(press_into_part, _solve_sdf_contact),
     )
 
 
@@ -314,46 +338,53 @@ def _register_v7_robotics_capabilities(reg: CapabilityRegistry) -> None:
         )
         return res.document()
 
+    visco_hysteresis_3d_arguments = PartOrTestPiece(
+        RUBBER_PROPERTIES,
+        {
+            "lx_mm": {"type": "number", "minimum": 2.0},
+            "ly_mm": {"type": "number", "minimum": 2.0},
+            "lz_mm": {"type": "number", "minimum": 1.0},
+            "nx": {"type": "integer", "minimum": 1, "maximum": 6},
+            "ny": {"type": "integer", "minimum": 1, "maximum": 6},
+            "nz": {"type": "integer", "minimum": 1, "maximum": 4},
+            "youngs_modulus_mpa": {"type": "number", "minimum": 0.05},
+            "poisson_ratio": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 0.49,
+            },
+            "pressure_mpa": {"type": "number"},
+            "prony_gamma": {"type": "number", "minimum": 0.01, "maximum": 0.9},
+            "prony_tau_s": {"type": "number", "minimum": 0.01},
+            "dt_s": {"type": "number", "minimum": 0.001},
+            "enable_mullins": {"type": "boolean"},
+            "load_history": {
+                "type": "array",
+                "items": {"type": "number"},
+                "minItems": 2,
+            },
+        },
+    )
     reg.register(
         CapabilitySpec(
             name="fem.solve_visco_hysteresis_3d",
             domain=CapabilityDomain.FEM,
-            summary="Solve 3D finite-strain Prony viscoelastic + Mullins hysteresis FEM with dissipation receipt.",
-            description="Certifies both min_det_f > 0 and non-negative thermodynamic dissipation dD/dt >= 0.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "lx_mm": {"type": "number", "minimum": 2.0},
-                    "ly_mm": {"type": "number", "minimum": 2.0},
-                    "lz_mm": {"type": "number", "minimum": 1.0},
-                    "nx": {"type": "integer", "minimum": 1, "maximum": 6},
-                    "ny": {"type": "integer", "minimum": 1, "maximum": 6},
-                    "nz": {"type": "integer", "minimum": 1, "maximum": 4},
-                    "youngs_modulus_mpa": {"type": "number", "minimum": 0.05},
-                    "poisson_ratio": {
-                        "type": "number",
-                        "minimum": 0.0,
-                        "maximum": 0.49,
-                    },
-                    "pressure_mpa": {"type": "number"},
-                    "prony_gamma": {"type": "number", "minimum": 0.01, "maximum": 0.9},
-                    "prony_tau_s": {"type": "number", "minimum": 0.01},
-                    "dt_s": {"type": "number", "minimum": 0.001},
-                    "enable_mullins": {"type": "boolean"},
-                    "load_history": {
-                        "type": "array",
-                        "items": {"type": "number"},
-                        "minItems": 2,
-                    },
-                },
-                "additionalProperties": False,
-            },
+            summary="Load and unload your rubber part a few times: softening, energy lost, set.",
+            description=(
+                "With workspace_dir: cycles the loads of the part's setup on a hyperelastic material with "
+                "Mullins softening and relaxing branches, and gives for each cycle the movement, the "
+                "energy lost and the set. Without workspace_dir: the same effects on a test piece "
+                "under pressure, with a check that the dissipation is not negative."
+            ),
+            input_schema=visco_hysteresis_3d_arguments.schema,
             output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("robotics", "viscoelastic", "hysteresis", "mullins", "3d", "v7"),
         ),
-        _solve_visco_hysteresis,
+        visco_hysteresis_3d_arguments.handler(
+            cycle_rubber_part, _solve_visco_hysteresis
+        ),
     )
 
     def _identify_constitutive_pano(

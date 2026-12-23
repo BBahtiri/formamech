@@ -6,6 +6,24 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (bend, squeeze, dent or hit your own part)
+
+- **Five nonlinear analyses run on the part in your project,** with the mesh, supports, loads and material of its design brief: plasticity (`multiphysics.solve_stateful_j2_3d`), pressure that turns with the surface (`fem.solve_follower_pressure_3d`), rubber that softens and relaxes under repeated load (`fem.solve_visco_hysteresis_3d`), a tool or another part pressed in (`fem.solve_sdf_contact_3d`) and a load that comes at once (`multiphysics.solve_transient_dynamics_3d`). They ran on built-in test pieces only. Each answers in sentences, with a load curve, the states of the part and their fields for the viewer and for export ([Bend, squeeze, dent or hit your own part](docs/analyses-on-your-part.md)).
+- **Contact with a ball, roller, punch, block, plate or a second part of the project.** The mesh gets finer where they touch, round faces are made round again, a metal keeps its dent, and the result leaves out what the mesh can not show. The force is within 2.8 % of Hertz at three depths, for a rigid ball and for two parts that both deform ([mesh study](docs/contact-hertz-check.md)).
+- **Workbench.** *Run on: Your part* for the five analyses, with the result on the part, its load curve and its states. *Geometry* adds a second CAD file beside the first. Points and directions are entered as x, y and z.
+- **An analysis on a part ends before the time limit of the call** and keeps the steps it solved (`time_limit`).
+
+### Changed (bend, squeeze, dent or hit your own part)
+
+- **Metals past yield need about half the solver iterations** under a small contact: the tangent of finite-strain J2 plasticity is guided by the stress that the iteration expects, which keeps points from going back and forth between flowing and springing back. The results are the same.
+- **Load histories keep their multigrid from step to step,** and use it from 7,000 unknowns on.
+- **Direct solves of finite-element systems take a third of the time or less,** the element stiffness is summed up five times as fast, and the hyperelastic tangent takes half the time.
+- The older 3D stepper for materials with memory uses the same assembly as the new analyses.
+
+### Fixed (bend, squeeze, dent or hit your own part)
+
+- **The energy a softening rubber loses was always reported as zero** by the 3D rubber solver. It now counts what the Mullins effect takes.
+
 ### Fixed (release readiness after a part changed)
 
 - **An approval counts only for the file it was given for.** *Release readiness* on Certify and Deliver said "ready to release" as soon as the project held any approved sign-off, also after the CAD file was replaced. It now compares the approved file, and every file it was made from, with the copies in the project, names what changed and links to it in the provenance graph. A later rejection of the same file takes its approval back, and a sign-off in an altered ledger does not count.

@@ -48,6 +48,11 @@ class ArtifactKind(StrEnum):
     CANDIDATE_RANKING = "candidate_ranking"
     FEM_RESULT_3D = "fem_result_3d"
     POST_BUCKLING = "post_buckling"
+    PAST_YIELD = "past_yield"
+    UNDER_PRESSURE = "under_pressure"
+    RUBBER_CYCLES = "rubber_cycles"
+    TOOL_CONTACT = "tool_contact"
+    SUDDEN_LOAD = "sudden_load"
     SENSOR_READINGS = "sensor_readings"
     SENSOR_LAYOUT = "sensor_layout"
     SENSOR_LOG = "sensor_log"
@@ -134,6 +139,16 @@ def _material_weights(manifest: Path) -> Iterable[str]:
     return (str(weights),) if weights else ()
 
 
+def _history(label: str, name: str, *states: str) -> KindInfo:
+    """A part taken through a load history: its document and the fields it names."""
+    return KindInfo(
+        label,
+        f"results_3d/{name}.json",
+        follows_geometry=True,
+        with_files=tuple(f"{name}_{state}.npz" for state in states),
+    )
+
+
 KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ArtifactKind.PART_MESH: KindInfo(
         "meshed part", "geometry_3d/preview_3d.json", with_files=("mesh_3d.json",)
@@ -164,6 +179,26 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         "results_3d/post_buckling.json",
         follows_geometry=True,
         with_files=("post_buckling_end.npz", "post_buckling_limit.npz"),
+    ),
+    ArtifactKind.PAST_YIELD: _history(
+        "loading past yield", "past_yield", "loaded", "unloaded", "stopped"
+    ),
+    ArtifactKind.UNDER_PRESSURE: _history(
+        "part under pressure", "under_pressure", "loaded", "stopped"
+    ),
+    ArtifactKind.RUBBER_CYCLES: _history(
+        "rubber under repeated load",
+        "rubber_cycles",
+        "first_peak",
+        "last_peak",
+        "unloaded",
+        "stopped",
+    ),
+    ArtifactKind.TOOL_CONTACT: _history(
+        "tool pressed into the part", "tool_contact", "pressed", "lifted", "stopped"
+    ),
+    ArtifactKind.SUDDEN_LOAD: _history(
+        "part under a sudden load", "sudden_load", "farthest", "end", "stopped"
     ),
     ArtifactKind.SENSOR_READINGS: KindInfo(
         "sensor readings", "identification/simulated_readings.csv"
@@ -460,6 +495,17 @@ def produces(*items: ArtifactKind | ArtifactOutput) -> tuple[ArtifactOutput, ...
 K = ArtifactKind
 
 
+def _on_part(*required: ArtifactNeed) -> tuple[ArtifactNeed, ...]:
+    """``required`` by a call that names a part. Without one it runs on a test piece."""
+
+    def also(
+        when: Callable[[Mapping[str, Any]], bool] | None,
+    ) -> Callable[[Mapping[str, Any]], bool]:
+        return lambda a: bool(a.get("workspace_dir")) and (when is None or when(a))
+
+    return tuple(replace(n, when=also(n.when)) for n in required)
+
+
 def _given(name: str) -> Callable[[Mapping[str, Any]], bool]:
     return lambda a: bool(a.get(name))
 
@@ -684,6 +730,17 @@ def _mounted_part(kind: ArtifactKind) -> PathFinder:
     return find
 
 
+def _in_folder(arg: str, kind: ArtifactKind) -> PathFinder:
+    """A file of another part, in the folder that ``arg`` names."""
+    name = _ACTIVE_MATERIAL if kind is K.IDENTIFIED_MATERIAL else None
+
+    def find(args: Mapping[str, Any], project: ProjectAt) -> str | None:
+        folder = str(args.get(arg) or "").strip("/")
+        return f"{folder}/{name or KIND_INFO[kind].workspace_file}" if folder else None
+
+    return find
+
+
 _ROBOT = ArtifactNeed(K.ROBOT, path_arg="robot")
 _FACES_AND_MATERIAL = ("youngs_modulus_mpa", "poisson_ratio")
 _SAVED_ROBOT = ArtifactOutput(K.ROBOT, path_arg="robot")
@@ -711,6 +768,10 @@ _LOADED_PART = (
         given=lambda a, p: _part_material(a, p) is None,
         side_input=True,
     ),
+)
+# The brief also states the yield stress, the density and the allowable stress.
+_PART_OR_TEST_PIECE = _on_part(
+    *_LOADED_PART, ArtifactNeed(K.DESIGN_BRIEF, side_input=True)
 )
 
 
@@ -1094,6 +1155,43 @@ BUILTIN_ARTIFACT_IO: Final[
         produces(K.FEM_RESULT_3D),
     ),
     "fem.solve_post_buckling_3d": (needs(*_LOADED_PART), produces(K.POST_BUCKLING)),
+    "fem.solve_follower_pressure_3d": (
+        needs(*_PART_OR_TEST_PIECE),
+        produces(ArtifactOutput(K.UNDER_PRESSURE, when=_given("workspace_dir"))),
+    ),
+    "fem.solve_sdf_contact_3d": (
+        needs(
+            *_PART_OR_TEST_PIECE,
+            # Another part of the project that is pressed into this one.
+            *(
+                ArtifactNeed(
+                    kind,
+                    when=_given("tool_part_dir"),
+                    find=_in_folder("tool_part_dir", kind),
+                    side_input=kind is not K.PART_MESH,
+                )
+                for kind in (
+                    K.PART_MESH,
+                    K.LOADS_AND_SUPPORTS,
+                    K.IDENTIFIED_MATERIAL,
+                    K.DESIGN_BRIEF,
+                )
+            ),
+        ),
+        produces(ArtifactOutput(K.TOOL_CONTACT, when=_given("workspace_dir"))),
+    ),
+    "fem.solve_visco_hysteresis_3d": (
+        needs(*_PART_OR_TEST_PIECE),
+        produces(ArtifactOutput(K.RUBBER_CYCLES, when=_given("workspace_dir"))),
+    ),
+    "multiphysics.solve_stateful_j2_3d": (
+        needs(*_PART_OR_TEST_PIECE),
+        produces(ArtifactOutput(K.PAST_YIELD, when=_given("workspace_dir"))),
+    ),
+    "multiphysics.solve_transient_dynamics_3d": (
+        needs(*_PART_OR_TEST_PIECE),
+        produces(ArtifactOutput(K.SUDDEN_LOAD, when=_given("workspace_dir"))),
+    ),
     "fem.solve_snap_3d": (
         needs(
             ArtifactNeed(K.PART_MESH, when=_given("workspace_dir")),
@@ -1119,18 +1217,13 @@ BUILTIN_ARTIFACT_IO: Final[
         produces(),
     ),
     # Analyses and searches on geometry their arguments describe
-    "fem.solve_follower_pressure_3d": (needs(), produces()),
     "fem.solve_linear_buckling_3d": (needs(), produces()),
-    "fem.solve_sdf_contact_3d": (needs(), produces()),
     "fem.solve_shell_plate_3d": (needs(), produces()),
     "fem.solve_tendon_continuum_3d": (needs(), produces()),
     "fem.solve_timoshenko_beam_3d": (needs(), produces()),
-    "fem.solve_visco_hysteresis_3d": (needs(), produces()),
     "multiphysics.evaluate_fatigue_rainflow": (needs(), produces()),
     "multiphysics.solve_electro_thermal_3d": (needs(), produces()),
     "multiphysics.solve_phase_field_fracture_3d": (needs(), produces()),
-    "multiphysics.solve_stateful_j2_3d": (needs(), produces()),
-    "multiphysics.solve_transient_dynamics_3d": (needs(), produces()),
     "optimize.ffd_shape_3d": (needs(), produces()),
     "optimize.topology_simp_3d": (needs(), produces()),
     "verify.surface_3d_scaling_benchmark": (needs(), produces()),

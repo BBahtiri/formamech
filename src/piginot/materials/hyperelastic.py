@@ -102,9 +102,119 @@ def invariants(deformation: torch.Tensor) -> dict[str, torch.Tensor]:
         "I1": first,
         "I2": second,
         "J": determinant,
+        **_without_volume(first, second, determinant),
+    }
+
+
+def _without_volume(
+    first: torch.Tensor, second: torch.Tensor, determinant: torch.Tensor
+) -> dict[str, torch.Tensor]:
+    return {
         "I1bar": determinant ** (-2.0 / 3.0) * first,
         "I2bar": determinant ** (-4.0 / 3.0) * second,
     }
+
+
+def _tangent_from_slopes(
+    f: torch.Tensor,
+    directions: Mapping[str, tuple[float, float, float]],
+    energy_of: Callable[[dict[str, torch.Tensor]], Any],
+) -> torch.Tensor:
+    """``d2W/dF2`` of an energy that depends on ``F`` through ``I1``, ``I2``, ``J`` and the
+    fibre invariants only.
+
+    With ``g_a`` the first derivatives of the invariants this is the sum of
+    ``W_ab g_a g_b`` and of ``W_a`` times their second derivatives. ``f`` is ``(n, 3, 3)``.
+    """
+    n = len(f)
+    c = f.mT @ f
+    back = torch.linalg.inv(f)
+    values = invariants(f)
+    names = ["I1", "I2", "J"]
+    slopes = [
+        2.0 * f,
+        2.0 * (values["I1"][:, None, None] * f - f @ c),
+        values["J"][:, None, None] * back.mT,
+    ]
+    fibres = {}
+    for label, direction in directions.items():
+        a = torch.tensor(direction, dtype=f.dtype, device=f.device)
+        fa, s = f @ a, c @ a
+        values[f"I4{label}"] = (fa * fa).sum(dim=-1)
+        values[f"I5{label}"] = (s * s).sum(dim=-1)
+        names += [f"I4{label}", f"I5{label}"]
+        along = (fa[:, :, None] * s[:, None], (f @ s[:, :, None]) * a)
+        slopes += [2.0 * fa[:, :, None] * a, 2.0 * (along[0] + along[1])]
+        fibres[label] = (a, fa, s)
+
+    with torch.enable_grad():
+        leaves = [values[name].detach().requires_grad_(True) for name in names]
+        energy = energy_of(dict(zip(names, leaves, strict=True)))
+        if not isinstance(energy, torch.Tensor):
+            return torch.zeros((n, 3, 3, 3, 3), dtype=f.dtype, device=f.device)
+        first = torch.autograd.grad(
+            energy.sum(), leaves, create_graph=True, allow_unused=True
+        )
+        curved = torch.zeros(
+            (n, len(names), len(names)), dtype=f.dtype, device=f.device
+        )
+        for row, slope in enumerate(first):
+            if slope is None or not slope.requires_grad:
+                continue
+            second = torch.autograd.grad(
+                slope.sum(), leaves, retain_graph=True, allow_unused=True
+            )
+            for column, value in enumerate(second):
+                if value is not None:
+                    curved[:, row, column] = value
+    push = {k: v.detach() for k, v in zip(names, first, strict=True) if v is not None}
+
+    # F F and F^-T F^-T are the slopes of I1 and J with themselves.
+    # The others have the indices of A_il A_kj.
+    crossed = []
+    if "I2" in push:
+        curved[:, 0, 0] += push["I2"]
+        crossed.append((-2.0 * push["I2"], f))
+    if "J" in push:
+        curved[:, 2, 2] += push["J"] / values["J"]
+        crossed.append((-push["J"] * values["J"], back.mT))
+    used = [k for k, name in enumerate(names) if name in push or name == "I1"]
+    g = torch.stack([slopes[k] for k in used], dim=1).reshape(n, len(used), 9)
+    with_g = (curved[:, used][:, :, used] @ g).reshape(n, len(used), 3, 3)
+    tangent = torch.zeros((n, 3, 3, 3, 3), dtype=f.dtype, device=f.device)
+    for k, of in enumerate(used):
+        tangent.addcmul_(slopes[of][:, :, :, None, None], with_g[:, k, None, None])
+    for weight, a in crossed:
+        tangent.addcmul_(
+            (weight[:, None, None] * a)[:, :, None, None, :], a.mT[:, None, :, :, None]
+        )
+    # Views of the entries with i = k and with j = l.
+    same_row = tangent.diagonal(dim1=1, dim2=3)
+    same_column = tangent.diagonal(dim1=2, dim2=4)
+    one = torch.eye(3, dtype=f.dtype, device=f.device)
+    if "I1" in push:
+        same_row += (2.0 * push["I1"][:, None, None] * one)[..., None]
+    if "I2" in push:
+        weight = 2.0 * push["I2"][:, None, None]
+        same_row += (weight * (values["I1"][:, None, None] * one - c))[..., None]
+        same_column -= (weight * (f @ f.mT))[..., None]
+    for label, (a, fa, s) in fibres.items():
+        if f"I4{label}" in push:
+            same_row += (2.0 * push[f"I4{label}"][:, None, None] * a[:, None] * a)[
+                ..., None
+            ]
+        if f"I5{label}" in push:
+            weight = 2.0 * push[f"I5{label}"][:, None, None]
+            mixed = s[:, :, None] * a
+            same_row += (weight * (mixed + mixed.mT))[..., None]
+            same_column += (weight * fa[:, :, None] * fa[:, None])[..., None]
+            # F_il a_j (Fa)_k + (Fa)_i F_kj a_l + (F F^T)_ik a_j a_l
+            tangent += weight[..., None, None] * (
+                torch.einsum("nil,j,nk->nijkl", f, a, fa)
+                + torch.einsum("ni,nkj,l->nijkl", fa, f, a)
+                + torch.einsum("nik,j,l->nijkl", f @ f.mT, a, a)
+            )
+    return tangent
 
 
 def fibre_invariants(
@@ -247,24 +357,26 @@ class FormulaMaterial:
         return stress.detach()
 
     def consistent_tangent(self, deformation: torch.Tensor) -> torch.Tensor:
-        """``dP_iJ/dF_kL`` with layout ``(..., i, J, k, L)``."""
+        """``dP_iJ/dF_kL`` with layout ``(..., i, J, k, L)``.
+
+        The energy is differentiated with respect to its few invariants, and these are
+        known functions of ``F``. That is several times faster than differentiating the
+        nine stresses.
+        """
 
         deformation = validate_tensor(deformation, (3, 3))
         require_admissible(torch.linalg.det(deformation))
-        with torch.enable_grad():
-            leaf = deformation.detach().requires_grad_(True)
-            (stress,) = torch.autograd.grad(
-                self._energy(leaf).sum(), leaf, create_graph=True
+
+        def energy_of(leaves: dict[str, torch.Tensor]) -> Any:
+            variables: dict[str, Any] = {**self.values, **leaves}
+            variables.update(_without_volume(leaves["I1"], leaves["I2"], leaves["J"]))
+            return torch_value(self.formula.energy.tree, variables)
+
+        with torch.no_grad():
+            tangent = _tangent_from_slopes(
+                deformation.detach().reshape(-1, 3, 3), self.directions, energy_of
             )
-            rows = []
-            for i in range(3):
-                for j in range(3):
-                    (row,) = torch.autograd.grad(
-                        stress[..., i, j].sum(), leaf, retain_graph=True
-                    )
-                    rows.append(row)
-        tangent = torch.stack(rows, dim=-3)
-        return tangent.reshape(*deformation.shape[:-2], 3, 3, 3, 3).detach()
+        return tangent.reshape(*deformation.shape, 3, 3)
 
     # ------------------------------------------------------- plane stress
 

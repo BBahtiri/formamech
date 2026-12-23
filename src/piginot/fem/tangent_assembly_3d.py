@@ -10,6 +10,7 @@ itself does not grow with the mesh.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -25,7 +26,8 @@ IntArray = NDArray[np.int64]
 
 # Quadrature points times node pairs handled at a time: a few hundred MB of scratch.
 _SLICE_WORK = 262_144
-_MIN_DET_F = 1.0e-8
+#: A smaller determinant of ``F`` means an element turned inside out.
+MIN_DET_F = 1.0e-8
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +77,81 @@ def deformation_gradient_3d(
     return f_np
 
 
+class ElementSums:
+    """Internal force and tangent, summed up a slice of elements at a time."""
+
+    def __init__(
+        self,
+        cells: IntArray,
+        d_phys: FloatArray,
+        w_vol: FloatArray,
+        pattern: TangentPattern3D,
+    ) -> None:
+        self._cells = cells
+        self._d_phys = d_phys
+        self._w_vol = w_vol
+        self._pattern = pattern
+        self._force = torch.zeros((pattern.n_nodes, 3), dtype=torch.float64)
+        self._blocks: torch.Tensor | None = None
+
+    def slices(self, first: int = 0, end: int | None = None) -> Iterator[slice]:
+        """Slices of elements, from ``first`` to ``end``, that keep the memory small."""
+        n_elem, n_loc = self._cells.shape
+        stop = n_elem if end is None else end
+        step = max(1, _SLICE_WORK // (self._w_vol.shape[1] * n_loc * n_loc))
+        for start in range(first, stop, step):
+            yield slice(start, min(start + step, stop))
+
+    def add(
+        self, part: slice, stress: torch.Tensor, tangent: torch.Tensor | None
+    ) -> None:
+        """Add the slice ``part`` from ``P`` and ``dP/dF`` at its quadrature points."""
+        grads = torch.from_numpy(self._d_phys[part])
+        weights = torch.from_numpy(self._w_vol[part])
+        n_quad, n_loc = grads.shape[1], grads.shape[2]
+        # f_ni = sum_q w P_ij dN_nj
+        f_elem = torch.einsum(
+            "eqij,eqnj->eni", stress * weights[..., None, None], grads
+        )
+        self._force.index_add_(
+            0,
+            torch.from_numpy(self._cells[part].reshape(-1)),
+            f_elem.reshape(-1, 3),
+        )
+        if tangent is None:
+            return
+        if self._blocks is None:
+            self._blocks = torch.zeros(
+                (self._pattern.columns.shape[0], 9), dtype=torch.float64
+            )
+        # K_nm^ik = sum_q dN_nj (w C_ijkl) dN_ml, as two matrix products for each element:
+        # over l at every point, then over j and all points at once.
+        n_elem = grads.shape[0]
+        tangent = tangent * weights[..., None, None, None, None]
+        right = torch.matmul(
+            tangent.reshape(n_elem, n_quad, 27, 3), grads.transpose(-1, -2)
+        )
+        right = right.reshape(n_elem, n_quad, 3, 3, 3 * n_loc).transpose(2, 3)
+        left = grads.permute(0, 2, 1, 3).reshape(n_elem, n_loc, 3 * n_quad)
+        k_elem = torch.matmul(
+            left, right.reshape(n_elem, 3 * n_quad, 9 * n_loc)
+        ).reshape(n_elem, n_loc, 3, 3, n_loc)
+        pairs = n_loc * n_loc
+        self._blocks.index_add_(
+            0,
+            self._pattern.slots[part.start * pairs : part.stop * pairs],
+            k_elem.permute(0, 1, 4, 2, 3).reshape(-1, 9),
+        )
+
+    def force(self) -> FloatArray:
+        return np.asarray(self._force.numpy().reshape(-1), dtype=np.float64)
+
+    def matrix(self) -> csr_matrix:
+        if self._blocks is None:
+            raise ValueError("no tangent was added")
+        return self._pattern.matrix(self._blocks.numpy().reshape(-1, 3, 3))
+
+
 def assemble_hyperelastic_3d(
     u_flat: FloatArray,
     cells: IntArray,
@@ -88,13 +165,11 @@ def assemble_hyperelastic_3d(
     A deformation with an element turned inside out has no stress: it gives zero
     force and tangent, infinite energy and the determinant that says so.
     """
-    n_elem, n_loc = cells.shape
-    n_quad = w_vol.shape[1]
     n_dofs = pattern.n_dofs
     f_np = deformation_gradient_3d(u_flat, cells, d_phys)
     min_det = float(np.min(np.linalg.det(f_np)))
     # Written so that a determinant that is not a number is turned away as well.
-    if not min_det > _MIN_DET_F or not np.all(np.isfinite(f_np)):
+    if not min_det > MIN_DET_F or not np.all(np.isfinite(f_np)):
         return (
             np.zeros(n_dofs, dtype=np.float64),
             csr_matrix((n_dofs, n_dofs), dtype=np.float64),
@@ -105,48 +180,18 @@ def assemble_hyperelastic_3d(
         )
 
     p_np = np.empty_like(f_np)
-    force = torch.zeros((pattern.n_nodes, 3), dtype=torch.float64)
-    blocks = torch.zeros((pattern.columns.shape[0], 9), dtype=torch.float64)
     total_energy = 0.0
-    step = max(1, _SLICE_WORK // (n_quad * n_loc * n_loc))
-    pairs = n_loc * n_loc
+    sums = ElementSums(cells, d_phys, w_vol, pattern)
     with torch.no_grad():
-        for start in range(0, n_elem, step):
-            part = slice(start, min(start + step, n_elem))
+        for part in sums.slices():
             f_t = torch.from_numpy(f_np[part])
-            grads = torch.from_numpy(d_phys[part])
-            weights = torch.from_numpy(w_vol[part])
             stress = first_piola(f_t, material)
             p_np[part] = stress.numpy()
-            total_energy += float(torch.sum(energy_density(f_t, material) * weights))
-            # f_ni = sum_q w P_ij dN_nj
-            f_elem = torch.einsum(
-                "eqij,eqnj->eni", stress * weights[..., None, None], grads
+            total_energy += float(
+                torch.sum(energy_density(f_t, material) * torch.from_numpy(w_vol[part]))
             )
-            force.index_add_(
-                0,
-                torch.from_numpy(cells[part].reshape(-1)),
-                f_elem.reshape(-1, 3),
-            )
-            # K_nm^ik = sum_q dN_nj (w C_ijkl) dN_ml: one 3x3 form in j, l per i, k
-            tangent = consistent_tangent(f_t, material)
-            tangent = tangent * weights[..., None, None, None, None]
-            forms = tangent.permute(0, 1, 2, 4, 3, 5).reshape(-1, n_quad, 9, 3, 3)
-            left = torch.matmul(grads[:, :, None], forms)
-            k_elem = torch.matmul(left, grads[:, :, None].transpose(-1, -2)).sum(1)
-            blocks.index_add_(
-                0,
-                pattern.slots[part.start * pairs : part.stop * pairs],
-                k_elem.permute(0, 2, 3, 1).reshape(-1, 9),
-            )
-    return (
-        force.numpy().reshape(-1),
-        pattern.matrix(blocks.numpy().reshape(-1, 3, 3)),
-        p_np,
-        f_np,
-        total_energy,
-        min_det,
-    )
+            sums.add(part, stress, consistent_tangent(f_t, material))
+    return sums.force(), sums.matrix(), p_np, f_np, total_energy, min_det
 
 
 def typical_element_size(w_vol: FloatArray) -> float:
@@ -174,6 +219,8 @@ def rounding_of_internal_forces(
 
 
 __all__ = (
+    "MIN_DET_F",
+    "ElementSums",
     "TangentPattern3D",
     "assemble_hyperelastic_3d",
     "deformation_gradient_3d",

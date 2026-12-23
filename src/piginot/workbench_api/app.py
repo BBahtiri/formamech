@@ -186,6 +186,7 @@ def create_app(
     static_dir: Path | str | None = None,
     allowed_hosts: tuple[str, ...] = ("127.0.0.1", "localhost", "[::1]"),
     budget: HarnessBudget | None = None,
+    max_job_seconds: float = 600.0,
     start_jobs: bool = True,
 ) -> FastAPI:
     """Build the Workbench ASGI app for one project directory."""
@@ -197,6 +198,7 @@ def create_app(
         root,
         max_fem_solves=harness_budget.max_fem_solves,
         max_dofs=harness_budget.max_dofs,
+        max_call_seconds=max_job_seconds,
         autostart=start_jobs,
     )
     gate = HarnessGate(root, harness_budget, jobs)

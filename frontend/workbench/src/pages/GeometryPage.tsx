@@ -9,6 +9,7 @@ import { MeshPanel } from "../components/MeshPanel";
 import { Link } from "react-router-dom";
 import { Button, Card, EmptyState, EpistemicBanner, Spinner } from "../kit";
 import { useActiveJob, useDoctor, useProject } from "../lib/queries";
+import { newPartFolder, partFolders } from "../lib/runTarget";
 import { AdvancedCapabilities } from "./PageView";
 
 const MESHING = ["cad.generate_sample_3d", "cad.import_3d", "cad.generate_sample_2d"] as const;
@@ -21,6 +22,10 @@ const TEMPLATES = [
   { id: "mounting-lug", title: "Mounting lug", detail: "A lug with a bolt hole, loaded through the hole." },
 ] as const;
 
+const FIRST_PART = "study_3d";
+/** Not a folder: the new part gets one of its own. */
+const OWN_FOLDER = "";
+
 /** Geometry hub: see the part, generate a sample, or bring your own STEP file. */
 export function GeometryPage() {
   const project = useProject().data;
@@ -31,6 +36,12 @@ export function GeometryPage() {
   const [busy, setBusy] = useState(false);
   const [clicked, setClicked] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  // Parts of the project live in folders of their own. The first goes where every page looks for it.
+  const parts = partFolders(project);
+  const [place, setPlace] = useState<string | null>(null);
+  const usual = parts.includes(FIRST_PART) ? FIRST_PART : (parts[0] ?? FIRST_PART);
+  const where = place !== null && (place === OWN_FOLDER || parts.includes(place)) ? place : usual;
+  const folderFor = (name: string) => ({ workspace_dir: where === OWN_FOLDER ? newPartFolder(name, parts) : where });
   // Meshing runs as a background job; the buttons stay off until it ends so it is not started twice.
   const meshing = useActiveJob(MESHING);
   const off = busy || meshing;
@@ -56,7 +67,7 @@ export function GeometryPage() {
     if (!f) return;
     void start(async () => {
       const up = await api.upload(f);
-      return api.submitJob("cad.import_3d", { step_path: up.path, mesh_size_mm: mesh }, false);
+      return api.submitJob("cad.import_3d", { step_path: up.path, mesh_size_mm: mesh, ...folderFor(f.name) }, false);
     });
   };
 
@@ -91,6 +102,20 @@ export function GeometryPage() {
           />
           <span>Smaller is more accurate and slower. The first run loads the CAD kernel and can take a minute.</span>
         </label>
+        {parts.length > 0 ? (
+          <label className="row muted" style={{ gap: 8 }}>
+            Put it
+            <select aria-label="Put it" style={{ width: "auto" }} value={where} onChange={(e) => setPlace(e.target.value)}>
+              {parts.map((folder) => (
+                <option key={folder} value={folder}>
+                  {parts.length === 1 ? "In place of your part" : `In place of the part in ${folder}`}
+                </option>
+              ))}
+              <option value={OWN_FOLDER}>Beside it, as a part of its own</option>
+            </select>
+            <span>Two parts can be pressed together on the Analysis page.</span>
+          </label>
+        ) : null}
         {blockers.length > 0 ? (
           <div className="banner banner-danger" role="alert">
             <span>
@@ -110,7 +135,7 @@ export function GeometryPage() {
                   disabled={off}
                   onClick={() => {
                     setClicked(t.id);
-                    void start(() => api.submitJob("cad.generate_sample_3d", { template: t.id, mesh_size_mm: mesh }, false));
+                    void start(() => api.submitJob("cad.generate_sample_3d", { template: t.id, mesh_size_mm: mesh, ...folderFor(t.id) }, false));
                   }}
                 >
                   {meshing && clicked === t.id ? (
