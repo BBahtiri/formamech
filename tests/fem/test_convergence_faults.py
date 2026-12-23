@@ -280,7 +280,7 @@ def _visco(fault: Fault) -> Outcome:
         config=ViscoHysteresis3DConfig(max_newton_iterations=fault.iterations),
         traction_bcs=(
             TractionBC3D(
-                "t", ("x_max",), (-400.0 if fault.overload else -0.05, 0.0, 0.0)
+                "t", ("x_max",), (-4.0e4 if fault.overload else -0.05, 0.0, 0.0)
             ),
         ),
     )
