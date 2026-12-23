@@ -427,7 +427,7 @@ class FiniteStrainJ2Plasticity:
             c.linear_hardening_mpa + c.voce_saturation_mpa * c.voce_rate * decay,
         )
 
-    def _plastic_work(self, p: torch.Tensor) -> torch.Tensor:
+    def plastic_work(self, p: torch.Tensor) -> torch.Tensor:
         """Integral of the yield stress from no plastic strain to ``p``."""
         c = self.config
         work = c.yield_stress_mpa * p + 0.5 * c.linear_hardening_mpa * p.square()
@@ -632,8 +632,8 @@ class FiniteStrainJ2Plasticity:
             free_energy=psi_el,
             # The stress is the derivative of this one, not of ``psi_el + diss``.
             incremental_potential=psi_el
-            + self._plastic_work(p_new)
-            - self._plastic_work(p_old),
+            + self.plastic_work(p_new)
+            - self.plastic_work(p_old),
             dissipation=diss,
             det_f=det_f,
             admissible=all(guards.values()),

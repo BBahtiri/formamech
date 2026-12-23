@@ -6,8 +6,9 @@ corner it grows without end the finer the mesh is, and a crack that is there alr
 
 This analysis raises the loads of your part until it breaks. You get the breaking load, the place where
 the crack starts and the way it goes through the part. It is there for materials that crack before they
-yield: cast iron, concrete, ceramics, glass, brittle plastics. It also says when a cut in a
-[rubber part](#rubber-that-is-cut) tears on. For a metal that yields first, see
+yield: cast iron, concrete, ceramics, glass, brittle plastics. It also says how much a
+[metal part that yields](#metal-that-yields-before-it-tears) carries at most and when it tears, and when a
+cut in a [rubber part](#rubber-that-is-cut) tears on. For what stays bent after a load, see
 [past yield](analyses-on-your-part.md#past-yield), and for a load that comes again and again,
 [How many load cycles does your part take?](load-cycles.md)
 
@@ -55,6 +56,58 @@ straight out of it and its radius. The breaking load then follows from the tough
 can be left out. For how many load cycles it lasts below that load, see
 [How many load cycles does your part take?](load-cycles.md)
 
+## Metal that yields before it tears
+
+A steel bracket does not snap at its yield stress. It bends, hardens and carries more, up to a highest load.
+Then it necks or tears. For the metals of the design brief the analysis takes this way by itself (`ductile`),
+and answers three questions: how much the part carries at most, how far it has moved by then, and where it
+tears.
+
+It needs what every datasheet says about the tensile test bar:
+
+| Number | Argument | Without it |
+|---|---|---|
+| Yield stress Re or Rp0.2 | `yield_stress_mpa` | Typical value of the brief's metal |
+| Tensile strength Rm | `tensile_strength_mpa` | The same |
+| Elongation at break A | `elongation_at_break_percent` | The same |
+| Reduction of area Z, better than A if you have it | `reduction_of_area_percent` | Three times A, at most 70 % |
+| Uniform elongation Ag | `uniform_elongation_percent` | From Re / Rm |
+
+The toughness is optional here. Five times more or less of it changed the highest load of a bracket by
+0.3 %.
+
+```bash
+formamech agent invoke cad.generate_sample_3d --workspace ./study \
+  --args-json '{"workspace_dir": "lug", "template": "mounting-lug", "mesh_size_mm": 5}'
+formamech agent invoke cad.set_design_brief_3d --workspace ./study --args-json '{
+  "workspace_dir": "lug", "material": {"preset": "steel-s355"},
+  "faces": [{"face_tag": "face-0005", "role": "clamped"},
+            {"face_tag": "face-0014", "role": "loaded", "force_n": [0, 0, 20000]}]}'
+formamech agent invoke multiphysics.solve_phase_field_fracture_3d --workspace ./study \
+  --max-call-seconds 600 --args-json '{"workspace_dir": "lug"}'
+```
+
+> The part carries at most 3.57 times the stated load, 71500 N. The loaded faces have moved by 1.37 mm then.
+> From there on it moves on under less load, and after 1.93 mm it begins to tear, at (16.8, 8.68, 12.3) mm,
+> at face-0014 and face-0010. It begins to yield at 1.16 times the stated load.
+
+![The steel lug in the Workbench: the load over the travel with the highest load and the tear marked, and the ductility that each place has used](assets/workbench/workbench-metal-tears.png)
+
+**What to trust.** This part of the analysis is a converged solve, not a verified one: that takes two sets
+of notched tests that agree with it. The highest load is the firm part of the answer, unless the part tears
+in a sharp inner corner. There a tear starts the earlier, the smaller the elements are, so the part is
+solved on two meshes, and the result warns you when they differ by more than 10 %. Give such a corner the
+radius of the real part. The movement until it tears is a guide: for notched test bars it came out at 0.8 to
+1.7 times the measured one (see [below](#how-it-is-checked)).
+
+**How it takes the datasheet.** The hardening is the one whose test bar carries Rm and begins to neck at the
+uniform elongation. Then the test bar is pulled again in the computer until its neck is as thin as in the
+test, and the plastic work that the metal took there is what it can take in your part. Work counts more where
+the metal is pulled on all sides at once, as in a notch (`void_growth_exponent`). `critical_work_mpa` in
+`settings` is that work, and `nodal_ductility_used` shows how much of it each place has used.
+
+A run takes two to eight minutes, so on the command line give it that time with `--max-call-seconds 600`.
+
 ## Rubber that is cut
 
 Rubber stretches to twice its length before it tears, so it is followed at large strains, with its own
@@ -85,12 +138,15 @@ it that time with `--max-call-seconds 600`. The solve ends once the part carries
 | `breaks_suddenly` | The crack runs by itself once it goes, even if nothing moves the part further |
 | `crack_starts_at_mm`, `crack_starts_at_faces` | Where it starts |
 | `softer_at_highest_load` | How much more the part gives way just before it breaks. Near 0, nothing warns you |
+| `yield_load_factor` | For metals: where the first spot begins to yield |
+| `movement_at_highest_load_mm`, `plastic_strain_at_highest_load` | For metals: how far the loaded faces have moved then, and the largest plastic strain |
+| `tears`, `tear_starts_load_factor`, `tear_starts_movement_mm` | For metals: whether it has torn, and when that began |
 | `crack_area_mm2`, `energy_taken_n_mm` | Cracked area at the end, and the energy that took |
 | `length_scale_mm`, `element_size_at_crack_mm`, `nodes` | How finely the crack was followed |
 
 The Workbench draws the load over the travel with a dot for every solved step, and the crack as a surface
 inside the see-through part, at the highest load, while it breaks and at the end. The damage (0 is whole, 1
-is broken) and the share of the strength that each place has used show as colours. Both fit the mesh of the
+is broken) and the share of the strength or of the ductility that each place has used show as colours. Both fit the mesh of the
 project, so `export.vtu_or_glb_3d` and `export.usd_3d` take the files as `fields_npz`.
 
 ## When to look twice
@@ -141,22 +197,32 @@ not settle within 2,000 passes, and BFGS needed 321.
 | Wide rubber strip cut along its middle, against the energy that a sharp cut gives off | Tears on at 1.02 to 1.07 times the tear energy, on two meshes |
 | Rubber sheet with a cut in its edge, against a sharp cut in a much finer mesh | 1.01 and 1.03 times the load, for cuts of 5 and 9 mm. 0.91 times with two thirds of the nodes |
 | Even bar in tension | Breaks at its strength within 0.1 % |
+| Even bar of metal that hardens, against its formula | Load within 0.4 % up to and past the highest one, tears just when the critical work is done |
+| Tensile tests of the five metals of the brief, simulated from their datasheets | Highest stress 0.98 to 0.99 times Rm, elongation at break 0.73 to 1.01 times A |
+| Seven notched test bars of two structural steels and an aluminium, from smooth test bars alone, two meshes | Tear after 0.8 to 1.7 times the measured movement |
+| Steel lug with a hole, own and finer mesh | Highest loads 2.6 % apart |
 
-Two things are not as good as the table looks. The crack in the L-shaped panel goes the right way, up and
+Three things are not as good as the table looks. The movement until notched metal tears comes out too long for
+two of the three metals: 1.0 to 1.6 times the measured one for A572 steel and 1.6 to 1.7 times for aluminium
+2024, against 0.8 to 1.0 times for HPS70W steel. The tables of those tests give the movement and not the load, so the
+load has only been compared with that of smooth bars. Until two such tests agree with the analysis, take the
+movement as a guide. The crack in the L-shaped panel goes the right way, up and
 to the side, but a little flatter than published: 165 mm from the corner it has risen 14 mm, against about
 20 mm in a published run with the same length scale. And the breaking load of the mortar beam falls with a
 shorter length scale, to 14 % below the mean of the tests.
 
-The numbers are in `crack_growth_check.json` and `rubber_tearing_check.json` in `docs/assets/validation`.
-`python scripts/verify_crack_growth.py` makes the first again in about an hour, and
-`python -m scripts.verify_rubber_tearing` the second in about twenty minutes. The mortar beam is a
-comparison with six published tests of one shape. For your part the result is numerically verified, not
-tested.
+The numbers are in `crack_growth_check.json`, `rubber_tearing_check.json` and `ductile_tearing_check.json`
+in `docs/assets/validation`. `python scripts/verify_crack_growth.py` makes the first again in about an hour,
+`python -m scripts.verify_rubber_tearing` the second in about twenty minutes, and `python -m
+scripts.verify_ductile_tearing` the third in about ten. The notched steel bars are those of Kanvinde and
+Deierlein (2004) as given by Pericoli and Kanvinde (2018), the aluminium ones those of González et al.
+(*Metals* 14, 1103, 2024). The mortar beam is a comparison with six published tests of one shape. For your
+part the result is numerically verified, not tested, and for metal that yields a converged solve only.
 
 ## What it does not cover
 
-- Metals that tear after they have yielded. The result warns you where a metal of the brief would yield
-  first.
+- Metals under shear alone, where voids do not grow: they can tear earlier than this says. The same goes for
+  welds, for metal across its rolling direction, and for metals that harden with speed.
 - Rubber without a cut, rubber whose tear energy depends on the speed of the tear, and rubber that softened
   under earlier loads.
 - Impact. The loads rise slowly.

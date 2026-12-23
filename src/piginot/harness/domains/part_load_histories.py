@@ -291,10 +291,8 @@ def metal_of(brief: DesignBrief3D | None) -> str | None:
     return None if preset in FRACTURE_PRESETS else preset
 
 
-def yielding_metal(part: OpenPart, args: Mapping[str, Any]) -> tuple[Any, str]:
-    """The metal's law past yield, and where its yield stress comes from."""
-    from piginot.stateful.j2_advanced import FiniteStrainJ2Config
-
+def yield_stress_of(part: OpenPart, args: Mapping[str, Any]) -> tuple[float, str]:
+    """The yield stress (MPa), and where it comes from."""
     preset = preset_of(part.brief)
     if preset in FRACTURE_PRESETS and args.get("yield_stress_mpa") is None:
         raise ValueError(
@@ -315,6 +313,14 @@ def yielding_metal(part: OpenPart, args: Mapping[str, Any]) -> tuple[Any, str]:
             "the yield stress of the material is not known: give yield_stress_mpa, or "
             "save a design brief with a material"
         )
+    return stress, source
+
+
+def yielding_metal(part: OpenPart, args: Mapping[str, Any]) -> tuple[Any, str]:
+    """The metal's law past yield, and where its yield stress comes from."""
+    from piginot.stateful.j2_advanced import FiniteStrainJ2Config
+
+    stress, source = yield_stress_of(part, args)
     modulus = part.youngs_modulus_mpa
     tangent = args.get("tangent_modulus_mpa")
     slope = 0.01 * modulus if tangent is None else float(tangent)
@@ -550,7 +556,9 @@ def load_part_past_yield(
         },
         limits=(
             "The metal hardens the same way in every direction and at every speed.",
-            "Tearing is not part of the model: a large plastic strain is a warning.",
+            "Tearing is not part of the model: a large plastic strain is a warning. For the "
+            "load at which the metal tears, run "
+            "multiphysics.solve_phase_field_fracture_3d.",
             "The first yield is read at points inside the elements. On a coarse mesh it "
             "comes out late, because the stress is largest at the surface.",
             "At a sharp inner corner or a clamped edge the metal yields in a small spot "

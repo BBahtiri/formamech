@@ -290,6 +290,45 @@ describe("CapabilityRunner lists", () => {
     expect(await screen.findAllByText("must be number")).toHaveLength(4);
   });
 
+  it("leaves a switch to the material until someone sets it", async () => {
+    const sent: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        sent.push((JSON.parse(String(init?.body)) as { arguments: Record<string, unknown> }).arguments);
+        return json(envelope({ ok: 1 }));
+      }),
+    );
+    const { CapabilityRunner } = await import("../components/CapabilityRunner");
+    const form: CapabilityDoc = {
+      ...cap([]),
+      input_schema: {
+        type: "object",
+        properties: {
+          ductile: { type: "boolean", title: "Let it yield" },
+          crack_model: { type: "string", title: "Crack", default: "cohesive", "x-only-with": { ductile: [false, null] } },
+        },
+      },
+    };
+    wrap(<CapabilityRunner cap={form} />);
+    const run = async () => {
+      const before = sent.length;
+      await userEvent.click(screen.getByRole("button", { name: "Run" }));
+      await waitFor(() => expect(sent.length).toBe(before + 1));
+      return sent[before];
+    };
+    const choice = screen.getByLabelText("Let it yield");
+    expect(choice).toHaveDisplayValue("By the material");
+    expect(await run()).toEqual({ crack_model: "cohesive" });
+    await userEvent.selectOptions(choice, "Yes");
+    expect(screen.queryByLabelText("Crack")).not.toBeInTheDocument();
+    expect(await run()).toEqual({ ductile: true });
+    await userEvent.selectOptions(choice, "No");
+    expect(await run()).toEqual({ ductile: false, crack_model: "cohesive" });
+    await userEvent.selectOptions(choice, "By the material");
+    expect(await run()).toEqual({ crack_model: "cohesive" });
+  });
+
   it("takes changes from two places on the page, each once", async () => {
     vi.stubGlobal("fetch", vi.fn());
     const { CapabilityRunner } = await import("../components/CapabilityRunner");

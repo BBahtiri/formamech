@@ -3,7 +3,8 @@
 :class:`EnergyPath3D` is what every such path has in common: its solved points, how long a
 step is, and what happens when one can not be solved. What a step *is* depends on the
 material: :class:`~piginot.stateful.crack_growth_3d.CrackPath3D` follows a stiff and brittle
-part, :class:`~piginot.stateful.crack_tearing_3d.TearPath3D` one of rubber.
+part, :class:`~piginot.stateful.crack_tearing_3d.TearPath3D` one of rubber, and
+:class:`~piginot.stateful.crack_yielding_3d.YieldPath3D` one of metal that yields first.
 """
 
 from __future__ import annotations
@@ -79,12 +80,17 @@ class CrackPoint:
     turns: int = 0
     #: Load cycles so far, in :class:`~piginot.stateful.crack_fatigue_path_3d.FatiguePath3D`.
     cycles: float = 0.0
+    #: In :class:`~piginot.stateful.crack_yielding_3d.YieldPath3D`.
+    plastic_work_n_mm: float = 0.0
 
 
 @dataclass(slots=True)
 class TurnAccelerator:
     """Anderson's acceleration of ``d -> G(d)``."""
 
+    #: Never go back against the way that the last turn went. Where the damage of a tear
+    #: jumps, the acceleration may lead back to none at all, again and again.
+    onward: bool = False
     points: list[FloatArray] = field(default_factory=list)
     changes: list[FloatArray] = field(default_factory=list)
     best: float = math.inf
@@ -105,7 +111,12 @@ class TurnAccelerator:
         by_change = np.diff(np.stack(self.changes, axis=1), axis=1)
         by_point = np.diff(np.stack(self.points, axis=1), axis=1)
         weights = np.linalg.lstsq(by_change, change, rcond=1.0e-8)[0]
-        return np.asarray(np.clip(new - (by_point + by_change) @ weights, floor, 1.0))
+        ahead = np.clip(new - (by_point + by_change) @ weights, floor, 1.0)
+        if self.onward and float((ahead - d) @ change) <= 0.0:
+            self.points.clear()
+            self.changes.clear()
+            return new
+        return np.asarray(ahead)
 
 
 class EnergyPath3D(ABC, Generic[BodyT]):
@@ -196,10 +207,14 @@ class EnergyPath3D(ABC, Generic[BodyT]):
         A path that has passed its highest load has answered at which load the part
         breaks, so it counts as solved, and :attr:`ended_early` says why it is short.
         """
-        last = self.points[-1] if self.points else None
+        last = self._last_in_balance()
         wrong: float | None = None
         if last is not None and last.work_n_mm > 0.0:
-            kept = last.elastic_energy_n_mm + last.crack_energy_n_mm
+            kept = (
+                last.elastic_energy_n_mm
+                + last.crack_energy_n_mm
+                + last.plastic_work_n_mm
+            )
             wrong = abs(last.work_n_mm - kept) / last.work_n_mm
         if self.finished or self.ended_early is not None:
             self._trace.complete()
@@ -208,6 +223,10 @@ class EnergyPath3D(ABC, Generic[BodyT]):
             irreversibility_violations=0,
             energy_balance_error_rel=wrong,
         )
+
+    def _last_in_balance(self) -> CrackPoint | None:
+        """The last point at which all the work can be accounted for."""
+        return self.points[-1] if self.points else None
 
     def move_to(self, body: BodyT, parents: IntArray) -> None:
         """Go on with the same part on a finer mesh.
@@ -251,10 +270,10 @@ class EnergyPath3D(ABC, Generic[BodyT]):
             return False
         if not self._step and not self._set_off():
             return False
-        shortest = 1.0e-3 * self._step
+        shortest = self._shortest()
         self._trace.start(self._highest_factor)
         while True:
-            if self._solve(self._energy + self._step):
+            if self._solve(self._target()):
                 return True
             if self._ended:
                 return False
@@ -267,6 +286,14 @@ class EnergyPath3D(ABC, Generic[BodyT]):
                 )
                 return False
             self._trace.cutback()
+
+    def _shortest(self) -> float:
+        """The next step is given up rather than made shorter than this."""
+        return 1.0e-3 * self._step
+
+    def _target(self) -> float:
+        """Where the next step leads: how much energy the crack has taken then."""
+        return self._energy + self._step
 
     def _may_go_on(self) -> bool:
         """There are steps and time left."""

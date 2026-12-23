@@ -1,0 +1,178 @@
+{
+  "tensile": {
+    "metals": [
+      {
+        "metal": "Aluminium 6061-T6",
+        "tensile_strength_mpa": 310.0,
+        "simulated_tensile_strength_mpa": 305.8477404314111,
+        "elongation_at_break": 0.17,
+        "simulated_elongation_at_break": 0.12946220544319753,
+        "reduction_of_area": 0.51,
+        "critical_work_mpa": 496.0807160352984
+      },
+      {
+        "metal": "Aluminium 7075-T6",
+        "tensile_strength_mpa": 572.0,
+        "simulated_tensile_strength_mpa": 561.6715196973057,
+        "elongation_at_break": 0.11,
+        "simulated_elongation_at_break": 0.10618736653150132,
+        "reduction_of_area": 0.33,
+        "critical_work_mpa": 378.67059911390936
+      },
+      {
+        "metal": "Titanium Ti-6Al-4V",
+        "tensile_strength_mpa": 950.0,
+        "simulated_tensile_strength_mpa": 933.3926229231323,
+        "elongation_at_break": 0.14,
+        "simulated_elongation_at_break": 0.10269790555362468,
+        "reduction_of_area": 0.36,
+        "critical_work_mpa": 745.486885744436
+      },
+      {
+        "metal": "Structural steel S355",
+        "tensile_strength_mpa": 470.0,
+        "simulated_tensile_strength_mpa": 464.5087440057079,
+        "elongation_at_break": 0.2,
+        "simulated_elongation_at_break": 0.20190980373414458,
+        "reduction_of_area": 0.6000000000000001,
+        "critical_work_mpa": 1112.7060885346468
+      },
+      {
+        "metal": "Stainless steel 316L (annealed)",
+        "tensile_strength_mpa": 485.0,
+        "simulated_tensile_strength_mpa": 478.8890037535313,
+        "elongation_at_break": 0.4,
+        "simulated_elongation_at_break": 0.3384135815474874,
+        "reduction_of_area": 0.7,
+        "critical_work_mpa": 1764.1026569680462
+      }
+    ]
+  },
+  "steel": {
+    "bars": [
+      {
+        "steel": "A572 Grade 50",
+        "notch_radius_mm": 1.524,
+        "elements_across": 3,
+        "highest_load_n": 27242.0828283544,
+        "longer_by_mm": 0.6057117582180825,
+        "measured_mm": 0.58,
+        "of_measured": 1.0443306176173837
+      },
+      {
+        "steel": "A572 Grade 50",
+        "notch_radius_mm": 1.524,
+        "elements_across": 5,
+        "highest_load_n": 26655.33480966684,
+        "longer_by_mm": 0.9427228499500966,
+        "measured_mm": 0.58,
+        "of_measured": 1.6253842240518908
+      },
+      {
+        "steel": "A572 Grade 50",
+        "notch_radius_mm": 3.175,
+        "elements_across": 3,
+        "highest_load_n": 23377.13715721668,
+        "longer_by_mm": 1.3603997925516143,
+        "measured_mm": 0.95,
+        "of_measured": 1.4319997816332781
+      },
+      {
+        "steel": "A572 Grade 50",
+        "notch_radius_mm": 3.175,
+        "elements_across": 5,
+        "highest_load_n": 23448.954412837647,
+        "longer_by_mm": 1.4059430112951408,
+        "measured_mm": 0.95,
+        "of_measured": 1.479940011889622
+      },
+      {
+        "steel": "A572 Grade 50",
+        "notch_radius_mm": 6.35,
+        "elements_across": 3,
+        "highest_load_n": 21232.1129241849,
+        "longer_by_mm": 1.976152414749596,
+        "measured_mm": 1.26,
+        "of_measured": 1.568374932340949
+      },
+      {
+        "steel": "A572 Grade 50",
+        "notch_radius_mm": 6.35,
+        "elements_across": 5,
+        "highest_load_n": 21412.9455127508,
+        "longer_by_mm": 1.9620313043432778,
+        "measured_mm": 1.26,
+        "of_measured": 1.5571677018597443
+      },
+      {
+        "steel": "HPS70W",
+        "notch_radius_mm": 1.524,
+        "elements_across": 3,
+        "highest_load_n": 34279.53632208166,
+        "longer_by_mm": 0.6435346466450379,
+        "measured_mm": 0.84,
+        "of_measured": 0.766112674577426
+      },
+      {
+        "steel": "HPS70W",
+        "notch_radius_mm": 1.524,
+        "elements_across": 5,
+        "highest_load_n": 33609.22876615992,
+        "longer_by_mm": 0.8246992259406059,
+        "measured_mm": 0.84,
+        "of_measured": 0.9817847927864356
+      },
+      {
+        "steel": "HPS70W",
+        "notch_radius_mm": 3.175,
+        "elements_across": 3,
+        "highest_load_n": 28583.28063066197,
+        "longer_by_mm": 1.5302940668127487,
+        "measured_mm": 1.54,
+        "of_measured": 0.9936974459823044
+      },
+      {
+        "steel": "HPS70W",
+        "notch_radius_mm": 3.175,
+        "elements_across": 5,
+        "highest_load_n": 28733.406622915885,
+        "longer_by_mm": 1.5059837960303983,
+        "measured_mm": 1.54,
+        "of_measured": 0.977911555863895
+      }
+    ]
+  },
+  "aluminium": {
+    "critical_work_mpa": 325.2833473111834,
+    "bars": [
+      {
+        "notch_radius_mm": 8.0,
+        "elements_across": 3,
+        "strain_of_gauge": 0.05179408705729723,
+        "measured": 0.0326,
+        "of_measured": 1.5887756766042098
+      },
+      {
+        "notch_radius_mm": 8.0,
+        "elements_across": 5,
+        "strain_of_gauge": 0.051614185353563304,
+        "measured": 0.0326,
+        "of_measured": 1.5832572194344574
+      },
+      {
+        "notch_radius_mm": 2.8,
+        "elements_across": 3,
+        "strain_of_gauge": 0.03388048767491911,
+        "measured": 0.0205,
+        "of_measured": 1.6527067158497124
+      },
+      {
+        "notch_radius_mm": 2.8,
+        "elements_across": 5,
+        "strain_of_gauge": 0.034040048936024005,
+        "measured": 0.0205,
+        "of_measured": 1.660490192001171
+      }
+    ]
+  }
+}

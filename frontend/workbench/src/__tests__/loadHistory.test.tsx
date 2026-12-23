@@ -345,6 +345,51 @@ describe("LoadHistoryResult", () => {
     expect(screen.getByRole("img", { name: /until the part breaks/ })).toHaveTextContent("tears on");
   });
 
+  it("says how much metal that yields carries, and when it tears", async () => {
+    const findings = {
+      highest_load_known: true,
+      highest_load_factor: 3.67,
+      highest_load_n: 73_300,
+      movement_at_highest_load_mm: 1.24,
+      yield_load_factor: 1.25,
+      tears: true,
+      tear_starts_load_factor: 3.59,
+      tear_starts_movement_mm: 1.76,
+      breaks_suddenly: null,
+      crack_area_mm2: 0.4,
+    };
+    const settings = { crack_model: "ductile", yield_stress_mpa: 355, yield_stress_source: "typical for Structural steel S355" };
+    const history = { load_displacement_mm: [0, 0.6, 1.24, 1.76, 1.78], load_n: [0, 69_000, 73_300, 71_800, 71_700] };
+    const { unmount } = show(envelope(BROKEN, document({ findings, settings, history })));
+    expect(stat("Carries at most (times your load)")).toHaveTextContent("3.67");
+    expect(stat("Begins to yield at (times your load)")).toHaveTextContent("1.25");
+    expect(screen.getByText("yield stress 355 MPa, typical for Structural steel S355")).toBeInTheDocument();
+    expect(stat("Movement at the highest load (mm)")).toHaveTextContent("1.24");
+    expect(stat("Tears after a movement of (mm)")).toHaveTextContent("1.76");
+    expect(screen.getByText("at 3.59 times your load")).toBeInTheDocument();
+    expect(screen.queryByText("How it breaks")).not.toBeInTheDocument();
+    const chart = screen.getByRole("img", { name: /until the part tears/ });
+    expect(chart).toHaveTextContent("most");
+    expect(chart).toHaveTextContent("tears");
+    expect(await screen.findByTestId("viewer-3d")).toHaveAttribute("data-opens-with", "nodal_ductility_used");
+    unmount();
+
+    show(
+      envelope(
+        BROKEN,
+        document({
+          findings: { ...findings, highest_load_known: false, tears: false, tear_starts_load_factor: null, tear_starts_movement_mm: null },
+          settings,
+          history,
+        }),
+        { error_code: "LOAD_PATH_INCOMPLETE" },
+      ),
+    );
+    expect(stat("Carries at least (times your load)")).toHaveTextContent("3.67");
+    expect(stat("Tears after a movement of (mm)")).toHaveTextContent("Not torn so far");
+    expect(screen.getByRole("img", { name: /until the part tears/ })).not.toHaveTextContent("most");
+  });
+
   it("does not call a load the part still held the load at which it breaks", () => {
     show(
       envelope(

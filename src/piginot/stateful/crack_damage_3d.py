@@ -3,14 +3,15 @@
 :class:`DamagedMesh3D` holds the half of a phase-field solve that is the same for every
 material: the energy that a crack takes, and the damage that is in balance with what opens
 it. :mod:`~piginot.stateful.crack_growth_3d` adds a part that is stiff and brittle,
-:mod:`~piginot.stateful.crack_tearing_3d` one of rubber.
+:mod:`~piginot.stateful.crack_tearing_3d` one of rubber, and
+:mod:`~piginot.stateful.crack_yielding_3d` one of metal that yields first.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Final, Protocol
 
 import numpy as np
@@ -66,6 +67,8 @@ class BodyState:
     #: Energy density that opens a crack, at every node.
     opening_mpa: FloatArray
     min_det_f: float
+    #: More fields at the nodes, by their names.
+    fields: Mapping[str, FloatArray] = field(default_factory=dict)
 
 
 def held_and_moved(

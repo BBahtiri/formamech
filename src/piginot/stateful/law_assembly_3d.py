@@ -128,11 +128,14 @@ class LawMesh3D:
         temperature_k: FloatArray | None = None,
         tangent: bool = True,
         after: LawAssembly | None = None,
+        left: FloatArray | None = None,
     ) -> LawAssembly:
         """The part at ``u_vec``, one step of ``dt_s`` after the old state.
 
         ``after``: the state that the iteration comes from. A law that can be guided then
-        gives the tangent for the iteration, and not quite its own.
+        gives the tangent for the iteration, and not quite its own. ``left``: share of the
+        section that damage leaves at each point, ``(E, Q)``. Forces and energies are those
+        of what is left, and ``piola`` is the stress in it.
         """
         gradient = deformation_gradient_3d(u_vec, self.cells, self.d_phys)
         min_det = float(np.min(np.linalg.det(gradient)))
@@ -194,6 +197,12 @@ class LawMesh3D:
                     if point_tangent is not None:
                         point_tangent[part] = update.algorithmic_tangent.float()
                     weights = torch.from_numpy(self.w_vol[part])
+                    stress, stiffness = update.stress, update.algorithmic_tangent
+                    if left is not None:
+                        whole = torch.from_numpy(left[part])
+                        weights = weights * whole
+                        stress = stress * whole[..., None, None]
+                        stiffness = stiffness * whole[..., None, None, None, None]
                     piola[part] = update.stress.numpy()
                     for name, new in update.state_new.items():
                         new_state[name][part] = new
@@ -205,11 +214,7 @@ class LawMesh3D:
                     broken.update(
                         rule for rule, kept in update.guards.items() if not kept
                     )
-                    sums.add(
-                        part,
-                        update.stress,
-                        update.algorithmic_tangent if tangent else None,
-                    )
+                    sums.add(part, stress, stiffness if tangent else None)
         return LawAssembly(
             internal_force=sums.force(),
             tangent=sums.matrix() if tangent else None,

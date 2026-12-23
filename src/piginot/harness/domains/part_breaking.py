@@ -11,18 +11,25 @@ from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 
-from piginot.certify.material_presets import FRACTURE_PRESETS, MATERIAL_PRESETS
+from piginot.certify.material_presets import (
+    FATIGUE_PRESETS,
+    FRACTURE_PRESETS,
+    MATERIAL_PRESETS,
+    TENSILE_TEST_PRESETS,
+)
 from piginot.harness.domains.part_inputs import (
     ONLY_WITH_KEY,
     PART_MATERIAL_PROPERTIES,
 )
 from piginot.harness.domains.part_load_histories import (
+    YIELD_PROPERTIES,
     OpenPart,
     finish,
     metal_of,
     open_part,
     preset_of,
     short,
+    yield_stress_of,
 )
 from piginot.harness.domains.part_pressing import with_round_faces_of
 from piginot.harness.session import HarnessContext
@@ -30,8 +37,12 @@ from piginot.harness.session import HarnessContext
 if TYPE_CHECKING:
     from piginot.stateful.crack_mesh_3d import FlatCrack
     from piginot.stateful.crack_models import BrittleMaterial
+    from piginot.stateful.ductile_metal import MetalDatasheet
     from piginot.stateful.part_histories_3d import PartHistory
 
+#: Arguments that metal which yields has no use for, and those that only it has.
+_NOT_DUCTILE: Final = {"ductile": [False, None]}
+_DUCTILE: Final = {"ductile": [True, None]}
 CRACK_MODEL: Final[Mapping[str, Any]] = {
     "type": "string",
     "enum": ["cohesive", "at1", "at2"],
@@ -66,8 +77,9 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
         "type": "number",
         "exclusiveMinimum": 0.0,
         "description": (
-            "Stress at which the material cracks. Default: the typical value of the "
-            "brief's material, for cast iron and concrete."
+            "Stress at which a brittle material cracks. For a metal that yields, the "
+            "tensile strength Rm of its datasheet. Default: the typical value of the "
+            "brief's material."
         ),
     },
     "fracture_toughness_kic_mpa_sqrt_m": {
@@ -76,7 +88,8 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
         "exclusiveMinimum": 0.0,
         "description": (
             "As datasheets give it. Give this or the fracture energy. Default: the "
-            "typical value of the brief's material, for cast iron and concrete."
+            "typical value of the brief's material, for cast iron and concrete. A metal "
+            "that yields first needs none: it hardly changes when that tears."
         ),
     },
     "fracture_toughness_gc_n_per_mm": {
@@ -87,6 +100,67 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
             "Energy that a crack takes for each area. 1 N/mm is 1000 J/m². For rubber "
             "this is the tear energy."
         ),
+    },
+    "ductile": {
+        "type": "boolean",
+        "title": "Metal: let it yield before it tears",
+        "description": (
+            "Follows the part past yield until it tears, and says how much it carries at "
+            "most. Needs the yield stress, the tensile strength and the elongation at "
+            "break. Default: on for the metals of the brief, unless the part is cracked "
+            "already. The crack model, softening and tension split are not used."
+        ),
+    },
+    "yield_stress_mpa": {
+        **YIELD_PROPERTIES["yield_stress_mpa"],
+        "title": "Metal: yield stress Re (MPa)",
+        ONLY_WITH_KEY: _DUCTILE,
+    },
+    "elongation_at_break_percent": {
+        "type": "number",
+        "title": "Metal: elongation at break A (%)",
+        "exclusiveMinimum": 0.0,
+        "maximum": 100.0,
+        "description": (
+            "Of a round test bar, over five diameters of its length, as datasheets give it. "
+            "Default: the typical value of the brief's material."
+        ),
+        ONLY_WITH_KEY: _DUCTILE,
+    },
+    "reduction_of_area_percent": {
+        "type": "number",
+        "title": "Metal: reduction of area Z (%)",
+        "exclusiveMinimum": 0.0,
+        "maximum": 95.0,
+        "description": (
+            "How much smaller the section of the test bar is where it broke. Says better "
+            "than the elongation when the metal tears. Default: three times the "
+            "elongation at break, and at most 70 %."
+        ),
+        ONLY_WITH_KEY: _DUCTILE,
+    },
+    "uniform_elongation_percent": {
+        "type": "number",
+        "title": "Metal: uniform elongation Ag (%)",
+        "exclusiveMinimum": 0.0,
+        "maximum": 80.0,
+        "description": (
+            "Strain of the test bar at its highest load. Default: from the ratio of yield "
+            "stress and tensile strength."
+        ),
+        ONLY_WITH_KEY: _DUCTILE,
+    },
+    "void_growth_exponent": {
+        "type": "number",
+        "title": "Metal: how much a notch hastens tearing",
+        "minimum": 0.0,
+        "maximum": 5.0,
+        "description": (
+            "Plastic work counts exp(m (T - 1/3)) times for a tear, with T the mean over "
+            "the von Mises stress. Fit m to a test of a notched bar where you have one. "
+            "Default: 2."
+        ),
+        ONLY_WITH_KEY: _DUCTILE,
     },
     "large_strains": {
         "type": "boolean",
@@ -99,9 +173,16 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
             "materials with a Young's modulus below 100 MPa."
         ),
     },
-    "crack_model": {**CRACK_MODEL, "default": "cohesive"},
-    "softening": SOFTENING,
-    "tension_split": TENSION_SPLIT,
+    "crack_model": {
+        **CRACK_MODEL,
+        "default": "cohesive",
+        ONLY_WITH_KEY: _NOT_DUCTILE,
+    },
+    "softening": {
+        **SOFTENING,
+        ONLY_WITH_KEY: {**SOFTENING[ONLY_WITH_KEY], **_NOT_DUCTILE},
+    },
+    "tension_split": {**TENSION_SPLIT, ONLY_WITH_KEY: _NOT_DUCTILE},
     "with_crack": {
         "type": "boolean",
         "title": "The part is cracked already",
@@ -147,7 +228,7 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
         "maximum": 0.98,
         "description": (
             "The solve ends when the part carries only this share of its highest load. "
-            "Default: 0.5, and 0.9 for rubber."
+            "Default: 0.5, 0.9 for rubber, and 0.95 once a metal that yields has torn."
         ),
     },
     "length_scale_lc_mm": {
@@ -167,8 +248,8 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
         "default": 12_000,
         "description": (
             "Nodes to start within. The mesh may grow to twice as many ahead of the "
-            "crack. More nodes give a sharper crack and take longer. Rubber gets an "
-            "eighth of them, as its elements have a node on every edge."
+            "crack. More nodes give a sharper crack and take longer. Rubber and metals that "
+            "yield get an eighth of them, as their elements have a node on every edge."
         ),
     },
 }
@@ -211,7 +292,8 @@ def brittle_material(
         raise ValueError(
             "how tough the material is against cracks is not known: give "
             "fracture_toughness_kic_mpa_sqrt_m from its datasheet, or choose cast iron "
-            "or concrete in the design brief"
+            "or concrete in the design brief. For a metal that yields first, give "
+            "elongation_at_break_percent instead"
         )
     if strength is None and not args.get("with_crack"):
         raise ValueError(
@@ -332,8 +414,8 @@ def _yields_first(part: OpenPart, history: PartHistory) -> str | None:
     return (
         f"{MATERIAL_PRESETS[preset]['name']} yields at {short(limit)} MPa, and parts of "
         "the uncracked metal are above that when the crack runs here. A ductile metal "
-        "gives way before it cracks, so this load is not its breaking load. Look at the "
-        "load past yield instead."
+        "gives way before it cracks, so this load is not its breaking load. Run it with "
+        "ductile and without the crack to see what it carries past yield."
     )
 
 
@@ -446,6 +528,247 @@ def tear_the_part(
 _SOFT_MPA: Final = 100.0
 
 
+#: What tells about a metal that yields, by the names of :class:`MetalDatasheet`.
+_TENSILE_TEST: Final = {
+    "elongation_at_break": "elongation_at_break_percent",
+    "reduction_of_area": "reduction_of_area_percent",
+    "uniform_elongation": "uniform_elongation_percent",
+}
+#: Energy (N/mm) that a tear takes where the toughness is not known. Five times less or more
+#: changes the highest load by less than a percent.
+_TEAR_ENERGY: Final = 20.0
+
+
+def _yields_before_it_tears(part: OpenPart, args: Mapping[str, Any]) -> bool:
+    if args.get("ductile") is not None:
+        return bool(args["ductile"])
+    if args.get("with_crack"):
+        return False
+    return metal_of(part.brief) is not None or any(
+        args.get(name) is not None for name in _TENSILE_TEST.values()
+    )
+
+
+def _datasheet(part: OpenPart, args: Mapping[str, Any]) -> tuple[MetalDatasheet, str]:
+    """The tensile test of the metal, and where its numbers come from."""
+    from piginot.stateful.ductile_metal import MetalDatasheet
+
+    yields_at, _ = yield_stress_of(part, args)
+    preset = metal_of(part.brief) or ""
+    known = TENSILE_TEST_PRESETS.get(preset, {})
+    given = {
+        name: 0.01 * float(args[arg])
+        for name, arg in _TENSILE_TEST.items()
+        if args.get(arg) is not None
+    }
+    strength = args.get("tensile_strength_mpa")
+    source = f"typical for {MATERIAL_PRESETS[preset]['name']}" if known else ""
+    if given or strength is not None:
+        # What was measured on one bar says nothing about another.
+        measured = {"elongation_at_break", "reduction_of_area"} & set(given)
+        all_given = measured and strength is not None
+        source = "as given in the call" + (
+            f", the rest {source}" if known and not all_given else ""
+        )
+        known = {k: v for k, v in known.items() if not measured}
+    if strength is None:
+        strength = FATIGUE_PRESETS.get(preset, {}).get("ultimate_tensile_mpa")
+    missing = [
+        name
+        for name, is_there in (
+            ("tensile_strength_mpa", strength is not None),
+            (
+                "elongation_at_break_percent",
+                {"elongation_at_break", "reduction_of_area"} & {*known, *given},
+            ),
+        )
+        if not is_there
+    ]
+    if missing:
+        raise ValueError(
+            f"to tell when the metal tears, give {' and '.join(missing)} from its "
+            "datasheet, or choose one of the metals in the design brief"
+        )
+    assert strength is not None
+    return (
+        MetalDatasheet(
+            youngs_modulus_mpa=part.youngs_modulus_mpa,
+            poisson_ratio=part.poisson_ratio,
+            yield_stress_mpa=yields_at,
+            tensile_strength_mpa=float(strength),
+            **{**known, **given},
+        ),
+        source,
+    )
+
+
+def _tear_energy(part: OpenPart, args: Mapping[str, Any]) -> tuple[float, str]:
+    """What a tear takes for each area (N/mm), and where that comes from."""
+    from piginot.stateful.crack_models import toughness_from_stress_intensity
+
+    energy = args.get("fracture_toughness_gc_n_per_mm")
+    k_ic = args.get("fracture_toughness_kic_mpa_sqrt_m")
+    if energy is not None and k_ic is not None:
+        raise ValueError(
+            "give fracture_toughness_kic_mpa_sqrt_m or fracture_toughness_gc_n_per_mm, "
+            "not both"
+        )
+    source = "as given in the call"
+    if energy is None and k_ic is None:
+        preset = metal_of(part.brief) or ""
+        k_ic = FATIGUE_PRESETS.get(preset, {}).get("k_ic_mpa_sqrt_m")
+        if k_ic is None:
+            return _TEAR_ENERGY, "not known, and taken as usual: it hardly matters here"
+        source = f"typical for {MATERIAL_PRESETS[preset]['name']}"
+    if k_ic is not None:
+        energy = toughness_from_stress_intensity(
+            float(k_ic), part.youngs_modulus_mpa, part.poisson_ratio
+        )
+    assert energy is not None
+    return float(energy), source
+
+
+def _place(findings: Mapping[str, Any]) -> str:
+    """Where a crack starts, for a sentence that goes on with it."""
+    at, faces = findings["crack_starts_at_mm"], findings["crack_starts_at_faces"]
+    if at is None:
+        return ""
+    where = f" at ({', '.join(short(v) for v in at)}) mm"
+    return f"{where}, at {' and '.join(faces[:2])}" if faces else f"{where}, inside"
+
+
+def _yield_in_words(history: PartHistory) -> tuple[str, str]:
+    """The answer, and what to say instead when the part still held at the end."""
+    found = history.findings
+    factor = found["highest_load_factor"]
+    if factor is None:
+        return "", ""
+    load = f"{short(found['highest_load_n'])} N"
+    moved = found["movement_at_highest_load_mm"]
+    began = f" It begins to yield at {short(found['yield_load_factor'])} times the stated load."
+    says = (
+        f"The part does not carry the stated load: it gives way at {short(factor)} times "
+        f"that, {load}."
+        if factor < 1.0
+        else f"The part carries at most {short(factor)} times the stated load, {load}."
+    )
+    says += f" The loaded faces have moved by {short(moved)} mm then."
+    tears_after, place = found["tear_starts_movement_mm"], _place(found)
+    tears = "tears through at once," if found["breaks_suddenly"] else "begins to tear,"
+    if tears_after is None:
+        says += " From there on it moves on under less load, and has not torn so far."
+    elif tears_after <= 1.01 * moved:
+        says += f" That is where it {tears}{place}."
+    else:
+        says += (
+            " From there on it moves on under less load, and after "
+            f"{short(tears_after)} mm it {tears}{place}."
+        )
+    says += began
+    reason = history.result.convergence.reason
+    holds = (
+        f"The part carried up to {short(factor)} times the stated load, {load}, where the "
+        f"loaded faces have moved by {short(moved)} mm, and the solve stopped there: "
+        f"{reason}. It may carry more."
+    )
+    if tears_after is not None:
+        holds += f" A tear has started by then{place}."
+    return says, holds + began
+
+
+def load_the_metal_until_it_tears(
+    ctx: HarnessContext, args: Mapping[str, Any], part: OpenPart
+) -> Mapping[str, Any]:
+    """Move the loads of a metal part on until it lets go of them."""
+    from dataclasses import replace
+
+    from piginot.stateful.ductile_metal import VOID_GROWTH_EXPONENT
+    from piginot.stateful.part_yielding_3d import YIELD_CONFIG, tear_metal_part
+    from piginot.stateful.tensile_test import ductile_metal
+
+    if args.get("with_crack"):
+        raise ValueError(
+            "a metal that yields is followed from the whole part: leave with_crack out, "
+            "or set ductile to false for the load at which the crack runs in metal that "
+            "stays elastic"
+        )
+    sheet, source = _datasheet(part, args)
+    energy, energy_source = _tear_energy(part, args)
+    exponent = float(args.get("void_growth_exponent", VOID_GROWTH_EXPONENT))
+    intact = faces_to_keep(part, args)
+    length = args.get("length_scale_lc_mm")
+    max_nodes = max(
+        nodes_to_start_within(ctx, part, int(args.get("max_nodes", 12_000)), grows=1)
+        // 8,
+        300,
+    )
+    ctx.consume_fem_solves(1)
+    metal = ductile_metal(sheet, exponent)
+    history = tear_metal_part(
+        part.mesh,
+        metal,
+        energy,
+        dirichlet_bcs=part.supports,
+        traction_bcs=part.loads,
+        intact_faces=intact,
+        length_scale_mm=None if length is None else float(length),
+        max_nodes=max_nodes,
+        config=replace(
+            YIELD_CONFIG,
+            follow_until=float(
+                args.get("follow_until_share", YIELD_CONFIG.follow_until)
+            ),
+            stop_at=ctx.stop_at,
+        ),
+    )
+    says, holds = _yield_in_words(history)
+    return finish(
+        ctx,
+        part,
+        history,
+        name="breaking_load",
+        meaning=says,
+        stopped=holds,
+        material_model="ductile_metal",
+        settings={
+            "youngs_modulus_mpa": sheet.youngs_modulus_mpa,
+            "poisson_ratio": sheet.poisson_ratio,
+            "yield_stress_mpa": sheet.yield_stress_mpa,
+            "yield_stress_source": yield_stress_of(part, args)[1],
+            "tensile_strength_mpa": sheet.tensile_strength_mpa,
+            "elongation_at_break_percent": (
+                None
+                if sheet.elongation_at_break is None
+                else 100.0 * sheet.elongation_at_break
+            ),
+            "reduction_of_area_percent": 100.0 * sheet.broken_section,
+            "uniform_elongation_percent": 100.0 * sheet.even_strain,
+            "tensile_test_source": source,
+            "critical_work_mpa": metal.critical_work_mpa,
+            "void_growth_exponent": exponent,
+            "fracture_energy_n_per_mm": energy,
+            "fracture_energy_source": energy_source,
+            "crack_model": "ductile",
+            "intact_faces": intact,
+            "with_crack": False,
+        },
+        limits=(
+            "All loads of the setup grow together, slowly. They keep their directions while "
+            "the part bends.",
+            "The equations are solved to the end, but for metal that tears they have not "
+            "been verified against enough tests.",
+            "The highest load is the firm part of this answer. How far the part moves until "
+            "it tears is a guide. For notched test bars of three metals it came out at 0.8 "
+            "to 1.7 times the measured movement, and metal in a weld or across the rolling "
+            "direction may stretch less.",
+            "In a sharp inner corner a tear starts the earlier, the smaller the elements "
+            "are. Give such a corner the radius of the real part.",
+            "Metal that is sheared rather than pulled can tear earlier than this says.",
+            "The metal hardens the same way in every direction and at every speed.",
+        ),
+    )
+
+
 def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     """Raise the loads of the part's setup until it breaks."""
     from dataclasses import replace
@@ -456,6 +779,8 @@ def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str,
     part = with_round_faces_of(open_part(ctx, args))
     if args.get("large_strains", part.youngs_modulus_mpa < _SOFT_MPA):
         return tear_the_part(ctx, args, part)
+    if _yields_before_it_tears(part, args):
+        return load_the_metal_until_it_tears(ctx, args, part)
     material, source = brittle_material(part, args)
     crack = crack_that_is_there(args)
     intact = faces_to_keep(part, args)
@@ -503,7 +828,7 @@ def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str,
         limits=(
             "All loads of the setup grow together, slowly, until the part breaks.",
             "The material stays elastic until it cracks. That fits concrete, cast iron, "
-            "ceramics, glass and brittle plastics, not metals that yield first.",
+            "ceramics, glass and brittle plastics. Metals that yield first need ductile.",
             "The strength is the same everywhere. Real brittle parts break at their worst "
             "flaw, so leave a margin.",
             "The crack is smeared over the length scale. Results settle once that is "
@@ -521,6 +846,7 @@ __all__ = (
     "brittle_material",
     "crack_that_is_there",
     "faces_to_keep",
+    "load_the_metal_until_it_tears",
     "nodes_to_start_within",
     "tear_the_part",
 )
