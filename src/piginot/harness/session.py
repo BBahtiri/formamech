@@ -254,6 +254,16 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
     progress = sys.modules.get("piginot.training.parametric_3d_progress")
     if progress is not None and isinstance(exc, progress.TrainingStoppedAtTimeLimit):
         done = exc.progress
+        if "held_out_total" in done:
+            solved = done["anchors_done"] + done["held_out_done"]
+            wanted = done["anchors_total"] + done["held_out_total"]
+            return (
+                "TRAINING_STOPPED_AT_TIME_LIMIT",
+                f"The time for one call ran out. {solved} of {wanted} variations of the "
+                "part are solved and kept, and only those were charged. Call the same "
+                "capability again with the same arguments: it goes on from there.",
+                ("surrogate.teach_solver_3d", "governance.verify_session_ledger"),
+            )
         return (
             "TRAINING_STOPPED_AT_TIME_LIMIT",
             "Training stopped before the per-call time limit and kept its progress "
@@ -1215,6 +1225,8 @@ class FormaMechAgentHarness:
                         self.fem_solves_used + estimate <= self.budget.max_fem_solves
                     ),
                 }
+                if spec.dry_run_details is not None:
+                    plan_doc["details"] = dict(spec.dry_run_details(ctx, args))
                 from piginot.harness.plan import check_step
 
                 # What the run will read, and whether it is there: a dry run that
@@ -1651,6 +1663,7 @@ class FormaMechAgentHarness:
                 "validate.experimental_vv10",
             ),
             "fem.solve_3d_solid": (
+                "surrogate.teach_solver_3d",
                 "surrogate.train_parametric_3d",
                 "export.vtu_or_glb_3d",
                 "governance.verify_session_ledger",
@@ -1670,6 +1683,11 @@ class FormaMechAgentHarness:
                 "governance.verify_session_ledger",
             ),
             "cad.parametric_3d_sample": ("surrogate.train_parametric_3d",),
+            "surrogate.teach_solver_3d": (
+                "fem.solve_3d_solid",
+                "certify.check_part_3d",
+                "design.rank_candidates_3d",
+            ),
             "surrogate.train_parametric_3d": (
                 "surrogate.predict_parametric_3d",
                 "surrogate.qualify_parametric_3d",

@@ -15,6 +15,7 @@ import numpy as np
 
 from piginot.certify.material_presets import MATERIAL_PRESETS
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.domains.part_learning import TRAINED_START, taught_solver
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
@@ -264,6 +265,7 @@ def _register(reg: CapabilityRegistry) -> None:
                 "geometry_id": brief.geometry_id,
             },
             charge=ctx.consume_fem_solves,
+            backend=taught_solver(ctx, ws, args),
         )
         out_raw = args.get("output_dir")
         out_dir = (
@@ -373,6 +375,7 @@ def _register(reg: CapabilityRegistry) -> None:
                         "default": 4,
                     },
                     "load_steps": {"type": "integer", "minimum": 1, "maximum": 10},
+                    "trained_start": TRAINED_START,
                     "risk_tier": {"type": "string", "enum": ["MEDIUM", "HIGH"]},
                     "output_dir": {
                         "type": "string",

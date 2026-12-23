@@ -23,6 +23,11 @@ from piginot.harness.domains.part_inputs import (
     resolve_part_material,
     save_nodal_fields,
 )
+from piginot.harness.domains.part_learning import (
+    TRAINED_START,
+    keep_solve_time,
+    taught_model,
+)
 from piginot.harness.domains.part_load_histories import (
     IMPACT_PROPERTIES,
     PLASTICITY_PROPERTIES,
@@ -69,7 +74,9 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
             material=chosen.material,
             snap_mode=snap_mode,
             solver_tolerance=chosen.solver_tolerance,
+            part_model=taught_model(ctx, ws, args),
         )
+        keep_solve_time(ws, res)
         # Exports and the next solve's starting guess read the latest result, so only a
         # solved one goes there. The last state of a solve that stopped on the way is
         # kept beside it, to be looked at.
@@ -112,6 +119,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                         "enum": ["auto", "on", "off"],
                         "default": "auto",
                     },
+                    "trained_start": TRAINED_START,
                     "load_steps": {
                         "type": "integer",
                         "minimum": 1,

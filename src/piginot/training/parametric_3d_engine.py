@@ -1566,6 +1566,18 @@ def predict_parametric_3d(
         solver_inst: Solver3D,
         fem_req: FemRequest3D,
     ) -> tuple[FemResult3D, str]:
+        def judged(res: FemResult3D) -> tuple[FemResult3D, str]:
+            if res.converged:
+                snapped = res.snap_stats is not None
+                return res, "snap_newton_3d" if snapped else "warm_newton_3d"
+            # A prediction that is far off must not cost the answer.
+            from piginot.fem.starting_guess_3d import solve_again_from_rest
+
+            again = solve_again_from_rest(
+                solver_inst, fem_req, res, {"not_used": ["surrogate_prediction"]}
+            )
+            return again, "cold_newton_3d" if again.converged else "solve_failed"
+
         effective_snap = snap_config
         if effective_snap is None and str(snap_mode).lower() != "off":
             from piginot.serving.snap import resolve_snap_config
@@ -1589,14 +1601,8 @@ def predict_parametric_3d(
                 snap_proposer=proposer,
                 snap_config=effective_snap,
             )
-            path = (
-                "snap_newton_3d"
-                if (res.converged and res.snap_stats is not None)
-                else ("warm_newton_3d" if res.converged else "solve_failed")
-            )
-            return res, path
-        res = solver_inst.solve(fem_req, initial_displacement=u_pred)
-        return res, ("warm_newton_3d" if res.converged else "solve_failed")
+            return judged(res)
+        return judged(solver_inst.solve(fem_req, initial_displacement=u_pred))
 
     escalation_reason: str | None = None
     fallback_failed = False

@@ -37,6 +37,7 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 | How every nonlinear 3D solve reports whether it converged, how far it got and what to try next | [Did the solve converge?](convergence.md) |
 | Whether your part yields, how a tool or another part dents it, how rubber softens, and what a sudden load does | [Bend, squeeze, dent or hit your own part](analyses-on-your-part.md) |
 | At which load a brittle part breaks, where the crack starts and which way it goes | [At which load does your part break?](breaking-load.md) |
+| How to make every further solve of a part take a third of the iterations | [Teach the solver your part](teach-the-solver.md) |
 | At which load your part buckles or snaps through, and what it does after that | [Buckling and snap-through](buckling-and-snap-through.md) |
 | Small-strain & finite-strain J2 elastoplasticity with guarded rollouts | [J2 Elastoplasticity](plasticity.md) |
 | Parametric CAD families, `TopologyStabilityGuard` & FEM-guarded lightweighting | [Parametric CAD Exploration](parametric_cad.md) |

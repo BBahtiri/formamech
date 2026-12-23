@@ -7,6 +7,7 @@ import { noSolution } from "../lib/convergence";
 import { capabilityHref, capabilityLabel } from "../lib/labels";
 import { ConvergencePanel } from "../components/ConvergencePanel";
 import { PlanCheckView, StepInputsView, stepInputsOf } from "../components/PlanCheck";
+import { LessonPlan } from "../components/TaughtSolver";
 import type { PlanCheck } from "../api/types";
 
 /** The one status word of a run: a converged solve says so, everything else completes or is refused. */
@@ -82,6 +83,7 @@ export function ResultView({
         ) : null}
 
         {env.dry_run && stepInputsOf(env.result) ? <StepInputsView inputs={stepInputsOf(env.result)!} /> : null}
+        <LessonPlan env={env} />
         {planOf(env) ? <PlanCheckView plan={planOf(env)!} /> : null}
 
         {noSolution(env) ? <ConvergencePanel env={env} onRetry={onRetry} /> : null}

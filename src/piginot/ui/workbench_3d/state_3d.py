@@ -6,12 +6,14 @@ import hashlib
 import json
 import math
 import re
+import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
+from numpy.typing import NDArray
 
 from piginot.cad.importing_3d import (
     classify_faces_by_bbox,
@@ -28,6 +30,9 @@ from piginot.fem.backend_3d import (
 )
 from piginot.fem.linear_solvers import LinearSolverConfig
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
+
+if TYPE_CHECKING:
+    from piginot.serving.part_model_3d import PartModel3D
 
 VIEWER_3D_PREVIEW_SCHEMA: Final = "formamech.cad-preview-3d-v1"
 VALID_FACE_BC_KINDS: Final = frozenset(
@@ -188,6 +193,8 @@ class Workbench3DWorkspace:
         self.geometry_dir = self.root / "geometry_3d"
         self.results_dir = self.root / "results_3d"
         self.materials_dir = self.root / "materials"
+        #: What the solver has been taught about this part.
+        self.part_model_dir = self.root / "part_model_3d"
         self.state_path = self.root / "state_3d.json"
         self.active_material_path = self.root / "active_material.json"
         self.preview_path = self.geometry_dir / "preview_3d.json"
@@ -768,8 +775,13 @@ class Workbench3DWorkspace:
         snap_mode: str = "auto",
         snap_proposer: Any | None = None,
         solver_tolerance: float | None = None,
+        part_model: PartModel3D | None = None,
     ) -> FemResult3D:
-        """Run an authoritative 3D ``TorchFemBackend3D`` solve from persisted face BCs."""
+        """Run an authoritative 3D ``TorchFemBackend3D`` solve from persisted face BCs.
+
+        With ``part_model`` the solve starts from its prediction, or from the last solution
+        if that is closer. SNAP is then left out, unless ``snap_mode`` is ``"on"``.
+        """
         dirichlet_bcs, traction_bcs = self.boundary_conditions()
         mesh = self.load_mesh()
         if mesh is None:
@@ -792,36 +804,30 @@ class Workbench3DWorkspace:
             linear_solver=linear_solver,
             solver_tolerance=1.0e-9 if solver_tolerance is None else solver_tolerance,
         )
+        if part_model is not None and snap_proposer is None and snap_mode != "on":
+            from piginot.serving.trained_start_3d import TrainedStartSolver
+
+            return TrainedStartSolver(TorchFemBackend3D(), part_model).solve(
+                req,
+                initial_displacement=(
+                    self._last_solution(mesh) if snap_mode == "auto" else None
+                ),
+            )
         proposer = snap_proposer
         if proposer is None and snap_mode != "off":
-            prev_npz = self.results_dir / "latest_fem_3d.npz"
-            if prev_npz.is_file():
-                try:
-                    prev_data = np.load(prev_npz)
-                    prev_u = np.asarray(
-                        prev_data["nodal_displacement"], dtype=np.float64
-                    )
-                    # An all-zero field is the placeholder of a solve that did not
-                    # converge (written before such solves stopped saving fields);
-                    # it carries no information to warm-start from.
-                    if (
-                        prev_u.shape == (len(mesh.nodes), 3)
-                        and np.all(np.isfinite(prev_u))
-                        and bool(np.any(prev_u != 0.0))
-                    ):
-                        from piginot.serving.snap import OperatorTargetProposer
+            prev_u = self._last_solution(mesh)
+            if prev_u is not None:
+                from piginot.serving.snap import OperatorTargetProposer
 
-                        u_flat = prev_u.reshape(-1)
+                u_flat = prev_u.reshape(-1)
 
-                        def _warm_target(lf: float) -> Any:
-                            return float(lf) * u_flat
+                def _warm_target(lf: float) -> Any:
+                    return float(lf) * u_flat
 
-                        proposer = OperatorTargetProposer(
-                            target=_warm_target,
-                            proposer_id="workbench-3d-warm-cache",
-                        )
-                except Exception:
-                    proposer = None
+                proposer = OperatorTargetProposer(
+                    target=_warm_target,
+                    proposer_id="workbench-3d-warm-cache",
+                )
 
         snap_cfg = None
         if snap_mode != "off":
@@ -844,6 +850,27 @@ class Workbench3DWorkspace:
             # is repeated cold with plain Newton before it is reported.
             return backend.solve(req)
         return res
+
+    def _last_solution(self, mesh: CanonicalMesh3D) -> NDArray[np.float64] | None:
+        """Displacements of the last solve, when they are of this mesh."""
+        path = self.results_dir / "latest_fem_3d.npz"
+        if not path.is_file():
+            return None
+        try:
+            with np.load(path) as data:
+                moved = np.asarray(data["nodal_displacement"], dtype=np.float64)
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+            # An unreadable file only costs the head start.
+            return None
+        # An all-zero field is the placeholder of a solve that did not converge (written
+        # before such solves stopped saving fields); there is nothing to start from in it.
+        if (
+            moved.shape != (len(mesh.nodes), 3)
+            or not np.all(np.isfinite(moved))
+            or not np.any(moved)
+        ):
+            return None
+        return moved
 
 
 __all__ = (

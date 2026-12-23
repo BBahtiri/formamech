@@ -39,7 +39,7 @@ Self-Contained MaterialArtifact (.safetensors + SHA-256 manifest)
 
 Defined in `piginot.serving.snap` (`SnapMode`, `SolverAccelerationPolicy`, `resolve_snap_config`) and wired across high-level FormaMech callers:
 
-- **3D Serving (`predict_3d_bundle`, `predict_parametric_3d`):** defaults to `snap_mode="auto"`, engaging SNAP in `exact` and escalated `certified` modes, emitting `serving_path="snap_newton_3d"`, and recording `snap_preconditioning` inside the RFC 8785 Trust Receipt.
+- **3D Serving (`predict_3d_bundle`, `predict_parametric_3d`):** defaults to `snap_mode="auto"`, engaging SNAP in `exact` and escalated `certified` modes, emitting `serving_path="snap_newton_3d"`, and recording `snap_preconditioning` inside the RFC 8785 Trust Receipt. When no solve from the prediction converges, the part is solved once more from its undeformed state (`serving_path="cold_newton_3d"`).
 - **2D Serving, REST API & Qualification:** `FormaMechApiApplication` (`/v1/predict`), `qualify_bundle`, `formamech predict --snap auto`, and `formamech qualify run --snap auto` engage SNAP automatically while auditing `SNAP_NEWTON` as `AuditEventKind.FEM_FALLBACK` and tracking `formamech_snap_accelerated_total` in Prometheus `/metrics`. Low-level `serve()` / `solve_ladder()` remain backward-compatible (`snap_mode="off"` by default).
 - **3D Optimization & Active Learning:** `optimize_3d_ffd_shape(..., snap_mode="auto")` warm-starts candidate morph solves from the previous feasible iterate, `Parametric3DDesignBridge(..., snap_mode="auto")` uses fast surrogate predictions as SNAP proposers during FEM checks, and `make_snap_active_oracle` accelerates TRAIN-only active-FEM campaigns.
 

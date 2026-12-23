@@ -41,7 +41,12 @@ from piginot.certify.part_check import (
     run_part_check,
 )
 from piginot.contracts import canonical_json_bytes
-from piginot.fem.backend_3d import DirichletBC3D, TorchFemBackend3D, TractionBC3D
+from piginot.fem.backend_3d import (
+    DirichletBC3D,
+    Solver3D,
+    TorchFemBackend3D,
+    TractionBC3D,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D
 
 FloatArray = NDArray[np.float64]
@@ -624,7 +629,7 @@ def rank_candidates(
     precheck: Callable[[CanonicalMesh3D], str | None] | None = None,
     deadline: float | None = None,
     clock: Callable[[], float] = time.monotonic,
-    backend: TorchFemBackend3D | None = None,
+    backend: Solver3D | None = None,
     provenance: Mapping[str, str] | None = None,
     material_name: str = "part",
     extra_document: Mapping[str, Any] | None = None,

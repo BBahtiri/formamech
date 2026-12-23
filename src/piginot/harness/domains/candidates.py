@@ -17,6 +17,7 @@ from typing import Any
 
 from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.domains.part_learning import TRAINED_START, taught_solver
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
@@ -292,6 +293,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         rank_by=rank_by,  # type: ignore[arg-type]
         load_steps=int(args.get("load_steps", 2)),
         charge=ctx.consume_fem_solves,
+        backend=taught_solver(ctx, ws, args),
         precheck=precheck,
         deadline=started + _TIME_SHARE * ctx.harness.budget.max_call_wall_time_s,
         provenance={
@@ -535,6 +537,7 @@ def _register(reg: CapabilityRegistry) -> None:
                     },
                     "allowable_von_mises_mpa": {"type": "number", "minimum": 0.001},
                     "load_steps": {"type": "integer", "minimum": 1, "maximum": 10},
+                    "trained_start": TRAINED_START,
                     "output_dir": {
                         "type": "string",
                         "description": "Defaults to candidates_3d inside the 3D workspace.",

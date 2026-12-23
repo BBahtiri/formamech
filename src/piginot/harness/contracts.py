@@ -279,6 +279,12 @@ class CapabilitySpec:
     fem_solve_estimate: Callable[[Any, Mapping[str, Any]], int] | None = field(
         default=None, compare=False, repr=False
     )
+    # What else a dry run can tell before anything is spent, such as how long a training
+    # takes and when it has paid off. Called like ``fem_solve_estimate``, and reported
+    # under ``details``. Not part of the descriptors.
+    dry_run_details: Callable[[Any, Mapping[str, Any]], Mapping[str, Any]] | None = (
+        field(default=None, compare=False, repr=False)
+    )
     # Project artefacts the capability reads and writes (see
     # :mod:`piginot.harness.artifacts`). None means undeclared: a plan check
     # reports the step as unchecked instead of assuming its inputs exist.

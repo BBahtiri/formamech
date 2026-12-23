@@ -244,6 +244,9 @@ class FemResult3D:
     reference_solver: Mapping[str, Any] | None = None
     # How the solve ended, increment by increment.
     convergence: ConvergenceReport | None = None
+    # Where Newton started, when there was a choice (see fem.starting_guess_3d). It is no
+    # part of the hash: the start changes the way to the solution and not the solution.
+    start: Mapping[str, Any] | None = None
 
     @property
     def result_hash(self) -> str:
@@ -333,6 +336,7 @@ class FemResult3D:
                 if self.convergence is not None
                 else {}
             ),
+            **({"start": dict(self.start)} if self.start is not None else {}),
         }
 
 
@@ -1054,7 +1058,10 @@ class TorchFemBackend3D:
                     f_c = deformation_gradient_3d(u_cand, cells, d_phys)
                     det_c = float(np.min(np.linalg.det(f_c)))
                     if det_c > 1.0e-5 and np.all(np.isfinite(f_c)):
-                        if step_iter == 1 or alpha <= 0.125:
+                        # From rest the first step bends the part before it unwinds, and
+                        # raises the energy. From a start near the solution it may not.
+                        from_rest = step_iter == 1 and initial_displacement is None
+                        if from_rest or alpha <= 0.125:
                             u = u_cand
                             accepted_ls = True
                             break

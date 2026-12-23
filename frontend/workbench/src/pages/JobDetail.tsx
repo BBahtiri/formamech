@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, streamJob } from "../api/client";
 import { AnalysisResult } from "../components/AnalysisResult";
+import { TEACH_SOLVER, TaughtSolverResult } from "../components/TaughtSolver";
 import { Button, Card, EmptyState, Spinner } from "../kit";
 import { useJobRetry } from "../lib/retry";
 import { JobBadge } from "./Jobs";
@@ -60,6 +61,7 @@ export default function JobDetail() {
       {job.result ? (
         <ResultView env={job.result} onRetry={retry}>
           {/^(fem|multiphysics)\./.test(job.capability) ? <AnalysisResult env={job.result} /> : null}
+          {job.capability === TEACH_SOLVER && job.result.ok ? <TaughtSolverResult result={job.result.result} /> : null}
         </ResultView>
       ) : null}
       <Card>

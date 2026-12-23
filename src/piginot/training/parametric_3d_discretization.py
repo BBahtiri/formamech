@@ -36,7 +36,6 @@ from typing import Any, Final
 import numpy as np
 import torch
 from numpy.typing import NDArray
-from scipy.spatial import cKDTree  # type: ignore[import-untyped]
 
 from piginot.cad.parametric_3d import (
     ParametricInstance3D,
@@ -46,7 +45,7 @@ from piginot.cad.parametric_3d import (
 )
 from piginot.contracts import canonical_json_bytes
 from piginot.fem.backend_3d import FemResult3D, Solver3D, TorchFemBackend3D
-from piginot.geometry.mesh3d import CanonicalMesh3D
+from piginot.geometry.point_location_3d import TetMeshInterpolator
 from piginot.lifting.adf_3d import build_adf_lifting_from_mesh_faces
 from piginot.operators.geometry_3d import build_gale_surface_3d_tensors
 from piginot.training.parametric_3d_engine import (
@@ -75,8 +74,6 @@ _QOI_NAMES: Final = (
     "compliance_n_mm",
 )
 _MIN_COMMON_PROBES: Final = 10
-_LOCATE_TOLERANCE: Final = 1.0e-9
-_LOCATE_CANDIDATES: Final = 24
 
 
 class DiscretizationVerdict(enum.StrEnum):
@@ -204,103 +201,6 @@ class Parametric3DDiscretizationReport:
     @property
     def report_hash(self) -> str:
         return hashlib.sha256(canonical_json_bytes(self.document())).hexdigest()
-
-
-# --------------------------------------------------------------------------- #
-# Point location and interpolation on a tetrahedral mesh
-# --------------------------------------------------------------------------- #
-
-
-class TetMeshInterpolator:
-    """Locate points in a ``TET4``/``TET10`` mesh and interpolate nodal fields.
-
-    Points are located with the straight-edge tetrahedra spanned by the four
-    corner nodes. ``TET10`` fields are interpolated with the quadratic shape
-    functions in the node order ``(v0, v1, v2, v3, e01, e12, e20, e03, e13, e23)``.
-    """
-
-    def __init__(self, mesh: CanonicalMesh3D) -> None:
-        nodes = np.asarray(mesh.nodes, dtype=np.float64)
-        cells = np.asarray(mesh.cells, dtype=np.int64)
-        if cells.shape[1] not in (4, 10):
-            raise ValueError("only TET4 and TET10 meshes can be interpolated")
-        self._cells = cells
-        self._quadratic = cells.shape[1] == 10
-        corners = nodes[cells[:, :4]]
-        self._origin = corners[:, 0, :]
-        edges = np.stack(
-            (
-                corners[:, 1] - corners[:, 0],
-                corners[:, 2] - corners[:, 0],
-                corners[:, 3] - corners[:, 0],
-            ),
-            axis=2,
-        )
-        self._inverse = np.linalg.inv(edges)
-        self._tree = cKDTree(corners.mean(axis=1))
-        self.node_count = nodes.shape[0]
-
-    def _barycentric(
-        self, point: FloatArray, cell_ids: NDArray[np.int64]
-    ) -> FloatArray:
-        rel = point[None, :] - self._origin[cell_ids]
-        lam = np.einsum("cij,cj->ci", self._inverse[cell_ids], rel)
-        return np.concatenate((1.0 - lam.sum(axis=1, keepdims=True), lam), axis=1)
-
-    def locate(self, points: FloatArray) -> tuple[NDArray[np.int64], FloatArray]:
-        """Containing cell and barycentric coordinates per point; ``-1`` when outside."""
-        pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-        found = np.full(pts.shape[0], -1, dtype=np.int64)
-        bary = np.zeros((pts.shape[0], 4), dtype=np.float64)
-        k = min(_LOCATE_CANDIDATES, self._cells.shape[0])
-        _, nearest = self._tree.query(pts, k=k)
-        nearest = np.asarray(nearest, dtype=np.int64).reshape(pts.shape[0], -1)
-        all_cells = np.arange(self._cells.shape[0], dtype=np.int64)
-        for i, point in enumerate(pts):
-            for candidates in (nearest[i], all_cells):
-                lam = self._barycentric(point, candidates)
-                inside = np.flatnonzero(lam.min(axis=1) >= -_LOCATE_TOLERANCE)
-                if inside.size:
-                    best = inside[np.argmax(lam[inside].min(axis=1))]
-                    found[i] = candidates[best]
-                    bary[i] = lam[best]
-                    break
-        return found, bary
-
-    def interpolate(
-        self,
-        nodal: FloatArray,
-        cell_ids: NDArray[np.int64],
-        bary: FloatArray,
-    ) -> FloatArray:
-        """Interpolate a nodal field ``(N, ...)`` at located points."""
-        values = np.asarray(nodal, dtype=np.float64)
-        if values.shape[0] != self.node_count:
-            raise ValueError("nodal field length must match the mesh node count")
-        cells = self._cells[cell_ids]
-        if not self._quadratic:
-            weights: FloatArray = bary
-        else:
-            l0, l1, l2, l3 = bary[:, 0], bary[:, 1], bary[:, 2], bary[:, 3]
-            weights = np.stack(
-                (
-                    l0 * (2.0 * l0 - 1.0),
-                    l1 * (2.0 * l1 - 1.0),
-                    l2 * (2.0 * l2 - 1.0),
-                    l3 * (2.0 * l3 - 1.0),
-                    4.0 * l0 * l1,
-                    4.0 * l1 * l2,
-                    4.0 * l2 * l0,
-                    4.0 * l0 * l3,
-                    4.0 * l1 * l3,
-                    4.0 * l2 * l3,
-                ),
-                axis=1,
-            )
-        gathered = values[cells]
-        return np.asarray(
-            np.einsum("pk,pk...->p...", weights, gathered), dtype=np.float64
-        )
 
 
 # --------------------------------------------------------------------------- #
