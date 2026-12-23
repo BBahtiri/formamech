@@ -10,9 +10,10 @@ displacement are the same fields on the finer mesh.
 from __future__ import annotations
 
 import math
+from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Final
+from typing import Final, Generic
 
 import numpy as np
 from numpy.typing import NDArray
@@ -32,7 +33,12 @@ from piginot.fem.linear_solvers import (
     LinearSolverConfig,
     solve_linear_system,
 )
-from piginot.geometry.level_surface_3d import level_surface, triangle_areas
+from piginot.fem.surface_distance_3d import FacetedSurface
+from piginot.geometry.level_surface_3d import (
+    LevelSurface,
+    level_surface,
+    triangle_areas,
+)
 from piginot.geometry.mesh3d import (
     TET10_EDGE_PAIRS,
     CanonicalMesh3D,
@@ -45,8 +51,9 @@ from piginot.geometry.refinement_3d import (
     refine_tetrahedra,
     refine_with_parents,
 )
-from piginot.stateful.crack_growth_3d import CrackingBody3D, CrackPath3D
+from piginot.stateful.crack_growth_3d import CrackingBody3D
 from piginot.stateful.crack_models import BrittleMaterial, CrackLaw, CrackModel
+from piginot.stateful.crack_path_3d import BodyT, EnergyPath3D
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -60,13 +67,30 @@ _LONGEST_TO_MEAN: Final = 1.5
 _CLEAR_OF: Final = 0.7
 _AHEAD: Final = 1.4
 #: Length scales to each side of a crack in which the elements end up small.
-_FINE_ACROSS: Final = 2.8
+_FINE_ACROSS: Final = 2.2
 #: Share of the section that a crack is through when the part has let go of its load.
-_SHARE_TO_FOLLOW: Final = 0.6
+SHARE_TO_FOLLOW: Final = 0.6
+#: Of the nodes at the start, those that such a crack may come to need.
+_FOR_THE_CRACK: Final = 0.75
 #: Damage that counts as the crack coming.
 _COMING: Final = 0.08
+#: Damage of the inner half of a crack, by its width.
+_INNER: Final = 0.5
 #: Nodes to a cube with the longest edge asked for.
 _NODES_TO_CUBE: Final = 7.5
+#: How much longer a crack counts than its broken nodes reach, in length scales: measured on
+#: how much softer a crack in its edge makes a strip.
+TIP_AHEAD: Final = 0.6
+#: The same for the load at which it goes on. A cohesive crack gives way there at once. One
+#: of the brittle models comes most of a length scale further before its load is highest.
+TIP_AHEAD_TO_BREAK: Final = {
+    CrackModel.COHESIVE: 0.6,
+    CrackModel.AT1: 1.1,
+    CrackModel.AT2: 1.1,
+}
+#: Share of the depth of a crack that the broken nodes may end before it. With a cut in
+#: rubber as deep as two and a half length scales, that still gives the right load.
+_TIP_AHEAD_AT_MOST: Final = 0.8
 #: How fast elements get longer away from the crack.
 _GROWTH: Final = 0.6
 #: Linear elements are too stiff in bending. Away from the crack they are made small
@@ -104,8 +128,32 @@ class FlatCrack:
         across = np.linalg.norm(away - height[:, None] * self.unit_normal, axis=1)
         return np.asarray(height), np.asarray(across - self.radius_mm)
 
-    def cracked(self, nodes: FloatArray, cells: IntArray) -> FloatArray:
-        """1 at both ends of every edge that the crack cuts, and 0 elsewhere."""
+    def depth_mm(self, nodes: FloatArray, cells: IntArray) -> float:
+        """How far the crack reaches into the part, at its deepest place.
+
+        That is the radius where the middle lies in the part. A straight cut in an edge is
+        given as the edge of a large disc, whose middle lies far outside.
+        """
+        at = np.asarray(self.center_mm, dtype=np.float64)
+        surface, _ = _plane_through(nodes, cells, at, self.unit_normal)
+        if not len(surface.triangles):
+            return 0.0
+        away = FacetedSurface(surface.triangles).far_from(surface.at(nodes), at)
+        return max(self.radius_mm - away, 0.0)
+
+    def cracked(
+        self,
+        nodes: FloatArray,
+        cells: IntArray,
+        length_scale_mm: float,
+        tip_ahead: float = TIP_AHEAD,
+    ) -> FloatArray:
+        """1 at both ends of every edge that the crack cuts, and 0 elsewhere.
+
+        The damage fades out over some length ahead of the last broken node, and makes the
+        part as soft as a longer crack does. So the broken nodes end before the crack, by
+        ``tip_ahead`` length scales, but by no more than ``_TIP_AHEAD_AT_MOST`` of its depth.
+        """
         ends = cells[:, np.asarray(TET10_EDGE_PAIRS)].reshape(-1, 2)
         height = self.distances(nodes)[0]
         low, high = height[ends[:, 0]], height[ends[:, 1]]
@@ -113,7 +161,11 @@ class FlatCrack:
         ends, low, high = ends[cut], low[cut], high[cut]
         share = (low / (low - high))[:, None]
         where = nodes[ends[:, 0]] + share * (nodes[ends[:, 1]] - nodes[ends[:, 0]])
-        inside = self.distances(where)[1] <= 0.0
+        beyond = self.distances(where)[1]
+        # A cut may be the edge of a disc that lies mostly outside of the part.
+        deep = -float(np.min(beyond, initial=0.0))
+        ahead = min(tip_ahead * length_scale_mm, _TIP_AHEAD_AT_MOST * deep)
+        inside = (beyond < 0.0) & (beyond <= -ahead)
         out = np.zeros(len(nodes))
         out[ends[inside].reshape(-1)] = 1.0
         return out
@@ -128,6 +180,16 @@ def _pieces(ends: IntArray, count: int) -> IntArray:
     return np.asarray(connected_components(links, directed=False)[1], dtype=np.int64)
 
 
+def _plane_through(
+    nodes: FloatArray, cells: IntArray, at: FloatArray, normal: FloatArray
+) -> tuple[LevelSurface, FloatArray]:
+    """Where a plane goes through the part, and the height of the nodes over it."""
+    # A little beside the point, where the plane goes through elements and not along them.
+    aside = 1.0e-4 * float(np.max(np.ptp(nodes, axis=0)))
+    height = (nodes - at) @ normal - aside
+    return level_surface(cells, height, 0.0), height
+
+
 def cross_section_mm2(
     nodes: FloatArray, cells: IntArray, at: FloatArray, normal: FloatArray
 ) -> tuple[float, NDArray[np.bool_]]:
@@ -135,11 +197,8 @@ def cross_section_mm2(
 
     Other limbs of the part that the same plane meets are not counted.
     """
-    # A little beside the point, where the plane goes through elements and not along them.
-    aside = 1.0e-4 * float(np.max(np.ptp(nodes, axis=0)))
-    height = (nodes - at) @ normal - aside
+    surface, height = _plane_through(nodes, cells, at, normal)
     crossed = np.zeros(len(cells), dtype=bool)
-    surface = level_surface(cells, height, 0.0)
     points, triangles = surface.at(nodes), surface.triangles
     if not len(triangles):
         return 0.0, crossed
@@ -202,23 +261,30 @@ def choose_length(
     material: BrittleMaterial,
     section_mm2: float,
     max_nodes: int,
-    crack: FlatCrack | None = None,
+    *,
+    crack_depth_mm: float | None = None,
+    share: float = SHARE_TO_FOLLOW,
+    elements: float = ELEMENTS_TO_LENGTH,
 ) -> ChosenLength:
-    """Length scale for a crack through ``section_mm2``, and what has to give for it."""
+    """Length scale for a crack through ``section_mm2``, and what has to give for it.
+
+    ``crack_depth_mm``: of the crack that the part has. ``share``: how much of the section
+    the crack is followed through. ``elements``: to a length scale.
+    """
     affordable = math.sqrt(
-        _SHARE_TO_FOLLOW
+        share
         * section_mm2
         * 2.0
         * _FINE_ACROSS
         * _NODES_TO_CUBE
-        * (ELEMENTS_TO_LENGTH / _LONGEST_TO_MEAN) ** 3
-        / (0.75 * max_nodes)
+        * (elements / _LONGEST_TO_MEAN) ** 3
+        / (_FOR_THE_CRACK * max_nodes)
     )
     wanted = math.sqrt(section_mm2) / 8.0
     warnings: list[str] = []
-    if crack is not None:
-        wanted = min(wanted, crack.radius_mm / 3.0)
-        if affordable > 0.5 * crack.radius_mm:
+    if crack_depth_mm is not None:
+        wanted = min(wanted, crack_depth_mm / 3.0)
+        if affordable > 0.5 * crack_depth_mm:
             warnings.append(
                 f"The crack given is small beside the {affordable:.2g} mm over which it "
                 "is smeared on a mesh of this size, so the breaking load comes out "
@@ -244,7 +310,7 @@ def choose_length(
     strength = material.tensile_strength_mpa
     assert strength is not None
     lowered = strength * math.sqrt(fitting / affordable) * (1.0 - 1.0e-9)
-    if crack is None:
+    if crack_depth_mm is None:
         warnings.append(
             f"The material is so brittle that elements of "
             f"{fitting / ELEMENTS_TO_LENGTH:.2g} mm would be needed to follow a crack at "
@@ -333,7 +399,7 @@ class OwnNumbers:
 
 
 @dataclass(frozen=True, slots=True)
-class CrackSetup:
+class MeshSetup(ABC, Generic[BodyT]):
     """What stays the same while the mesh changes."""
 
     law: CrackLaw
@@ -344,22 +410,45 @@ class CrackSetup:
     max_nodes: int
 
     @property
+    def elements_to_length(self) -> float:
+        """Elements at the crack to a length scale, by their mean edge."""
+        return ELEMENTS_TO_LENGTH
+
+    @property
+    def most_nodes(self) -> int:
+        """To which the mesh may grow ahead of the crack."""
+        return 2 * self.max_nodes
+
+    @property
     def longest_edge_mm(self) -> float:
         """Of an element at the crack."""
-        return _LONGEST_TO_MEAN * self.law.length_scale_mm / ELEMENTS_TO_LENGTH
+        return _LONGEST_TO_MEAN * self.law.length_scale_mm / self.elements_to_length
+
+    def intact_nodes(self, mesh: CanonicalMesh3D) -> NDArray[np.bool_] | None:
+        """The nodes at which no crack can be."""
+        if not self.intact_faces:
+            return None
+        nodes = np.asarray(mesh.nodes, dtype=np.float64)
+        faces = nodes[list(face_node_indices_3d(mesh, self.intact_faces))]
+        return np.asarray(cKDTree(faces).query(nodes)[0] <= self.law.length_scale_mm)
+
+    @abstractmethod
+    def body(self, mesh: CanonicalMesh3D) -> BodyT:
+        """The part on this mesh."""
+
+
+class CrackSetup(MeshSetup[CrackingBody3D]):
+    """That of a stiff and brittle part."""
+
+    __slots__ = ()
 
     def body(self, mesh: CanonicalMesh3D) -> CrackingBody3D:
-        nodes = np.asarray(mesh.nodes, dtype=np.float64)
-        intact = None
-        if self.intact_faces:
-            faces = nodes[list(face_node_indices_3d(mesh, self.intact_faces))]
-            intact = cKDTree(faces).query(nodes)[0] <= self.law.length_scale_mm
         return CrackingBody3D(
             mesh,
             self.law,
             dirichlet_bcs=self.supports,
             traction_bcs=self.loads,
-            intact=intact,
+            intact=self.intact_nodes(mesh),
         )
 
 
@@ -385,8 +474,10 @@ def opening_density(body: CrackingBody3D, u: FloatArray) -> FloatArray:
     return np.asarray(density)
 
 
-def _energy_of_curved(mesh: CanonicalMesh3D, setup: CrackSetup) -> float:
-    """Stored energy of the whole part, solved with the quadratic elements of a mesh."""
+def curved_solution(
+    mesh: CanonicalMesh3D, setup: CrackSetup
+) -> tuple[FloatArray, float]:
+    """Displacement and stored energy at ``f = 1`` with the quadratic elements of a mesh."""
     law = setup.law
     n = len(mesh.nodes)
     held = np.zeros(3 * n, dtype=bool)
@@ -410,7 +501,9 @@ def _energy_of_curved(mesh: CanonicalMesh3D, setup: CrackSetup) -> float:
     )
     if not report.converged:
         raise ValueError("the part can not be solved without a crack")
-    return 0.5 * float(load @ u)
+    moved = np.zeros(3 * n)
+    moved[free] = u
+    return moved.reshape(-1, 3), 0.5 * float(load @ u)
 
 
 def _finer_near(points: FloatArray, size_mm: float, within_mm: float) -> SizeField:
@@ -424,12 +517,18 @@ def _finer_near(points: FloatArray, size_mm: float, within_mm: float) -> SizeFie
     return wanted
 
 
-def _finer_along(crack: FlatCrack, size_mm: float, within_mm: float) -> SizeField:
-    """The same around the front of a crack, and half as fine over the crack itself."""
+def _finer_along(
+    crack: FlatCrack, size_mm: float, within_mm: float, behind_mm: float = 0.0
+) -> SizeField:
+    """The same around the front of a crack, and half as fine over the crack itself.
+
+    ``behind_mm``: how far behind the front the small elements begin.
+    """
 
     def wanted(centers: FloatArray) -> FloatArray:
         height, beyond = crack.distances(centers)
-        front = np.maximum(np.hypot(height, beyond) - within_mm, 0.0)
+        ahead = beyond + np.clip(-beyond, 0.0, behind_mm)
+        front = np.maximum(np.hypot(height, ahead) - within_mm, 0.0)
         face = np.hypot(height, np.maximum(beyond, 0.0))
         return np.asarray(
             np.minimum(size_mm + _GROWTH * front, 2.0 * size_mm + _GROWTH * face)
@@ -468,7 +567,7 @@ def fine_where_it_starts(
     """Small elements at the most stretched places, or along the crack that is there."""
     length, size = setup.law.length_scale_mm, setup.longest_edge_mm
     quadratic = mesh.cell_type is CellType3D.TET10
-    exact = _energy_of_curved(mesh if quadratic else elevate_to_tet10(mesh), setup)
+    exact = curved_solution(mesh if quadratic else elevate_to_tet10(mesh), setup)[1]
     longest = math.inf
     for k in range(7):
         linear, number = corner_mesh(mesh)
@@ -515,14 +614,55 @@ def fine_where_it_starts(
     return StartMesh(linear, number, share)
 
 
-def fine_ahead(path: CrackPath3D, setup: CrackSetup) -> tuple[bool, IntArray | None]:
+def fine_along_the_crack(
+    mesh: CanonicalMesh3D,
+    setup: MeshSetup[BodyT],
+    crack: FlatCrack,
+    *,
+    tip_ahead: float = 0.0,
+) -> StartMesh:
+    """Small elements along a crack that is there, and the rest as it is.
+
+    For a displacement that is quadratic, which needs no smaller elements elsewhere.
+    ``tip_ahead``: as in :meth:`FlatCrack.cracked`. What is not broken yet there will be.
+    """
+    length = setup.law.length_scale_mm
+    near = _finer_along(
+        crack, setup.longest_edge_mm, _AHEAD * length, tip_ahead * length
+    )
+    many = setup.max_nodes * (8 if mesh.cell_type is CellType3D.TET10 else 1)
+    for _ in range(4):
+        finer = refine_tetrahedra(mesh, near, max_nodes=many)
+        if finer is mesh:
+            break
+        mesh = finer
+    return StartMesh(*corner_mesh(mesh), 1.0)
+
+
+def _where_it_comes(path: EnergyPath3D[BodyT]) -> FloatArray:
+    """Points of the damage that grew and has the elements around it made small.
+
+    The inner half of a crack is enough: it takes the elements to where the damage ends on
+    both sides, and ahead of it. Where a crack only begins to start, all of it counts.
+    """
+    nodes, damage = path.body.nodes, path.damage
+    grown = (damage - path.damage_at_start >= _COMING) & ~path.body.intact
+    inner = grown & (damage >= _INNER)
+    if np.any(inner):
+        away = np.asarray(cKDTree(nodes[inner]).query(nodes)[0])
+        grown &= inner | (away > 2.0 * path.body.law.length_scale_mm)
+    return np.asarray(nodes[grown])
+
+
+def fine_ahead(
+    path: EnergyPath3D[BodyT], setup: MeshSetup[BodyT]
+) -> tuple[bool, IntArray | None]:
     """Make the elements ahead of the crack small.
 
     Returns whether they are, and the parents of the nodes that came in.
     """
     length, size = setup.law.length_scale_mm, setup.longest_edge_mm
-    grown = path.damage - path.damage_at_start
-    coming = path.body.nodes[(grown >= _COMING) & ~path.body.intact]
+    coming = _where_it_comes(path)
     if not len(coming):
         return True, None
     tree = cKDTree(coming)
@@ -537,7 +677,7 @@ def fine_ahead(path: CrackPath3D, setup: CrackSetup) -> tuple[bool, IntArray | N
     finer, parents = refine_with_parents(
         path.body.mesh,
         _finer_near(coming, size, _AHEAD * length),
-        max_nodes=2 * setup.max_nodes,
+        max_nodes=setup.most_nodes,
     )
     if not len(parents):
         return False, None
@@ -547,15 +687,20 @@ def fine_ahead(path: CrackPath3D, setup: CrackSetup) -> tuple[bool, IntArray | N
 
 __all__ = (
     "ELEMENTS_TO_LENGTH",
+    "TIP_AHEAD",
+    "TIP_AHEAD_TO_BREAK",
     "ChosenLength",
     "CrackSetup",
     "FlatCrack",
+    "MeshSetup",
     "OwnNumbers",
     "StartMesh",
     "choose_length",
     "corner_mesh",
     "cross_section_mm2",
+    "curved_solution",
     "fine_ahead",
+    "fine_along_the_crack",
     "fine_where_it_starts",
     "opening_density",
     "section_to_break_mm2",

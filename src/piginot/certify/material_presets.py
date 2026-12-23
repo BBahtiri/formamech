@@ -80,12 +80,58 @@ FRACTURE_PRESETS: Final[dict[str, dict[str, float | str]]] = {
 
 # Ultimate tensile strength (typical or specified minimum) and the alloy family of each preset,
 # for fatigue estimates by the uniform material law when no measured S-N data is given.
+# K_Ic, where it is known, across the rolling direction: aluminium from table A7.2 of
+# "Mechanical Properties Data" (NIST materials data repository, 11115/177). S355: the upper
+# shelf of BS 7910 annex J, 0.54 Cv + 55, for the 27 J of EN 10025-2, which is low for it.
 FATIGUE_PRESETS: Final[dict[str, dict[str, float | str]]] = {
-    "aluminium-6061-t6": {"ultimate_tensile_mpa": 310.0, "family": "aluminium"},
-    "aluminium-7075-t6": {"ultimate_tensile_mpa": 572.0, "family": "aluminium"},
+    "aluminium-6061-t6": {
+        "ultimate_tensile_mpa": 310.0,
+        "family": "aluminium",
+        "k_ic_mpa_sqrt_m": 29.0,
+    },
+    "aluminium-7075-t6": {
+        "ultimate_tensile_mpa": 572.0,
+        "family": "aluminium",
+        "k_ic_mpa_sqrt_m": 22.5,
+    },
     "titanium-ti-6al-4v": {"ultimate_tensile_mpa": 950.0, "family": "titanium"},
-    "steel-s355": {"ultimate_tensile_mpa": 470.0, "family": "steel"},
+    "steel-s355": {
+        "ultimate_tensile_mpa": 470.0,
+        "family": "steel",
+        "k_ic_mpa_sqrt_m": 70.0,
+    },
     "steel-316l": {"ultimate_tensile_mpa": 485.0, "family": "steel"},
 }
 
-__all__ = ("FATIGUE_PRESETS", "FRACTURE_PRESETS", "MATERIAL_PRESETS")
+# How fast a crack grows at most in a metal in air, da/dN = C (Delta K)^3 with da/dN in
+# mm and Delta K in MPa sqrt(m), and the Delta K below which it stands still. C is the
+# upper bound of BS 7910 for steel (5.21e-13 with Delta K in N mm^-3/2, at any load ratio).
+# For other metals BS 7910 has the same law at the same Delta K / E. Thresholds: IIW
+# recommendations for steel and aluminium, and for Ti-6Al-4V the worst case of Boyce and
+# Ritchie, Eng. Fract. Mech. 68 (2001).
+CRACK_GROWTH_OF_STEEL: Final = 5.21e-13 * 1000.0**1.5
+CRACK_GROWTH_EXPONENT: Final = 3.0
+CRACK_GROWTH_THRESHOLDS: Final[dict[str, float]] = {
+    "steel": 2.0,
+    "aluminium": 0.7,
+    "titanium": 1.9,
+}
+
+
+def crack_growth_constant(family: str, youngs_modulus_mpa: float) -> float:
+    """``C`` of the upper bound for a metal of one of these families."""
+    if family not in CRACK_GROWTH_THRESHOLDS:
+        raise ValueError(f"no crack growth law is known for {family}")
+    if family == "steel":
+        return CRACK_GROWTH_OF_STEEL
+    return CRACK_GROWTH_OF_STEEL * (207_000.0 / youngs_modulus_mpa) ** 3
+
+
+__all__ = (
+    "CRACK_GROWTH_EXPONENT",
+    "CRACK_GROWTH_THRESHOLDS",
+    "FATIGUE_PRESETS",
+    "FRACTURE_PRESETS",
+    "MATERIAL_PRESETS",
+    "crack_growth_constant",
+)

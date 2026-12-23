@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -116,8 +117,13 @@ def test_a_face_that_stays_intact_moves_the_crack_away_from_it(
 
 def test_a_part_with_a_crack_breaks_by_its_toughness() -> None:
     # An edge crack through the full width of a strip in tension. K = F s sqrt(pi a) with
-    # F = 1.12 - 0.231 r + 10.55 r^2 - 21.72 r^3 + 30.39 r^4 (Tada), r = a / height.
-    strip = make_brick_tet4_mesh(60.0, 4.0, 20.0, 15, 1, 5)
+    # F = 1.12 - 0.231 r + 10.55 r^2 - 21.72 r^3 + 30.39 r^4 (Tada), r = a / height. That
+    # is for ends that are free to turn, so both are pulled and one end is held at its foot.
+    strip = make_brick_tet4_mesh(60.0, 2.0, 20.0, 30, 1, 10)
+    middles = np.asarray(strip.nodes)[np.asarray(strip.surface_triangles)].mean(axis=1)
+    tags = dict(strip.semantic_face_tags)
+    tags["foot"] = tuple(i for i in tags["z_min"] if middles[i, 0] < 2.1)
+    strip = replace(strip, semantic_face_tags=tags)
     depth, ratio = 5.0, 5.0 / 20.0
     shape = (
         1.12 - 0.231 * ratio + 10.55 * ratio**2 - 21.72 * ratio**3 + 30.39 * ratio**4
@@ -125,23 +131,25 @@ def test_a_part_with_a_crack_breaks_by_its_toughness() -> None:
     e_modulus, nu, toughness = 70_000.0, 0.22, 0.01
     k_ic = math.sqrt(e_modulus * toughness / (1.0 - nu**2))
     by_hand = k_ic / (shape * math.sqrt(math.pi * depth))
-    tip = (30.0, 2.0, 20.0 - depth)
+    tip = (30.0, 1.0, 20.0 - depth)
     broken = break_part(
         strip,
         BrittleMaterial(e_modulus, nu, toughness),
         dirichlet_bcs=[
-            DirichletBC3D("held", ("x_min",), ("x",), (0.0,)),
+            DirichletBC3D("foot", ("foot",), ("x", "z"), (0.0, 0.0)),
             DirichletBC3D("sides", ("y_min", "y_max"), ("y",), (0.0,)),
-            DirichletBC3D("base", ("z_min",), ("z",), (0.0,)),
         ],
-        traction_bcs=[TractionBC3D("pull", ("x_max",), (1.0, 0.0, 0.0))],
-        crack=FlatCrack((30.0, 2.0, 20.0), (1.0, 0.0, 0.0), depth),
+        traction_bcs=[
+            TractionBC3D("right", ("x_max",), (1.0, 0.0, 0.0)),
+            TractionBC3D("left", ("x_min",), (-1.0, 0.0, 0.0)),
+        ],
+        crack=FlatCrack((30.0, 1.0, 20.0), (1.0, 0.0, 0.0), depth),
         max_nodes=6_000,
         config=CrackGrowthConfig(follow_until=0.9),
     )
     found = broken.findings
     assert found["highest_load_known"] and found["breaks_suddenly"] is True
-    assert found["highest_load_factor"] == pytest.approx(by_hand, rel=0.15)
+    assert found["highest_load_factor"] == pytest.approx(by_hand, rel=0.08)
     assert found["open_crack_load_factor"] is None
     assert np.linalg.norm(np.subtract(found["crack_starts_at_mm"], tip)[[0, 2]]) < 4.0
     assert not any("intact" in w for w in broken.warnings)  # its sides can slide

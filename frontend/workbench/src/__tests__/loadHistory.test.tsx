@@ -24,6 +24,7 @@ const PRESSURE = "fem.solve_follower_pressure_3d";
 const CYCLED = "fem.solve_visco_hysteresis_3d";
 const PRESSED = "fem.solve_sdf_contact_3d";
 const HIT = "multiphysics.solve_transient_dynamics_3d";
+const WORN = "multiphysics.solve_fatigue_life_3d";
 const BROKEN = "multiphysics.solve_phase_field_fracture_3d";
 
 const document = (over: Record<string, unknown> = {}) => ({
@@ -318,6 +319,32 @@ describe("LoadHistoryResult", () => {
     await waitFor(() => expect(screen.getByTestId("viewer-3d")).toHaveAttribute("data-crack", "[[7,8,9]]"));
   });
 
+  it("says at which load and movement a cut in rubber tears on", () => {
+    show(
+      envelope(
+        BROKEN,
+        document({
+          findings: {
+            highest_load_known: true,
+            highest_load_factor: 1.7,
+            highest_load_n: 102,
+            movement_at_highest_load_mm: 23.2,
+            softer_at_highest_load: null,
+            breaks_suddenly: true,
+            crack_area_mm2: 12.5,
+            energy_taken_n_mm: 62,
+          },
+          settings: { crack_model: "rubber" },
+          history: { load_displacement_mm: [0, 10, 23.2, 20], load_n: [0, 60, 102, 91] },
+        }),
+      ),
+    );
+    expect(stat("The cut tears on at (times your load)")).toHaveTextContent("1.7");
+    expect(stat("Movement at that load (mm)")).toHaveTextContent("23.2");
+    expect(stat("How it tears")).toHaveTextContent("At once");
+    expect(screen.getByRole("img", { name: /until the part breaks/ })).toHaveTextContent("tears on");
+  });
+
   it("does not call a load the part still held the load at which it breaks", () => {
     show(
       envelope(
@@ -356,5 +383,51 @@ describe("LoadHistoryResult", () => {
       expect(container).toBeEmptyDOMElement();
       unmount();
     }
+  });
+
+  it("counts the load cycles until a crack starts and until the part breaks", () => {
+    const worn = (findings: Record<string, unknown>, settings: Record<string, unknown> = {}) =>
+      envelope(
+        WORN,
+        document({
+          findings: {
+            never_breaks: false,
+            cycles_to_break: null,
+            cycles_until_through_wall: null,
+            cycles_solved: null,
+            cycles_until_crack: 3_287_773,
+            stress_at_start_mpa: 271.7,
+            crack_area_mm2: 22.1,
+            crack_area_before_breaking_mm2: null,
+            ...findings,
+          },
+          settings: { planned_cycles: null, ...settings },
+          history: { peak_cycles: [0, 3_287_773, 4_099_067], peak_crack_area_mm2: [0, 0, 22.1] },
+        }),
+      );
+    const { unmount } = show(
+      worn({ cycles_to_break: 4_099_067, cycles_solved: 4_099_067, crack_area_before_breaking_mm2: 19.2, takes_planned_cycles: true }, { planned_cycles: 2_000_000 }),
+    );
+    expect(stat("Until a crack starts (load cycles)")).toHaveTextContent("3.3 million");
+    expect(screen.getByText("271.7 MPa where it starts")).toBeInTheDocument();
+    expect(stat("Until it breaks (load cycles)")).toHaveTextContent("4.1 million");
+    expect(screen.getByText("enough for the 2 million planned")).toBeInTheDocument();
+    expect(stat("Cracked area when it breaks (mm²)")).toHaveTextContent("19.2");
+    expect(screen.getByRole("img", { name: /Growth of the crack/ })).toBeInTheDocument();
+    unmount();
+
+    const wall = show(worn({ cycles_until_through_wall: 18_640, cycles_solved: 18_640, takes_planned_cycles: false }, { planned_cycles: 50_000 }));
+    expect(stat("Until the crack is through (load cycles)")).toHaveTextContent("19,000");
+    expect(screen.getByText("not enough for the 50,000 planned")).toBeInTheDocument();
+    wall.unmount();
+
+    const stopped = show(worn({ cycles_solved: 3_500_000, takes_planned_cycles: null }, { planned_cycles: 1e10 }));
+    expect(stat("Takes at least (load cycles)")).toHaveTextContent("3.5 million");
+    expect(screen.getByText("planned: 10 billion, not decided")).toBeInTheDocument();
+    stopped.unmount();
+
+    show(worn({ never_breaks: true, cycles_until_crack: 0.2 }));
+    expect(stat("Until a crack starts (load cycles)")).toHaveTextContent("Less than 1");
+    expect(stat("Until it breaks (load cycles)")).toHaveTextContent("No limit found");
   });
 });

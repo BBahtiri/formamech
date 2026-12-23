@@ -83,6 +83,25 @@ const stressOfBoth = (doc: LoadHistoryDoc): Item | null => {
 
 const percent = (share: number | null): string => (share === null ? "" : `${formatNumber(100 * share)} %`);
 
+/** Load cycles as people read them: 4.1 million, 18,600, less than 1. */
+const cycles = (count: number): string => {
+  if (count < 1) return "Less than 1";
+  const short = (n: number) => Number(n.toPrecision(2)).toLocaleString("en-US");
+  if (count >= 1e9) return `${short(count / 1e9)} billion`;
+  if (count >= 1e6) return `${short(count / 1e6)} million`;
+  return short(count);
+};
+
+const plan = (doc: LoadHistoryDoc): string | undefined => {
+  const wanted = doc.settings["planned_cycles"];
+  if (typeof wanted !== "number") return undefined;
+  const takes = doc.findings["takes_planned_cycles"];
+  if (typeof takes !== "boolean") return `planned: ${cycles(wanted)}, not decided`;
+  return `${takes ? "enough" : "not enough"} for the ${cycles(wanted)} planned`;
+};
+
+const isRubber = (doc: LoadHistoryDoc): boolean => doc.settings["crack_model"] === "rubber";
+
 const VIEWS: Record<string, View> = {
   "multiphysics.solve_stateful_j2_3d": {
     field: "nodal_plastic_strain",
@@ -106,12 +125,19 @@ const VIEWS: Record<string, View> = {
       const load = num(doc, "highest_load_n");
       const known = doc.findings["highest_load_known"] === true;
       const area = num(doc, "crack_area_mm2");
+      const rubber = isRubber(doc);
+      const goes = rubber ? "tears" : "breaks";
       return [
-        item(known ? "Breaks at (times your load)" : "Holds at least (times your load)", num(doc, "highest_load_factor"), load === null ? undefined : `${formatNumber(load)} N`),
+        item(
+          known ? `${rubber ? "The cut tears on" : "Breaks"} at (times your load)` : "Holds at least (times your load)",
+          num(doc, "highest_load_factor"),
+          load === null ? undefined : `${formatNumber(load)} N`,
+        ),
+        rubber ? item("Movement at that load (mm)", num(doc, "movement_at_highest_load_mm"), "of the loaded faces, along the load") : null,
         known
           ? doc.findings["breaks_suddenly"] === true
-            ? { label: "How it breaks", value: "At once", hint: "the crack runs even if nothing moves the part further" }
-            : { label: "How it breaks", value: "Bit by bit", hint: "the crack goes only as far as the part is moved" }
+            ? { label: `How it ${goes}`, value: "At once", hint: "the crack runs even if nothing moves the part further" }
+            : { label: `How it ${goes}`, value: "Bit by bit", hint: "the crack goes only as far as the part is moved" }
           : null,
         area ? item("Cracked area (mm²)", area, `took ${formatNumber(num(doc, "energy_taken_n_mm") ?? 0)} N·mm`) : null,
       ];
@@ -128,11 +154,39 @@ const VIEWS: Record<string, View> = {
         yLabel: "Load (N)",
         label: "Load against travel until the part breaks. Every dot is a solved step.",
         dots: true,
-        points: known && peak >= 0 ? [{ x: x[peak] ?? 0, y: y[peak] ?? 0, label: "breaks" }] : [],
+        points: known && peak >= 0 ? [{ x: x[peak] ?? 0, y: y[peak] ?? 0, label: isRubber(doc) ? "tears on" : "breaks" }] : [],
         // A load far above the curve would press it flat.
         levels: doc.total_load_n < 2 * Math.max(...y, 0) ? [{ y: doc.total_load_n, label: "your load" }] : [],
       };
     },
+  },
+  "multiphysics.solve_fatigue_life_3d": {
+    field: "nodal_damage",
+    stats: (doc) => {
+      const start = num(doc, "cycles_until_crack");
+      const through = num(doc, "cycles_until_through_wall");
+      const total = num(doc, "cycles_to_break");
+      const area = num(doc, "crack_area_before_breaking_mm2") ?? num(doc, "crack_area_mm2");
+      return [
+        start === null ? null : { label: "Until a crack starts (load cycles)", value: cycles(start), hint: `${formatNumber(num(doc, "stress_at_start_mpa") ?? 0)} MPa where it starts` },
+        doc.findings["never_breaks"] === true
+          ? { label: "Until it breaks (load cycles)", value: "No limit found", hint: "by the data of this material" }
+          : total !== null
+            ? { label: "Until it breaks (load cycles)", value: cycles(total), hint: plan(doc) }
+            : through !== null
+              ? { label: "Until the crack is through (load cycles)", value: cycles(through), hint: plan(doc) }
+              : { label: "Takes at least (load cycles)", value: cycles(num(doc, "cycles_solved") ?? start ?? 0), hint: plan(doc) },
+        area ? item(total === null ? "Cracked area (mm²)" : "Cracked area when it breaks (mm²)", area) : null,
+      ];
+    },
+    chart: (doc) => ({
+      x: track(doc, "peak_cycles"),
+      y: track(doc, "peak_crack_area_mm2"),
+      xLabel: "Load cycles",
+      yLabel: "Cracked area (mm²)",
+      label: "Growth of the crack over the load cycles. Every dot is a solved step.",
+      dots: true,
+    }),
   },
   "fem.solve_follower_pressure_3d": {
     stats: (doc) => [

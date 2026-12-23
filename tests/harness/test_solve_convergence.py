@@ -49,6 +49,7 @@ NONLINEAR = {
     "fem.solve_visco_hysteresis_3d",
     "multiphysics.solve_cyclic_self_heating_3d",
     "multiphysics.solve_electro_thermal_3d",
+    "multiphysics.solve_fatigue_life_3d",
     "multiphysics.solve_phase_field_fracture_3d",
     "multiphysics.solve_stateful_j2_3d",
     "multiphysics.solve_thermo_mechanical_3d",
@@ -57,11 +58,12 @@ READS_THE_PART = {
     "fem.solve_3d_solid",
     "fem.solve_post_buckling_3d",
     "multiphysics.solve_cyclic_self_heating_3d",
+    "multiphysics.solve_fatigue_life_3d",
     "multiphysics.solve_thermo_mechanical_3d",
 }
 
 # Of those, the ones that need a load. The sample part is pulled by a set displacement.
-NEEDS_A_LOAD = {"fem.solve_post_buckling_3d"}
+NEEDS_A_LOAD = {"fem.solve_post_buckling_3d", "multiphysics.solve_fatigue_life_3d"}
 
 
 def _harness(root: Path, **budget: Any) -> FormaMechAgentHarness:
@@ -108,7 +110,8 @@ def test_a_call_with_the_defaults_converges_and_says_so(
         assert harness.invoke("cad.generate_sample_3d", part).ok
     if capability in NEEDS_A_LOAD:
         _load_the_pulled_face(harness, "study_3d")
-    env = harness.invoke(capability, {})
+    reads = {"workspace_dir": "study_3d"} if capability in READS_THE_PART else {}
+    env = harness.invoke(capability, reads)
     assert env.ok, env.error_message
     assert env.error_code is None, env.error_message
     assert env.result is not None and env.result["converged"] is True

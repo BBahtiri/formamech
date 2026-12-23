@@ -1678,6 +1678,7 @@ class FormaMechAgentHarness:
             "fem.solve_sdf_contact_3d": _AFTER_PART_HISTORY,
             "fem.solve_visco_hysteresis_3d": _AFTER_PART_HISTORY,
             "multiphysics.solve_stateful_j2_3d": _AFTER_PART_HISTORY,
+            "multiphysics.solve_fatigue_life_3d": _AFTER_PART_HISTORY,
             "multiphysics.solve_transient_dynamics_3d": _AFTER_PART_HISTORY,
             "fem.solve_snap_3d": (
                 "export.vtu_or_glb_3d",

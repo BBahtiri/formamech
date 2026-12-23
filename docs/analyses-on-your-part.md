@@ -13,9 +13,10 @@ one. Five analyses answer this on the part you already have in the project.
 | What does a tool, or another part, do where it presses? | Contact with a tool or another part | `fem.solve_sdf_contact_3d` |
 | What if the load comes at once? | Sudden load (dynamics) | `multiphysics.solve_transient_dynamics_3d` |
 
-For a brittle part that cracks before it yields, see [At which load does your part
-break?](breaking-load.md), and for one that gives way sideways or snaps through,
-[Buckling and snap-through](buckling-and-snap-through.md). If you solve the same part statically again and
+For a brittle part that cracks before it yields, or a rubber part with a cut, see [At which load does your
+part break?](breaking-load.md), for one that takes its load again and again,
+[How many load cycles does your part take?](load-cycles.md), and for one that gives way sideways or snaps
+through, [Buckling and snap-through](buckling-and-snap-through.md). If you solve the same part statically again and
 again, [teach the solver your part](teach-the-solver.md).
 
 ## Run one

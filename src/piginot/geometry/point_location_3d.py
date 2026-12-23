@@ -51,7 +51,10 @@ class TetMeshInterpolator:
         self._inverse = np.linalg.inv(
             np.swapaxes(corners[:, 1:] - corners[:, :1], 1, 2)
         )
-        self._tree = cKDTree(corners.mean(axis=1))
+        self._centers = corners.mean(axis=1)
+        #: No point of a cell is farther from its center than its corners are.
+        self._reach = np.linalg.norm(corners - self._centers[:, None], axis=2).max(1)
+        self._tree = cKDTree(self._centers)
         self.node_count = nodes.shape[0]
 
     def _best(self, points: FloatArray, near: IntArray) -> tuple[IntArray, FloatArray]:
@@ -84,10 +87,14 @@ class TetMeshInterpolator:
         """Containing cell and barycentric coordinates per point; ``-1`` when outside."""
         pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
         found, bary = self.nearest(pts)
-        every = np.arange(len(self._cells), dtype=np.int64)[None]
         for i in np.flatnonzero(bary.min(axis=1) < -_TOLERANCE):
             # Where the element size changes fast, the cell may not be among the nearest.
-            cell, share = self._best(pts[i : i + 1], every)
+            away = np.linalg.norm(self._centers - pts[i], axis=1)
+            around = np.flatnonzero(away <= (1.0 + _TOLERANCE) * self._reach)
+            if not len(around):
+                found[i], bary[i] = -1, 0.0
+                continue
+            cell, share = self._best(pts[i : i + 1], around[None])
             within = float(share.min()) >= -_TOLERANCE
             found[i] = cell[0] if within else -1
             bary[i] = share[0] if within else 0.0

@@ -50,6 +50,7 @@ class ArtifactKind(StrEnum):
     POST_BUCKLING = "post_buckling"
     PAST_YIELD = "past_yield"
     BREAKING_LOAD = "breaking_load"
+    FATIGUE_LIFE = "fatigue_life"
     UNDER_PRESSURE = "under_pressure"
     RUBBER_CYCLES = "rubber_cycles"
     TOOL_CONTACT = "tool_contact"
@@ -189,6 +190,15 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ),
     ArtifactKind.BREAKING_LOAD: _history(
         "breaking load", "breaking_load", "highest_load", "cracking", "broken", "last"
+    ),
+    ArtifactKind.FATIGUE_LIFE: _history(
+        "fatigue life",
+        "fatigue_life",
+        "crack_starts",
+        "before_breaking",
+        "broken",
+        "loaded",
+        "last",
     ),
     ArtifactKind.PAST_YIELD: _history(
         "loading past yield", "past_yield", "loaded", "unloaded", "stopped"
@@ -1269,6 +1279,10 @@ BUILTIN_ARTIFACT_IO: Final[
     "multiphysics.solve_phase_field_fracture_3d": (
         needs(*_PART_OR_TEST_PIECE),
         produces(ArtifactOutput(K.BREAKING_LOAD, when=_given("workspace_dir"))),
+    ),
+    "multiphysics.solve_fatigue_life_3d": (
+        needs(*_LOADED_PART, ArtifactNeed(K.DESIGN_BRIEF, side_input=True)),
+        produces(K.FATIGUE_LIFE),
     ),
     "multiphysics.solve_transient_dynamics_3d": (
         needs(*_PART_OR_TEST_PIECE),

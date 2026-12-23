@@ -7,9 +7,11 @@ import math
 import numpy as np
 import pytest
 
+from piginot.certify.part_check import neo_hookean_material_spec
 from piginot.fem.backend_3d import DirichletBC3D, TractionBC3D, face_node_indices_3d
 from piginot.geometry.mesh3d import (
     CanonicalMesh3D,
+    CellType3D,
     make_brick_tet4_mesh,
     make_brick_tet10_mesh,
 )
@@ -21,12 +23,15 @@ from piginot.stateful.crack_mesh_3d import (
     choose_length,
     corner_mesh,
     cross_section_mm2,
+    fine_along_the_crack,
     fine_where_it_starts,
     opening_density,
     section_to_break_mm2,
     whole_part,
 )
-from piginot.stateful.crack_models import BrittleMaterial, CrackModel
+from piginot.stateful.crack_models import BrittleMaterial, CrackLaw, CrackModel
+from piginot.stateful.crack_rubber import CrackedRubber
+from piginot.stateful.part_tearing_3d import TearSetup
 
 BAR = make_brick_tet4_mesh(60.0, 12.0, 8.0, 15, 3, 2)
 CLAMPED = DirichletBC3D("held", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0))
@@ -88,10 +93,9 @@ def test_a_very_brittle_material_is_followed_with_less_strength_and_says_so() ->
     chosen.material.law(chosen.length_scale_mm)  # is one that the law takes
     assert "so brittle" in chosen.warnings[0]
     # With a crack that is there, the toughness decides and nothing is lost.
-    crack = FlatCrack((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 20.0)
-    assert not choose_length(glass, 30.0**2, 100_000, crack).warnings
-    small = FlatCrack((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 0.5)
-    assert "small beside" in choose_length(glass, 30.0**2, 10_000, small).warnings[0]
+    assert not choose_length(glass, 30.0**2, 100_000, crack_depth_mm=20.0).warnings
+    small = choose_length(glass, 30.0**2, 10_000, crack_depth_mm=0.5)
+    assert "small beside" in small.warnings[0]
 
 
 def test_a_brittle_model_has_the_length_that_gives_its_strength() -> None:
@@ -107,15 +111,64 @@ def test_a_given_crack_is_cut_into_the_mesh() -> None:
     height, beyond = crack.distances(np.asarray([(32.0, 0.0, 4.0), (31.0, 7.0, 4.0)]))
     np.testing.assert_allclose(height, [1.0, 0.0])
     np.testing.assert_allclose(beyond, [-5.0, 2.0])
-    marked = nodes[crack.cracked(nodes, cells) == 1.0]
+    marked = nodes[crack.cracked(nodes, cells, 1.0) == 1.0]
     assert len(marked) and np.all(np.abs(marked[:, 0] - 31.0) <= 4.0)
     assert not np.any(
-        FlatCrack((99.0, 0.0, 0.0), (1.0, 0.0, 0.0), 5.0).cracked(nodes, cells)
+        FlatCrack((99.0, 0.0, 0.0), (1.0, 0.0, 0.0), 5.0).cracked(nodes, cells, 1.0)
     )
     with pytest.raises(ValueError, match="radius"):
         FlatCrack((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 0.0)
     with pytest.raises(ValueError, match="normal"):
         FlatCrack((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.0)
+
+
+def test_the_broken_nodes_end_before_the_crack_as_the_damage_fades_ahead_of_them() -> (
+    None
+):
+    nodes, cells = _arrays(make_brick_tet4_mesh(4.0, 20.0, 1.0, 5, 40, 1))
+    # The edge of a large disc is a straight cut, 6 mm deep.
+    cut = FlatCrack((2.1, -194.0, 0.5), (1.0, 0.0, 0.0), 200.0)
+
+    def deepest(tip_ahead: float) -> float:
+        broken = cut.cracked(nodes, cells, 1.0, tip_ahead) == 1.0
+        return float(np.max(nodes[broken, 1]))
+
+    assert deepest(0.0) == pytest.approx(6.0, abs=0.5)
+    assert deepest(1.0) == pytest.approx(5.0, abs=0.5)
+    # A part of the cut that is there always stays.
+    assert deepest(50.0) == pytest.approx(1.2, abs=0.5)
+
+
+def test_a_crack_is_as_deep_as_it_reaches_into_the_part() -> None:
+    nodes, cells = _arrays(BAR)
+    x = (1.0, 0.0, 0.0)
+    # In the part, at its side, the edge of a large disc, and beside the part.
+    for center, radius, depth in (
+        ((31.0, 6.0, 4.0), 2.0, 2.0),
+        ((31.0, 0.0, 4.0), 3.0, 3.0),
+        ((31.0, -195.0, 4.0), 200.0, 5.0),
+        ((31.0, -20.0, 4.0), 10.0, 0.0),
+        ((99.0, 6.0, 4.0), 10.0, 0.0),
+    ):
+        crack = FlatCrack(center, x, radius)
+        assert crack.depth_mm(nodes, cells) == pytest.approx(depth, abs=0.01)
+
+
+def test_the_mesh_is_fine_along_a_cut_and_left_as_it_is_elsewhere() -> None:
+    own = make_brick_tet10_mesh(30.0, 16.0, 2.0, 6, 3, 1)
+    cut = FlatCrack((15.0, -195.0, 1.0), (1.0, 0.0, 0.0), 200.0)
+    law = CrackLaw(3.0, 0.45, 4.0, 1.5, CrackModel.AT1)
+    rubber = CrackedRubber(neo_hookean_material_spec(3.0, 0.45))
+    setup = TearSetup(law, (), (), (), 5_000, rubber)
+    start = fine_along_the_crack(own, setup, cut, tip_ahead=2.0)
+    centers, longest = longest_edges(start.mesh)
+    height, beyond = cut.distances(centers)
+    # From where the broken nodes end to well ahead of the cut.
+    front = (np.abs(height) < 1.0) & (beyond > -3.0) & (beyond < 1.0)
+    assert np.any(front) and np.all(longest[front] <= 1.05 * setup.longest_edge_mm)
+    far = np.abs(height) > 12.0
+    assert np.any(far) and np.max(longest[far]) > 5.0
+    assert start.mesh.cell_type is CellType3D.TET4
 
 
 @pytest.mark.parametrize("quadratic", [False, True])

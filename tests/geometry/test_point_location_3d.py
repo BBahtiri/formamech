@@ -68,6 +68,14 @@ def test_every_point_inside_is_found_where_the_element_size_changes_fast() -> No
     )
 
 
+def test_points_far_from_the_part_are_in_no_cell() -> None:
+    mesh = make_brick_tet4_mesh(4.0, 2.0, 1.0, 1, 1, 30)
+    points = np.concatenate((_points(20), _points(20) + (0.0, 0.0, 5.0)))
+    cells, shares = TetMeshInterpolator(mesh).locate(points)
+    assert np.all(cells[:20] >= 0) and np.all(cells[20:] == -1)
+    np.testing.assert_allclose(shares[20:], 0.0)
+
+
 def test_a_field_of_another_mesh_is_refused() -> None:
     reader = TetMeshInterpolator(make_brick_tet4_mesh(1.0, 1.0, 1.0, 1, 1, 1))
     with pytest.raises(ValueError, match="node count"):

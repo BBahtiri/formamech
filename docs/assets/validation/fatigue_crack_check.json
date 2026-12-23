@@ -1,0 +1,124 @@
+{
+  "paris_slope": {
+    "length_scale_mm": 0.05,
+    "element_size_mm": 0.01,
+    "runs": [
+      {
+        "wear_exponent": 1.0,
+        "slope": 3.1574783439472753,
+        "slope_by_the_curve": 3.0,
+        "of_published": 1.0524927813157585,
+        "runs": [
+          {
+            "share_of_k_ic": 0.1,
+            "growth_in_length_scales": 0.0021733392295815736
+          },
+          {
+            "share_of_k_ic": 0.2,
+            "growth_in_length_scales": 0.019392027190776828
+          }
+        ]
+      },
+      {
+        "wear_exponent": 2.0,
+        "slope": 5.254669640052012,
+        "slope_by_the_curve": 5.0,
+        "of_published": 1.0509339280104024,
+        "runs": [
+          {
+            "share_of_k_ic": 0.2,
+            "growth_in_length_scales": 0.00031606835529262136
+          },
+          {
+            "share_of_k_ic": 0.3,
+            "growth_in_length_scales": 0.002661229992478918
+          }
+        ]
+      },
+      {
+        "wear_exponent": 3.0,
+        "slope": 7.326640321836107,
+        "slope_by_the_curve": 7.0,
+        "of_published": 1.0466629031194439,
+        "runs": [
+          {
+            "share_of_k_ic": 0.3,
+            "growth_in_length_scales": 0.00022887751816648107
+          },
+          {
+            "share_of_k_ic": 0.4,
+            "growth_in_length_scales": 0.0018835810865380704
+          }
+        ]
+      }
+    ]
+  },
+  "every_cycle": {
+    "runs": [
+      {
+        "wear_exponent": 1.0,
+        "share_of_k_ic": 0.3,
+        "cycles": 60,
+        "growth_in_length_scales": 1.6610391367190696,
+        "in_steps_of_many": 1.7573778217711071,
+        "of_every_cycle": 1.0579990458517001,
+        "steps": 14
+      },
+      {
+        "wear_exponent": 2.0,
+        "share_of_k_ic": 0.4,
+        "cycles": 60,
+        "growth_in_length_scales": 1.291359286297689,
+        "in_steps_of_many": 1.3863108991175832,
+        "of_every_cycle": 1.0735284237527103,
+        "steps": 13
+      }
+    ]
+  },
+  "edge_crack": {
+    "stress_mpa": 52.14642190848142,
+    "runs": [
+      {
+        "length_scale_mm": 1.4,
+        "nodes": 11377,
+        "cycles": 18727.46394037508,
+        "cycles_by_handbook": 17546.413831987855,
+        "of_handbook": 1.067310056613057,
+        "crack_area_before_breaking_mm2": 10.707229412118046,
+        "crack_area_by_handbook_mm2": 10.32735
+      },
+      {
+        "length_scale_mm": 1.0,
+        "nodes": 16909,
+        "cycles": 21090.92595647261,
+        "cycles_by_handbook": 17546.413831987855,
+        "of_handbook": 1.2020077811012846,
+        "crack_area_before_breaking_mm2": 10.862344547927792,
+        "crack_area_by_handbook_mm2": 10.32735
+      }
+    ]
+  },
+  "round_flaw": {
+    "stress_mpa": 160.2318473441603,
+    "runs": [
+      {
+        "length_scale_mm": 6.666666666666665,
+        "nodes": 7965,
+        "cycles": 38452.4810440491,
+        "cycles_by_handbook": 56827.22269957302,
+        "of_handbook": 0.6766559972028691,
+        "crack_area_before_breaking_mm2": 93.85331811516535,
+        "crack_area_by_handbook_mm2": 185.49777929778855
+      },
+      {
+        "length_scale_mm": 6.666666666666665,
+        "nodes": 8553,
+        "cycles": 38452.30340986527,
+        "cycles_by_handbook": 56827.22269957302,
+        "of_handbook": 0.6766528713386196,
+        "crack_area_before_breaking_mm2": 93.85331811516535,
+        "crack_area_by_handbook_mm2": 185.49777929778855
+      }
+    ]
+  }
+}

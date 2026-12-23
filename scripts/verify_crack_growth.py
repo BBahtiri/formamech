@@ -15,6 +15,7 @@ import json
 import math
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +57,7 @@ BEAM_MEASURED_N = (1605.0, 142.0)
 # -- meshes ----------------------------------------------------------------------------
 
 
-def _spaced(
+def spaced(
     ends: tuple[float, float], fine: tuple[float, float], size: float, coarse: float
 ) -> FloatArray:
     """Points between ``ends``, ``size`` apart inside ``fine`` and wider outside of it."""
@@ -75,14 +76,14 @@ def _spaced(
     return np.unique(outwards(fine[0], ends[0]) + middle + outwards(fine[1], ends[1]))
 
 
-def _through(points: FloatArray, *places: float) -> FloatArray:
+def through(points: FloatArray, *places: float) -> FloatArray:
     """The same points with the nearest one moved to each place."""
     for place in places:
         points[np.argmin(np.abs(points - place))] = place
     return points
 
 
-def _slab(
+def slab(
     x: FloatArray,
     y: FloatArray,
     z: FloatArray,
@@ -116,7 +117,7 @@ def _slab(
     return nodes[used], np.asarray(places.reshape(-1, 4), dtype=np.int64)
 
 
-def _mesh(
+def mesh_of(
     nodes: FloatArray, cells: NDArray[np.int64], faces: Mapping[str, Faces]
 ) -> CanonicalMesh3D:
     """``faces``: names with a test on the middles and normals of the outer triangles."""
@@ -147,7 +148,7 @@ def _mesh(
     )
 
 
-def _held(name: str, axes: str = "xyz") -> DirichletBC3D:
+def held(name: str, axes: str = "xyz") -> DirichletBC3D:
     return DirichletBC3D(name, (name,), tuple(axes), (0.0,) * len(axes))
 
 
@@ -156,17 +157,17 @@ def _held(name: str, axes: str = "xyz") -> DirichletBC3D:
 
 def _plate(length: float, size: float) -> CrackingBody3D:
     """1 mm square with a slit from the left to its middle, one element thick."""
-    x = _spaced((0.0, 1.0), (0.5 - 3.0 * length, 1.0), size, 0.06)
-    y = _spaced((0.0, 1.0), (0.5 - 3.0 * length, 0.5 + 3.0 * length), size, 0.06)
-    y = _through(y, 0.5)
-    nodes, cells = _slab(x, y, np.asarray((0.0, size)))
+    x = spaced((0.0, 1.0), (0.5 - 3.0 * length, 1.0), size, 0.06)
+    y = spaced((0.0, 1.0), (0.5 - 3.0 * length, 0.5 + 3.0 * length), size, 0.06)
+    y = through(y, 0.5)
+    nodes, cells = slab(x, y, np.asarray((0.0, size)))
     # Two nodes at each place of the slit, one for each side of it.
     slit = np.nonzero((nodes[:, 1] == 0.5) & (nodes[:, 0] < 0.5 - 1.0e-9))[0]
     twin = np.arange(len(nodes))
     twin[slit] = len(nodes) + np.arange(len(slit))
     above = nodes[cells].mean(axis=1)[:, 1] > 0.5
     cells[above] = twin[cells[above]]
-    mesh = _mesh(
+    mesh = mesh_of(
         np.vstack((nodes, nodes[slit])),
         cells,
         {
@@ -179,7 +180,7 @@ def _plate(length: float, size: float) -> CrackingBody3D:
     return CrackingBody3D(
         mesh,
         CrackLaw(210_000.0, 0.3, 2.7, length, CrackModel.AT2),
-        dirichlet_bcs=[_held("bottom"), pulled, _held("flat", "z")],
+        dirichlet_bcs=[held("bottom"), pulled, held("flat", "z")],
         direct_up_to=400_000,
     )
 
@@ -282,20 +283,20 @@ def _way(mesh: CanonicalMesh3D, damage: FloatArray, level: float) -> list[list[f
 
 def _panel_slab(length: float, size: float) -> dict[str, Any]:
     """The panel in a slice, on a mesh that is fine from the start where it cracks."""
-    x = _spaced((0.0, 500.0), (0.0, 250.0 + 2.0 * length), size, 40.0)
-    y = _spaced((0.0, 500.0), (250.0 - 2.5 * length, 330.0), size, 40.0)
-    nodes, cells = _slab(
-        _through(x, 250.0, 440.0),
-        _through(y, 250.0),
+    x = spaced((0.0, 500.0), (0.0, 250.0 + 2.0 * length), size, 40.0)
+    y = spaced((0.0, 500.0), (250.0 - 2.5 * length, 330.0), size, 40.0)
+    nodes, cells = slab(
+        through(x, 250.0, 440.0),
+        through(y, 250.0),
         np.asarray((0.0, size)),
         solid=_corner,
     )
-    mesh = _mesh(nodes, cells, PANEL_FACES)
+    mesh = mesh_of(nodes, cells, PANEL_FACES)
     law = PANEL_MATERIAL.law(length)
     body = CrackingBody3D(
         mesh,
         law,
-        dirichlet_bcs=[_held("foot"), _held("back", "z")],
+        dirichlet_bcs=[held("foot"), held("back", "z")],
         traction_bcs=[PUSH],
         direct_up_to=400_000,
     )
@@ -320,14 +321,14 @@ def _panel_slab(length: float, size: float) -> dict[str, Any]:
 def _panel_as_part(max_nodes: int) -> dict[str, Any]:
     """The panel 100 mm thick on a coarse mesh, as a part comes from a project."""
     x = np.concatenate((np.linspace(0.0, 400.0, 9), (440.0, 470.0, 500.0)))
-    nodes, cells = _slab(
+    nodes, cells = slab(
         x, np.linspace(0.0, 500.0, 11), np.asarray((0.0, 50.0, 100.0)), solid=_corner
     )
     began = time.perf_counter()
     broken = break_part(
-        _mesh(nodes, cells, {k: v for k, v in PANEL_FACES.items() if k != "back"}),
+        mesh_of(nodes, cells, {k: v for k, v in PANEL_FACES.items() if k != "back"}),
         PANEL_MATERIAL,
-        dirichlet_bcs=[_held("foot")],
+        dirichlet_bcs=[held("foot")],
         traction_bcs=[PUSH],
         max_nodes=max_nodes,
     )
@@ -382,17 +383,17 @@ def _beam(length: float, size: float) -> tuple[CrackingBody3D, float]:
     Returns the body, one element thick, and what makes its load that of 70 mm.
     """
     half = max(3.0 * length, 8.0)
-    x = _spaced((-140.0, 140.0), (-half, half), size, 14.0)
-    x = _through(x, -125.0, 125.0, -2.0, 2.0, 0.0, -3.0, 3.0)
-    y = _spaced((0.0, 70.0), (35.0 - 2.0 * size, 70.0), size, 8.0)
-    y = _through(y, 35.0)
-    nodes, cells = _slab(
+    x = spaced((-140.0, 140.0), (-half, half), size, 14.0)
+    x = through(x, -125.0, 125.0, -2.0, 2.0, 0.0, -3.0, 3.0)
+    y = spaced((0.0, 70.0), (35.0 - 2.0 * size, 70.0), size, 8.0)
+    y = through(y, 35.0)
+    nodes, cells = slab(
         x,
         y,
         np.asarray((0.0, size)),
         solid=lambda x, y: (np.abs(x) > 2.0) | (y > 35.0),
     )
-    mesh = _mesh(
+    mesh = mesh_of(
         nodes,
         cells,
         {
@@ -416,7 +417,7 @@ def _beam(length: float, size: float) -> tuple[CrackingBody3D, float]:
     body = CrackingBody3D(
         mesh,
         law,
-        dirichlet_bcs=[_held("back", "z")],
+        dirichlet_bcs=[held("back", "z")],
         traction_bcs=[
             TractionBC3D("press", ("pressed",), (0.0, -1.0 / (6.0 * size), 0.0))
         ],
@@ -453,8 +454,12 @@ def beam(quick: bool) -> dict[str, Any]:
 
 
 def cracked_strip(quick: bool) -> dict[str, Any]:
-    """A pulled glass strip with a crack in its edge, beside the formula of handbooks."""
-    depth, height, thickness = 5.0, 20.0, 4.0
+    """A pulled glass strip with a crack in its edge, beside the formula of handbooks.
+
+    That is for ends that are free to turn, so the strip is pulled at both and held at a
+    small place.
+    """
+    depth, height, thickness = 5.0, 20.0, 2.0
     glass = BrittleMaterial(70_000.0, 0.22, 0.01, model=CrackModel.AT1)
     a = depth / height
     # Tada, Paris and Irwin, The Stress Analysis of Cracks Handbook, plane strain.
@@ -465,17 +470,24 @@ def cracked_strip(quick: bool) -> dict[str, Any]:
         / (1 - glass.poisson_ratio**2)
     )
     by_hand = toughness / (shape * math.sqrt(math.pi * depth))
+    strip = make_brick_tet4_mesh(60.0, thickness, height, 30, 1, 10)
+    middles = np.asarray(strip.nodes)[np.asarray(strip.surface_triangles)].mean(axis=1)
+    tags = dict(strip.semantic_face_tags)
+    tags["anchor"] = tuple(i for i in tags["z_min"] if middles[i, 0] < 2.1)
+    strip = replace(strip, semantic_face_tags=tags)
     rows = []
-    for max_nodes in (6_000,) if quick else (6_000, 12_000):
+    for max_nodes in (6_000,) if quick else (6_000, 12_000, 24_000):
         broken = break_part(
-            make_brick_tet4_mesh(60.0, thickness, height, 15, 1, 5),
+            strip,
             glass,
             dirichlet_bcs=[
-                _held("x_min", "x"),
                 DirichletBC3D("sides", ("y_min", "y_max"), ("y",), (0.0,)),
-                _held("z_min", "z"),
+                held("anchor", "xz"),
             ],
-            traction_bcs=[TractionBC3D("pull", ("x_max",), (1.0, 0.0, 0.0))],
+            traction_bcs=[
+                TractionBC3D("right", ("x_max",), (1.0, 0.0, 0.0)),
+                TractionBC3D("left", ("x_min",), (-1.0, 0.0, 0.0)),
+            ],
             crack=FlatCrack((30.0, 0.5 * thickness, height), (1.0, 0.0, 0.0), depth),
             max_nodes=max_nodes,
             config=CrackGrowthConfig(follow_until=0.9),

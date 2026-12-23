@@ -173,7 +173,8 @@ def _monolithic(
     age = 0
     failure: str | None = None
     for turn in range(1, max_turns + 1):
-        size = body.node_energy + drive * opening
+        resists = body.toughness_left * body.node_energy
+        size = resists + drive * opening
         stuck = (
             ((d <= floor) & (g[n:] > 0.0)) | ((d >= 1.0) & (g[n:] < 0.0)) | body.intact
         )
@@ -201,8 +202,8 @@ def _monolithic(
                 break
             curvature = np.maximum(
                 drive * opening * body.law.degradation(d)[2]
-                + body.node_energy * body.law.surface(d)[2],
-                1.0e-3 * body.node_energy,
+                + resists * body.law.surface(d)[2],
+                1.0e-3 * resists,
             )
             steps.clear()
             changes.clear()

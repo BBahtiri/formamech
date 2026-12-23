@@ -16,6 +16,11 @@ from piginot.harness.domains.part_breaking import (
     TENSION_SPLIT,
     break_the_part,
 )
+from piginot.harness.domains.part_fatigue import (
+    FATIGUE_LIFE,
+    FATIGUE_LIFE_PROPERTIES,
+    wear_out_the_part,
+)
 from piginot.harness.domains.part_inputs import (
     ONLY_WITH_KEY,
     PART_MATERIAL_PROPERTIES,
@@ -979,7 +984,8 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
                 "finer ahead of it. Without it: pulls a small brick in even steps, stops "
                 "at the first one that does not settle, keeps those solved before it, and "
                 "can go on from them with resume_from. Cracks never heal, and compression "
-                "does not open any."
+                "does not open any. Rubber parts (large_strains) are followed at large "
+                "strains from a cut that they have, until it tears on."
             ),
             input_schema=fracture_arguments.schema,
             output_schema=NONLINEAR_SOLVE_OUTPUT,
@@ -992,6 +998,8 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
                 "breaking-load",
                 "brittle",
                 "concrete",
+                "rubber",
+                "tearing",
                 "3d",
             ),
         ),
@@ -999,10 +1007,52 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
     )
 
 
+def _register_fatigue_life(reg: CapabilityRegistry) -> None:
+    reg.register(
+        CapabilitySpec(
+            name=FATIGUE_LIFE,
+            domain=CapabilityDomain.MULTIPHYSICS,
+            summary=(
+                "Load your part again and again: how many cycles until a crack starts, and "
+                "until the part breaks."
+            ),
+            description=(
+                "Repeats the loads of the part's setup. The S-N curve of the material says "
+                "when a crack starts at the most stressed place, its crack growth law how "
+                "fast that grows, and a phase-field solve follows it through the part until "
+                "that breaks. Start from a crack instead with with_crack, such as the "
+                "largest flaw that an inspection may miss. Fatigue data of steel, aluminium "
+                "and titanium is estimated from the brief's material where it is not given."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": dict(FATIGUE_LIFE_PROPERTIES),
+                "required": ["workspace_dir"],
+                "additionalProperties": False,
+            },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=1,
+            tags=(
+                "fatigue",
+                "crack-growth",
+                "life",
+                "paris",
+                "s-n",
+                "phase-field",
+                "damage-tolerance",
+                "3d",
+            ),
+        ),
+        wear_out_the_part,
+    )
+
+
 def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all fem_multiphysics capabilities into ``reg``."""
     _register_fem_and_multiphysics_capabilities(reg)
     _register_v4_physics_capabilities(reg)
+    _register_fatigue_life(reg)
 
 
 __all__ = ("register_capabilities",)
