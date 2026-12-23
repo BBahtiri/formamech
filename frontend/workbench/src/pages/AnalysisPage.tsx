@@ -3,20 +3,22 @@ import { Link, useSearchParams } from "react-router-dom";
 import { BriefNotice } from "../components/BriefNotice";
 import { MeshPanel } from "../components/MeshPanel";
 import { CapabilityRunner } from "../components/CapabilityRunner";
+import { FractureResult } from "../components/FractureResult";
 import { JobCard } from "../components/JobCard";
+import { RESUME } from "../lib/convergence";
 import { SelfHeatingResult } from "../components/SelfHeatingResult";
 import { ResultView } from "./ResultView";
 import { Card, CostChip, EmptyState, EpistemicBanner, Spinner, Stat } from "../kit";
 import type { Envelope } from "../api/types";
 import { formatNumber } from "../lib/run";
 import { capabilityLabel } from "../lib/labels";
+import type { FormPatch } from "../lib/robotSelection";
 import { Utilisation } from "../components/Utilisation";
 import { useCapabilities, useCapability, useProject } from "../lib/queries";
 
 const title = (name: string) => capabilityLabel(name);
 
-// Starting values that converge. The schema defaults suit some analyses but not these: the
-// pneumatic actuator at its default pressure and a single load step does not converge.
+// Starting values that converge, shown in the form where the schema names no default.
 const PRESETS: Record<string, Record<string, unknown>> = {
   "fem.solve_follower_pressure_3d": { pressure_mpa: 0.02, load_steps: 4 },
 };
@@ -53,31 +55,22 @@ export function SolveSummary({ env }: { env: Envelope }) {
   );
 }
 
-/** Tells the user when a solver stopped without a solution; the job itself still "completes". */
-export function ConvergenceNotice({ env }: { env: Envelope }) {
-  const r = env.result as { converged?: boolean; reason?: string } | null;
-  if (!env.ok || !r || r.converged !== false) return null;
-  return (
-    <div className="banner" role="alert">
-      <strong>The solver did not converge, so there is no solution to show.</strong>
-      {r.reason ? ` ${r.reason}.` : ""} Try a smaller load, more load steps or a coarser mesh.
-    </div>
-  );
-}
-
 function Runner({ name, prefill }: { name: string; prefill?: Record<string, unknown> }) {
   const { data: cap } = useCapability(name);
   const project = useProject().data;
   const details = (e: Envelope) => (
     <>
-      <ConvergenceNotice env={e} />
       <SolveSummary env={e} />
       <Utilisation env={e} project={project} />
       <SelfHeatingResult env={e} />
+      <FractureResult env={e} />
     </>
   );
   const [jobId, setJobId] = useState<string | null>(null);
   const [env, setEnv] = useState<Envelope | null>(null);
+  // What a run started again from its result changed, so the form shows what is running.
+  const [change, setChange] = useState<FormPatch | null>(null);
+  const patches = useMemo(() => [change], [change]);
   if (!cap) return <Spinner />;
   return (
     <div className="stack">
@@ -90,6 +83,7 @@ function Runner({ name, prefill }: { name: string; prefill?: Record<string, unkn
         key={`${cap.name}:${JSON.stringify(prefill ?? {})}`}
         cap={cap}
         initial={{ ...PRESETS[cap.name], ...prefill }}
+        patches={patches}
         onJob={(j) => {
           setEnv(null);
           setJobId(j.id);
@@ -99,7 +93,18 @@ function Runner({ name, prefill }: { name: string; prefill?: Record<string, unkn
           setEnv(e);
         }}
       />
-      {jobId ? <JobCard jobId={jobId} renderResult={details} /> : null}
+      {jobId ? (
+        <JobCard
+          jobId={jobId}
+          renderResult={details}
+          onRetry={(job, { [RESUME]: _resumed, ...changed }) => {
+            // The form describes the problem. The file a run goes on from fits only that problem, so
+            // left in the form it would have the next, edited run refused.
+            setChange((last) => ({ version: (last?.version ?? 0) + 1, apply: (form) => ({ ...form, ...changed }) }));
+            setJobId(job.id);
+          }}
+        />
+      ) : null}
       {env ? <ResultView env={env}>{details(env)}</ResultView> : null}
       <EpistemicBanner>{cap.epistemic_scope}</EpistemicBanner>
     </div>

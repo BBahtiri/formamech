@@ -488,7 +488,7 @@ env = harness.invoke("cad.generate_sample_3d", {"template": "box", "mesh_size_mm
 assert env.ok
 ```
 
-Every invocation returns a fail-closed `HarnessEnvelope` (`ok`, `error_code`, `recovery_hint`, `allowed_next_actions`, `receipt_sha256`) logged to a tamper-evident SHA-256 hash-chained `ledger.jsonl`.
+Every invocation returns a fail-closed `HarnessEnvelope` (`ok`, `error_code`, `recovery_hint`, `allowed_next_actions`, `receipt_sha256`) logged to a tamper-evident SHA-256 hash-chained `ledger.jsonl`. A nonlinear solve that did not converge carries an `error_code`, how far it got and the arguments to try next ([Did the solve converge?](docs/convergence.md)).
 
 ---
 

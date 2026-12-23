@@ -32,6 +32,11 @@ from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
 from scipy.sparse.linalg import eigsh  # type: ignore[import-untyped]
 
 from piginot.contracts import MaterialSpec
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.contracts.state_machine import (
     StateMachineSpec,
     StateSnapshot,
@@ -430,6 +435,9 @@ class RiksContinuationResult:
     displacement_history: FloatArray  # (S+1, n_free)
     load_factor_history: FloatArray  # (S+1,)
     wall_time_s: float
+    # Counted along the path (accepted steps over ``max_steps``), because the load itself
+    # goes up and down.
+    convergence: ConvergenceReport | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -443,6 +451,9 @@ class RiksContinuationResult:
             ),
             "load_factors": [float(v) for v in self.load_factor_history],
             "wall_time_s": float(self.wall_time_s),
+            "convergence": (
+                None if self.convergence is None else self.convergence.document()
+            ),
         }
 
 
@@ -505,8 +516,11 @@ def solve_riks_continuation(
     accepted = 0
     consecutive_cutbacks = 0
     max_cutbacks = 8
+    trace = ConvergenceRecorder("riks-arc-length-3d")
 
     while accepted < cfg.max_steps:
+        if consecutive_cutbacks == 0:
+            trace.start((accepted + 1) / cfg.max_steps)
         _, k_t0 = internal_force_and_tangent(u)
         # Tangent predictor du_t = K_t^{-1} f_ref
         try:
@@ -536,6 +550,8 @@ def solve_riks_continuation(
         converged_step = False
         res_norm = float("inf")
         iters_used = 0
+        # Set where the loop gives up; still None when the iterations ran out.
+        failure: str | None = None
 
         for it in range(1, cfg.max_newton_iters + 1):
             iters_used = it
@@ -543,13 +559,16 @@ def solve_riks_continuation(
             lam_try = lam + dlam
             try:
                 f_int, k_t = internal_force_and_tangent(u_try)
-            except _InadmissibleDeformationError:
+            except _InadmissibleDeformationError as exc:
+                failure = str(exc)
                 break
             r_vec = lam_try * f_vec - f_int
             if not np.all(np.isfinite(r_vec)):
+                failure = "non-finite residual"
                 break
             res_denom = max(abs(lam_try) * f_norm, f_norm, 1.0e-15)
             res_norm = float(np.linalg.norm(r_vec)) / res_denom
+            trace.residual(res_norm, cfg.tolerance)
             if res_norm <= cfg.tolerance:
                 converged_step = True
                 break
@@ -559,6 +578,7 @@ def solve_riks_continuation(
                 du_r = sol_rf[:, 0]
                 du_f = sol_rf[:, 1]
             except np.linalg.LinAlgError:
+                failure = "singular tangent"
                 break
 
             # Crisfield spherical quadratic: a * ddlam^2 + b * ddlam + c = 0
@@ -594,7 +614,13 @@ def solve_riks_continuation(
             ds_next = max(0.5 * ds, cfg.min_arc_length)
             if consecutive_cutbacks <= max_cutbacks and ds_next < ds - 1.0e-12:
                 ds = ds_next
+                trace.cutback()
                 continue
+            trace.stop(
+                StopCause.MAX_ITER if failure is None else StopCause.DIVERGED,
+                f"arc-length step {accepted + 1} did not converge with an arc length of "
+                f"{ds:.3g}" + ("" if failure is None else f": {failure}"),
+            )
             RIKS_SOLVER_MACHINE.require_transition(state, RiksSolverState.STALLED)
             state = RiksSolverState.STALLED
             history.append(RIKS_SOLVER_MACHINE.snapshot(state))
@@ -602,6 +628,7 @@ def solve_riks_continuation(
 
         consecutive_cutbacks = 0
         accepted += 1
+        trace.accept()
         u = np.asarray(u + du, dtype=np.float64)
         lam = lam + dlam
         du_prev = np.asarray(du, dtype=np.float64).copy()
@@ -648,6 +675,7 @@ def solve_riks_continuation(
         displacement_history=np.vstack(u_hist),
         load_factor_history=lam_arr,
         wall_time_s=time.perf_counter() - t0,
+        convergence=trace.report(returns_last_solved_state=True),
     )
 
 

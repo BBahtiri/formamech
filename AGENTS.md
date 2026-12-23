@@ -43,6 +43,7 @@ assert env.ok
    For a chain of steps, call `discover.check_plan` with `{"steps": [{"capability": ..., "arguments": {...}}, ...]}`: it checks each step's inputs against the project and the earlier steps, and the FEM solves against the budget, without running anything.
 4. Execute via `invoke_capability`; inspect `ok`, `receipt_sha256`, `artifact_paths`, and `allowed_next_actions`. A numeric argument takes a number in the unit its name ends in (`load_n` in N), or a quantity `{"value": 2.5, "unit": "kN"}` that the harness converts; `discover.describe` lists every argument's unit under `units`, and a quantity of the wrong dimension is refused with `UNIT_MISMATCH` before anything runs.
 5. On `ok=False`, read `error_code` and `recovery_hint` — never blindly retry identical invalid inputs.
+6. `ok=True` with an `error_code` is a nonlinear solve that ran but did not converge. Never report its numbers as a solution. Read `result.convergence` (status, reason, `last_converged_load_factor`) and call again with `suggested_arguments`; with `LOAD_PATH_INCOMPLETE` the result holds only up to that load factor ([docs/convergence.md](docs/convergence.md)).
 
 ## 3. Non-Negotiable Engineering & Repository Invariants
 - **ASME V&V 10 Epistemic Discipline:** Numerical verification (`ClaimLevel <= HOLDOUT_VERIFIED`) proves discrete agreement with converged FEM only — never claim physical experimental validation unless `validate.experimental_vv10` passes blind physical coupon holdouts (`ExperimentalValidationTier`).

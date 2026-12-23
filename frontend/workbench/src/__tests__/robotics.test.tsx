@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SafetyExplorer, safetyArguments } from "../components/SafetyExplorer";
 import { SOFT_ROBOT_PHYSICS, SoftRobotCards } from "../components/SoftRobotCards";
-import { AnalysisPage, ConvergenceNotice, SolveSummary } from "../pages/AnalysisPage";
+import { AnalysisPage, SolveSummary } from "../pages/AnalysisPage";
 import { type ClosedLoop, parseNumber, summarize, timeAxis } from "../lib/robotics";
 import type { CapabilityDoc, Envelope } from "../api/types";
 
@@ -171,20 +171,6 @@ describe("SoftRobotCards", () => {
     const links = screen.getAllByRole("link", { name: "Open in Analysis" });
     expect(links).toHaveLength(SOFT_ROBOT_PHYSICS.length);
     expect(links[0]).toHaveAttribute("href", `/p/analysis?physics=${encodeURIComponent(SOFT_ROBOT_PHYSICS[0].capability)}`);
-  });
-});
-
-describe("ConvergenceNotice", () => {
-  it("warns when a solver finished without a solution", () => {
-    wrap(<ConvergenceNotice env={envelope({ converged: false, reason: "Newton did not converge at step 1" })} />);
-    expect(screen.getByRole("alert")).toHaveTextContent("did not converge");
-    expect(screen.getByRole("alert")).toHaveTextContent("Newton did not converge at step 1");
-  });
-
-  it("stays quiet when it converged or the field is absent", () => {
-    wrap(<ConvergenceNotice env={envelope({ converged: true })} />);
-    wrap(<ConvergenceNotice env={envelope({ something: 1 })} />);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 

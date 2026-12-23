@@ -1,10 +1,10 @@
 import { Link } from "react-router-dom";
-import type { JobState } from "../api/types";
+import type { Job } from "../api/types";
 import { EmptyState, StatusBadge, type Tone } from "../kit";
 import { capabilityLabel, formatDuration, formatTime } from "../lib/labels";
 import { useCapabilities, useJobs, usePages } from "../lib/queries";
 
-export function jobTone(state: JobState): Tone {
+function jobTone(state: Job["state"]): Tone {
   switch (state) {
     case "SUCCEEDED":
       return "ok";
@@ -17,6 +17,14 @@ export function jobTone(state: JobState): Tone {
     default:
       return "neutral";
   }
+}
+
+/** The state of a job in one badge. A solve that ran to its end without a solution did not succeed. */
+export function JobBadge({ job }: { job: Job }) {
+  if (job.state === "SUCCEEDED" && job.error_code) {
+    return <StatusBadge tone="fallback">{job.error_code === "LOAD_PATH_INCOMPLETE" ? "solved in part" : "did not converge"}</StatusBadge>;
+  }
+  return <StatusBadge tone={jobTone(job.state)}>{job.state.toLowerCase()}</StatusBadge>;
 }
 
 export function Jobs() {
@@ -54,7 +62,7 @@ export function Jobs() {
                   <div className="muted mono job-cap">{j.capability}</div>
                 </td>
                 <td>
-                  <StatusBadge tone={jobTone(j.state)}>{j.state.toLowerCase()}</StatusBadge>
+                  <JobBadge job={j} />
                 </td>
                 <td className="muted mono">{formatTime(j.started_at ?? j.created_at)}</td>
                 <td className="muted mono">{formatDuration(j.started_at, j.finished_at)}</td>

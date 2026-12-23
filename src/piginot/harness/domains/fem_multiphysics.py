@@ -8,8 +8,11 @@ from typing import Any
 import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT, RESUME_STATE_KEY
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
+
+_RESUME_FROM = "resume_from"
 
 
 def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None:
@@ -166,7 +169,12 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                         "minimum": 0.0,
                         "maximum": 0.49,
                     },
-                    "load_steps": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "load_steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 2,
+                    },
                     "linear_solver": {
                         "type": "string",
                         "enum": [
@@ -183,6 +191,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("fem", "3d", "hyperelastic", "snap", "pann"),
@@ -211,6 +220,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
         ctx.set_receipt(traj.steps[-1].state_blake2b if traj.steps else "")
         return {
             **doc,
+            "converged": traj.converged,
             "all_converged": summary.all_converged,
             "total_dissipation": summary.total_dissipation,
         }
@@ -236,6 +246,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=3,
             tags=("plasticity", "3d", "stateful"),
@@ -322,18 +333,25 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 closure_tolerance=float(args.get("closure_tolerance", 0.10))
             ),
         )
-        res_dir = ws.results_dir
-        res_dir.mkdir(parents=True, exist_ok=True)
-        npz_path = res_dir / "latest_self_heating_3d.npz"
-        np.savez(
-            npz_path,
-            nodal_temperature_rise_k=res.nodal_temperature_k
-            - thermal.initial_temperature_k,
-            nodal_temperature_k=res.nodal_temperature_k,
-            nodal_cycle_dissipation_mj_per_mm3=res.nodal_cycle_dissipation_mj_per_mm3,
-            nodal_displacement=res.nodal_displacement,
-        )
-        ctx.record_artifact(npz_path)
+        # As for a static solve: fields are written for the whole load history or not at
+        # all, so the last complete result stays in place.
+        fields_npz: str | None = None
+        if res.converged:
+            res_dir = ws.results_dir
+            res_dir.mkdir(parents=True, exist_ok=True)
+            npz_path = res_dir / "latest_self_heating_3d.npz"
+            np.savez(
+                npz_path,
+                nodal_temperature_rise_k=res.nodal_temperature_k
+                - thermal.initial_temperature_k,
+                nodal_temperature_k=res.nodal_temperature_k,
+                nodal_cycle_dissipation_mj_per_mm3=(
+                    res.nodal_cycle_dissipation_mj_per_mm3
+                ),
+                nodal_displacement=res.nodal_displacement,
+            )
+            ctx.record_artifact(npz_path)
+            fields_npz = ctx.relative_path(npz_path)
         doc = dict(res.document())
         ctx.set_receipt(str(doc["result_sha256"]))
         warnings: list[str] = []
@@ -350,12 +368,10 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
             warnings.append("A step reported negative dissipation.")
         if audit.cycle_work_ok is False:
             warnings.append("The net work over the closed cycle is negative.")
-        doc["fields_npz"] = ctx.relative_path(npz_path)
+        doc["fields_npz"] = fields_npz
         doc["warnings"] = warnings
-        if not res.converged:
-            doc["reason"] = (
-                "a load step did not converge; reduce peak_strain or add steps"
-            )
+        if res.convergence is not None and not res.converged:
+            doc["reason"] = res.convergence.reason
         return doc
 
     reg.register(
@@ -485,6 +501,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=2,
             tags=(
@@ -569,9 +586,13 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 TemperatureBC3D("cold", tuple(bbox["x_min"]), t_cold),
                 TemperatureBC3D("hot", tuple(bbox["x_max"]), t_hot),
             ),
+            load_steps=int(args.get("load_steps", 2)),
         )
+        doc = res.document()
         return {
             "converged": res.converged,
+            "reason": doc["reason"],
+            "convergence": doc["convergence"],
             "min_temp_k": float(np.min(res.nodal_temperature_k)),
             "max_temp_k": float(np.max(res.nodal_temperature_k)),
             "max_displacement_mm": float(
@@ -604,9 +625,16 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                     "cold_temp_k": {"type": "number", "minimum": 1.0},
                     "hot_temp_k": {"type": "number", "minimum": 1.0},
                     "thermal_expansion_per_k": {"type": "number", "minimum": 0.0},
+                    "load_steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 2,
+                    },
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("thermo-mechanical", "heat", "3d"),
@@ -1104,6 +1132,9 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
         from piginot.geometry.mesh3d import make_brick_tet4_mesh
         from piginot.stateful.fatigue_fracture import (
             PhaseFieldConfig,
+            load_phase_field_state,
+            phase_field_problem_sha256,
+            save_phase_field_state,
             solve_phase_field_fracture,
         )
 
@@ -1126,23 +1157,55 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
             ),
             length_scale_lc_mm=float(args.get("length_scale_lc_mm", 2.0)),
             load_steps=int(args.get("load_steps", 6)),
+            staggered_iters=int(args.get("staggered_iters", 400)),
         )
+        bcs = (
+            DirichletBC3D("x0", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
+            DirichletBC3D("x1", ("x_max",), ("x",), (u_end,)),
+        )
+        problem = phase_field_problem_sha256(mesh, bcs, cfg)
+        earlier = None
+        if args.get(_RESUME_FROM):
+            state_in = ctx.resolve_path(str(args[_RESUME_FROM]))
+            ctx.record_input(state_in)
+            earlier = load_phase_field_state(state_in, problem_sha256=problem)
         res = solve_phase_field_fracture(
-            mesh,
-            dirichlet_bcs=(
-                DirichletBC3D("x0", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
-                DirichletBC3D("x1", ("x_max",), ("x",), (u_end,)),
-            ),
-            config=cfg,
+            mesh, dirichlet_bcs=bcs, config=cfg, resume_from=earlier
         )
-        return res.document()
+        # The state holds solved steps only, so it is worth keeping whether or not the
+        # solve got to the end: it is what a stopped run goes on from.
+        state_file: str | None = None
+        if res.load_factors:
+            folder = ctx.resolve_path(str(args.get("output_dir", "phase_field_3d")))
+            state_out = folder / f"state-{problem[:12]}.npz"
+            save_phase_field_state(state_out, res, problem_sha256=problem)
+            ctx.record_artifact(state_out)
+            state_file = ctx.relative_path(state_out)
+        return {
+            **res.document(),
+            "resumed_from_load_factor": (
+                None
+                if earlier is None or not earlier.load_factors
+                else earlier.load_factors[-1]
+            ),
+            RESUME_STATE_KEY: state_file,
+            "curve": {
+                "displacement_mm": [u_end * f for f in res.load_factors],
+                "reaction_force_n": list(res.reaction_force_history_n),
+                "max_damage": list(res.max_damage_history),
+            },
+        }
 
     reg.register(
         CapabilitySpec(
             name="multiphysics.solve_phase_field_fracture_3d",
             domain=CapabilityDomain.MULTIPHYSICS,
             summary="Solve staggered AT2 brittle phase-field fracture with spectral tension split.",
-            description="Guarantees d_dot >= 0 irreversibility and zero damage under compression.",
+            description=(
+                "Guarantees d_dot >= 0 irreversibility and zero damage under compression. "
+                "Stops at the first load step that does not settle, keeps the steps solved "
+                "before it, and can go on from them with resume_from."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1164,10 +1227,33 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
                         "minimum": 1.0e-6,
                     },
                     "length_scale_lc_mm": {"type": "number", "minimum": 1.0e-3},
-                    "load_steps": {"type": "integer", "minimum": 1, "maximum": 40},
+                    "load_steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200,
+                        "default": 6,
+                    },
+                    "staggered_iters": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 5000,
+                        "default": 400,
+                        "description": (
+                            "Most passes between displacement and damage in one load step."
+                        ),
+                    },
+                    _RESUME_FROM: {
+                        "type": "string",
+                        "description": (
+                            "The resume_state file of an earlier run of the same part, "
+                            "loads and material. Its solved steps are kept."
+                        ),
+                    },
+                    "output_dir": {"type": "string", "default": "phase_field_3d"},
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("fracture", "phase-field", "at2", "damage", "3d"),

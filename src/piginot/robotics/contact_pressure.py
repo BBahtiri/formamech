@@ -666,7 +666,7 @@ def contact_curve(
                 dirichlet_bcs=held,
                 indenter=indenter,
                 load_steps=steps,
-                max_al_iterations=3,
+                max_al_iterations=20,
                 penetration_tol_mm=max(2.0e-3, 0.01 * float(depth_mm)),
                 # Residual in N: a ten-thousandth of a newton, far below the forces read here.
                 solver_tolerance=1.0e-4,

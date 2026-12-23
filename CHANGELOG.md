@@ -6,6 +6,22 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (did the solve converge?)
+
+- **Every nonlinear 3D solver says how it ended.** New contract `piginot.contracts.ConvergenceReport`: solved or not, what stopped it, the part of the load up to which every step was solved, and the residual at every iteration over its tolerance. 18 solvers carry it on their result, and tests drive each of them out of iterations and into divergence ([Did the solve converge?](docs/convergence.md)).
+- **A solve without a solution has an error code.** `NONLINEAR_MAX_ITER`, `NONLINEAR_DIVERGED` or `LOAD_PATH_INCOMPLETE` on the envelope and in the ledger, with `suggested_arguments` for the next call. `ok` stays true, because the call ran; the CLI exits with 3, and the run no longer counts as evidence, for example for a step of a robot's status. A nonlinear capability that returns no report is marked `CONVERGENCE_NOT_REPORTED`.
+- **A fracture run goes on where it stopped.** `multiphysics.solve_phase_field_fracture_3d` saves its solved steps and takes `resume_from`; the result is the same as from a run that never stopped. It also returns the curve of force and damage against displacement.
+- **Workbench.** A stopped solve shows the reason, how much of the load was solved and the residual history, with unsolved load steps greyed out, and one button runs it again with the suggested change. Jobs, the ledger and the provenance graph mark it, where a job used to say *succeeded*. The fracture analysis shows its force and damage curves.
+- `PROBLEM_TOO_LARGE` replaces the general resource error where a mesh has more unknowns than the session allows.
+
+### Fixed (solves that stopped without saying so)
+
+- **Phase-field fracture went on after a load step that had not settled**, and reported the damage as if it had. It now stops there and returns the steps it solved.
+- **Contact by augmented Lagrange accepted a penetration above its own tolerance** once its passes ran out. It now runs up to 20 passes and otherwise says that it did not converge.
+- **The electro-thermal, Cosserat rod, tendon and contact solvers crashed on an overload** (a folded element, a residual that is not a number). They now report that they diverged.
+- **The tactile probe and the soft arm's shape model used a shape that had not converged.** They now refuse.
+- `fem.solve_follower_pressure_3d` did not converge on its own default problem with the default 2 load steps; the default is now 4.
+
 ### Changed (one JSON-LD domain for the dossier, the passport and the lineage)
 
 - **The PLM dossier's JSON-LD terms move to `https://formamech.dev/schemas/plm/v1#`** (was `https://formamech.org/schema/plm/v1#`), the domain the Credibility Passport and the file lineage already use, so a tool that loads all three sees one publisher. The domain now lives in one place, `piginot.contracts.jsonld`.

@@ -32,6 +32,8 @@ JOB_SCHEMA: Final = "formamech.workbench-job-v2"
 STATES: Final = ("PENDING", "RUNNING", "SUCCEEDED", "REFUSED", "FAILED", "CANCELLED")
 TERMINAL: Final = frozenset({"SUCCEEDED", "REFUSED", "FAILED", "CANCELLED"})
 _MAX_LOG_TAIL: Final = 64 * 1024
+# Exit code of `agent invoke` for a solve that ran but did not converge.
+_NOT_CONVERGED: Final = 3
 
 
 def _utc_now() -> str:
@@ -188,6 +190,7 @@ class JobStore:
             "finished_at": None,
             "exit_code": None,
             "error": None,
+            "error_code": None,
             "ok": None,
         }
         self._write(job)
@@ -234,8 +237,15 @@ class JobStore:
             new_offset = handle.tell()
         return {"text": data.decode("utf-8", errors="replace"), "offset": new_offset}
 
+    def arguments(self, job_id: str) -> dict[str, Any] | None:
+        """What the job was submitted with."""
+        return self._document(job_id, "args.json")
+
     def result(self, job_id: str) -> dict[str, Any] | None:
-        path = self._dir(job_id) / "result.json"
+        return self._document(job_id, "result.json")
+
+    def _document(self, job_id: str, name: str) -> dict[str, Any] | None:
+        path = self._dir(job_id) / name
         if not path.is_file():
             return None
         try:
@@ -324,9 +334,16 @@ class JobStore:
         elif code == 0:
             job["state"] = "SUCCEEDED"
             job["ok"] = True
+        elif code == _NOT_CONVERGED and result is not None and result.get("ok") is True:
+            # It ran to its end and has a result to look at, which is not a solution.
+            job["state"] = "SUCCEEDED"
+            job["ok"] = True
+            job["error_code"] = str(result.get("error_code"))
+            job["error"] = str(result.get("error_message") or job["error_code"])
         elif result is not None and result.get("ok") is False:
             job["state"] = "REFUSED"
             job["ok"] = False
+            job["error_code"] = result.get("error_code")
             job["error"] = str(result.get("error_message") or result.get("error_code"))
         else:
             job["state"] = "FAILED"

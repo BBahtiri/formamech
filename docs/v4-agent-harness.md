@@ -40,6 +40,10 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   session lock, linking to the last entry, whoever wrote it. `verify-ledger`, `session_status` and
   `governance.verify_session_ledger` list the lines where an older FormaMech
   started a new chain for a new session (`chain_restarts`).
+* **Unsolved is said out loud:** a nonlinear solve that did not converge keeps
+  `ok` true and gets an `error_code`, a report of its residuals and how far it came,
+  and `suggested_arguments` for the next call
+  ([Did the solve converge?](convergence.md)).
 * **Units at the boundary:** every numeric argument has a unit, read from the
   suffix of its name (`_mm`, `_mpa`, `_n`, `_s`, `_kg`, `_hz`, `_deg`,
   `_g_per_cm3`, `_n_per_mm` and the others in `piginot.harness.units`) or from the

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
@@ -57,7 +58,7 @@ def _register_v6_robotics_capabilities(reg: CapabilityRegistry) -> None:
                     pressure_mpa=float(args.get("pressure_mpa", 0.02)),
                 ),
             ),
-            load_steps=int(args.get("load_steps", 2)),
+            load_steps=int(args.get("load_steps", 4)),
         )
         return res.summary_document()
 
@@ -83,10 +84,16 @@ def _register_v6_robotics_capabilities(reg: CapabilityRegistry) -> None:
                         "maximum": 0.49,
                     },
                     "pressure_mpa": {"type": "number"},
-                    "load_steps": {"type": "integer", "minimum": 1, "maximum": 10},
+                    "load_steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 4,
+                    },
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("robotics", "follower-pressure", "soft-robotics", "3d", "v6"),
@@ -144,6 +151,7 @@ def _register_v6_robotics_capabilities(reg: CapabilityRegistry) -> None:
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("robotics", "continuum", "tendon", "cosserat", "fbg", "v6"),
@@ -175,9 +183,13 @@ def _register_v6_robotics_capabilities(reg: CapabilityRegistry) -> None:
             shear_dy_mm=float(args.get("shear_dy_mm", 0.0)),
             indenter_radius_mm=float(args.get("indenter_radius_mm", 4.0)),
             indenter_kind=SdfPrimitiveKind(str(args.get("indenter_kind", "sphere"))),
-            load_steps=2,
+            load_steps=int(args.get("load_steps", 2)),
         )
         return {
+            "converged": True,  # a probe that did not converge raises
+            "convergence": (
+                None if sample.convergence is None else sample.convergence.document()
+            ),
             "case_id": sample.case_id,
             "wrench_6d": list(sample.wrench_6d),
             "max_slip_ratio": sample.max_slip_ratio,
@@ -216,9 +228,16 @@ def _register_v6_robotics_capabilities(reg: CapabilityRegistry) -> None:
                             "wedge_edge",
                         ],
                     },
+                    "load_steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 2,
+                    },
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("robotics", "tactile", "sdf-contact", "elastomer", "3d", "v6"),
@@ -329,6 +348,7 @@ def _register_v7_robotics_capabilities(reg: CapabilityRegistry) -> None:
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("robotics", "viscoelastic", "hysteresis", "mullins", "3d", "v7"),

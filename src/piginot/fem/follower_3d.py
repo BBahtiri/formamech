@@ -34,6 +34,11 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
 
 from piginot.contracts import MaterialSpec, canonical_json_bytes
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem._similitude import resolve_similitude_material
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -135,6 +140,7 @@ class FollowerPressure3DResult:
     total_newton_iterations: int
     wall_time_s: float
     reason: str = "converged"
+    convergence: ConvergenceReport | None = None
 
     @property
     def result_hash(self) -> str:
@@ -187,6 +193,8 @@ class FollowerPressure3DResult:
         }
         if include_hash:
             doc["result_hash"] = _sha256_doc(doc)
+            if self.convergence is not None:
+                doc["convergence"] = self.convergence.document()
         return doc
 
 
@@ -575,39 +583,53 @@ def solve_3d_follower_pressure(
     last_f_ext: FloatArray = np.zeros(n_dofs, dtype=np.float64)
     last_vols: Mapping[str, float] = {}
     last_pressures: Mapping[str, float] = {}
+    trace = ConvergenceRecorder("follower-pressure-3d")
+
+    def failed_result(
+        cause: StopCause, reason: str, *, min_det_f: float, residual_norm: float
+    ) -> FollowerPressure3DResult:
+        trace.stop(cause, reason)
+        return FollowerPressure3DResult(
+            request_id=request_id,
+            mesh_id=mesh.mesh_id,
+            converged=False,
+            nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
+            nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
+            quadrature_peak_von_mises_mpa=0.0,
+            reactions_n={},
+            cavity_volumes_mm3=last_vols,
+            effective_pressures_mpa={k: v / s_fac for k, v in last_pressures.items()},
+            total_strain_energy_n_mm=0.0,
+            min_det_f=min_det_f,
+            max_displacement_mm=0.0,
+            peak_von_mises_mpa=0.0,
+            final_residual_norm=residual_norm,
+            total_newton_iterations=total_newton,
+            wall_time_s=time.perf_counter() - t0,
+            reason=reason,
+            convergence=trace.report(),
+        )
 
     for step_idx in range(1, load_steps + 1):
         factor = float(step_idx) / float(load_steps)
+        trace.start(factor)
         step_fbcs = tuple(fbc.at_factor(factor) for fbc in fbcs_eff)
         f_dead = factor * f_dead_full
         for dof, val in target_dirichlet.items():
             u[dof] = factor * val
 
         step_conv = False
+        # Set where the loop gives up; still None when the iterations ran out.
+        failure: str | None = None
         for _ in range(max_newton_iterations):
             total_newton += 1
             f_int, k_int, p_np, f_np, energy, min_det = _assemble_internal(u)
             if min_det <= 1.0e-8:
-                return FollowerPressure3DResult(
-                    request_id=request_id,
-                    mesh_id=mesh.mesh_id,
-                    converged=False,
-                    nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                    nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                    quadrature_peak_von_mises_mpa=0.0,
-                    reactions_n={},
-                    cavity_volumes_mm3=last_vols,
-                    effective_pressures_mpa={
-                        k: v / s_fac for k, v in last_pressures.items()
-                    },
-                    total_strain_energy_n_mm=0.0,
+                return failed_result(
+                    StopCause.DIVERGED,
+                    "non-positive det(F) during 3D follower-pressure solve",
                     min_det_f=min_det,
-                    max_displacement_mm=0.0,
-                    peak_von_mises_mpa=0.0,
-                    final_residual_norm=float("inf"),
-                    total_newton_iterations=total_newton,
-                    wall_time_s=time.perf_counter() - t0,
-                    reason="non-positive det(F) during 3D follower-pressure solve",
+                    residual_norm=float("inf"),
                 )
             f_asm = assemble_follower_pressure_3d(mesh, step_fbcs, u)
             f_ext = f_dead + f_asm.external_force
@@ -624,6 +646,7 @@ def solve_3d_follower_pressure(
             last_f_ext = f_ext
             last_vols = f_asm.cavity_volumes_mm3
             last_pressures = f_asm.effective_pressures_mpa
+            trace.residual(res_norm, tol_eff)
             if res_norm <= tol_eff:
                 step_conv = True
                 break
@@ -635,26 +658,11 @@ def solve_3d_follower_pressure(
                 is_symmetric=False,
             )
             if not lin_rep.converged:
-                return FollowerPressure3DResult(
-                    request_id=request_id,
-                    mesh_id=mesh.mesh_id,
-                    converged=False,
-                    nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                    nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                    quadrature_peak_von_mises_mpa=0.0,
-                    reactions_n={},
-                    cavity_volumes_mm3=last_vols,
-                    effective_pressures_mpa={
-                        k: v / s_fac for k, v in last_pressures.items()
-                    },
-                    total_strain_energy_n_mm=0.0,
+                return failed_result(
+                    StopCause.DIVERGED,
+                    f"linear solve failed: {lin_rep.reason}",
                     min_det_f=last_min_det,
-                    max_displacement_mm=0.0,
-                    peak_von_mises_mpa=0.0,
-                    final_residual_norm=last_res / s_fac,
-                    total_newton_iterations=total_newton,
-                    wall_time_s=time.perf_counter() - t0,
-                    reason=f"linear solve failed: {lin_rep.reason}",
+                    residual_norm=last_res / s_fac,
                 )
 
             alpha = 1.0
@@ -687,34 +695,23 @@ def solve_3d_follower_pressure(
                             accepted = True
                             break
                 alpha *= 0.5
+            trace.change(alpha * float(np.linalg.norm(du_free)))
             if not accepted:
                 if best_u is not None:
                     u = best_u
                 else:
+                    failure = "line search found no step with det(F) > 0"
                     break
 
         if not step_conv:
-            return FollowerPressure3DResult(
-                request_id=request_id,
-                mesh_id=mesh.mesh_id,
-                converged=False,
-                nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                quadrature_peak_von_mises_mpa=0.0,
-                reactions_n={},
-                cavity_volumes_mm3=last_vols,
-                effective_pressures_mpa={
-                    k: v / s_fac for k, v in last_pressures.items()
-                },
-                total_strain_energy_n_mm=0.0,
+            return failed_result(
+                StopCause.MAX_ITER if failure is None else StopCause.DIVERGED,
+                f"Newton did not converge at step {step_idx} (res={last_res / s_fac:.3e})"
+                + ("" if failure is None else f": {failure}"),
                 min_det_f=last_min_det,
-                max_displacement_mm=0.0,
-                peak_von_mises_mpa=0.0,
-                final_residual_norm=last_res / s_fac,
-                total_newton_iterations=total_newton,
-                wall_time_s=time.perf_counter() - t0,
-                reason=f"Newton did not converge at step {step_idx} (res={last_res / s_fac:.3e})",
+                residual_norm=last_res / s_fac,
             )
+        trace.accept()
 
     u_nodal = u.reshape(n_nodes, 3)
     p_phys = last_p / s_fac
@@ -749,6 +746,7 @@ def solve_3d_follower_pressure(
         total_newton_iterations=total_newton,
         wall_time_s=time.perf_counter() - t0,
         reason="converged",
+        convergence=trace.report(),
     )
 
 

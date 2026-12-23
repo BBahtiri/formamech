@@ -24,6 +24,11 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csr_matrix, diags  # type: ignore[import-untyped]
 
 from piginot.contracts import MaterialSpec, Quantity, Unit, canonical_json_bytes
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem._similitude import resolve_similitude_material
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -265,6 +270,7 @@ class SdfContact3DResult:
     al_iterations: int
     wall_time_s: float
     reason: str = "converged"
+    convergence: ConvergenceReport | None = None
 
     def summary_document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
@@ -284,13 +290,19 @@ class SdfContact3DResult:
             "peak_von_mises_mpa": float(np.max(self.nodal_von_mises_mpa)),
             "quadrature_peak_von_mises_mpa": float(self.quadrature_peak_von_mises_mpa),
             "total_strain_energy_n_mm": float(self.total_strain_energy_n_mm),
-            "final_residual_norm": float(self.final_residual_norm),
+            "final_residual_norm": (
+                float(self.final_residual_norm)
+                if math.isfinite(self.final_residual_norm)
+                else None
+            ),
             "total_newton_iterations": self.total_newton_iterations,
             "al_iterations": self.al_iterations,
             "wall_time_s": float(self.wall_time_s),
             "reason": self.reason,
         }
         doc["result_hash"] = _sha256_doc(doc)
+        if self.convergence is not None:
+            doc["convergence"] = self.convergence.document()
         return doc
 
 
@@ -514,7 +526,7 @@ def solve_3d_sdf_contact(
     indenter: RigidSdfIndenter3D,
     traction_bcs: Sequence[TractionBC3D] = (),
     load_steps: int = 3,
-    max_al_iterations: int = 6,
+    max_al_iterations: int = 20,
     penetration_tol_mm: float = 1.0e-4,
     solver_tolerance: float = 1.0e-7,
     max_newton_iterations: int = 40,
@@ -714,8 +726,12 @@ def solve_3d_sdf_contact(
         )[0]
         return float(np.linalg.norm((f_i + f_cc - f_e)[free_dofs]))
 
-    def _failed(*, folded: bool) -> SdfContact3DResult:
+    trace = ConvergenceRecorder("sdf-contact-3d")
+
+    def _failed(cause: StopCause, reason: str) -> SdfContact3DResult:
         """What is known where the solve stopped, marked as not converged."""
+        trace.stop(cause, reason)
+        folded = last_min_det <= 1.0e-8
         return SdfContact3DResult(
             converged=False,
             mesh_id=mesh.mesh_id,
@@ -746,16 +762,15 @@ def solve_3d_sdf_contact(
             total_newton_iterations=total_newton,
             al_iterations=al_done,
             wall_time_s=time.perf_counter() - t0,
-            reason=(
-                "non-positive det(F) during 3D SDF contact solve"
-                if folded
-                else f"Newton did not converge (res={last_res / s_fac:.3e})"
-            ),
+            reason=reason,
+            convergence=trace.report(),
         )
 
     u_prev: FloatArray = u.copy()  # the converged state one load step back
     placed_from: ContactStep | None = None
-    folded = False
+    # Why the last load step was not solved: what stopped it, and in words.
+    stopped: tuple[StopCause, str] | None = None
+    retrying = False
     landed: FloatArray | None = (
         None if next_indenter is None else np.zeros((len(contact_nids), 3))
     )
@@ -768,11 +783,15 @@ def solve_3d_sdf_contact(
             if placed is None:
                 if placed_from is None:
                     raise ValueError("next_indenter must place the first load step")
+                if stopped is None:
+                    trace.complete()
                 break
             step_ind = replace(
                 placed, penalty_mpa_per_mm=placed.penalty_mpa_per_mm * s_fac
             )
             factor = 1.0
+        if not retrying:
+            trace.start(float(step_idx) / float(load_steps))
         has_friction = step_ind.friction_mu > 0.0
         f_ext = factor * f_ext_full
         u_conv = u.copy()
@@ -791,7 +810,7 @@ def solve_3d_sdf_contact(
             ):
                 u = u_pred
         u_before, u_prev = u_prev, u_conv
-        lambda_conv, step_conv, folded = lambda_n, False, False
+        lambda_conv, step_conv, stopped = lambda_n, False, None
 
         for al_it in range(1, max_al_iterations + 1):
             al_done = al_it
@@ -801,10 +820,11 @@ def solve_3d_sdf_contact(
                 f_int, k_mat, p_np, f_np, energy, min_det = _assemble_internal(u)
                 last_min_det = min_det
                 if min_det <= 1.0e-8:
-                    if next_indenter is not None:
-                        folded = True
-                        break
-                    return _failed(folded=True)
+                    stopped = (
+                        StopCause.DIVERGED,
+                        "non-positive det(F) during 3D SDF contact solve",
+                    )
+                    break
                 (
                     f_c,
                     k_c,
@@ -835,6 +855,7 @@ def solve_3d_sdf_contact(
                 last_gaps = gaps
                 last_nforces = nforces
                 last_slip = slip_frac
+                trace.residual(res_norm, tol_eff)
                 if res_norm <= tol_eff:
                     step_conv = True
                     break
@@ -846,6 +867,10 @@ def solve_3d_sdf_contact(
                     is_symmetric=not has_friction,
                 )
                 if not lin_rep.converged:
+                    stopped = (
+                        StopCause.DIVERGED,
+                        f"linear solve failed: {lin_rep.reason}",
+                    )
                     break
 
                 def _eval_merit(
@@ -976,21 +1001,40 @@ def solve_3d_sdf_contact(
                     if best_u is not None:
                         u = best_u
                     else:
+                        stopped = (
+                            StopCause.DIVERGED,
+                            "line search found no step with det(F) > 0",
+                        )
                         break
 
             if not step_conv:
-                if next_indenter is not None:
-                    break
-                return _failed(folded=False)
+                if stopped is None:
+                    stopped = (
+                        StopCause.MAX_ITER,
+                        f"Newton did not converge (res={last_res / s_fac:.3e})",
+                    )
+                break
             if last_max_pen <= penetration_tol_mm:
                 break
+            trace.residual(last_max_pen, penetration_tol_mm)
             lambda_n = np.asarray(
                 np.maximum(0.0, lambda_n - step_ind.penalty_mpa_per_mm * last_gaps),
                 dtype=np.float64,
             )
-        if next_indenter is not None and not step_conv:
+        else:
+            stopped = (
+                StopCause.MAX_ITER,
+                f"contact still penetrates {last_max_pen:.3g} mm after "
+                f"{max_al_iterations} contact iterations "
+                f"(tolerance {penetration_tol_mm:.3g} mm)",
+            )
+        if stopped is not None and next_indenter is None:
+            return _failed(*stopped)
+        if stopped is not None:
             # Back to the last converged step, for the caller to try a smaller one from it.
             u, u_prev, lambda_n = u_conv, u_before, lambda_conv
+            trace.cutback()
+            retrying = True
             placed_from = (
                 replace(placed_from, converged=False)
                 if placed_from is not None
@@ -1003,6 +1047,8 @@ def solve_3d_sdf_contact(
                 )
             )
             continue
+        trace.accept()
+        retrying = False
         if landed is not None:
             free = np.linalg.norm(last_nforces, axis=1) <= 0.0
             if not has_friction:
@@ -1037,8 +1083,8 @@ def solve_3d_sdf_contact(
                 f0 / s_fac,
             )
 
-    if placed_from is not None and not placed_from.converged:
-        return _failed(folded=folded)  # out of steps right after one that failed
+    if stopped is not None:
+        return _failed(*stopped)  # out of steps right after one that failed
 
     u_nodal = u.reshape(n_nodes, 3)
     p_phys = last_p / s_fac
@@ -1078,6 +1124,7 @@ def solve_3d_sdf_contact(
         al_iterations=al_done,
         wall_time_s=time.perf_counter() - t0,
         reason="converged",
+        convergence=trace.report(),
     )
 
 

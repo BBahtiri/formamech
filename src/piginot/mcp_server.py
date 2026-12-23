@@ -217,6 +217,10 @@ class ResourceLimitError(ValueError):
     """Raised when an MCP tool request exceeds the configured DOF or budget ceiling."""
 
 
+class ProblemTooLargeError(ResourceLimitError):
+    """The mesh has more unknowns than the configured DOF ceiling allows."""
+
+
 def _validate_tool_arguments(
     tool_name: str, schema: Mapping[str, Any], args: Mapping[str, Any]
 ) -> None:
@@ -1222,7 +1226,7 @@ class FormaMechMcpServer:
         )
         dof_estimate = len(bundle.reference_mesh.nodes) * node_dim
         if dof_estimate > self.max_dof_limit:
-            raise ResourceLimitError(
+            raise ProblemTooLargeError(
                 f"bundle mesh requires ~{dof_estimate} DOFs, exceeding "
                 f"max_dof_limit={self.max_dof_limit}"
             )
@@ -1326,7 +1330,7 @@ class FormaMechMcpServer:
         )
         dof_estimate = len(bundle.reference_mesh.nodes) * node_dim
         if dof_estimate > self.max_dof_limit:
-            raise ResourceLimitError(
+            raise ProblemTooLargeError(
                 f"bundle mesh requires ~{dof_estimate} DOFs, exceeding "
                 f"max_dof_limit={self.max_dof_limit}"
             )

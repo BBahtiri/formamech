@@ -45,6 +45,7 @@ from scipy.sparse import csc_matrix, diags  # type: ignore[import-untyped]
 from scipy.sparse.linalg import splu  # type: ignore[import-untyped]
 
 from piginot.contracts.canonical import canonical_json_bytes
+from piginot.contracts.convergence import ConvergenceReport
 from piginot.contracts.units import Unit
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -219,6 +220,7 @@ class CyclicSelfHeatingResult:
     initial_temperature_k: float
     activation_temperature_k: float
     wall_time_s: float
+    convergence: ConvergenceReport | None = None
 
     @property
     def peak_temperature_rise_k(self) -> float:
@@ -277,6 +279,8 @@ class CyclicSelfHeatingResult:
         # The receipt covers the numbers, not how long this machine took to get them.
         doc["result_sha256"] = hashlib.sha256(canonical_json_bytes(doc)).hexdigest()
         doc["wall_time_s"] = float(self.wall_time_s)
+        if self.convergence is not None:
+            doc["convergence"] = self.convergence.document()
         return doc
 
 
@@ -467,8 +471,8 @@ def solve_cyclic_self_heating_3d(
     time_s = np.zeros(n_steps)
     disp = np.zeros(n_steps)
     force = np.zeros(n_steps)
-    mean_t = np.zeros(n_steps)
-    max_t = np.zeros(n_steps)
+    mean_t = np.full(n_steps, float(thermal_spec.initial_temperature_k))
+    max_t = np.full(n_steps, float(thermal_spec.initial_temperature_k))
     step_diss = np.zeros(n_steps)
     entropy_mj_per_k = 0.0
     cycle_density = np.zeros(n_elem)  # dissipation per element volume, current cycle
@@ -529,20 +533,24 @@ def solve_cyclic_self_heating_3d(
         cells, heat.n_nodes, last_cycle_density, cell_vols
     )
     mass_weights = cell_vols / float(np.sum(cell_vols))
-    last = traj.steps[-1]
+    # A run that stopped early ends at its last solved step, not in zeros.
+    solved = traj.solved_steps
+    ran = slice(0, max(len(solved), 1))
     return CyclicSelfHeatingResult(
         mesh_id=mesh.mesh_id,
-        converged=bool(all(s.converged for s in traj.steps)),
+        converged=traj.converged,
         steps_per_cycle=load.steps_per_cycle,
         frequency_hz=load.frequency_hz,
-        time_s=time_s,
-        displacement_mm=disp,
-        force_n=force,
-        mean_temperature_k=mean_t,
-        max_temperature_k=max_t,
-        step_dissipation_mj=step_diss,
+        time_s=time_s[ran],
+        displacement_mm=disp[ran],
+        force_n=force[ran],
+        mean_temperature_k=mean_t[ran],
+        max_temperature_k=max_t[ran],
+        step_dissipation_mj=step_diss[ran],
         nodal_temperature_k=heat.theta.copy(),
-        nodal_displacement=last.nodal_displacement,
+        nodal_displacement=(
+            solved[-1].nodal_displacement if solved else np.zeros((heat.n_nodes, 3))
+        ),
         nodal_cycle_dissipation_mj_per_mm3=nodal_density,
         adiabatic_rise_per_cycle_k_max=float(np.max(rise_elem)),
         adiabatic_rise_per_cycle_k_mean=float(np.sum(rise_elem * mass_weights)),
@@ -553,6 +561,7 @@ def solve_cyclic_self_heating_3d(
         initial_temperature_k=thermal_spec.initial_temperature_k,
         activation_temperature_k=law.activation_temperature_k,
         wall_time_s=time.perf_counter() - t0,
+        convergence=traj.convergence,
     )
 
 

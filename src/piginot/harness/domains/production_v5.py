@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
@@ -443,6 +444,7 @@ def _register_v5_capabilities(reg: CapabilityRegistry) -> None:
         from piginot.fem.thermo_mechanical_3d import ConvectionBC3D, TemperatureBC3D
 
         template = str(args.get("template", "parametric-chiplet-package-3d"))
+        load_steps = int(args.get("load_steps", 1))
         ctx.consume_fem_solves(1)
         if template == "parametric-busway-3d":
             bundle = generate_busway_3d(
@@ -471,7 +473,7 @@ def _register_v5_capabilities(reg: CapabilityRegistry) -> None:
                         "cool", ("z_max",), h_w_per_mm2_k=0.001, t_ambient_k=293.15
                     ),
                 ),
-                load_steps=1,
+                load_steps=load_steps,
             )
         else:
             bundle = generate_chiplet_package_3d(
@@ -494,7 +496,7 @@ def _register_v5_capabilities(reg: CapabilityRegistry) -> None:
                     ),
                 ),
                 volumetric_sources=bundle.power_sources,
-                load_steps=1,
+                load_steps=load_steps,
             )
         return {**res.document(), "template": template}
 
@@ -520,9 +522,16 @@ def _register_v5_capabilities(reg: CapabilityRegistry) -> None:
                     "width_mm": {"type": "number", "minimum": 2.0},
                     "thickness_mm": {"type": "number", "minimum": 1.0},
                     "voltage_drop_v": {"type": "number", "minimum": 0.0001},
+                    "load_steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 1,
+                    },
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("electro-thermal", "chiplet", "joule", "warpage", "3d", "v5"),

@@ -22,6 +22,11 @@ import torch
 from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
 
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem.backend_3d import (
     DirichletBC3D,
     TorchFemBackend3D,
@@ -102,6 +107,7 @@ class AssemblyContact3DResult:
     al_iterations: int
     wall_time_s: float
     reason: str
+    convergence: ConvergenceReport | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -113,11 +119,18 @@ class AssemblyContact3DResult:
             "max_penetration_mm": float(self.max_penetration_mm),
             "active_contact_nodes": self.active_contact_nodes,
             "min_det_f": float(self.min_det_f),
-            "final_residual_norm": float(self.final_residual_norm),
+            "final_residual_norm": (
+                float(self.final_residual_norm)
+                if math.isfinite(self.final_residual_norm)
+                else None
+            ),
             "total_newton_iterations": self.total_newton_iterations,
             "al_iterations": self.al_iterations,
             "wall_time_s": float(self.wall_time_s),
             "reason": self.reason,
+            "convergence": (
+                None if self.convergence is None else self.convergence.document()
+            ),
         }
 
 
@@ -281,7 +294,7 @@ def solve_3d_assembly_and_contact(
     traction_bcs: Sequence[TractionBC3D] = (),
     indenter: RigidSphereIndenter3D | None = None,
     load_steps: int = 2,
-    max_al_iterations: int = 6,
+    max_al_iterations: int = 20,
     penetration_tol_mm: float = 1.0e-4,
     solver_tolerance: float = 1.0e-8,
     max_newton_iterations: int = 25,
@@ -373,9 +386,34 @@ def solve_3d_assembly_and_contact(
     last_max_pen = 0.0
     last_active = 0
 
+    trace = ConvergenceRecorder("assembly-contact-3d")
+
+    def failed_result(
+        cause: StopCause, reason: str, *, min_det_f: float, residual_norm: float
+    ) -> AssemblyContact3DResult:
+        trace.stop(cause, reason)
+        return AssemblyContact3DResult(
+            converged=False,
+            assembly_id=assembly.assembly_id,
+            nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
+            nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
+            total_strain_energy_n_mm=0.0,
+            contact_force_n=last_cforce,
+            max_penetration_mm=last_max_pen,
+            active_contact_nodes=last_active,
+            min_det_f=min_det_f,
+            final_residual_norm=residual_norm,
+            total_newton_iterations=total_newton,
+            al_iterations=al_done,
+            wall_time_s=time.perf_counter() - t0,
+            reason=reason,
+            convergence=trace.report(),
+        )
+
     n_al_outer = max_al_iterations if indenter is not None else 1
     for step_idx in range(1, load_steps + 1):
         factor = float(step_idx) / float(load_steps)
+        trace.start(factor)
         f_ext = factor * f_ext_full
         for dof, val in target_dirichlet.items():
             u[dof] = factor * val
@@ -384,26 +422,18 @@ def solve_3d_assembly_and_contact(
         for al_it in range(1, n_al_outer + 1):
             al_done = al_it
             step_conv = False
+            # Set where the loop gives up; still None when the iterations ran out.
+            failure: str | None = None
             gaps: FloatArray = np.zeros(len(contact_nids), dtype=np.float64)
             for _ in range(max_newton_iterations):
                 total_newton += 1
                 f_int, k_mat, p_np, f_np, energy, min_det = _assemble_multimaterial(u)
                 if min_det <= 1.0e-8:
-                    return AssemblyContact3DResult(
-                        converged=False,
-                        assembly_id=assembly.assembly_id,
-                        nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                        nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                        total_strain_energy_n_mm=0.0,
-                        contact_force_n=last_cforce,
-                        max_penetration_mm=last_max_pen,
-                        active_contact_nodes=last_active,
+                    return failed_result(
+                        StopCause.DIVERGED,
+                        "non-positive det(F) during 3D assembly solve",
                         min_det_f=min_det,
-                        final_residual_norm=float("inf"),
-                        total_newton_iterations=total_newton,
-                        al_iterations=al_done,
-                        wall_time_s=time.perf_counter() - t0,
-                        reason="non-positive det(F) during 3D assembly solve",
+                        residual_norm=float("inf"),
                     )
                 if assembly.interfaces:
                     f_t, k_t = _assemble_tied_interfaces(assembly, u)
@@ -428,6 +458,7 @@ def solve_3d_assembly_and_contact(
                 last_min_det = min_det
                 last_p = p_np
                 last_f = f_np
+                trace.residual(res_norm, solver_tolerance)
                 if res_norm <= solver_tolerance:
                     step_conv = True
                     break
@@ -439,21 +470,11 @@ def solve_3d_assembly_and_contact(
                     is_symmetric=not has_friction,
                 )
                 if not lin_rep.converged:
-                    return AssemblyContact3DResult(
-                        converged=False,
-                        assembly_id=assembly.assembly_id,
-                        nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                        nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                        total_strain_energy_n_mm=0.0,
-                        contact_force_n=last_cforce,
-                        max_penetration_mm=last_max_pen,
-                        active_contact_nodes=last_active,
+                    return failed_result(
+                        StopCause.DIVERGED,
+                        f"linear solve failed: {lin_rep.reason}",
                         min_det_f=last_min_det,
-                        final_residual_norm=last_res,
-                        total_newton_iterations=total_newton,
-                        al_iterations=al_done,
-                        wall_time_s=time.perf_counter() - t0,
-                        reason=f"linear solve failed: {lin_rep.reason}",
+                        residual_norm=last_res,
                     )
                 alpha = 1.0
                 accepted = False
@@ -501,35 +522,39 @@ def solve_3d_assembly_and_contact(
                                     accepted = True
                                     break
                     alpha *= 0.5
+                trace.change(alpha * float(np.linalg.norm(du_free)))
                 if not accepted:
                     if best_u is not None:
                         u = best_u
                     else:
+                        failure = "line search found no step with det(F) > 0"
                         break
 
             if not step_conv:
-                return AssemblyContact3DResult(
-                    converged=False,
-                    assembly_id=assembly.assembly_id,
-                    nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                    nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                    total_strain_energy_n_mm=0.0,
-                    contact_force_n=last_cforce,
-                    max_penetration_mm=last_max_pen,
-                    active_contact_nodes=last_active,
+                return failed_result(
+                    StopCause.MAX_ITER if failure is None else StopCause.DIVERGED,
+                    f"Newton did not converge (res={last_res:.3e})"
+                    + ("" if failure is None else f": {failure}"),
                     min_det_f=last_min_det,
-                    final_residual_norm=last_res,
-                    total_newton_iterations=total_newton,
-                    al_iterations=al_done,
-                    wall_time_s=time.perf_counter() - t0,
-                    reason=f"Newton did not converge (res={last_res:.3e})",
+                    residual_norm=last_res,
                 )
 
             if indenter is None:
                 break
             if last_max_pen <= penetration_tol_mm:
                 break
+            trace.residual(last_max_pen, penetration_tol_mm)
             lambda_n = np.maximum(0.0, lambda_n - indenter.penalty_mpa_per_mm * gaps)
+        else:
+            return failed_result(
+                StopCause.MAX_ITER,
+                f"contact still penetrates {last_max_pen:.3g} mm after "
+                f"{n_al_outer} contact iterations "
+                f"(tolerance {penetration_tol_mm:.3g} mm)",
+                min_det_f=last_min_det,
+                residual_norm=last_res,
+            )
+        trace.accept()
 
     u_nodal = u.reshape(n_nodes, 3)
     vm_q = _cauchy_von_mises_3d(last_p, last_f)
@@ -551,6 +576,7 @@ def solve_3d_assembly_and_contact(
         al_iterations=al_done,
         wall_time_s=time.perf_counter() - t0,
         reason="converged",
+        convergence=trace.report(),
     )
 
 

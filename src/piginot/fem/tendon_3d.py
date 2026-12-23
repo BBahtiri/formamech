@@ -30,6 +30,11 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
 
 from piginot.contracts import MaterialSpec, canonical_json_bytes
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem._similitude import resolve_similitude_material
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -111,6 +116,7 @@ class TendonSolid3DResult:
     total_newton_iterations: int
     wall_time_s: float
     reason: str = "converged"
+    convergence: ConvergenceReport | None = None
 
     def summary_document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
@@ -131,12 +137,18 @@ class TendonSolid3DResult:
             "min_det_f": float(self.min_det_f),
             "max_displacement_mm": float(self.max_displacement_mm),
             "peak_von_mises_mpa": float(self.peak_von_mises_mpa),
-            "final_residual_norm": float(self.final_residual_norm),
+            "final_residual_norm": (
+                float(self.final_residual_norm)
+                if math.isfinite(self.final_residual_norm)
+                else None
+            ),
             "total_newton_iterations": self.total_newton_iterations,
             "wall_time_s": float(self.wall_time_s),
             "reason": self.reason,
         }
         doc["result_hash"] = _sha256_doc(doc)
+        if self.convergence is not None:
+            doc["convergence"] = self.convergence.document()
         return doc
 
 
@@ -315,35 +327,52 @@ def solve_3d_tendon_solid(
     last_tip_tensions: Mapping[str, float] = {}
 
     tol_eff = solver_tolerance * s_fac
+    trace = ConvergenceRecorder("tendon-solid-3d")
+
+    def failed_result(
+        cause: StopCause, reason: str, *, min_det_f: float, residual_norm: float
+    ) -> TendonSolid3DResult:
+        trace.stop(cause, reason)
+        return TendonSolid3DResult(
+            request_id=request_id,
+            mesh_id=mesh.mesh_id,
+            converged=False,
+            nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
+            nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
+            tendon_lengths_mm=last_lengths,
+            tendon_strokes_mm={},
+            tip_tensions_n={k: v / s_fac for k, v in last_tip_tensions.items()},
+            total_strain_energy_n_mm=0.0,
+            min_det_f=min_det_f,
+            max_displacement_mm=0.0,
+            peak_von_mises_mpa=0.0,
+            final_residual_norm=residual_norm,
+            total_newton_iterations=total_newton,
+            wall_time_s=time.perf_counter() - t0,
+            reason=reason,
+            convergence=trace.report(),
+        )
+
     for step_idx in range(1, load_steps + 1):
         factor = float(step_idx) / float(load_steps)
+        trace.start(factor)
         step_tendons = tuple(td.at_factor(factor) for td in tendons_eff)
         f_dead = factor * f_dead_full
         for dof, val in target_dirichlet.items():
             u[dof] = factor * val
 
         step_conv = False
+        # Set where the loop gives up; still None when the iterations ran out.
+        failure: str | None = None
         for _ in range(max_newton_iterations):
             total_newton += 1
             f_int, k_int, p_np, f_np, energy, min_det = _assemble_internal(u)
             if min_det <= 1.0e-8:
-                return TendonSolid3DResult(
-                    request_id=request_id,
-                    mesh_id=mesh.mesh_id,
-                    converged=False,
-                    nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                    nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                    tendon_lengths_mm=last_lengths,
-                    tendon_strokes_mm={},
-                    tip_tensions_n={k: v / s_fac for k, v in last_tip_tensions.items()},
-                    total_strain_energy_n_mm=0.0,
+                return failed_result(
+                    StopCause.DIVERGED,
+                    "non-positive det(F) during 3D tendon solve",
                     min_det_f=min_det,
-                    max_displacement_mm=0.0,
-                    peak_von_mises_mpa=0.0,
-                    final_residual_norm=float("inf"),
-                    total_newton_iterations=total_newton,
-                    wall_time_s=time.perf_counter() - t0,
-                    reason="non-positive det(F) during 3D tendon solve",
+                    residual_norm=float("inf"),
                 )
             t_asm = assemble_tendon_forces_3d(nodes_ref, u, step_tendons)
             f_ext = f_dead + t_asm.external_force
@@ -358,6 +387,7 @@ def solve_3d_tendon_solid(
             last_f = f_np
             last_lengths = t_asm.tendon_lengths_mm
             last_tip_tensions = t_asm.tip_tensions_n
+            trace.residual(res_norm, tol_eff)
             if res_norm <= tol_eff:
                 step_conv = True
                 break
@@ -369,6 +399,7 @@ def solve_3d_tendon_solid(
                 is_symmetric=not has_capstan,
             )
             if not lin_rep.converged:
+                failure = f"linear solve failed ({lin_rep.reason})"
                 break
 
             alpha = 1.0
@@ -398,31 +429,23 @@ def solve_3d_tendon_solid(
                             accepted = True
                             break
                 alpha *= 0.5
+            trace.change(alpha * float(np.linalg.norm(du_free)))
             if not accepted:
                 if best_u is not None:
                     u = best_u
                 else:
+                    failure = "line search found no step with det(F) > 0"
                     break
 
         if not step_conv:
-            return TendonSolid3DResult(
-                request_id=request_id,
-                mesh_id=mesh.mesh_id,
-                converged=False,
-                nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                tendon_lengths_mm=last_lengths,
-                tendon_strokes_mm={},
-                tip_tensions_n={k: v / s_fac for k, v in last_tip_tensions.items()},
-                total_strain_energy_n_mm=0.0,
+            return failed_result(
+                StopCause.MAX_ITER if failure is None else StopCause.DIVERGED,
+                f"Newton did not converge (res={last_res / s_fac:.3e})"
+                + ("" if failure is None else f": {failure}"),
                 min_det_f=last_min_det,
-                max_displacement_mm=0.0,
-                peak_von_mises_mpa=0.0,
-                final_residual_norm=last_res / s_fac,
-                total_newton_iterations=total_newton,
-                wall_time_s=time.perf_counter() - t0,
-                reason=f"Newton did not converge (res={last_res / s_fac:.3e})",
+                residual_norm=last_res / s_fac,
             )
+        trace.accept()
 
     u_nodal = u.reshape(n_nodes, 3)
     p_phys = last_p / s_fac
@@ -448,6 +471,7 @@ def solve_3d_tendon_solid(
         total_newton_iterations=total_newton,
         wall_time_s=time.perf_counter() - t0,
         reason="converged",
+        convergence=trace.report(),
     )
 
 
@@ -520,6 +544,7 @@ class CosseratTendonResult:
     grad_norm: float
     iterations: int
     wall_time_s: float
+    convergence: ConvergenceReport | None = None
 
     def summary_document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
@@ -536,6 +561,8 @@ class CosseratTendonResult:
             "wall_time_s": float(self.wall_time_s),
         }
         doc["result_hash"] = _sha256_doc(doc)
+        if self.convergence is not None:
+            doc["convergence"] = self.convergence.document()
         return doc
 
 
@@ -666,6 +693,9 @@ def solve_3d_tendon_continuum_backbone(
     grad_norm = float("inf")
     converged = False
     iters = 0
+    trace = ConvergenceRecorder("cosserat-tendon-backbone")
+    trace.start(1.0)
+    last_finite = kappa
     for it in range(1, max_iterations + 1):
         iters = it
         k_var = kappa.detach().clone().requires_grad_(True)
@@ -673,8 +703,10 @@ def solve_3d_tendon_continuum_backbone(
         g_t = torch.autograd.grad(energy_t, k_var, create_graph=True)[0]
         g_flat = g_t.reshape(-1)
         grad_norm = float(torch.linalg.norm(g_flat).item())
+        trace.residual(grad_norm, tolerance)
         if grad_norm <= tolerance:
             converged = True
+            trace.accept()
             break
 
         # Exact Hessian via autograd over 3*n_seg variables (tiny: ~27-60 DOFs!)
@@ -687,6 +719,16 @@ def solve_3d_tendon_continuum_backbone(
             h_rows.append(row)
         h_mat = torch.stack(h_rows, dim=0).detach().numpy()
         g_np = g_flat.detach().numpy()
+        if not (np.all(np.isfinite(h_mat)) and np.all(np.isfinite(g_np))):
+            # The rod has been driven where its energy has no derivatives. The result
+            # shows the last shape that has some, marked as not converged.
+            kappa = last_finite
+            trace.stop(
+                StopCause.DIVERGED,
+                f"the backbone energy has no finite derivatives at iteration {iters}",
+            )
+            break
+        last_finite = kappa
         h_sym = 0.5 * (h_mat + h_mat.T)
         evals = np.linalg.eigvalsh(h_sym)
         min_ev = float(evals[0])
@@ -706,8 +748,15 @@ def solve_3d_tendon_continuum_backbone(
                 accepted = True
                 break
             alpha *= 0.5
+        trace.change((alpha if accepted else 0.1) * float(np.linalg.norm(step)))
         if not accepted:
             kappa = kappa + 0.1 * step_t
+    if not converged:
+        trace.stop(
+            StopCause.MAX_ITER if math.isfinite(grad_norm) else StopCause.DIVERGED,
+            f"backbone Newton did not converge in {iters} iterations "
+            f"(gradient norm {grad_norm:.3e})",
+        )
 
     with torch.no_grad():
         pos_t, rot_t = _forward_cosserat_kinematics(spec, kappa)
@@ -775,6 +824,7 @@ def solve_3d_tendon_continuum_backbone(
         grad_norm=grad_norm,
         iterations=iters,
         wall_time_s=time.perf_counter() - t0,
+        convergence=trace.report(),
     )
 
 

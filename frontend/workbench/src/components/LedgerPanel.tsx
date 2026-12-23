@@ -56,7 +56,7 @@ export function LedgerPanel() {
 
   const entries = [...(data?.entries ?? [])].reverse();
   const shown = entries.filter(
-    (e) => e.capability.includes(filter.trim()) && (!onlyProblems || !e.ok),
+    (e) => e.capability.includes(filter.trim()) && (!onlyProblems || !e.ok || Boolean(e.error_code)),
   );
 
   const recheck = async () => {
@@ -132,7 +132,7 @@ export function LedgerPanel() {
                 />
                 <label className="row muted" style={{ gap: 6 }}>
                   <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} /> Only
-                  refusals and failures
+                  refusals, failures and unsolved runs
                 </label>
                 <span className="muted">
                   {shown.length} of {entries.length} shown
@@ -170,8 +170,8 @@ export function LedgerPanel() {
                           ) : null}
                         </td>
                         <td>
-                          <StatusBadge tone={e.ok ? "ok" : "refused"}>
-                            {e.ok ? (e.dry_run ? "dry run" : "ok") : (e.error_code ?? "failed").toLowerCase()}
+                          <StatusBadge tone={!e.ok ? "refused" : e.error_code ? "fallback" : "ok"}>
+                            {e.error_code?.toLowerCase() ?? (!e.ok ? "failed" : e.dry_run ? "dry run" : "ok")}
                           </StatusBadge>
                         </td>
                         <td className="muted mono">

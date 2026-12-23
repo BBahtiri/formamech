@@ -538,7 +538,7 @@ def measure_fingertip(
             ),
             indenter=run.ball,
             load_steps=_MAX_PRESS_STEPS + len(_SHEARS) + 2 * _MAX_CUT_BACKS + 1,
-            max_al_iterations=5,
+            max_al_iterations=20,
             penetration_tol_mm=_PENETRATION * min(guess, max_depth),
             solver_tolerance=_FORCE_BALANCE * target,
             # Nearly incompressible rubber: an iterative solve stalls where a direct one takes

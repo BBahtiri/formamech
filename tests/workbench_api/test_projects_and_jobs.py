@@ -110,6 +110,37 @@ def test_job_runs_capability_end_to_end(tmp_path: Path) -> None:
         store.shutdown()
 
 
+def _finished(store: JobStore, job_id: str) -> dict[str, object]:
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        job = store.get(job_id)
+        if job["state"] in ("SUCCEEDED", "FAILED", "REFUSED", "CANCELLED"):
+            return job
+        time.sleep(0.3)
+    raise AssertionError(f"{job_id} did not finish")
+
+
+def test_a_solve_that_stopped_part_way_is_marked_on_its_job(tmp_path: Path) -> None:
+    """The run went to its end, so it did not fail; the job still says it has no solution."""
+    store = JobStore(tmp_path)
+    capability = "multiphysics.solve_phase_field_fracture_3d"
+    try:
+        first = store.submit(capability, {"staggered_iters": 4})
+        job = _finished(store, first["id"])
+        assert job["state"] == "SUCCEEDED" and job["ok"] is True, job
+        assert job["error_code"] == "LOAD_PATH_INCOMPLETE"
+        assert "load step 3 of 6" in str(job["error"])
+        # What the page needs to start it again with the suggested change.
+        arguments = store.arguments(first["id"])
+        result = store.result(first["id"])
+        assert arguments == {"staggered_iters": 4} and result is not None
+        assert result["suggested_arguments"]["staggered_iters"] == 8
+        fine = store.submit(capability, {})
+        assert _finished(store, fine["id"])["error_code"] is None
+    finally:
+        store.shutdown()
+
+
 def _write_brief_workspace(
     root: Path, *, geometry_id: str = "g1", revision: str = "r1"
 ) -> Path:
