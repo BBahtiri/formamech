@@ -768,6 +768,12 @@ export interface RunSpeed {
   max_step_ms: number;
   /** Steps that took longer than they simulate. */
   late_steps: number;
+  /** Those of them that the computer paused: their own computing fitted. Null where it cannot tell. */
+  paused_steps?: number | null;
+  /** Whether the step ran compiled (the `realtime` extra). This and the next: absent in older results. */
+  compiled?: boolean;
+  /** Time before the first step: about half a minute when a computer compiles the step first. */
+  warm_up_s?: number;
 }
 
 /** One controller run of control.humanoid_stand, on the native floor or MuJoCo's. */

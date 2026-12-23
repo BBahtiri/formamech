@@ -236,6 +236,10 @@ class ContactPlant:
         """``evaluate(q, qd)`` gives the :class:`~piginot.robotics.tree_state.TreeState`."""
         self.joint_friction = DryFrictionStep(tree.friction.numpy())
 
+    def warm_up(self, state: TreeState, dt_s: float) -> None:
+        """Load what a step needs, compiled code above all, so a run's first step is not late."""
+        self.joint_friction.warm_up()
+
 
 class NativeContactPlant(ContactPlant):
     """The free robot on the floor, stepped with linearly implicit contact and joint damping."""
