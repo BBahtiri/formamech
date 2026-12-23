@@ -36,7 +36,7 @@ import importlib.util
 import math
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -72,7 +72,7 @@ from piginot.physics import consistent_tangent, energy_density, first_piola
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
 IPC_CONTACT_3D_SCHEMA: Final = "formamech.ipc-contact-3d-v1"
-# Relative rounding error of a sum of element energies in float64, with margin.
+# Relative rounding error of a sum of energies in float64, with margin.
 _ENERGY_ROUNDING: Final = 1.0e-11
 
 
@@ -960,6 +960,24 @@ def ipc_barrier_energy_torch(
 # ---------------------------------------------------------------------------
 
 
+def _elastic_energy_rounding(
+    parts: Iterable[tuple[FloatArray, MaterialSpec]],
+) -> float:
+    """Rounding error, in N mm, of the elastic energy summed over ``(volumes, material)``.
+
+    An energy density is a difference of terms as large as the stiffness, such as
+    ``mu / 2 (I1 - 3)``. Its rounding error is that of the terms, so it grows with
+    stiffness times volume and not with the energy that is left.
+    """
+    identity = torch.eye(3, dtype=torch.float64)[None, None]
+    total = 0.0
+    for volumes, material in parts:
+        with torch.no_grad():
+            stiffness = float(consistent_tangent(identity, material).abs().max())
+        total += stiffness * float(np.sum(volumes))
+    return float(np.finfo(np.float64).eps) * total
+
+
 def solve_ipc_deformable_contact_3d(
     mesh_or_assembly: CanonicalMesh3D | AssemblyMesh3D,
     *,
@@ -1023,6 +1041,9 @@ def solve_ipc_deformable_contact_3d(
         part_arrays.append(
             (c_part, d_phys_all[c_idx], w_vol_all[c_idx], r_p, c_p, part.material)
         )
+    elastic_rounding = _elastic_energy_rounding(
+        (volumes, mat) for _, _, volumes, _, _, mat in part_arrays
+    )
 
     # Assemble fixed/prescribed Dirichlet DOF map
     axis_map = {"x": 0, "y": 1, "z": 2}
@@ -1265,7 +1286,10 @@ def solve_ipc_deformable_contact_3d(
             # error of the summed element energies, so Armijo cannot tell a good
             # step from a bad one. Inside that floor a step is taken only if it
             # lowers the residual norm.
-            energy_floor = _ENERGY_ROUNDING * max(abs(e_el) + abs(e_bar), 1.0)
+            energy_floor = max(
+                elastic_rounding,
+                _ENERGY_ROUNDING * max(abs(e_el) + abs(e_bar), 1.0),
+            )
             for _ls in range(cfg.max_line_search):
                 u_try = u + alpha * du_full
                 x_try = nodes_ref + u_try.reshape(n_nodes, 3)

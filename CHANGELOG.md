@@ -12,6 +12,10 @@ All notable changes to this project are recorded here. The format follows
 - **A part check that does not pass blocks the release**, and so does a requirement contract that is open or was closed on an earlier check. The card looks at the approved part, or at the last one checked when nothing is approved. Projects without a part check or a contract are not asked for one.
 - **"Inputs changed since" no longer appears when the steps were run again with the same result.** A part checked again has other timings but the same receipt, and a new export of the same CAD file gives the same mesh. The provenance graph and the card follow the last run that arrived at a file; the lineage lists such runs as `writtenAgainBy` and keeps the first one as the origin.
 
+### Fixed (3D contact of stiff parts)
+
+- **3D contact (`piginot.fem.ipc_contact_3d`) stopped just above its tolerance on stiff or large parts** although the next step solved it. The last steps change the energy by less than its rounding error, and the solver took that for a rise and gave up with `line_search_failed`. It now works out the rounding error from the stiffness and volume of the parts. Of 36 test problems with two pressed blocks (1,000 and 10,000 MPa), 6 stopped before and none does now. The tolerance is the same, and a step must still lower the residual.
+
 ### Added (large parts, and parts that buckle)
 
 - **`fem.solve_post_buckling_3d`: at which load does your part buckle or snap through?** It takes the mesh, supports, loads and material of the design brief, follows the part up to the load it cannot be pushed past and beyond it, and compares that load with linear buckling and the stress there with the allowable. It saves the load curve and the shape at the limit load and at the end ([Buckling and snap-through](docs/buckling-and-snap-through.md)).
