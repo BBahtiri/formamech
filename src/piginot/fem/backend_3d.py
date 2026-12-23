@@ -485,6 +485,23 @@ def _project_cell_scalar_to_nodes_3d(
     return np.asarray(num / np.maximum(den, 1.0e-12), dtype=np.float64)
 
 
+def nodal_von_mises_3d(
+    mesh: CanonicalMesh3D,
+    p_arr: FloatArray,
+    f_arr: FloatArray,
+    weights: FloatArray,
+) -> tuple[FloatArray, float]:
+    """Von Mises stress at the nodes, and the largest at an integration point.
+
+    From ``P`` and ``F`` at the integration points ``(E, Q, 3, 3)`` with their volumes
+    ``(E, Q)``: the mean of each element, averaged over the elements around a node.
+    """
+    vm_q = _cauchy_von_mises_3d(p_arr, f_arr)
+    volumes = np.sum(weights, axis=1)
+    vm_cell = np.sum(vm_q * weights, axis=1) / np.maximum(volumes, 1.0e-12)
+    return _project_cell_scalar_to_nodes_3d(mesh, vm_cell, volumes), float(np.max(vm_q))
+
+
 # ---------------------------------------------------------------------------
 # Backend 1: TorchFemBackend3D (independent vectorized isoparametric TET4/TET10)
 # ---------------------------------------------------------------------------
@@ -795,7 +812,7 @@ class TorchFemBackend3D:
         )
         lin_reports: list[LinearSolveReport] = []
 
-        cells, d_phys, w_vol, cell_vols = self._element_geometry(mesh)
+        cells, d_phys, w_vol, _ = self._element_geometry(mesh)
         pattern = TangentPattern3D.from_cells(cells, n_nodes)
         element_size_mm = typical_element_size(w_vol)
         f_ext_full = assemble_surface_tractions_3d(mesh, request.traction_bcs).reshape(
@@ -1107,14 +1124,12 @@ class TorchFemBackend3D:
         report = trace.report(returns_last_solved_state=True)
 
         # Post-process nodal von Mises stress, unsmoothed hotspots & per-BC reactions
-        vm_q = _cauchy_von_mises_3d(
-            solved.first_piola, solved.deformation_gradient
-        )  # (E, Q)
         elem_peak_vm, quad_peak_vm, elem_max_strain = compute_3d_element_hotspots(
             solved.first_piola, solved.deformation_gradient
         )
-        vm_cell = np.sum(vm_q * w_vol, axis=1) / np.maximum(cell_vols, 1.0e-12)
-        vm_nodes = _project_cell_scalar_to_nodes_3d(mesh, vm_cell, cell_vols)
+        vm_nodes, _ = nodal_von_mises_3d(
+            mesh, solved.first_piola, solved.deformation_gradient, w_vol
+        )
 
         reactions: dict[str, tuple[float, float, float]] = {}
         r_vec = solved.f_int - f_ext

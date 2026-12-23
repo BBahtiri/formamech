@@ -128,7 +128,7 @@ describe("SelfHeatingResult", () => {
     expect(screen.getByText(/Net work over the closed cycle is positive/)).toBeInTheDocument();
     expect(screen.getByText(/activation temperature 6000 K/)).toBeInTheDocument();
     expect(screen.getByText(/Not an experimental validation/)).toBeInTheDocument();
-    expect(screen.getByText(/nodal_temperature_rise_k/)).toBeInTheDocument();
+    expect(screen.getByText(/as the field Temperature rise/)).toBeInTheDocument();
   });
 
   it("says plainly when the energy balance does not close and shows the warning", () => {

@@ -5,13 +5,18 @@ from __future__ import annotations
 import math
 import random
 
+import numpy as np
 import pytest
 
 from piginot.bounds import (
+    ConformalBound,
     NoFiniteBound,
     acceptance_count,
     beta_binomial_pmf,
+    confident_bound,
+    confident_rank,
     conformal_rank,
+    fewest_cases,
     split_conformal_bound,
 )
 
@@ -106,3 +111,47 @@ def test_a_valid_procedure_rarely_fails_the_test() -> None:
         covered = sum(bound.covers(rng.random()) for _ in range(64))
         failures += covered < threshold
     assert failures / runs < 0.065
+
+
+def test_a_confident_rank_is_the_largest_of_the_fewest_cases() -> None:
+    # The textbook sample sizes for 90 % and 95 % coverage without a failure.
+    assert fewest_cases(0.1, 0.95) == 29
+    assert fewest_cases(0.1, 0.9) == 22
+    assert fewest_cases(0.05, 0.95) == 59
+    assert fewest_cases(0.5, 0.5) == 1
+    assert confident_rank(29, 0.1, 0.95) == 29
+    assert confident_rank(100, 0.1, 0.95) == 96
+    with pytest.raises(NoFiniteBound, match="28 cases are too few .* takes 29"):
+        confident_rank(28, 0.1, 0.95)
+    with pytest.raises(ValueError, match="confidence"):
+        confident_rank(29, 0.1, 1.0)
+
+
+def test_most_calibrations_cover_what_a_confident_bound_promises() -> None:
+    rng = np.random.default_rng(5)
+    held = {
+        rank.__name__: np.mean(
+            [
+                bound.bound >= 0.9
+                for bound in (rank(rng.random(60).tolist()) for _ in range(4000))
+            ]
+        )
+        for rank in (_confident, _on_average)
+    }
+    # Of uniform scores, a bound of 0.9 covers exactly 90 %.
+    assert held["_confident"] >= 0.95
+    assert held["_on_average"] < 0.75
+
+
+def _confident(scores: list[float]) -> ConformalBound:
+    return confident_bound(scores, 0.1, 0.95)
+
+
+def _on_average(scores: list[float]) -> ConformalBound:
+    return split_conformal_bound(scores, 0.1)
+
+
+def test_a_confident_bound_needs_finite_scores() -> None:
+    for wrong in ([], [0.1, math.nan] * 20):
+        with pytest.raises(ValueError, match="finite"):
+            confident_bound(wrong, 0.1, 0.95)

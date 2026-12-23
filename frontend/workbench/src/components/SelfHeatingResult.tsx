@@ -79,7 +79,7 @@ export function SelfHeatingResult({ env }: { env: Envelope }) {
             />
             <p className="muted" style={{ margin: 0 }}>
               The temperature field on the part is in the results viewer below, as the field
-              nodal_temperature_rise_k.
+              Temperature rise.
             </p>
           </div>
         </div>

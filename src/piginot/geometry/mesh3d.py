@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final
 
@@ -64,6 +64,7 @@ class CanonicalMesh3D:
     semantic_face_tags: Mapping[str, tuple[int, ...]]
     unit: Unit = Unit.MM
     metadata: Mapping[str, Any] = ()  # type: ignore[assignment]
+    _mesh_id: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.nodes:
@@ -161,6 +162,13 @@ class CanonicalMesh3D:
 
     @property
     def mesh_id(self) -> str:
+        """Hash of everything but the metadata, worked out once."""
+        if self._mesh_id is None:
+            # The mesh is frozen, so what it is called does not change either.
+            object.__setattr__(self, "_mesh_id", self._content_hash())
+        return str(self._mesh_id)
+
+    def _content_hash(self) -> str:
         payload = {
             "schema": MESH3D_SCHEMA,
             "cell_type": self.cell_type.value,

@@ -14,10 +14,10 @@ from __future__ import annotations
 import dataclasses
 import math
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 import torch
@@ -31,142 +31,14 @@ from piginot.training.parametric_3d_progress import (
     binding_hash,
 )
 
+if TYPE_CHECKING:
+    from piginot.fem.part_family_3d import PartFamily
+    from piginot.serving.part_answers_3d import AnswerBands
+
 FloatArray = NDArray[np.float64]
 
-#: Loads of a part that can shift against each other. With more, they keep their shares.
-_MOST_GROUPS: Final = 4
 #: Of the members, the share that may fail before the family is given up.
 _MAY_FAIL: Final = 0.25
-
-
-@dataclass(frozen=True, slots=True)
-class PartFamily:
-    """How far the members of a family are from the part it is built around."""
-
-    #: Smallest and largest load, as multiples of the part's own.
-    load_from: float = 0.2
-    load_to: float = 1.5
-    turn_deg: float = 15.0
-    #: Loads on different faces are up to this share larger or smaller than the others.
-    shift: float = 0.25
-    #: Length, width and height are up to this share larger or smaller.
-    proportions: float = 0.0
-
-    def __post_init__(self) -> None:
-        if not 0.0 < self.load_from < self.load_to or not math.isfinite(self.load_to):
-            raise ValueError("load_from must be above 0 and below load_to")
-        if not 0.0 <= self.turn_deg <= 45.0:
-            raise ValueError("turn_deg must be from 0 to 45")
-        if not 0.0 <= self.shift <= 0.9:
-            raise ValueError("shift must be from 0 to 0.9")
-        if not 0.0 <= self.proportions <= 0.3:
-            raise ValueError("proportions must be from 0 to 0.3")
-
-    def document(self) -> dict[str, float]:
-        return dataclasses.asdict(self)
-
-
-def _groups(request: Any) -> list[list[int]]:
-    """Loads and forced movements that belong together, as indices of both in a row.
-
-    A force on several faces is one load, though each face has its own entry.
-    """
-    seen: dict[tuple[Any, ...], list[int]] = {}
-    for i, bc in enumerate((*request.traction_bcs, *request.dirichlet_bcs)):
-        vector = getattr(bc, "traction_mpa", None) or getattr(bc, "values_mm", ())
-        if any(vector):
-            seen.setdefault((type(bc).__name__, *vector), []).append(i)
-    return list(seen.values())
-
-
-class PartMembers:
-    """Members of the family of a part, drawn evenly from it."""
-
-    def __init__(self, base: Any, family: PartFamily, *, seed: int = 0) -> None:
-        """``base`` is a :class:`~piginot.fem.backend_3d.FemRequest3D` of the part."""
-        self._base = base
-        self._family = family
-        groups = _groups(base)
-        if not groups:
-            raise ValueError("nothing loads or moves the part")
-        loads = [np.asarray(bc.traction_mpa) for bc in base.traction_bcs]
-        self._turns = 2 if family.turn_deg > 0.0 and any(map(np.any, loads)) else 0
-        shifts = family.shift > 0.0 and 2 <= len(groups) <= _MOST_GROUPS
-        self._groups = groups if shifts else []
-        self._stretches = 3 if family.proportions > 0.0 else 0
-        self._axes = np.zeros((2, 3))
-        if self._turns:
-            main = max(loads, key=lambda t: float(np.linalg.norm(t)))
-            # Two directions square to the largest load, to turn it about.
-            self._axes = np.linalg.svd(main.reshape(1, 3))[2][1:]
-        #: How many numbers make a member.
-        self.numbers = (
-            1
-            + self._turns
-            + (len(self._groups) - 1 if self._groups else 0)
-            + self._stretches
-        )
-        self._seed = seed
-
-    def places(self, count: int) -> FloatArray:
-        """``count`` members, each as numbers from 0 to 1."""
-        from scipy.stats import qmc  # type: ignore[import-untyped]
-
-        return np.asarray(
-            qmc.Halton(d=self.numbers, scramble=True, seed=self._seed).random(count)
-        )
-
-    def member(self, place: FloatArray, name: str) -> Any:
-        """The request that solves one member."""
-        base, family = self._base, self._family
-        left = list(2.0 * np.asarray(place, dtype=np.float64) - 1.0)
-        size = family.load_from + 0.5 * (left.pop(0) + 1.0) * (
-            family.load_to - family.load_from
-        )
-        rotation = np.eye(3)
-        if self._turns:
-            about = math.radians(family.turn_deg) * (
-                left.pop(0) * self._axes[0] + left.pop(0) * self._axes[1]
-            )
-            rotation = _rotation(about)
-        factors = np.full(len(base.traction_bcs) + len(base.dirichlet_bcs), size)
-        for group in self._groups[1:]:
-            factors[group] *= 1.0 + family.shift * left.pop(0)
-        stretch = 1.0 + family.proportions * np.asarray(left or [0.0, 0.0, 0.0])
-        n_loads = len(base.traction_bcs)
-
-        def scaled(values: Any, factor: float) -> tuple[float, ...]:
-            return tuple((factor * np.asarray(values)).tolist())
-
-        mesh = base.mesh
-        if self._stretches:
-            nodes = np.asarray(mesh.nodes) * stretch
-            mesh = dataclasses.replace(mesh, nodes=tuple(map(tuple, nodes.tolist())))
-        return dataclasses.replace(
-            base,
-            request_id=name,
-            mesh=mesh,
-            traction_bcs=tuple(
-                dataclasses.replace(
-                    bc,
-                    traction_mpa=scaled(rotation @ np.asarray(bc.traction_mpa), f),
-                )
-                for bc, f in zip(base.traction_bcs, factors[:n_loads], strict=True)
-            ),
-            dirichlet_bcs=tuple(
-                dataclasses.replace(bc, values_mm=scaled(bc.values_mm, f))
-                for bc, f in zip(base.dirichlet_bcs, factors[n_loads:], strict=True)
-            ),
-        )
-
-
-def _rotation(about: FloatArray) -> FloatArray:
-    """The turn by ``|about|`` around the direction of ``about``."""
-    from scipy.spatial.transform import (  # type: ignore[import-untyped]
-        Rotation,
-    )
-
-    return np.asarray(Rotation.from_rotvec(about).as_matrix())
 
 
 @dataclass(slots=True)
@@ -194,6 +66,56 @@ class _Log:
                 "tried": self.tried,
             }
             self.store.save_checkpoint({"log": log}, {"kept": torch.ones(1)})
+
+
+@dataclass(slots=True)
+class _Solves:
+    """Solves members one after the other, keeps each, and stops before time is up."""
+
+    solver: Any
+    control: TrainingControl
+    log: _Log
+    #: What to say when the time for one call has run out, from the members done so far.
+    stopped: Callable[[int], TrainingStoppedAtTimeLimit]
+
+    def solve(self, request: Any, model: Any | None) -> Any:
+        """From the prediction of ``model``, or from the undeformed part."""
+        from piginot.fem.starting_guess_3d import Start, solve_from_best_start
+
+        if self.control.charge_solve is not None:
+            self.control.charge_solve(1)
+        if model is None:
+            return self.solver.solve(request)
+        guess = model.predict(request)
+        return solve_from_best_start(
+            self.solver,
+            request,
+            [Start("trained_model", guess.displacement_mm, guess.expected_error)],
+        )
+
+    def member(self, i: int, request: Any, model: Any | None) -> FloatArray | None:
+        """Displacement of member ``i``, kept from an earlier call or solved now.
+
+        ``None`` when it has no solution.
+        """
+        store, log = self.log.store, self.log
+        moved = None if store is None else store.anchor(f"{i:03d}")
+        if moved is not None or i in log.failed:
+            return moved
+        if not self.control.room_for_a_solve():
+            raise self.stopped(i)
+        began = time.monotonic()
+        result = self.solve(request, model)
+        self.control.timed_solve(began)
+        log.seconds += time.monotonic() - began
+        if result.converged:
+            moved = np.asarray(result.nodal_displacement, dtype=np.float64)
+            if store is not None:
+                store.save_anchor(f"{i:03d}", moved)
+        else:
+            log.failed.append(i)
+        log.keep()
+        return moved
 
 
 def recommended_solves(numbers: int) -> int:
@@ -255,7 +177,7 @@ def train_part_model(
     deadline it stops before it, and the same call goes on from there.
     """
     from piginot.fem.backend_3d import TorchFemBackend3D
-    from piginot.fem.starting_guess_3d import Start, solve_from_best_start
+    from piginot.fem.part_family_3d import PartFamily, PartMembers
     from piginot.serving.part_model_3d import PartModel3D
 
     family = PartFamily() if family is None else family
@@ -268,7 +190,6 @@ def train_part_model(
         )
     if held_out < 1:
         raise ValueError("held_out must be at least 1")
-    inner = TorchFemBackend3D() if solver is None else solver
     control = TrainingControl() if control is None else control
     places = members.places(count + held_out)
     store = control.bind(_binding(base, family, count, held_out, seed))
@@ -292,35 +213,12 @@ def train_part_model(
             },
         )
 
-    def solve(request: Any, start: PartModel3D | None) -> Any:
-        if control.charge_solve is not None:
-            control.charge_solve(1)
-        if start is None:
-            return inner.solve(request)
-        guess = start.predict(request)
-        return solve_from_best_start(
-            inner,
-            request,
-            [Start("trained_model", guess.displacement_mm, guess.expected_error)],
-        )
-
+    run = _Solves(
+        TorchFemBackend3D() if solver is None else solver, control, log, stopped
+    )
     for i in range(count):
         request = members.member(places[i], f"part-family-{i:03d}")
-        moved = None if store is None else store.anchor(f"{i:03d}")
-        if moved is None and i not in log.failed:
-            if not control.room_for_a_solve():
-                raise stopped(i)
-            began = time.monotonic()
-            result = solve(request, model)
-            control.timed_solve(began)
-            log.seconds += time.monotonic() - began
-            if result.converged:
-                moved = np.asarray(result.nodal_displacement, dtype=np.float64)
-                if store is not None:
-                    store.save_anchor(f"{i:03d}", moved)
-            else:
-                log.failed.append(i)
-            log.keep()
+        moved = run.member(i, request, model)
         if moved is not None:
             requests.append(request)
             fields.append(moved)
@@ -343,9 +241,9 @@ def train_part_model(
             raise stopped(count + j)
         request = members.member(places[count + j], f"part-family-held-out-{j:03d}")
         began = time.monotonic()
-        cold = solve(request, None)
+        cold = run.solve(request, None)
         control.timed_solve(began)
-        log.tried.append(_compare(request, cold, solve(request, model), model))
+        log.tried.append(_compare(request, cold, run.solve(request, model), model))
         log.seconds += time.monotonic() - began
         log.keep()
     if store is not None:
@@ -363,6 +261,150 @@ def train_part_model(
             "material_model": base.material.model,
             "expected_error": float(np.median(model.regression.left_one_out())),
             **summary_of(log.tried),
+        },
+    )
+
+
+def solves_to_calibrate(
+    model: Any, base: Any, *, coverage: float, confidence: float
+) -> tuple[int, int]:
+    """Solves on the part's own mesh that :func:`calibrate_part_model` takes by default.
+
+    Those that bring the model closer to that mesh, and those that it is tested on.
+    """
+    from piginot.bounds.conformal import fewest_cases
+
+    closer = 0
+    if len(base.mesh.nodes) != len(model.nodes):
+        closer = max(8, model.regression.inputs.shape[1] + 4)
+    return closer, fewest_cases(1.0 - coverage, confidence)
+
+
+def _calibration_binding(
+    model: Any, base: Any, closer: int, tests: int, seed: int
+) -> str:
+    return binding_hash(
+        {
+            "answers_of": model.sha256,
+            "request": base.request_hash,
+            "material": repr(base.material),
+            "closer": closer,
+            "tests": tests,
+            "seed": seed,
+        }
+    )
+
+
+def calibration_solves_kept(
+    model: Any, base: Any, *, closer: int, tests: int, seed: int, store_root: Path
+) -> int:
+    """Solves that :func:`calibrate_part_model` has behind it when it stopped half way."""
+    store = TrainingProgressStore(
+        store_root, _calibration_binding(model, base, closer, tests, seed)
+    )
+    if not store.directory.is_dir():
+        return 0
+    return sum(store.anchor(f"{i:03d}") is not None for i in range(closer + tests))
+
+
+def calibrate_part_model(
+    model: Any,
+    base: Any,
+    *,
+    coverage: float = 0.9,
+    confidence: float = 0.95,
+    share_of_part: float = 0.95,
+    closer: int | None = None,
+    tests: int | None = None,
+    seed: int = 0,
+    solver: Any = None,
+    control: TrainingControl | None = None,
+) -> tuple[Any, AnswerBands, dict[str, Any]]:
+    """Measure how far the answers of a model are from the solver, on the part's own mesh.
+
+    ``base`` is the part under the loads it was taught
+    (:meth:`~piginot.serving.part_model_3d.PartModel3D.with_taught_loads`). First the
+    model learns from ``closer`` members what the own mesh adds to the coarse one, then it
+    is tried on ``tests`` others, drawn at random from the whole family. Returns the
+    closer model, its bands, and the gap of every test load.
+    """
+    from piginot.bounds.conformal import confident_rank
+    from piginot.fem.backend_3d import TorchFemBackend3D
+    from piginot.fem.part_family_3d import PartFamily, PartMembers
+    from piginot.serving.part_answers_3d import AnswerBands
+
+    usual = solves_to_calibrate(model, base, coverage=coverage, confidence=confidence)
+    closer = usual[0] if closer is None else closer
+    tests = usual[1] if tests is None else tests
+    confident_rank(tests, 1.0 - coverage, confidence)  # refuses too few
+    # Answers are about the part as it is; other proportions have other meshes.
+    family = dataclasses.replace(
+        PartFamily(**model.training["family"]), proportions=0.0
+    )
+    learned = PartMembers(base, family, seed=seed + 1)
+    members = PartMembers(base, family)
+    places = np.concatenate(
+        (
+            learned.places(closer),
+            np.random.default_rng([seed, 2]).random((tests, members.numbers)),
+        )
+    )
+    control = TrainingControl() if control is None else control
+    store = control.bind(_calibration_binding(model, base, closer, tests, seed))
+    log = _Log.resume(store)
+
+    def stopped(done: int) -> TrainingStoppedAtTimeLimit:
+        return TrainingStoppedAtTimeLimit(
+            f"{done} of {closer + tests} loads are solved and kept. Call again with the "
+            f"same arguments to solve the other {closer + tests - done}.",
+            {
+                "anchors_done": min(done, closer),
+                "anchors_total": closer,
+                "held_out_done": max(done - closer, 0),
+                "held_out_total": tests,
+            },
+        )
+
+    run = _Solves(
+        TorchFemBackend3D() if solver is None else solver, control, log, stopped
+    )
+    solved: list[tuple[Any, FloatArray]] = []
+    for i, place in enumerate(places):
+        if i == closer and closer > 0:
+            model = model.refined(base, *map(list, zip(*solved, strict=True)))
+            solved = []
+        request = members.member(place, f"part-answer-{i:03d}")
+        moved = run.member(i, request, model)
+        if moved is None:
+            # Leaving it out would make the bands look better than they are.
+            raise ValueError(
+                "one of the loads it is tried on has no solution: the part gives way. "
+                "Teach the solver smaller loads (load_to)"
+            )
+        solved.append((request, moved))
+    bands, gaps = AnswerBands.measure(
+        model,
+        base,
+        family,
+        solved,
+        coverage=coverage,
+        confidence=confidence,
+        share_of_part=share_of_part,
+    )
+    if store is not None:
+        store.clear()
+    return (
+        model,
+        bands,
+        {
+            "closer_solves": closer,
+            "test_solves": tests,
+            "seed": seed,
+            "seconds": log.seconds,
+            "gaps": [
+                {"place": np.round(place, 4).tolist(), **gap}
+                for place, gap in zip(places[closer:], gaps, strict=True)
+            ],
         },
     )
 
@@ -417,10 +459,11 @@ def summary_of(tried: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 __all__ = (
-    "PartFamily",
-    "PartMembers",
+    "calibrate_part_model",
+    "calibration_solves_kept",
     "recommended_solves",
     "solves_kept",
+    "solves_to_calibrate",
     "summary_of",
     "train_part_model",
 )

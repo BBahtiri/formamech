@@ -7,6 +7,9 @@ import { noSolution } from "../lib/convergence";
 import { capabilityHref, capabilityLabel } from "../lib/labels";
 import { ConvergencePanel } from "../components/ConvergencePanel";
 import { PlanCheckView, StepInputsView, stepInputsOf } from "../components/PlanCheck";
+import { HeatingPlan } from "../components/HeatingMap";
+import { MoreSolves } from "../components/MoreSolves";
+import { AnswersPlan } from "../components/PartAnswers";
 import { LessonPlan } from "../components/TaughtSolver";
 import type { PlanCheck } from "../api/types";
 
@@ -84,6 +87,9 @@ export function ResultView({
 
         {env.dry_run && stepInputsOf(env.result) ? <StepInputsView inputs={stepInputsOf(env.result)!} /> : null}
         <LessonPlan env={env} />
+        <AnswersPlan env={env} />
+        <HeatingPlan env={env} />
+        <MoreSolves env={env} />
         {planOf(env) ? <PlanCheckView plan={planOf(env)!} /> : null}
 
         {noSolution(env) ? <ConvergencePanel env={env} onRetry={onRetry} /> : null}

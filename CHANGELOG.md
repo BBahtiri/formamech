@@ -6,6 +6,19 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (try other loads without a solve)
+
+- **What other loads do to your part, at once and with an error band.** `surrogate.predict_part_3d` answers peak stress, displacement, safety factor and the fields for other sizes and directions of the load in about a second, from the model of `surrogate.teach_solver_3d`, and finds the largest load that keeps the safety factor ([Try other loads without a solve](docs/quick-answers.md)). `surrogate.calibrate_part_3d` measures the bands on the part's own mesh: at least 90 % of loads are within them, with 95 % confidence. On 200 loads the model had not seen, 89 to 98.5 % were.
+- **How warm a part gets at any peak strain and frequency.** `surrogate.map_self_heating_3d` makes a map from cyclic runs, with bands of the same kind, and `surrogate.predict_self_heating_3d` answers from it, with the peak strain up to which the part stays below an allowed temperature rise. On 200 runs it had not seen, the peak rise was within its band of ± 0.95 % in 90.5 %.
+- **What a band does not hold for goes to the solver.** Another part, mesh, material, support or face, a load outside of what was learned, forces or heat that do not add up, and a band wider than asked for: each is recognised, solved, and said in `doubts`. All 460 loads and parts of other kinds that were tried went there.
+- **Bands that hold for the calibration you have** (`piginot.bounds.conformal.confident_bound`), not only on average over many.
+- **Workbench.** *Try other loads on your part* and *How warm your part gets* on Surrogate: sliders, the answer with its band, the curve and the field on the part. Where a run needs more FEM solves than the session has left, *Allow FEM solves* grants them there, recorded in the ledger. Before, the Workbench had to be started again.
+- **A check that anyone can repeat** (`scripts/verify_part_answers.py`).
+
+### Changed (try other loads without a solve)
+
+- **Viscoelastic and plastic load histories on meshes above 2,300 nodes are faster,** because one multigrid serves many tangents. A cycle of the self-heating run on a bracket with 4,577 nodes takes 27 s instead of 44 s, with the same result.
+
 ### Added (teach the solver your part)
 
 - **Every further static solve of a part in about a third of the iterations.** `surrogate.teach_solver_3d` solves the part on a coarse mesh under loads around its own, learns from that where a solve ends, and from then on the stress analysis, the part check and the candidate ranking start there ([Teach the solver your part](docs/teach-the-solver.md)). The results are the same: over 96 loads it had not seen they differ by less than 1e-9, each took at most 54 % of the iterations, and none lost its solution.

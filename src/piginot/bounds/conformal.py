@@ -80,6 +80,47 @@ def split_conformal_bound(scores: Sequence[float], alpha: float) -> ConformalBou
     return ConformalBound(float(alpha), len(values), k, sorted(values)[k - 1])
 
 
+def confident_rank(n: int, alpha: float, confidence: float) -> int:
+    """The rank whose bound covers ``1 - alpha`` of all cases with ``confidence``.
+
+    :func:`conformal_rank` holds on average over calibrations: about half of them cover a
+    little less. This one is about the calibration at hand. Its coverage is
+    ``Beta(k, n + 1 - k)`` distributed, which is at least ``1 - alpha`` as often as fewer
+    than ``k`` of ``n`` cases fall below that quantile.
+    """
+    n = _count(n, "n", minimum=1)
+    inside = 1.0 - _alpha(alpha)
+    if not math.isfinite(confidence) or not 0.0 < confidence < 1.0:
+        raise ValueError("confidence must lie strictly between 0 and 1")
+    below = 0.0
+    for k in range(1, n + 1):
+        below += math.comb(n, k - 1) * inside ** (k - 1) * (1.0 - inside) ** (n - k + 1)
+        if below >= confidence:
+            return k
+    raise NoFiniteBound(
+        f"no finite bound: {n} cases are too few to cover {inside:.0%} with "
+        f"{confidence:.0%} confidence, which takes {fewest_cases(alpha, confidence)}"
+    )
+
+
+def fewest_cases(alpha: float, confidence: float) -> int:
+    """Calibration cases from which :func:`confident_rank` gives a bound."""
+    return math.ceil(
+        round(math.log(1.0 - confidence) / math.log(1.0 - _alpha(alpha)), 9)
+    )
+
+
+def confident_bound(
+    scores: Sequence[float], alpha: float, confidence: float
+) -> ConformalBound:
+    """The upper bound of ``scores`` at the rank of :func:`confident_rank`."""
+    values = sorted(float(score) for score in scores)
+    if not values or not all(math.isfinite(value) for value in values):
+        raise ValueError("scores must be finite, and at least one")
+    k = confident_rank(len(values), alpha, confidence)
+    return ConformalBound(float(alpha), len(values), k, values[k - 1])
+
+
 def _log_beta(a: float, b: float) -> float:
     return math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
 
@@ -122,6 +163,9 @@ __all__ = (
     "NoFiniteBound",
     "acceptance_count",
     "beta_binomial_pmf",
+    "confident_bound",
+    "confident_rank",
     "conformal_rank",
+    "fewest_cases",
     "split_conformal_bound",
 )

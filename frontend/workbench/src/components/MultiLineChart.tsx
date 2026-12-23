@@ -1,4 +1,4 @@
-import { extent, linePath, linearScale, niceTicks } from "../lib/chartMath";
+import { decadeTicks, extent, linePath, linearScale, logScale, niceTicks } from "../lib/chartMath";
 import { ChartData, Swatch, dashFor } from "./ChartData";
 import { formatNumber } from "../lib/run";
 
@@ -8,7 +8,8 @@ const M = { l: 64, r: 16, t: 14, b: 40 };
 
 export interface Series {
   label: string;
-  y: number[];
+  /** `null` where there is no value: the line breaks there. */
+  y: (number | null)[];
   color: string;
   dashed?: boolean;
 }
@@ -27,12 +28,13 @@ export interface Band {
   color: string;
 }
 
-/** Several curves on shared linear axes, with labelled horizontal reference lines (limits) and shaded stretches. */
+/** Several curves on shared axes, with labelled horizontal reference lines (limits) and shaded stretches. */
 export function MultiLineChart({
   x,
   series,
   refs = [],
   bands = [],
+  logX = false,
   xLabel,
   yLabel,
   ariaLabel,
@@ -41,19 +43,21 @@ export function MultiLineChart({
   series: Series[];
   refs?: RefLine[];
   bands?: Band[];
+  /** A logarithmic x axis, for values above 0 over several powers of ten. */
+  logX?: boolean;
   xLabel: string;
   yLabel: string;
   ariaLabel: string;
 }) {
   const drawn = series.filter((s) => s.y.length === x.length && x.length > 1);
   if (drawn.length === 0) return null;
-  const ys = [...drawn.flatMap((s) => s.y), ...refs.map((r) => r.y)];
+  const ys = [...drawn.flatMap((s) => s.y.filter((v) => v !== null)), ...refs.map((r) => r.y)];
   const [yMin, yMax] = extent(ys);
   const pad = (yMax - yMin) * 0.08 || 1;
   const xMax = x[x.length - 1] ?? 1;
-  const sx = linearScale([x[0] ?? 0, xMax], [M.l, W - M.r]);
+  const sx = (logX ? logScale : linearScale)([x[0] ?? 0, xMax], [M.l, W - M.r]);
   const sy = linearScale([yMin - pad, yMax + pad], [H - M.b, M.t]);
-  const xt = niceTicks(x[0] ?? 0, xMax, 5);
+  const xt = logX ? decadeTicks(x[0] ?? 0, xMax) : niceTicks(x[0] ?? 0, xMax, 5);
   const yt = niceTicks(sy.domain[0], sy.domain[1], 5);
   return (
     <figure style={{ margin: 0 }}>
@@ -117,6 +121,7 @@ export function MultiLineChart({
             fill="none"
             stroke={s.color}
             strokeWidth={2}
+            strokeLinecap="round"
             strokeDasharray={dashFor(i, s.dashed)}
           />
         ))}
@@ -132,7 +137,7 @@ export function MultiLineChart({
       <ChartData
         caption={ariaLabel}
         columns={[xLabel, ...drawn.map((s) => s.label)]}
-        rows={x.map((xv, i) => [xv, ...drawn.map((s) => s.y[i] as number)])}
+        rows={x.map((xv, i) => [xv, ...drawn.map((s) => s.y[i] ?? "–")])}
       />
     </figure>
   );

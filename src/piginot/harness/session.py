@@ -246,9 +246,10 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "BUDGET_OR_RESOURCE_LIMIT",
             "The session budget (FEM solves, training epochs or wall time) is reached. "
             "Fast surrogate predictions and inspection still work. "
-            "For more FEM solves, restart the Workbench with a larger --max-fem-solves "
-            "(it grants that many on top of what the session spent), or run `formamech "
-            "agent invoke --extend-budget --max-fem-solves N`.",
+            "The person who runs the project can allow more FEM solves: with the button "
+            "beside this message in the Workbench, by starting the Workbench with a larger "
+            "--max-fem-solves (that many on top of what the session spent), or with "
+            "`formamech agent invoke --extend-budget --max-fem-solves N`.",
             ("discover.capabilities", "governance.verify_session_ledger"),
         )
     progress = sys.modules.get("piginot.training.parametric_3d_progress")
@@ -1684,9 +1685,23 @@ class FormaMechAgentHarness:
             ),
             "cad.parametric_3d_sample": ("surrogate.train_parametric_3d",),
             "surrogate.teach_solver_3d": (
+                "surrogate.calibrate_part_3d",
                 "fem.solve_3d_solid",
                 "certify.check_part_3d",
                 "design.rank_candidates_3d",
+            ),
+            "surrogate.calibrate_part_3d": ("surrogate.predict_part_3d",),
+            "surrogate.predict_part_3d": (
+                "certify.check_part_3d",
+                "fem.solve_3d_solid",
+            ),
+            "multiphysics.solve_cyclic_self_heating_3d": (
+                "surrogate.map_self_heating_3d",
+                "governance.verify_session_ledger",
+            ),
+            "surrogate.map_self_heating_3d": ("surrogate.predict_self_heating_3d",),
+            "surrogate.predict_self_heating_3d": (
+                "multiphysics.solve_cyclic_self_heating_3d",
             ),
             "surrogate.train_parametric_3d": (
                 "surrogate.predict_parametric_3d",

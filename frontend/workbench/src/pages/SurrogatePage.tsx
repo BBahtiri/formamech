@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { CapabilityRunner } from "../components/CapabilityRunner";
 import { CapabilityTool } from "../components/CapabilityTool";
+import { HeatLoads } from "../components/HeatLoads";
 import { JobCard } from "../components/JobCard";
 import { ParametricExplorer } from "../components/ParametricExplorer";
+import { PartLoads } from "../components/PartLoads";
 import { ReuseGate } from "../components/ReuseGate";
 import { SessionCard } from "../components/SessionCard";
 import { TEACH_SOLVER, TaughtSolverResult } from "../components/TaughtSolver";
@@ -75,6 +77,8 @@ export function SurrogatePage() {
             <Train />
           </section>
           <TeachSolver />
+          <PartLoads />
+          <HeatLoads />
           <ReuseGate />
         </>
       }

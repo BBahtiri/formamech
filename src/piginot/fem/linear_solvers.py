@@ -1379,9 +1379,19 @@ class TangentSequence:
         self.builds = 0
 
     def solve(
-        self, matrix: csr_matrix, rhs: FloatArray, *, rtol: float, is_symmetric: bool
+        self,
+        matrix: csr_matrix,
+        rhs: FloatArray,
+        *,
+        rtol: float,
+        is_symmetric: bool | None,
     ) -> tuple[FloatArray, LinearSolveReport]:
-        """Solve ``matrix @ x = rhs`` to ``rtol``, or exactly where the part is small."""
+        """Solve ``matrix @ x = rhs`` to ``rtol``, or exactly where the part is small.
+
+        ``is_symmetric``: ``None`` looks at the matrix.
+        """
+        if is_symmetric is None:
+            is_symmetric = _check_matrix_symmetry(matrix)
         config = LinearSolverConfig(rtol=rtol, direct_dof_threshold=self._direct_up_to)
         n = int(matrix.shape[0])
         if n <= self._direct_up_to or not is_pyamg_available():

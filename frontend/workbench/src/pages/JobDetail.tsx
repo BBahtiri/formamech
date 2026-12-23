@@ -3,8 +3,12 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, streamJob } from "../api/client";
 import { AnalysisResult } from "../components/AnalysisResult";
+import { HeatingAnswersResult, HeatingMapResult } from "../components/HeatingMap";
+import { CalibrationResult, PartAnswersResult } from "../components/PartAnswers";
 import { TEACH_SOLVER, TaughtSolverResult } from "../components/TaughtSolver";
 import { Button, Card, EmptyState, Spinner } from "../kit";
+import { MAP_HEATING, PREDICT_HEATING } from "../lib/heatingMap";
+import { CALIBRATE_PART, PREDICT_PART } from "../lib/partLoads";
 import { useJobRetry } from "../lib/retry";
 import { JobBadge } from "./Jobs";
 import { ResultView } from "./ResultView";
@@ -62,6 +66,14 @@ export default function JobDetail() {
         <ResultView env={job.result} onRetry={retry}>
           {/^(fem|multiphysics)\./.test(job.capability) ? <AnalysisResult env={job.result} /> : null}
           {job.capability === TEACH_SOLVER && job.result.ok ? <TaughtSolverResult result={job.result.result} /> : null}
+          {job.capability === CALIBRATE_PART && job.result.ok ? <CalibrationResult result={job.result.result} /> : null}
+          {job.capability === PREDICT_PART && job.result.ok ? (
+            <PartAnswersResult result={job.result.result} version={job.id} />
+          ) : null}
+          {job.capability === MAP_HEATING && job.result.ok ? <HeatingMapResult result={job.result.result} /> : null}
+          {job.capability === PREDICT_HEATING && job.result.ok ? (
+            <HeatingAnswersResult result={job.result.result} version={job.id} />
+          ) : null}
         </ResultView>
       ) : null}
       <Card>

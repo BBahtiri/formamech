@@ -184,7 +184,7 @@ function AdoptSummary({ result }: { result: unknown }) {
           <>No STEP: {a.step.reason}. </>
         )}
         Steady temperature rise at the first target: {a.heat.peakK === null ? "–" : `${a.heat.peakK.toFixed(2)} K`} peak for{" "}
-        {a.heat.powerW === null ? "–" : `${a.heat.powerW.toFixed(2)} W`}. See it as <span className="mono">nodal_temperature_rise_k</span> on the{" "}
+        {a.heat.powerW === null ? "–" : `${a.heat.powerW.toFixed(2)} W`}. See it as the field Temperature rise on the{" "}
         <Link to="/p/analysis">Analysis page</Link>; export the card in the next step.
       </p>
     </div>

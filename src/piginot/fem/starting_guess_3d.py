@@ -21,19 +21,10 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 import numpy as np
-import torch
 from numpy.typing import NDArray
 
-from piginot.fem.backend_3d import (
-    FemRequest3D,
-    FemResult3D,
-    Solver3D,
-    TorchFemBackend3D,
-    assemble_surface_tractions_3d,
-    face_node_indices_3d,
-)
-from piginot.fem.tangent_assembly_3d import MIN_DET_F, deformation_gradient_3d
-from piginot.physics import energy_density
+from piginot.fem.backend_3d import FemRequest3D, FemResult3D, Solver3D
+from piginot.fem.loaded_part_3d import LoadedPart3D
 
 FloatArray = NDArray[np.float64]
 
@@ -54,41 +45,6 @@ class Start:
     displacement_mm: FloatArray  # (N, 3)
     #: How far off it is likely to be, relative to its size, where its maker can tell.
     expected_error: float | None = None
-
-
-class LoadedPart3D:
-    """Potential energy of a part under its loads, at any displacement."""
-
-    def __init__(self, request: FemRequest3D) -> None:
-        self._material = request.material
-        self._cells, self._d_phys, self._w_vol, _ = (
-            TorchFemBackend3D()._element_geometry(request.mesh)
-        )
-        self._load = assemble_surface_tractions_3d(request.mesh, request.traction_bcs)
-        self._held = np.zeros(self._load.shape, dtype=bool)
-        self._places = np.zeros(self._load.shape, dtype=np.float64)
-        for bc in request.dirichlet_bcs:
-            nodes = list(face_node_indices_3d(request.mesh, bc.face_tags))
-            for axis, value in zip(bc.components, bc.values_mm, strict=True):
-                self._held[nodes, "xyz".index(axis)] = True
-                self._places[nodes, "xyz".index(axis)] = value
-
-    def on_supports(self, displacement_mm: FloatArray) -> FloatArray:
-        """The same field with every held node where its support puts it."""
-        return np.where(self._held, self._places, displacement_mm)
-
-    def energy(self, displacement_mm: FloatArray) -> float:
-        """Strain energy less the work of the loads. Infinite where it is no state."""
-        if not np.all(np.isfinite(displacement_mm)):
-            return math.inf
-        gradient = deformation_gradient_3d(displacement_mm, self._cells, self._d_phys)
-        if not float(np.min(np.linalg.det(gradient))) > MIN_DET_F:
-            return math.inf
-        with torch.no_grad():
-            density = energy_density(torch.from_numpy(gradient), self._material).numpy()
-        return float(np.sum(density * self._w_vol)) - float(
-            np.sum(self._load * displacement_mm)
-        )
 
 
 def solve_from_best_start(
@@ -172,7 +128,6 @@ def solve_again_from_rest(
 
 __all__ = (
     "UNDEFORMED_PART",
-    "LoadedPart3D",
     "Start",
     "solve_again_from_rest",
     "solve_from_best_start",

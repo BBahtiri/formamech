@@ -158,6 +158,11 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
 * **Trained start (`surrogate.teach_solver_3d`):** a model of your part tells every
   static solve where to start, which saves about two thirds of its iterations and
   leaves the result as it is ([Teach the solver your part](teach-the-solver.md)).
+* **Answers without a solve (`surrogate.predict_part_3d`, `surrogate.predict_self_heating_3d`):**
+  peak stress, displacement and safety factor under other loads, and the temperature
+  under repeated ones, each with an error band measured on the part
+  (`surrogate.calibrate_part_3d`, `surrogate.map_self_heating_3d`). What the band does
+  not hold for goes to the solver ([Try other loads without a solve](quick-answers.md)).
 
 ## 5. Multi-Topology 3D Operators & Verified Generative Design (`V4-4`)
 

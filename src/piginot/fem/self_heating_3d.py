@@ -407,6 +407,15 @@ class _HeatSolver:
         )
 
 
+def nodal_heat_capacity_j_per_k(
+    mesh: CanonicalMesh3D, thermal: SelfHeatingThermal
+) -> FloatArray:
+    """Heat that warms each node by one kelvin, as the heat balance of a run counts it."""
+    # How the surface cools plays no part in it.
+    alone = dataclasses.replace(thermal, convection_w_per_mm2_k=0.0)
+    return _HeatSolver(mesh, alone)._capacity_row
+
+
 def _nodal_from_elements(
     cells: NDArray[np.int64], n_nodes: int, per_element: FloatArray, volumes: FloatArray
 ) -> FloatArray:
@@ -571,5 +580,6 @@ __all__ = (
     "CyclicSelfHeatingResult",
     "HeatBalance",
     "SelfHeatingThermal",
+    "nodal_heat_capacity_j_per_k",
     "solve_cyclic_self_heating_3d",
 )

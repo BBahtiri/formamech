@@ -51,6 +51,11 @@ Units are millimetres, newtons and megapascals, so energies are in millijoules. 
 W/(mm K), density in t/mm³ and specific heat in mJ/(t K). The defaults describe a generic soft polymer and are
 not a calibrated material.
 
+**Other strains and frequencies.** Each run answers for one peak strain and one frequency.
+`surrogate.map_self_heating_3d` makes a map of both from a few dozen runs, with an error band, and from then
+on `surrogate.predict_self_heating_3d` says in about a second how warm any load in between makes the part, and
+how far it can be stretched without getting too warm: [Try other loads without a solve](quick-answers.md#how-warm-it-gets).
+
 ## 3. The two energy accounts
 
 **Mechanical.** For each step, the external work `W` is compared with the change in stored free energy `ΔΨ`

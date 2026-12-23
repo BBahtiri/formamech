@@ -97,12 +97,16 @@ const OTHER_TITLES: Record<string, string> = {
   "robotics.simulate_joint_log": "Simulate a joint log with known drives",
   "surrogate.adapt_foundation_lora_3d": "Adapt the foundation surrogate",
   "surrogate.calibrate_bands_3d": "Calibrate the surrogate's error bands",
+  "surrogate.calibrate_part_3d": "Get your part ready for quick answers",
   "surrogate.check_discretization_3d": "Check surrogate mesh sensitivity",
   "surrogate.red_team_3d": "Try to break the surrogate (red team)",
   "surrogate.check_regime_guards_3d": "Check regime guards",
   "surrogate.estimate_archive_breakeven": "Estimate the break-even",
   "surrogate.inspect_bundle": "Inspect a surrogate bundle",
+  "surrogate.map_self_heating_3d": "Map how warm your part gets",
+  "surrogate.predict_self_heating_3d": "How warm your part gets under a load",
   "surrogate.predict_parametric_3d": "Predict a new design",
+  "surrogate.predict_part_3d": "Try other loads on your part",
   "surrogate.predict_verified": "Predict with a verified surrogate",
   "surrogate.qualify_parametric_3d": "Qualify a surrogate",
   "surrogate.teach_solver_3d": "Teach the solver your part",
@@ -129,6 +133,8 @@ export function capabilityLabel(name: string): string {
 export function capabilityHref(name: string): string {
   if (ANALYSIS_TITLES[name]) return `/p/analysis?physics=${encodeURIComponent(name)}`;
   if (name === "surrogate.teach_solver_3d") return "/p/surrogate#teach-solver";
+  if (name === "surrogate.calibrate_part_3d" || name === "surrogate.predict_part_3d") return "/p/surrogate#part-loads";
+  if (name === "surrogate.map_self_heating_3d" || name === "surrogate.predict_self_heating_3d") return "/p/surrogate#part-heating";
   return `/c/${encodeURIComponent(name)}`;
 }
 
