@@ -6,6 +6,21 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (how many load cycles does your part take?)
+
+- **The life of the part in your project under a load that repeats.** `multiphysics.solve_fatigue_life_3d` says after how many cycles a crack starts, where, how it grows through the part and when the part breaks ([How many load cycles does your part take?](docs/load-cycles.md)). It takes the S-N curve, the growth law of the crack and the toughness of the metal in the design brief, or your own, and says which it used.
+- **How long a part lasts that is cracked already.** Give the largest crack that an inspection may miss, and the answer is the time until the next one, or that the crack does not grow at all.
+- **`planned_cycles`:** whether the part takes as many cycles as it has to.
+- **When a cut in a rubber part tears on.** `multiphysics.solve_phase_field_fracture_3d` follows a cut in soft materials at large strains, with their own stress-strain law, from the tear energy ([Rubber that is cut](docs/breaking-load.md#rubber-that-is-cut)).
+- **A phase-field model in which each load cycle wears down the toughness** (`piginot.stateful.crack_fatigue_path_3d`), cycle by cycle or many at a time, whose crack growth has the published slope of the Paris law.
+- **Workbench.** *Load cycles until it breaks* on Analysis: the size of the crack over the cycles, and the crack inside the part.
+- **Comparisons that anyone can repeat** (`scripts/verify_fatigue_crack.py`, `scripts/verify_rubber_tearing.py`).
+
+### Changed (how many load cycles does your part take?)
+
+- **The breaking load of a part that is cracked already is closer to the handbook.** The smeared crack counted as longer than the one that was given, so such parts broke up to 18 % too early. A strip with an edge crack now breaks within 4 % of the formula. The comparison itself was corrected too: it held the strip in a way that the formula is not for.
+- **Direct solves of large parts take a third of the time or less,** with an ordering made for finite elements.
+
 ### Added (try other loads without a solve)
 
 - **What other loads do to your part, at once and with an error band.** `surrogate.predict_part_3d` answers peak stress, displacement, safety factor and the fields for other sizes and directions of the load in about a second, from the model of `surrogate.teach_solver_3d`, and finds the largest load that keeps the safety factor ([Try other loads without a solve](docs/quick-answers.md)). `surrogate.calibrate_part_3d` measures the bands on the part's own mesh: at least 90 % of loads are within them, with 95 % confidence. On 200 loads the model had not seen, 89 to 98.5 % were.

@@ -13,7 +13,7 @@ import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Generic
 
 import numpy as np
 from numpy.typing import NDArray
@@ -26,15 +26,15 @@ from piginot.fem.backend_3d import (
 from piginot.geometry.level_surface_3d import LevelSurface, level_surface
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.geometry.refinement_3d import carry_over
-from piginot.stateful.crack_growth_3d import (
-    CrackGrowthConfig,
-    CrackPath3D,
-)
+from piginot.stateful.crack_growth_3d import CrackPath3D
 from piginot.stateful.crack_mesh_3d import (
-    ELEMENTS_TO_LENGTH,
+    TIP_AHEAD,
+    TIP_AHEAD_TO_BREAK,
     CrackSetup,
     FlatCrack,
+    MeshSetup,
     OwnNumbers,
+    StartMesh,
     choose_length,
     corner_mesh,
     cross_section_mm2,
@@ -44,7 +44,8 @@ from piginot.stateful.crack_mesh_3d import (
     section_to_break_mm2,
     whole_part,
 )
-from piginot.stateful.crack_models import BrittleMaterial, CrackLaw, CrackModel
+from piginot.stateful.crack_models import BrittleMaterial, CrackModel
+from piginot.stateful.crack_path_3d import BodyT, CrackGrowthConfig, EnergyPath3D
 from piginot.stateful.load_history_3d import (
     HistoryPoint,
     LoadHistory3DResult,
@@ -62,7 +63,7 @@ STRENGTH_FIELD = "nodal_strength_used"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class _Shot:
+class Shot:
     """The part at one point of the path, on the mesh it had there."""
 
     id: str
@@ -71,21 +72,24 @@ class _Shot:
     displacement_mm: FloatArray
     von_mises_mpa: FloatArray
     damage: FloatArray
-    strength_used: FloatArray | None
+    #: More fields, by their names.
+    extra: Mapping[str, FloatArray]
 
 
 @dataclass(slots=True, eq=False)
-class _Record:
+class PathRecord:
     """What is written down along the path."""
 
-    path: CrackPath3D
+    path: EnergyPath3D[Any]
     #: Tensile strength that the use of it is counted against.
-    strength_mpa: float | None
+    strength_mpa: float | None = None
     points: list[HistoryPoint] = field(default_factory=list)
     #: Of all nodes that came in, in their order.
     parents: list[IntArray] = field(default_factory=list)
     #: Largest energy density that opens a crack, so far.
     seen_mpa: FloatArray = field(default_factory=lambda: np.zeros(0))
+    #: Of the last point.
+    displacement_mm: FloatArray = field(default_factory=lambda: np.zeros((0, 3)))
     von_mises_mpa: FloatArray = field(default_factory=lambda: np.zeros(0))
 
     def refined(self, parents: IntArray) -> None:
@@ -93,20 +97,21 @@ class _Record:
         if len(self.seen_mpa):
             self.seen_mpa = carry_over(self.seen_mpa, parents)
 
-    def add(self) -> None:
-        """Write down the last solved point of the path."""
+    def add(self, load_factor: float | None = None) -> None:
+        """Write down the last solved point of the path.
+
+        ``load_factor``: at another load than the one that took the crack there.
+        """
         path, body = self.path, self.path.body
         point = path.points[-1]
-        factor = point.load_factor
-        u = factor * path.displacement
-        strain = body.strain(u)
-        stress = body.law.stress(strain, body.stiffness_left(path.damage))
-        mean = np.trace(stress, axis1=1, axis2=2) / 3.0
-        rest = stress - mean[:, None, None] * np.eye(3)
-        of_elements = np.sqrt(1.5 * np.sum(rest**2, axis=(1, 2)))
-        volumes = body.at_nodes(body.volumes)
-        self.von_mises_mpa = body.at_nodes(of_elements * body.volumes) / volumes
-        opens = body.elastic_energy(u, path.damage)[1] / volumes
+        factor = point.load_factor if load_factor is None else load_factor
+        share = factor / point.load_factor
+        state = path.state(factor)
+        self.displacement_mm = state.displacement_mm
+        self.von_mises_mpa = body.at_nodes(
+            state.von_mises_mpa * body.volumes
+        ) / body.at_nodes(body.volumes)
+        opens = state.opening_mpa
         self.seen_mpa = (
             np.maximum(self.seen_mpa, opens) if len(self.seen_mpa) else opens
         )
@@ -115,42 +120,43 @@ class _Record:
                 time_s=0.0,
                 load_factor=factor,
                 tool_travel_mm=0.0,
-                load_displacement_mm=point.displacement_mm,
+                load_displacement_mm=share * point.displacement_mm,
                 max_displacement_mm=float(
-                    np.max(np.linalg.norm(u.reshape(-1, 3), axis=1))
+                    np.max(np.linalg.norm(state.displacement_mm, axis=1))
                 ),
                 tool_force_n=0.0,
                 contact_area_mm2=0.0,
                 peak_contact_pressure_mpa=0.0,
-                peak_von_mises_mpa=float(np.max(of_elements)),
+                peak_von_mises_mpa=float(np.max(state.von_mises_mpa)),
                 peak_state={
                     "damage": point.largest_damage,
                     "crack_area_mm2": point.crack_area_mm2,
                 },
                 applied_work_n_mm=point.work_n_mm,
-                stored_energy_n_mm=point.elastic_energy_n_mm,
+                stored_energy_n_mm=share**2 * point.elastic_energy_n_mm,
                 dissipated_energy_n_mm=point.crack_energy_n_mm,
                 kinetic_energy_n_mm=0.0,
-                min_det_f=float(1.0 + np.min(np.trace(strain, axis1=1, axis2=2))),
+                min_det_f=state.min_det_f,
                 newton_iterations=point.turns,
             )
         )
 
-    def shot(self, id_: str, label: str) -> _Shot:
+    def shot(self, id_: str, label: str) -> Shot:
         path = self.path
-        used = None
+        extra: dict[str, FloatArray] = {}
         if self.strength_mpa is not None:
             # The even bar reaches its strength at this energy density.
             at_strength = 0.5 * self.strength_mpa**2 / path.body.law.youngs_modulus_mpa
-            used = np.minimum(np.sqrt(self.seen_mpa / at_strength), 1.0)
-        return _Shot(
+            used = np.sqrt(self.seen_mpa / at_strength)
+            extra[STRENGTH_FIELD] = np.minimum(used, 1.0)
+        return Shot(
             id_,
             label,
             len(self.points),
-            path.points[-1].load_factor * path.displacement.reshape(-1, 3),
+            self.displacement_mm,
             self.von_mises_mpa,
             path.damage,
-            used,
+            extra,
         )
 
     def on_final_mesh(self, values: FloatArray, first: int) -> FloatArray:
@@ -160,10 +166,13 @@ class _Record:
         return carry_over(values, np.concatenate(self.parents)[len(values) - first :])
 
 
-def _at_rest() -> HistoryPoint:
+def at_rest(points: Sequence[HistoryPoint]) -> HistoryPoint:
+    """The point before all others."""
     return HistoryPoint(
         *(0.0,) * 9,
-        peak_state={"damage": 0.0, "crack_area_mm2": 0.0},
+        peak_state=dict.fromkeys(points[0].peak_state, 0.0)
+        if points
+        else {"damage": 0.0, "crack_area_mm2": 0.0},
         applied_work_n_mm=0.0,
         stored_energy_n_mm=0.0,
         dissipated_energy_n_mm=0.0,
@@ -173,7 +182,7 @@ def _at_rest() -> HistoryPoint:
     )
 
 
-def _faces_at(
+def faces_at(
     mesh: CanonicalMesh3D, at: FloatArray, within_mm: float
 ) -> tuple[str, ...]:
     """Faces that close to a point, the nearest first."""
@@ -188,7 +197,18 @@ def _faces_at(
     return tuple(tag for _, tag in sorted(out))
 
 
-def _section(
+def depth_mm(crack: FlatCrack | None, mesh: CanonicalMesh3D) -> float | None:
+    """How deep a crack is in the part. None without one."""
+    if crack is None:
+        return None
+    linear, _ = corner_mesh(mesh)
+    return crack.depth_mm(
+        np.asarray(linear.nodes, dtype=np.float64),
+        np.asarray(linear.cells, dtype=np.int64),
+    )
+
+
+def section_mm2(
     mesh: CanonicalMesh3D,
     material: BrittleMaterial,
     supports: Sequence[DirichletBC3D],
@@ -246,6 +266,117 @@ def _section(
     )
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class CrackStart(Generic[BodyT]):
+    """A part on the mesh that its crack starts on."""
+
+    #: The mesh of the part before it was made finer.
+    own: CanonicalMesh3D
+    start: StartMesh
+    body: BodyT
+    cracked: FloatArray | None
+    warnings: tuple[str, ...]
+
+    @classmethod
+    def of(
+        cls,
+        own: CanonicalMesh3D,
+        start: StartMesh,
+        setup: MeshSetup[BodyT],
+        crack: FlatCrack | None,
+        *,
+        tip_ahead: float = TIP_AHEAD,
+    ) -> CrackStart[BodyT]:
+        """``start``: the mesh that was made finer from the ``own`` one. ``tip_ahead``: see
+        :meth:`~piginot.stateful.crack_mesh_3d.FlatCrack.cracked`.
+        """
+        body = setup.body(start.mesh)
+        cracked = None
+        if crack is not None:
+            cracked = crack.cracked(
+                body.nodes, body.cells, setup.law.length_scale_mm, tip_ahead
+            )
+            if not np.any(cracked):
+                raise ValueError("the crack given does not cut the part")
+        warnings: tuple[str, ...] = ()
+        if start.elastic_share < 0.9:
+            warnings = (
+                f"The mesh is coarse away from the crack: the part moves by "
+                f"{start.elastic_share:.0%} of what it should before it cracks. Movements "
+                "come out too small, and where a part is held in more than one way, so "
+                "may the share of the load that the cracked place takes. Allow more "
+                "nodes.",
+            )
+        return cls(own, start, body, cracked, warnings)
+
+    def history(
+        self,
+        record: PathRecord,
+        shots: Sequence[Shot],
+        findings: Mapping[str, Any],
+        warnings: Sequence[str],
+        wall_time_s: float,
+        *,
+        model: str | None = None,
+    ) -> PartHistory:
+        """What was written down along the path, on the numbers of the part's own mesh."""
+        path, mesh = record.path, self.start.mesh
+        report = path.report()
+        result = LoadHistory3DResult(
+            mesh_id=mesh.metadata.get("refined_from") or mesh.mesh_id,
+            model_id=f"phase-field-{model or path.body.law.model.value}",
+            total_load_n=path.body.unit_load_n,
+            points=(at_rest(record.points), *record.points),
+            energy_balance_error_rel=report.energy_balance_error_rel or 0.0,
+            convergence=report,
+            wall_time_s=wall_time_s,
+        )
+        numbers = OwnNumbers(self.own, self.start.number, path.body.mesh)
+
+        def on_part(values: FloatArray) -> FloatArray:
+            return numbers.of(record.on_final_mesh(values, len(mesh.nodes)))
+
+        return PartHistory(
+            result=result,
+            mesh=numbers.mesh,
+            states=tuple(
+                PartState(
+                    shot.id,
+                    shot.label,
+                    PartFields(
+                        shot.point_index,
+                        on_part(shot.displacement_mm),
+                        on_part(shot.von_mises_mpa),
+                        {
+                            DAMAGE_FIELD: on_part(shot.damage),
+                            **{name: on_part(v) for name, v in shot.extra.items()},
+                        },
+                    ),
+                )
+                for shot in shots
+            ),
+            findings=findings,
+            warnings=tuple(warnings),
+        )
+
+
+def starts_at_support(
+    supports: Sequence[DirichletBC3D], begins: CrackBegins
+) -> tuple[str, ...]:
+    """A warning when a crack starts where the model holds the part."""
+    # A face that can slide along itself, such as a plane of symmetry, stresses no edge.
+    held = {tag for bc in supports if len(bc.components) > 1 for tag in bc.face_tags}
+    there = sorted(held & set(begins.faces))
+    if not there:
+        return ()
+    return (
+        f"The crack starts at {' and '.join(there)}, where the part is held. A support "
+        "in the model does not give way at all, so the stress at its edge is higher than "
+        "in the real part, and it breaks too early there. To see where it breaks "
+        "otherwise, keep that face intact.",
+    )
+
+
 def break_part(
     mesh: CanonicalMesh3D,
     material: BrittleMaterial,
@@ -281,100 +412,71 @@ def break_part(
     warnings: list[str] = []
     followed = material
     if length_scale_mm is None:
-        area = _section(
+        area = section_mm2(
             mesh, material, dirichlet_bcs, traction_bcs, intact_faces, crack, max_nodes
         )
-        chosen = choose_length(material, area, max_nodes, crack)
+        chosen = choose_length(
+            material, area, max_nodes, crack_depth_mm=depth_mm(crack, mesh)
+        )
         length_scale_mm, followed = chosen.length_scale_mm, chosen.material
         warnings.extend(chosen.warnings)
     law = followed.law(length_scale_mm)
     setup = CrackSetup(law, dirichlet_bcs, traction_bcs, intact_faces, max_nodes)
-    start = fine_where_it_starts(mesh, setup, crack)
-    body = setup.body(start.mesh)
-    cracked = None if crack is None else crack.cracked(body.nodes, body.cells)
-    if cracked is not None and not np.any(cracked):
-        raise ValueError("the crack given does not cut the part")
-    if start.elastic_share < 0.9:
-        warnings.append(
-            f"The mesh is coarse away from the crack: the part moves by "
-            f"{start.elastic_share:.0%} of what it should before it cracks. Movements "
-            "come out too small, and where a part is held in more than one way, so may "
-            "the share of the load that the cracked place takes. Allow more nodes."
-        )
-    path = CrackPath3D(body, cfg, cracked=cracked)
-    record = _Record(path, material.tensile_strength_mpa)
-    shots, begins = _follow(record, setup)
-
-    result = LoadHistory3DResult(
-        mesh_id=start.mesh.metadata.get("refined_from") or start.mesh.mesh_id,
-        model_id=f"phase-field-{law.model.value}",
-        total_load_n=body.unit_load_n,
-        points=(_at_rest(), *record.points),
-        energy_balance_error_rel=path.report().energy_balance_error_rel or 0.0,
-        convergence=path.report(),
-        wall_time_s=time.perf_counter() - t0,
+    start = CrackStart.of(
+        mesh,
+        fine_where_it_starts(mesh, setup, crack),
+        setup,
+        crack,
+        tip_ahead=TIP_AHEAD_TO_BREAK[law.model],
     )
-    numbers = OwnNumbers(mesh, start.number, path.body.mesh)
-    first = len(start.mesh.nodes)
-
-    def fields(shot: _Shot) -> PartFields:
-        def on_part(values: FloatArray) -> FloatArray:
-            return numbers.of(record.on_final_mesh(values, first))
-
-        extra = {DAMAGE_FIELD: on_part(shot.damage)}
-        if shot.strength_used is not None:
-            extra[STRENGTH_FIELD] = on_part(shot.strength_used)
-        return PartFields(
-            shot.point_index,
-            on_part(shot.displacement_mm),
-            on_part(shot.von_mises_mpa),
-            extra,
-        )
-
-    states = tuple(PartState(shot.id, shot.label, fields(shot)) for shot in shots)
-    findings = _findings(path, law, begins)
-    # A face that can slide along itself, such as a plane of symmetry, stresses no edge.
-    held = {
-        tag for bc in dirichlet_bcs if len(bc.components) > 1 for tag in bc.face_tags
-    }
-    at_support = sorted(held & set(findings["crack_starts_at_faces"]))
-    if at_support:
-        warnings.append(
-            f"The crack starts at {' and '.join(at_support)}, where the part is held. A "
-            "support in the model does not give way at all, so the stress at its edge is "
-            "higher than in the real part, and it breaks too early there. To see where "
-            "it breaks otherwise, keep that face intact."
-        )
-    if path.ended_early is not None:
-        share = path.points[-1].load_n / findings["highest_load_n"]
-        warnings.append(
-            f"The crack was followed until the part carried {share:.0%} of its highest "
-            f"load, and no further: {path.ended_early}. The breaking load is known, the "
-            "rest of the way of the crack is not."
-        )
-    return PartHistory(
-        result=result,
-        mesh=numbers.mesh,
-        states=states,
-        findings=findings,
-        warnings=tuple(warnings),
-    )
+    warnings.extend(start.warnings)
+    path = CrackPath3D(start.body, cfg, cracked=start.cracked)
+    record = PathRecord(path, material.tensile_strength_mpa)
+    shots, begins = follow(record, setup)
+    findings = findings_of(path, setup, begins)
+    warnings.extend(starts_at_support(dirichlet_bcs, begins))
+    warnings.extend(ended_early(path))
+    return start.history(record, shots, findings, warnings, time.perf_counter() - t0)
 
 
 @dataclass(frozen=True, slots=True)
-class _Begins:
+class CrackBegins:
     """Where a crack began."""
 
     at_mm: tuple[float, float, float] | None = None
     faces: tuple[str, ...] = ()
 
+    def seen(self, path: EnergyPath3D[BodyT], setup: MeshSetup[BodyT]) -> CrackBegins:
+        """The same, or the place where the damage of the path is half open by now."""
+        grown = path.damage - path.damage_at_start
+        most = int(np.argmax(grown))
+        if self.at_mm is not None or grown[most] < 0.5 * path.body.law.open_damage:
+            return self
+        at = path.body.nodes[most]
+        return CrackBegins(
+            (float(at[0]), float(at[1]), float(at[2])),
+            faces_at(path.body.mesh, at, 1.5 * setup.longest_edge_mm),
+        )
 
-def _follow(record: _Record, setup: CrackSetup) -> tuple[list[_Shot], _Begins]:
+
+def ended_early(path: EnergyPath3D[BodyT]) -> tuple[str, ...]:
+    """A warning when the crack was not followed as far as was asked for."""
+    if path.ended_early is None or path.peak is None:
+        return ()
+    share = path.points[-1].load_n / path.peak.load_n
+    return (
+        f"The crack was followed until the part carried {share:.0%} of its highest "
+        f"load, and no further: {path.ended_early}. The breaking load is known, the "
+        "rest of the way of the crack is not.",
+    )
+
+
+def follow(record: PathRecord, setup: MeshSetup[Any]) -> tuple[list[Shot], CrackBegins]:
     """Take the path to its end, and keep the states worth looking at."""
     path = record.path
-    begins = _Begins()
-    peak: _Shot | None = None
-    halfway: _Shot | None = None
+    begins = CrackBegins()
+    peak: Shot | None = None
+    halfway: Shot | None = None
     goal = path.config.follow_until
     while not path.finished:
         fine, parents = fine_ahead(path, setup)
@@ -383,21 +485,13 @@ def _follow(record: _Record, setup: CrackSetup) -> tuple[list[_Shot], _Begins]:
         if not fine:
             path.stop_here(
                 "the crack reached a place where the mesh is too coarse for it, and "
-                f"{2 * setup.max_nodes} nodes were not enough to make it finer"
+                f"{setup.most_nodes} nodes were not enough to make it finer"
             )
             break
         if not path.advance():
             break
         record.add()
-        grown = path.damage - path.damage_at_start
-        if begins.at_mm is None and float(np.max(grown)) >= 0.5 * (
-            path.body.law.open_damage
-        ):
-            at = path.body.nodes[int(np.argmax(grown))]
-            begins = _Begins(
-                (float(at[0]), float(at[1]), float(at[2])),
-                _faces_at(path.body.mesh, at, 1.5 * setup.longest_edge_mm),
-            )
+        begins = begins.seen(path, setup)
         loads = [p.load_n for p in path.points]
         if loads[-1] >= max(loads):
             peak, halfway = record.shot("highest_load", "At its highest load"), None
@@ -413,9 +507,11 @@ def _follow(record: _Record, setup: CrackSetup) -> tuple[list[_Shot], _Begins]:
     return shots, begins
 
 
-def _findings(path: CrackPath3D, law: CrackLaw, begins: _Begins) -> dict[str, Any]:
+def findings_of(
+    path: EnergyPath3D[BodyT], setup: MeshSetup[BodyT], begins: CrackBegins
+) -> dict[str, Any]:
     """The answers, by the names a program looks for."""
-    points = path.points
+    law, points = setup.law, path.points
     peak = path.peak
     out: dict[str, Any] = {
         "highest_load_known": path.peak_passed,
@@ -431,7 +527,7 @@ def _findings(path: CrackPath3D, law: CrackLaw, begins: _Begins) -> dict[str, An
         "energy_taken_n_mm": None,
         "length_scale_mm": law.length_scale_mm,
         "open_damage": law.open_damage,
-        "element_size_at_crack_mm": law.length_scale_mm / ELEMENTS_TO_LENGTH,
+        "element_size_at_crack_mm": law.length_scale_mm / setup.elements_to_length,
         "nodes": len(path.body.nodes),
     }
     if peak is None:

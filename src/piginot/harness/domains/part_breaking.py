@@ -83,7 +83,21 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
         "type": "number",
         "title": "Fracture energy G_c (N/mm)",
         "minimum": 1.0e-6,
-        "description": "Energy that a crack takes for each area. 1 N/mm is 1000 J/m².",
+        "description": (
+            "Energy that a crack takes for each area. 1 N/mm is 1000 J/m². For rubber "
+            "this is the tear energy."
+        ),
+    },
+    "large_strains": {
+        "type": "boolean",
+        "title": "Rubber: follow it at large strains",
+        "description": (
+            "Follows how a cut in rubber tears on while the part stretches far, with the "
+            "stress-strain law of the material. Needs the cut the part has (with_crack) "
+            "and the tear energy (fracture energy G_c). The crack model, its strength "
+            "and softening and the tension split are not used. Default: on for "
+            "materials with a Young's modulus below 100 MPa."
+        ),
     },
     "crack_model": {**CRACK_MODEL, "default": "cohesive"},
     "softening": SOFTENING,
@@ -131,9 +145,9 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
         "title": "Follow the crack down to (share of the highest load)",
         "minimum": 0.05,
         "maximum": 0.98,
-        "default": 0.5,
         "description": (
-            "The solve ends when the part carries only this share of its highest load."
+            "The solve ends when the part carries only this share of its highest load. "
+            "Default: 0.5, and 0.9 for rubber."
         ),
     },
     "length_scale_lc_mm": {
@@ -153,13 +167,16 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
         "default": 12_000,
         "description": (
             "Nodes to start within. The mesh may grow to twice as many ahead of the "
-            "crack. More nodes give a sharper crack and take longer."
+            "crack. More nodes give a sharper crack and take longer. Rubber gets an "
+            "eighth of them, as its elements have a node on every edge."
         ),
     },
 }
 
 
-def _material(part: OpenPart, args: Mapping[str, Any]) -> tuple[BrittleMaterial, str]:
+def brittle_material(
+    part: OpenPart, args: Mapping[str, Any]
+) -> tuple[BrittleMaterial, str]:
     """The material with what it resists a crack with, and where that comes from."""
     from piginot.stateful.crack_models import (
         BrittleMaterial,
@@ -217,7 +234,7 @@ def _material(part: OpenPart, args: Mapping[str, Any]) -> tuple[BrittleMaterial,
     )
 
 
-def _crack(args: Mapping[str, Any]) -> FlatCrack | None:
+def crack_that_is_there(args: Mapping[str, Any]) -> FlatCrack | None:
     from piginot.stateful.crack_mesh_3d import FlatCrack
 
     if not args.get("with_crack"):
@@ -232,6 +249,31 @@ def _crack(args: Mapping[str, Any]) -> FlatCrack | None:
     x, y, z = map(float, args["crack_center_mm"])
     a, b, c = map(float, args["crack_normal"])
     return FlatCrack((x, y, z), (a, b, c), float(args["crack_radius_mm"]))
+
+
+def faces_to_keep(part: OpenPart, args: Mapping[str, Any]) -> list[str]:
+    """Faces that no crack comes near."""
+    intact = [str(f) for f in args.get("intact_faces") or ()]
+    unknown = sorted(set(intact) - set(part.own_mesh.semantic_face_tags))
+    if unknown:
+        raise ValueError(f"the part has no face {', '.join(unknown)}")
+    return intact
+
+
+def nodes_to_start_within(
+    ctx: HarnessContext, part: OpenPart, wanted: int, *, grows: int = 2
+) -> int:
+    """The nodes asked for, as far as one solve may have them.
+
+    ``grows``: how many times as many the mesh may come to have.
+    """
+    allowed = ctx.max_dofs // (3 * grows)
+    if wanted > allowed:
+        part.warnings.append(
+            f"The mesh was kept to {allowed} nodes at the start, not {wanted}, because "
+            f"one solve here may have {ctx.max_dofs} unknowns (--max-dofs)."
+        )
+    return min(wanted, allowed)
 
 
 def _in_words(part: OpenPart, history: PartHistory, cracked: bool) -> tuple[str, str]:
@@ -295,6 +337,115 @@ def _yields_first(part: OpenPart, history: PartHistory) -> str | None:
     )
 
 
+def _tear_in_words(history: PartHistory) -> tuple[str, str]:
+    """The answer, and what to say instead when the part did not tear."""
+    found = history.findings
+    factor = found["highest_load_factor"]
+    if factor is None:
+        return "", ""
+    load = f"{short(found['highest_load_n'])} N"
+    moved = f"{short(found['movement_at_highest_load_mm'])} mm"
+    says = (
+        "The part does not carry the stated load: the cut tears on at "
+        f"{short(factor)} times that, {load}."
+        if factor < 1.0
+        else f"The cut tears on at {short(factor)} times the stated load, {load}."
+    )
+    says += f" The loaded faces have moved by {moved} then."
+    reason = history.result.convergence.reason
+    holds = (
+        f"The cut did not tear on up to {short(factor)} times the stated load, {load}, "
+        f"where the loaded faces have moved by {moved}, and the solve stopped there: "
+        f"{reason}. It may hold more."
+    )
+    return says, holds
+
+
+def tear_the_part(
+    ctx: HarnessContext, args: Mapping[str, Any], part: OpenPart
+) -> Mapping[str, Any]:
+    """Raise the loads of a rubber part until the cut in it tears on."""
+    from dataclasses import replace
+
+    from piginot.stateful.part_tearing_3d import TEAR_CONFIG, tear_part
+
+    if args.get("fracture_toughness_kic_mpa_sqrt_m") is not None:
+        raise ValueError(
+            "K_Ic is for stiff materials: for rubber give its tear energy as "
+            "fracture_toughness_gc_n_per_mm (1 N/mm is 1 kJ/m²)"
+        )
+    energy = args.get("fracture_toughness_gc_n_per_mm")
+    if energy is None:
+        raise ValueError(
+            "how tough the rubber is against tearing is not known: give its tear energy "
+            "as fracture_toughness_gc_n_per_mm (1 N/mm is 1 kJ/m²)"
+        )
+    cut = crack_that_is_there(args)
+    if cut is None:
+        raise ValueError(
+            "a rubber part is followed from a cut that it has: give it with with_crack, "
+            "such as the largest one that an inspection may miss"
+        )
+    intact = faces_to_keep(part, args)
+    length = args.get("length_scale_lc_mm")
+    max_nodes = max(
+        nodes_to_start_within(ctx, part, int(args.get("max_nodes", 12_000))) // 8, 500
+    )
+    ctx.consume_fem_solves(1)
+    history = tear_part(
+        part.mesh,
+        part.material,
+        float(energy),
+        dirichlet_bcs=part.supports,
+        traction_bcs=part.loads,
+        cut=cut,
+        intact_faces=intact,
+        length_scale_mm=None if length is None else float(length),
+        max_nodes=max_nodes,
+        config=replace(
+            TEAR_CONFIG,
+            follow_until=float(
+                args.get("follow_until_share", TEAR_CONFIG.follow_until)
+            ),
+            stop_at=ctx.stop_at,
+        ),
+    )
+    says, holds = _tear_in_words(history)
+    return finish(
+        ctx,
+        part,
+        history,
+        name="breaking_load",
+        meaning=says,
+        stopped=holds,
+        settings={
+            "youngs_modulus_mpa": part.youngs_modulus_mpa,
+            "poisson_ratio": part.poisson_ratio,
+            "fracture_energy_n_per_mm": float(energy),
+            "strength_and_toughness_source": "as given in the call",
+            "crack_model": "rubber",
+            "large_strains": True,
+            "intact_faces": intact,
+            "with_crack": True,
+        },
+        limits=(
+            "All loads of the setup grow together, slowly, until the cut tears on. They "
+            "keep their directions while the part stretches.",
+            "The rubber follows its stress-strain law with no softening from earlier loads "
+            "and no rate effects. The tear energy of real rubber grows with the speed of "
+            "the tear, so use one that was measured slowly.",
+            "The tear is smeared over the length scale. On the sheet it was checked with, "
+            "the load is within 3 % of that of a sharp cut, and 9 % too low on a coarser "
+            "mesh.",
+            "The two sides of a tear that is pressed shut do not hold each other.",
+        ),
+    )
+
+
+#: Materials softer than this (MPa) stretch far before they tear.
+_SOFT_MPA: Final = 100.0
+
+
 def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     """Raise the loads of the part's setup until it breaks."""
     from dataclasses import replace
@@ -303,21 +454,13 @@ def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str,
     from piginot.stateful.part_fracture_3d import break_part
 
     part = with_round_faces_of(open_part(ctx, args))
-    material, source = _material(part, args)
-    crack = _crack(args)
-    intact = [str(f) for f in args.get("intact_faces") or ()]
-    unknown = sorted(set(intact) - set(part.own_mesh.semantic_face_tags))
-    if unknown:
-        raise ValueError(f"the part has no face {', '.join(unknown)}")
+    if args.get("large_strains", part.youngs_modulus_mpa < _SOFT_MPA):
+        return tear_the_part(ctx, args, part)
+    material, source = brittle_material(part, args)
+    crack = crack_that_is_there(args)
+    intact = faces_to_keep(part, args)
     length = args.get("length_scale_lc_mm")
-    # The mesh may double on the way.
-    wanted, allowed = int(args.get("max_nodes", 12_000)), ctx.max_dofs // 6
-    max_nodes = min(wanted, allowed)
-    if wanted > allowed:
-        part.warnings.append(
-            f"The mesh was kept to {allowed} nodes at the start, not {wanted}, because "
-            f"one solve here may have {ctx.max_dofs} unknowns (--max-dofs)."
-        )
+    max_nodes = nodes_to_start_within(ctx, part, int(args.get("max_nodes", 12_000)))
     ctx.consume_fem_solves(1)
     history = break_part(
         part.mesh,
@@ -375,4 +518,9 @@ __all__ = (
     "SOFTENING",
     "TENSION_SPLIT",
     "break_the_part",
+    "brittle_material",
+    "crack_that_is_there",
+    "faces_to_keep",
+    "nodes_to_start_within",
+    "tear_the_part",
 )

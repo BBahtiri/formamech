@@ -6,8 +6,10 @@ corner it grows without end the finer the mesh is, and a crack that is there alr
 
 This analysis raises the loads of your part until it breaks. You get the breaking load, the place where
 the crack starts and the way it goes through the part. It is there for materials that crack before they
-yield: cast iron, concrete, ceramics, glass, brittle plastics. For a metal that yields first, see
-[past yield](analyses-on-your-part.md#past-yield).
+yield: cast iron, concrete, ceramics, glass, brittle plastics. It also says when a cut in a
+[rubber part](#rubber-that-is-cut) tears on. For a metal that yields first, see
+[past yield](analyses-on-your-part.md#past-yield), and for a load that comes again and again,
+[How many load cycles does your part take?](load-cycles.md)
 
 ## Run it
 
@@ -50,7 +52,29 @@ from.
 
 **A part that is cracked already.** Set `with_crack` and give the middle of the crack, the direction
 straight out of it and its radius. The breaking load then follows from the toughness alone, so the strength
-can be left out.
+can be left out. For how many load cycles it lasts below that load, see
+[How many load cycles does your part take?](load-cycles.md)
+
+## Rubber that is cut
+
+Rubber stretches to twice its length before it tears, so it is followed at large strains, with its own
+stress-strain law. Materials with a Young's modulus below 100 MPa take this way by themselves
+(`large_strains`). The analysis needs two things:
+
+- **The cut** that the part has, or the largest one that an inspection may miss: `with_crack` with
+  `crack_center_mm`, `crack_normal` and `crack_radius_mm`. For a straight cut in an edge, take a large radius
+  and put the middle outside of the part.
+- **The tear energy** as `fracture_toughness_gc_n_per_mm`. 1 N/mm is 1 kJ/m². A slow trouser test
+  (ISO 34-1) gives it as twice the tearing force over the thickness.
+
+A rubber sheet of 60 x 30 x 4 mm with a cut of 5 mm in its edge, pulled with 60 N, a tear energy of 5 N/mm:
+
+> The cut tears on at 1.75 times the stated load, 105 N. The loaded faces have moved by 23.4 mm then.
+
+The movement at that load is `movement_at_highest_load_mm`. The mesh has a node on every edge of its elements
+here, so a run starts with `max_nodes` / 8 corners and takes three to eight minutes. On the command line, give
+it that time with `--max-call-seconds 600`. The solve ends once the part carries 90 % of its highest load.
+`crack_model`, `softening`, `tension_split` and `tensile_strength_mpa` are not used.
 
 ## Reading the result
 
@@ -113,7 +137,9 @@ not settle within 2,000 passes, and BFGS needed 321.
 | L-shaped concrete panel (Winkler), cohesive | 7.3 kN, tests 6.8 to 7.6 kN |
 | The same panel run as a part of a project, 12,000 and 25,000 nodes at the start | 7.6 and 7.4 kN |
 | Notched mortar beam (CARPIUC), length scale 10 and 5 mm | 1,512 and 1,381 N, tests 1,605 ± 142 N |
-| Strip with an edge crack, against the handbook formula | 10 % below with 6,000 nodes, within 1 % with 12,000 |
+| Strip with an edge crack, against the handbook formula | 0.97, 1.01 and 0.99 times that, with 6,000, 12,000 and 24,000 nodes |
+| Wide rubber strip cut along its middle, against the energy that a sharp cut gives off | Tears on at 1.02 to 1.07 times the tear energy, on two meshes |
+| Rubber sheet with a cut in its edge, against a sharp cut in a much finer mesh | 1.01 and 1.03 times the load, for cuts of 5 and 9 mm. 0.91 times with two thirds of the nodes |
 | Even bar in tension | Breaks at its strength within 0.1 % |
 
 Two things are not as good as the table looks. The crack in the L-shaped panel goes the right way, up and
@@ -121,8 +147,9 @@ to the side, but a little flatter than published: 165 mm from the corner it has 
 20 mm in a published run with the same length scale. And the breaking load of the mortar beam falls with a
 shorter length scale, to 14 % below the mean of the tests.
 
-The numbers are in `docs/assets/validation/crack_growth_check.json`, and
-`python scripts/verify_crack_growth.py` makes them again in about an hour. The mortar beam is a
+The numbers are in `crack_growth_check.json` and `rubber_tearing_check.json` in `docs/assets/validation`.
+`python scripts/verify_crack_growth.py` makes the first again in about an hour, and
+`python -m scripts.verify_rubber_tearing` the second in about twenty minutes. The mortar beam is a
 comparison with six published tests of one shape. For your part the result is numerically verified, not
 tested.
 
@@ -130,8 +157,8 @@ tested.
 
 - Metals that tear after they have yielded. The result warns you where a metal of the brief would yield
   first.
-- Cracks that grow a little with every load cycle. `multiphysics.evaluate_fatigue_rainflow` counts the life
-  under repeated loads from the stress instead.
+- Rubber without a cut, rubber whose tear energy depends on the speed of the tear, and rubber that softened
+  under earlier loads.
 - Impact. The loads rise slowly.
 - The two sides of an open crack rubbing on each other.
 - Wood, layered and printed parts that are weaker in one direction.

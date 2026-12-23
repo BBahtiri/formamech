@@ -1,0 +1,61 @@
+{
+  "strip": {
+    "runs": [
+      {
+        "length_scale_mm": 0.3,
+        "nodes": 902,
+        "tear_energy_n_per_mm": 0.6824275767382401,
+        "energy_of_strip_over_tear_energy": [
+          1.0150025131355438,
+          1.0385355905603393
+        ],
+        "energy_balance_error_rel": 0.0054902715814973725
+      },
+      {
+        "length_scale_mm": 0.2,
+        "nodes": 1952,
+        "tear_energy_n_per_mm": 0.6824275767382401,
+        "energy_of_strip_over_tear_energy": [
+          1.0488931010790399,
+          1.0730380694798076
+        ],
+        "energy_balance_error_rel": 0.008204419669884543
+      }
+    ]
+  },
+  "sheet": {
+    "tear_energy_n_per_mm": 5.0,
+    "runs": [
+      {
+        "cut_mm": 5.0,
+        "length_scale_mm": 2.5171412356083636,
+        "nodes": 1687,
+        "tears_at_n": 92.23008311167268,
+        "sharp_cut_n": 101.47708607946458,
+        "of_sharp_cut": 0.9088759509654153,
+        "longer_by_mm": 20.51204230603485,
+        "energy_balance_error_rel": 0.0011979562500484316
+      },
+      {
+        "cut_mm": 5.0,
+        "length_scale_mm": 2.0552372125864204,
+        "nodes": 1790,
+        "tears_at_n": 102.35971930915889,
+        "sharp_cut_n": 101.47708607946458,
+        "of_sharp_cut": 1.0086978574552599,
+        "longer_by_mm": 23.18013676591004,
+        "energy_balance_error_rel": 0.0009093373078855481
+      },
+      {
+        "cut_mm": 9.0,
+        "length_scale_mm": 2.0552372125864204,
+        "nodes": 2762,
+        "tears_at_n": 73.77111474050278,
+        "sharp_cut_n": 71.83306969558495,
+        "of_sharp_cut": 1.0269798444244538,
+        "longer_by_mm": 17.049585101127914,
+        "energy_balance_error_rel": 0.0013219725697723348
+      }
+    ]
+  }
+}

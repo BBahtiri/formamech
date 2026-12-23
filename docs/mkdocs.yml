@@ -25,6 +25,7 @@ nav:
   - Did the solve converge?: convergence.md
   - Bend, squeeze, dent or hit your own part: analyses-on-your-part.md
   - At which load does your part break?: breaking-load.md
+  - How many load cycles does your part take?: load-cycles.md
   - Teach the solver your part: teach-the-solver.md
   - Try other loads without a solve: quick-answers.md
   - Buckling and snap-through: buckling-and-snap-through.md

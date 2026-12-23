@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from piginot.geometry.mesh3d import make_brick_tet4_mesh
+from piginot.geometry.mesh3d import CanonicalMesh3D, make_brick_tet4_mesh
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
 from piginot.harness.artifacts import KIND_INFO, ArtifactKind
 from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
@@ -24,19 +24,40 @@ BEND = "multiphysics.solve_stateful_j2_3d"
 #: Quick, and good enough to see what is said about a result.
 QUICK = {"max_nodes": 2_000, "follow_until_share": 0.7}
 
+#: A rubber strap, and the cut 5 mm deep in its edge.
+RUBBER = {
+    "name": "Natural rubber",
+    "youngs_modulus_mpa": 3.0,
+    "poisson_ratio": 0.45,
+    "allowable_von_mises_mpa": 10.0,
+}
+STRAP = make_brick_tet4_mesh(30.0, 16.0, 1.6, 6, 3, 1)
+CUT = {
+    "with_crack": True,
+    "crack_center_mm": [15.0, -195.0, 0.8],
+    "crack_normal": [1.0, 0.0, 0.0],
+    "crack_radius_mm": 200.0,
+}
 
-def _add_part(h: FormaMechAgentHarness, folder: str, material: str) -> None:
+
+def _add_part(
+    h: FormaMechAgentHarness,
+    folder: str,
+    material: Mapping[str, Any],
+    mesh: CanonicalMesh3D | None = None,
+    force: tuple[float, float, float] = (0.0, 0.0, -500.0),
+) -> None:
     Workbench3DWorkspace(h.workspace_root / folder).import_canonical_mesh(
-        make_brick_tet4_mesh(40.0, 10.0, 10.0, 8, 2, 2), source="test"
+        mesh or make_brick_tet4_mesh(40.0, 10.0, 10.0, 8, 2, 2), source="test"
     )
     env = h.invoke(
         "cad.set_design_brief_3d",
         {
             "workspace_dir": folder,
-            "material": {"preset": material},
+            "material": dict(material),
             "faces": [
                 {"face_tag": "x_min", "role": "clamped"},
-                {"face_tag": "x_max", "role": "loaded", "force_n": [0, 0, -500]},
+                {"face_tag": "x_max", "role": "loaded", "force_n": list(force)},
             ],
         },
     )
@@ -48,9 +69,10 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> FormaMechAgentHarness:
     h = FormaMechAgentHarness(
         tmp_path_factory.mktemp("parts"), budget=HarnessBudget(max_fem_solves=200)
     )
-    _add_part(h, "arm", "cast-iron-gjl-250")
-    _add_part(h, "lintel", "concrete-c30-37")
-    _add_part(h, "hook", "steel-s355")
+    _add_part(h, "arm", {"preset": "cast-iron-gjl-250"})
+    _add_part(h, "lintel", {"preset": "concrete-c30-37"})
+    _add_part(h, "hook", {"preset": "steel-s355"})
+    _add_part(h, "strap", RUBBER, STRAP, (20.0, 0.0, 0.0))
     return h
 
 
@@ -134,6 +156,9 @@ def test_its_files_fit_the_part_and_hold_the_crack(
             {"crack_model": "at1", "softening": "linear"},
             'crack_model "cohesive"',
         ),
+        ("strap", CUT, "give its tear energy"),
+        ("strap", {**CUT, "fracture_toughness_kic_mpa_sqrt_m": 1.0}, "for stiff mate"),
+        ("strap", {"fracture_toughness_gc_n_per_mm": 4.0}, "from a cut that it has"),
     ],
 )
 def test_what_is_missing_or_does_not_fit_is_named(
@@ -203,6 +228,33 @@ def test_a_part_that_is_cracked_already_needs_no_strength(
     assert "highest_load" in env.result["close_up"]["cracks"]
 
 
+def test_a_cut_in_a_rubber_part_tears_on_at_large_strains(
+    project: FormaMechAgentHarness,
+) -> None:
+    env = project.invoke(
+        BREAK,
+        {
+            "workspace_dir": "strap",
+            **CUT,
+            "fracture_toughness_gc_n_per_mm": 4.0,
+            "length_scale_lc_mm": 3.0,
+            "max_nodes": 6_000,
+            "follow_until_share": 0.98,
+        },
+    )
+    assert env.result is not None and env.error_code is None, env.error_message
+    found, settings = env.result["findings"], env.result["settings"]
+    factor, moved = found["highest_load_factor"], found["movement_at_highest_load_mm"]
+    assert found["highest_load_n"] == pytest.approx(20.0 * factor)
+    # A third longer than it was: small strains would not say this.
+    assert moved > 8.0
+    assert "the cut tears on at" in env.result["meaning"].lower()
+    assert f"moved by {moved:.3g} mm" in env.result["meaning"]
+    assert settings["crack_model"] == "rubber" and settings["large_strains"] is True
+    assert env.result["material_model"] != "linear_elastic"
+    assert any("speed of the tear" in text for text in env.result["limits"])
+
+
 def test_a_run_out_of_time_says_what_the_part_held_and_what_to_change(
     project: FormaMechAgentHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -211,7 +263,7 @@ def test_a_run_out_of_time_says_what_the_part_held_and_what_to_change(
     clock = SimpleNamespace(
         perf_counter=lambda: math.inf if next(looks) > 25 else time.perf_counter()
     )
-    monkeypatch.setattr("piginot.stateful.crack_growth_3d.time", clock)
+    monkeypatch.setattr("piginot.stateful.crack_path_3d.time", clock)
     env = project.invoke(BREAK, {"workspace_dir": "arm", **QUICK})
     assert env.result is not None and env.error_code == "LOAD_PATH_INCOMPLETE"
     assert env.recovery_hint.startswith("The result is solved up to")
@@ -228,7 +280,7 @@ def test_the_mesh_stays_within_what_a_session_allows(tmp_path: Path) -> None:
     h = FormaMechAgentHarness(
         tmp_path, budget=HarnessBudget(max_fem_solves=10, max_dofs=9_000)
     )
-    _add_part(h, "arm", "cast-iron-gjl-250")
+    _add_part(h, "arm", {"preset": "cast-iron-gjl-250"})
     env = h.invoke(BREAK, {"workspace_dir": "arm", "follow_until_share": 0.9})
     assert env.result is not None, env.error_message
     assert "kept to 1500 nodes at the start, not 12000" in env.result["warnings"][0]

@@ -582,17 +582,21 @@ def _build_amg_preconditioner(
     matrix: csr_matrix, unknowns: DisplacementUnknowns | None = None
 ) -> LinearOperator:
     """Build an optional ``pyamg`` smoothed aggregation V-cycle preconditioner."""
-    pyamg = importlib.import_module("pyamg")
     if unknowns is None:
+        pyamg = importlib.import_module("pyamg")
         op: LinearOperator = pyamg.smoothed_aggregation_solver(matrix).aspreconditioner(
             cycle="V"
         )
         return op
+    return _as_preconditioner(_build_multigrid(matrix, unknowns), unknowns)
+
+
+def _build_multigrid(matrix: csr_matrix, unknowns: DisplacementUnknowns) -> Any:
+    """Coarser and coarser systems for a displacement system, and the ways between them."""
+    pyamg = importlib.import_module("pyamg")
     rows, motions = unknowns.whole_nodes()
-    n = int(matrix.shape[0])
-    n_full = int(motions.shape[0])
-    cycle = pyamg.smoothed_aggregation_solver(
-        _on_whole_nodes(matrix, rows, n_full).tobsr((3, 3)),
+    return pyamg.smoothed_aggregation_solver(
+        _on_whole_nodes(matrix, rows, int(motions.shape[0])).tobsr((3, 3)),
         B=motions,
         symmetry="symmetric",
         # Chosen on a cube, a 40:1 beam, a 100:1 plate, flat elements and layers of
@@ -601,9 +605,49 @@ def _build_amg_preconditioner(
         # iterations with both and 116 with neither.
         strength=("symmetric", {"theta": 0.05}),
         smooth=("energy", {"krylov": "cg", "maxiter": 4, "degree": 1}),
+        presmoother=_SMOOTHER,
+        postsmoother=_SMOOTHER,
         improve_candidates=None,
         max_coarse=100,
-    ).aspreconditioner(cycle="V")
+    )
+
+
+#: What runs before and after each coarse correction.
+_SMOOTHER: Final = ("block_gauss_seidel", {"sweep": "symmetric"})
+
+
+def _with_other_matrix(
+    multigrid: Any, matrix: csr_matrix, unknowns: DisplacementUnknowns
+) -> Any:
+    """The same coarse shapes for another matrix of the same part.
+
+    Which nodes belong together, and how they move, is most of the work of a multigrid and
+    changes little from step to step. What each of these movements costs is new.
+    """
+    multilevel = importlib.import_module("pyamg.multilevel")
+    smoothing = importlib.import_module("pyamg.relaxation.smoothing")
+    rows, motions = unknowns.whole_nodes()
+    now = _on_whole_nodes(matrix, rows, int(motions.shape[0])).tobsr((3, 3))
+    levels = []
+    for old in multigrid.levels:
+        level = multilevel.MultilevelSolver.Level()
+        level.A = now
+        if old is not multigrid.levels[-1]:
+            level.P, level.R = old.P, old.R
+            now = level.R @ (level.A @ level.P)
+        levels.append(level)
+    other = multilevel.MultilevelSolver(levels, coarse_solver="pinv")
+    smoothing.change_smoothers(other, _SMOOTHER, _SMOOTHER)
+    return other
+
+
+def _as_preconditioner(
+    multigrid: Any, unknowns: DisplacementUnknowns
+) -> LinearOperator:
+    """One V-cycle, for the unknowns that are free."""
+    cycle: LinearOperator = multigrid.aspreconditioner(cycle="V")
+    rows, motions = unknowns.whole_nodes()
+    n, n_full = len(rows), int(motions.shape[0])
     if n == n_full:
         return cycle
 
@@ -806,6 +850,16 @@ def _resolve_effective_method(
     return method
 
 
+def _quick_factor(columns: csc_matrix) -> Any:
+    """Factors in an order made for finite elements, with no search for pivots."""
+    return splu(
+        columns,
+        permc_spec="MMD_AT_PLUS_A",
+        diag_pivot_thresh=0.0,
+        options={"SymmetricMode": True},
+    )
+
+
 def _solve_direct(matrix: csr_matrix, rhs: FloatArray) -> FloatArray:
     """Solve by factorising. Not finite where the matrix is singular.
 
@@ -816,13 +870,7 @@ def _solve_direct(matrix: csr_matrix, rhs: FloatArray) -> FloatArray:
     """
     columns = matrix.tocsc()
     try:
-        factors = splu(
-            columns,
-            permc_spec="MMD_AT_PLUS_A",
-            diag_pivot_thresh=0.0,
-            options={"SymmetricMode": True},
-        )
-        quick = np.asarray(factors.solve(rhs), dtype=np.float64)
+        quick = np.asarray(_quick_factor(columns).solve(rhs), dtype=np.float64)
         left_over = float(np.linalg.norm(matrix @ quick - rhs))
         if left_over <= 1.0e-10 * float(np.linalg.norm(rhs)):
             return quick
@@ -1355,26 +1403,48 @@ class FactoredTangent:
 class TangentSequence:
     """Solver for the tangents of one load history, which differ little from each other.
 
-    A multigrid that was built for one tangent serves the later ones too, for a few more
-    iterations. It is built anew once those cost more than building it.
+    The coarse shapes of a multigrid that was built for one tangent serve the later ones
+    too, mostly for no more iterations. They are made anew once those cost more than that.
+
+    The factors of one tangent help with the later ones in the same way, and need far fewer
+    iterations where the material hardly changes its volume. ``keep_factors_up_to`` says up
+    to which size they are used in place of a multigrid.
     """
 
     #: Unknowns up to which every tangent is factorised.
     DIRECT_UP_TO = 7_000
     #: Building a multigrid takes about as long as this many iterations with it.
     ITERATIONS_TO_BUILD = 10
+    #: Factors take about as long as this many iterations with them.
+    ITERATIONS_TO_FACTOR = 60
 
-    __slots__ = ("_direct_up_to", "_multigrid", "_per_digit", "_unknowns", "builds")
+    __slots__ = (
+        "_direct_up_to",
+        "_factors",
+        "_iterations",
+        "_keep_factors_up_to",
+        "_multigrid",
+        "_per_digit",
+        "_unknowns",
+        "builds",
+    )
 
     def __init__(
-        self, unknowns: DisplacementUnknowns, *, direct_up_to: int | None = None
+        self,
+        unknowns: DisplacementUnknowns,
+        *,
+        direct_up_to: int | None = None,
+        keep_factors_up_to: int = 0,
     ) -> None:
         """``direct_up_to``: in place of :attr:`DIRECT_UP_TO`. A flat part one or two
         elements thick is factorised quickly at ten times that size, while its long and
         thin elements are hard on a multigrid."""
         self._unknowns = unknowns
         self._direct_up_to = self.DIRECT_UP_TO if direct_up_to is None else direct_up_to
-        self._multigrid: LinearOperator | None = None
+        self._keep_factors_up_to = keep_factors_up_to
+        self._factors: Any | None = None
+        self._iterations: list[int] = []  # of every solve with these factors
+        self._multigrid: Any | None = None
         self._per_digit = 0.0  # iterations of a new multigrid for a digit of accuracy
         self.builds = 0
 
@@ -1394,6 +1464,10 @@ class TangentSequence:
             is_symmetric = _check_matrix_symmetry(matrix)
         config = LinearSolverConfig(rtol=rtol, direct_dof_threshold=self._direct_up_to)
         n = int(matrix.shape[0])
+        if self._direct_up_to < n <= self._keep_factors_up_to and is_symmetric:
+            solved = self._with_factors(matrix, rhs, rtol)
+            if solved is not None:
+                return solved
         if n <= self._direct_up_to or not is_pyamg_available():
             return solve_linear_system(
                 matrix,
@@ -1403,7 +1477,11 @@ class TangentSequence:
                 unknowns=self._unknowns,
             )
         digits = max(-math.log10(rtol), 1.0)
+        balanced = matrix if is_symmetric else (0.5 * (matrix + matrix.T)).tocsr()
         if self._multigrid is not None:
+            self._multigrid = _with_other_matrix(
+                self._multigrid, balanced, self._unknowns
+            )
             most = math.ceil(self._per_digit * digits) + self.ITERATIONS_TO_BUILD
             x, report = solve_linear_system(
                 matrix,
@@ -1414,17 +1492,14 @@ class TangentSequence:
                 ),
                 is_symmetric=is_symmetric,
                 unknowns=self._unknowns,
-                multigrid=self._multigrid,
+                multigrid=_as_preconditioner(self._multigrid, self._unknowns),
             )
             if report.iterations > most or not report.converged:
                 self._multigrid = None
             if report.converged:
                 return x, report
         try:
-            self._multigrid = _build_amg_preconditioner(
-                matrix if is_symmetric else (0.5 * (matrix + matrix.T)).tocsr(),
-                self._unknowns,
-            )
+            self._multigrid = _build_multigrid(balanced, self._unknowns)
             self.builds += 1
         except Exception:  # noqa: BLE001 - the solve below builds its own and reports it
             self._multigrid = None
@@ -1434,12 +1509,67 @@ class TangentSequence:
             config=config,
             is_symmetric=is_symmetric,
             unknowns=self._unknowns,
-            multigrid=self._multigrid,
+            multigrid=(
+                None
+                if self._multigrid is None
+                else _as_preconditioner(self._multigrid, self._unknowns)
+            ),
         )
         if report.used_fallback or not report.converged:
             self._multigrid = None
         self._per_digit = report.iterations / digits
         return x, report
+
+    def _with_factors(
+        self, matrix: csr_matrix, rhs: FloatArray, rtol: float
+    ) -> tuple[FloatArray, LinearSolveReport] | None:
+        """Solve with the factors of this tangent or of an earlier one, if that works."""
+        t0 = time.perf_counter()
+        n, size = len(rhs), float(np.linalg.norm(rhs))
+        if not size > 0.0 or not np.isfinite(size):
+            return None
+        x: FloatArray = np.zeros(n)
+        iterations, stopped = 0, "there are no factors yet"
+        if self._factors is not None:
+            x, iterations, reason = _preconditioned_cg(
+                matrix,
+                rhs,
+                LinearOperator((n, n), matvec=self._factors.solve, dtype=np.float64),
+                target=rtol * size,
+                max_iterations=self.ITERATIONS_TO_FACTOR,
+            )
+            stopped = reason or ""
+            self._iterations.append(iterations)
+            # New ones pay once a solve costs more than all of them did on average.
+            count = len(self._iterations)
+            if iterations * count > self.ITERATIONS_TO_FACTOR + sum(self._iterations):
+                self._factors = None
+        if stopped:
+            try:
+                self._factors = _quick_factor(matrix.tocsc())
+            except RuntimeError:  # a zero pivot
+                self._factors = None
+                return None
+            self.builds += 1
+            self._iterations = []
+            x = np.asarray(self._factors.solve(rhs), dtype=np.float64)
+        off = float(np.linalg.norm(matrix @ x - rhs)) / size
+        if not off <= 1.1 * rtol:
+            self._factors = None
+            return None
+        return x, LinearSolveReport(
+            requested_method=LinearSolverMethod.DIRECT,
+            method_used=LinearSolverMethod.DIRECT,
+            state=LinearSolverState.CONVERGED,
+            converged=True,
+            iterations=iterations,
+            relative_residual=off,
+            n_dofs=n,
+            wall_time_s=time.perf_counter() - t0,
+            used_fallback=False,
+            used_neural_deflation=False,
+            reason="new-factors" if stopped else "earlier-factors",
+        )
 
 
 class SparseLinearSolver3D:

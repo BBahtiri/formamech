@@ -273,6 +273,28 @@ class TestTangentSequence:
             assert np.linalg.norm(now @ x - rhs) <= 1.0e-6 * np.linalg.norm(rhs)
         assert solver.builds == 1
 
+    def test_follows_a_part_that_breaks(self) -> None:
+        part = _bar(3)
+        middles = part.nodes[np.asarray(part.cells)].mean(axis=1)
+        whole = part.weights
+        rng = np.random.default_rng(0)
+        solver = None
+        for reached in (0.0, 0.3, 0.6):  # a cut halfway along, from the side
+            broken = (np.abs(middles[:, 0] - 2.0) < 0.2) & (middles[:, 1] < reached)
+            left = np.where(broken, 1.0e-5, 1.0)
+            part.weights = whole * left[:, None]
+            tangent, free = part.held_at_the_end(sliding=False)
+            unknowns = DisplacementUnknowns(part.nodes, free)
+            rhs = rng.standard_normal(len(free))
+            solver = solver or TangentSequence(unknowns)
+            x, report = solver.solve(tangent, rhs, rtol=1.0e-6, is_symmetric=True)
+            assert np.linalg.norm(tangent @ x - rhs) <= 1.0e-6 * np.linalg.norm(rhs)
+            _, anew = TangentSequence(unknowns).solve(
+                tangent, rhs, rtol=1.0e-6, is_symmetric=True
+            )
+            assert report.iterations <= 2 * anew.iterations
+        assert solver is not None and solver.builds == 1
+
     @pytest.mark.parametrize("is_symmetric", [True, False])
     def test_builds_a_new_one_where_the_old_one_does_not_serve(
         self, is_symmetric: bool
@@ -299,3 +321,47 @@ def test_small_parts_are_solved_directly_in_a_load_history() -> None:
     x, report = solver.solve(tangent, rhs, rtol=1.0e-2, is_symmetric=True)
     assert report.method_used is LinearSolverMethod.DIRECT and solver.builds == 0
     assert np.linalg.norm(tangent @ x - rhs) <= 1.0e-10 * np.linalg.norm(rhs)
+
+
+class TestFactorsOfAnEarlierTangent:
+    """Nearly incompressible rubber: factors serve where multigrid needs many steps."""
+
+    def _solved(
+        self, solver: TangentSequence, tangent: csr_matrix, rhs: np.ndarray
+    ) -> None:
+        x, report = solver.solve(tangent, rhs, rtol=1.0e-6, is_symmetric=True)
+        assert report.converged and not report.used_fallback
+        assert np.linalg.norm(tangent @ x - rhs) <= 1.1e-6 * np.linalg.norm(rhs)
+
+    def test_they_are_kept_while_they_serve(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(TangentSequence, "DIRECT_UP_TO", 0)
+        part = _bar(2)
+        tangent, free = part.held_at_the_end(sliding=False)
+        solver = TangentSequence(
+            DisplacementUnknowns(part.nodes, free), keep_factors_up_to=100_000
+        )
+        rng = np.random.default_rng(0)
+        for softer in (1.0, 0.95, 0.9):
+            scale = np.sqrt(rng.uniform(softer, 1.0, tangent.shape[0]))
+            now = tangent.multiply(scale[:, None]).multiply(scale[None, :]).tocsr()
+            self._solved(solver, now, rng.standard_normal(tangent.shape[0]))
+        assert solver.builds == 1
+
+    def test_new_ones_are_made_where_they_do_not(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(TangentSequence, "DIRECT_UP_TO", 0)
+        part = _bar(2)
+        tangent, free = part.held_at_the_end(sliding=False)
+        solver = TangentSequence(
+            DisplacementUnknowns(part.nodes, free), keep_factors_up_to=100_000
+        )
+        rhs = np.ones(tangent.shape[0])
+        self._solved(solver, tangent, rhs)
+        rng = np.random.default_rng(1)
+        scale = 10.0 ** rng.uniform(-1.5, 1.5, tangent.shape[0])
+        other = tangent.multiply(scale[:, None]).multiply(scale[None, :]).tocsr()
+        self._solved(solver, other, rhs)
+        assert solver.builds == 2

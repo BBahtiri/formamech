@@ -88,4 +88,34 @@ def triangle_areas(points: FloatArray, triangles: IntArray) -> FloatArray:
     return np.asarray(0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1))
 
 
-__all__ = ("LevelSurface", "level_surface", "triangle_areas")
+def edge_turning(
+    points: FloatArray, triangles: IntArray
+) -> tuple[IntArray, FloatArray]:
+    """By how much a surface turns around each of its inner edges.
+
+    Returns the two points of every edge and its length times the angle (rad) between the
+    two triangles there, positive where the surface is convex. The sum over the hull of a
+    thin sheet is pi times the length of the edge of the sheet, however rough it is: what
+    bends one way on one side of it bends the other way on the other.
+    """
+    corner = points[triangles]
+    normal = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
+    size = np.linalg.norm(normal, axis=1)
+    normal = normal / np.where(size > 0.0, size, 1.0)[:, None]
+    begin, end = triangles.reshape(-1), np.roll(triangles, -1, axis=1).reshape(-1)
+    of = np.repeat(np.arange(len(triangles)), 3)
+    key = np.minimum(begin, end) * len(points) + np.maximum(begin, end)
+    order = np.argsort(key, kind="stable")
+    pair = np.nonzero(key[order][1:] == key[order][:-1])[0]
+    here, there = order[pair], order[pair + 1]
+    along = points[end[here]] - points[begin[here]]
+    length = np.linalg.norm(along, axis=1)
+    one, other = normal[of[here]], normal[of[there]]
+    across = np.sum(np.cross(one, other) * along, axis=1)
+    angle = np.arctan2(
+        across / np.where(length > 0.0, length, 1.0), np.sum(one * other, axis=1)
+    )
+    return np.stack([begin[here], end[here]], axis=1), np.asarray(length * angle)
+
+
+__all__ = ("LevelSurface", "edge_turning", "level_surface", "triangle_areas")

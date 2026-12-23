@@ -237,7 +237,8 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
       refined. When the hotspot is on such a face the report warns and says to re-check on a smaller mesh size.
     - The model is finite-strain hyperelastic, equal to linear elasticity at small strain. There is **no plasticity,
       fatigue, buckling, contact or thermal** assessment, and no welded or bolted joint model. For a slender or
-      thin part, also run [Buckling and snap-through](buckling-and-snap-through.md) on the same brief.
+      thin part, also run [Buckling and snap-through](buckling-and-snap-through.md) on the same brief, and for a load
+      that comes again and again [How many load cycles does your part take?](load-cycles.md)
     - The allowable stress and the material numbers are inputs you chose. FormaMech does not check them against a
       standard.
     - It is **not a regulatory certificate** and not a substitute for the sign-off your process requires. The
