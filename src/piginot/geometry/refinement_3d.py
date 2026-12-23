@@ -86,6 +86,43 @@ def refine_tetrahedra(
     The new nodes of a TET10 mesh are put where its curved elements have them, so a round
     face stays as round as it was.
     """
+    return _refine(mesh, size_field, max_nodes)[0]
+
+
+def refine_with_parents(
+    mesh: CanonicalMesh3D, size_field: SizeField, *, max_nodes: int = 200_000
+) -> tuple[CanonicalMesh3D, IntArray]:
+    """:func:`refine_tetrahedra` of a TET4 mesh, and the two nodes each new node is between.
+
+    :func:`carry_over` takes a field to the finer mesh with them.
+    """
+    if mesh.cell_type is not CellType3D.TET4:
+        raise ValueError(
+            "only a TET4 mesh has its new nodes half way between two others"
+        )
+    return _refine(mesh, size_field, max_nodes)
+
+
+def carry_over(values: FloatArray, parents: IntArray) -> FloatArray:
+    """A field of the coarse mesh on the finer one, where it is the same field."""
+    first = len(values)
+    out = np.empty((first + len(parents), *values.shape[1:]), dtype=np.float64)
+    out[:first] = values
+    # A new node can lie between nodes that are new themselves, but always older ones.
+    done = first
+    while done < len(out):
+        ready = int(
+            np.argmax(np.append(parents[done - first :].max(axis=1) >= done, True))
+        )
+        part = slice(done, done + ready)
+        out[part] = out[parents[done - first : done - first + ready]].mean(axis=1)
+        done += ready
+    return out
+
+
+def _refine(
+    mesh: CanonicalMesh3D, size_field: SizeField, max_nodes: int
+) -> tuple[CanonicalMesh3D, IntArray]:
     if mesh.cell_type not in (CellType3D.TET4, CellType3D.TET10):
         raise ValueError(
             f"only tetrahedra can be refined here, got {mesh.cell_type.value}"
@@ -111,6 +148,7 @@ def refine_tetrahedra(
             np.stack((known // stride, known % stride), axis=1)
         ].mean(axis=1)
     cell_owner: IntArray = np.arange(len(cells), dtype=np.int64)
+    parents: list[IntArray] = []
     changed = False
     while True:
         keys = _edge_keys(cells, _TET_EDGES, stride)
@@ -155,6 +193,7 @@ def refine_tetrahedra(
             straight = np.concatenate((straight, straight[ends_of].mean(axis=1)))
         else:
             points = np.concatenate((points, points[ends_of].mean(axis=1)))
+            parents.append(np.asarray(ends_of, dtype=np.int64))
         order = rank[marked]
         cells, cell_owner = _cut(
             cells,
@@ -172,7 +211,7 @@ def refine_tetrahedra(
             points = _as_curved(points, straight, cells, cell_owner, mesh)
         changed = True
     if not changed:
-        return mesh
+        return mesh, np.zeros((0, 2), dtype=np.int64)
     corners = cells
     if quadratic:
         keys = _edge_keys(cells, _TET_EDGES, stride)
@@ -191,7 +230,7 @@ def refine_tetrahedra(
     stop = np.searchsorted(
         face_owner[by_face], np.arange(len(mesh.surface_triangles)), side="right"
     )
-    return CanonicalMesh3D(
+    refined = CanonicalMesh3D(
         nodes=tuple(map(tuple, points.tolist())),
         cells=tuple(map(tuple, corners.tolist())),
         cell_type=mesh.cell_type,
@@ -201,7 +240,13 @@ def refine_tetrahedra(
             for tag, triangles in mesh.semantic_face_tags.items()
         },
         unit=mesh.unit,
-        metadata={**dict(mesh.metadata), "refined_from": mesh.mesh_id},
+        # The mesh that all of it began with, also after more than one refinement.
+        metadata={"refined_from": mesh.mesh_id, **dict(mesh.metadata)}
+        if "refined_from" not in mesh.metadata
+        else dict(mesh.metadata),
+    )
+    return refined, (
+        np.concatenate(parents) if parents else np.zeros((0, 2), dtype=np.int64)
     )
 
 
@@ -251,4 +296,10 @@ def longest_edges(mesh: CanonicalMesh3D) -> tuple[FloatArray, FloatArray]:
     )
 
 
-__all__ = ("SizeField", "longest_edges", "refine_tetrahedra")
+__all__ = (
+    "SizeField",
+    "carry_over",
+    "longest_edges",
+    "refine_tetrahedra",
+    "refine_with_parents",
+)

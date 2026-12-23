@@ -1,14 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { FieldSet, PreviewMesh } from "../api/types";
+import type { FieldSet, InnerSurface, PreviewMesh } from "../api/types";
 import { useAppliedMode } from "../lib/mode";
 import { formatNumber } from "../lib/run";
 import { fieldTitle } from "../lib/schemaLabels";
 import { bounds, colormap, drawableFields, maxAbs, nodalScalar, normalize } from "./viewerMath";
 
-function surfaceColour(): THREE.Color {
-  return new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue("--surface-1").trim() || "#0f1011");
+function tokenColour(name: string, otherwise: string): THREE.Color {
+  return new THREE.Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim() || otherwise);
+}
+const surfaceColour = () => tokenColour("--surface-1", "#0f1011");
+
+/** Triangles of points moved by a displacement, about a centre. */
+function surface(points: number[][], triangles: number[][], centre: number[], moved: (node: number, axis: number) => number): THREE.BufferGeometry {
+  const positions = new Float32Array(points.length * 3);
+  points.forEach((p, i) => {
+    for (let k = 0; k < 3; k++) positions[i * 3 + k] = (p[k] ?? 0) - (centre[k] as number) + moved(i, k);
+  });
+  const index = new Uint32Array(triangles.length * 3);
+  triangles.forEach((t, i) => {
+    for (let k = 0; k < 3; k++) index[i * 3 + k] = t[k] ?? 0;
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setIndex(new THREE.BufferAttribute(index, 1));
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 interface Props {
@@ -21,8 +39,12 @@ interface Props {
   trueScale?: boolean;
   /** Field to open with. Default: the von Mises stress. */
   opensWith?: string;
+  /** Surface around the crack inside the part. The part is see-through while it shows. */
+  crack?: InnerSurface;
 }
 
+/** How much of the part is left to see when one looks through it. */
+const SEE_THROUGH = 0.3;
 /** A displacement drawn at the end of the slider: a quarter of the part, or its true size if larger. */
 const LARGEST_DRAWN = 0.25;
 
@@ -34,6 +56,7 @@ export default function Viewer3D({
   emptyHint = "Geometry only. Run an analysis to see fields.",
   trueScale: opensTrue = false,
   opensWith,
+  crack,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -44,6 +67,7 @@ export default function Viewer3D({
   );
   const [fieldName, setFieldName] = useState<string>("");
   const [wire, setWire] = useState(false);
+  const [showCrack, setShowCrack] = useState(true);
   const [deform, setDeform] = useState(0);
   const [trueScale, setTrueScale] = useState(opensTrue);
   // Where the camera stood, kept when the same part is drawn again with another field or shape.
@@ -71,27 +95,11 @@ export default function Viewer3D({
     const b = bounds(mesh.nodes_mm);
     const centre = b.min.map((m, k) => (m + (b.max[k] as number)) / 2);
     const nodes = mesh.nodes_mm.length;
-    const positions = new Float32Array(nodes * 3);
     const dispArr =
       displacement && displacement.shape[0] === nodes && displacement.shape[1] === 3
         ? displacement.data
         : null;
-    for (let i = 0; i < nodes; i++) {
-      for (let k = 0; k < 3; k++) {
-        const base = (mesh.nodes_mm[i]?.[k] ?? 0) - (centre[k] as number);
-        positions[i * 3 + k] = base + (dispArr ? (dispArr[i * 3 + k] ?? 0) * factor : 0);
-      }
-    }
-    const index = new Uint32Array(mesh.triangles.length * 3);
-    mesh.triangles.forEach((t, i) => {
-      index[i * 3] = t[0] ?? 0;
-      index[i * 3 + 1] = t[1] ?? 0;
-      index[i * 3 + 2] = t[2] ?? 0;
-    });
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-    geometry.setIndex(new THREE.BufferAttribute(index, 1));
-    geometry.computeVertexNormals();
+    const geometry = surface(mesh.nodes_mm, mesh.triangles, centre, (i, k) => (dispArr?.[i * 3 + k] ?? 0) * factor);
 
     const colors = new Float32Array(nodes * 3);
     const scalars = active && fieldSet ? nodalScalar(fieldSet.fields[active]!, nodes) : null;
@@ -102,17 +110,22 @@ export default function Viewer3D({
       for (let i = 0; i < nodes; i++) colors.set([0.55, 0.57, 0.65], i * 3);
     }
     geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    const inside = crack && showCrack ? crack : null;
+    const look = { roughness: 0.6, metalness: 0.05, side: THREE.DoubleSide };
     const material = new THREE.MeshStandardMaterial({
+      ...look,
       vertexColors: true,
-      roughness: 0.6,
-      metalness: 0.05,
-      side: THREE.DoubleSide,
       wireframe: wire,
+      ...(inside ? { transparent: true, opacity: SEE_THROUGH, depthWrite: false } : {}),
     });
-    const object = new THREE.Mesh(geometry, material);
 
     const scene = new THREE.Scene();
-    scene.add(object);
+    scene.add(new THREE.Mesh(geometry, material));
+    const crackMaterial = new THREE.MeshStandardMaterial({ ...look, color: tokenColour("--danger", "#f2585d") });
+    const crackGeometry = inside
+      ? surface(inside.nodes_mm, inside.triangles, centre, (i, k) => (inside.displacement_mm?.[i]?.[k] ?? 0) * factor)
+      : null;
+    if (crackGeometry) scene.add(new THREE.Mesh(crackGeometry, crackMaterial));
     scene.add(new THREE.HemisphereLight(0xffffff, 0x303040, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 1.4);
     key.position.set(1, 1.5, 2);
@@ -148,11 +161,13 @@ export default function Viewer3D({
       controls.dispose();
       geometry.dispose();
       material.dispose();
+      crackGeometry?.dispose();
+      crackMaterial.dispose();
       renderer.dispose();
       rendererRef.current = null;
       renderer.domElement.remove();
     };
-  }, [mesh, fieldSet, active, wire, factor, displacement, height]);
+  }, [mesh, fieldSet, active, wire, factor, displacement, height, crack, showCrack]);
 
   // The background follows the light/dark switch without rebuilding the scene or resetting the camera.
   useEffect(() => {
@@ -191,6 +206,12 @@ export default function Viewer3D({
           <label className="row muted" style={{ gap: 6 }}>
             <input type="checkbox" checked={wire} onChange={(e) => setWire(e.target.checked)} /> Wireframe
           </label>
+          {crack ? (
+            <label className="row muted" style={{ gap: 6 }}>
+              <input type="checkbox" checked={showCrack} onChange={(e) => setShowCrack(e.target.checked)} />
+              <span aria-hidden style={{ width: 10, height: 10, borderRadius: 2, background: "var(--danger)" }} /> Crack inside
+            </label>
+          ) : null}
           {displacement ? (
             <>
               <label className="row muted" style={{ gap: 6 }}>

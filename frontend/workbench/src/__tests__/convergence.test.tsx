@@ -141,6 +141,16 @@ describe("ConvergencePanel", () => {
     expect(screen.getAllByRole("alert")[1]).toHaveTextContent("The numbers are not a solution.");
   });
 
+  it("gives no share of the load for a crack, which was followed without a load to reach", () => {
+    const crack = report({ solver: "crack-path", last_converged_load_factor: 2.4 });
+    expect(parseConvergence({ convergence: crack })?.reached).toBeNull();
+    const hint = "The result is solved up to 2.4 times the stated load. Lower max_nodes.";
+    render(<ConvergencePanel env={envelope({ result: { converged: false, convergence: crack }, recovery_hint: hint, suggested_arguments: undefined })} />);
+    expect(screen.queryByText("Load solved")).not.toBeInTheDocument();
+    expect(screen.getByText("Load steps solved")).toBeInTheDocument();
+    expect(screen.getByText(hint)).toBeInTheDocument();
+  });
+
   it("falls back to the plain reason for a result kept by an older version", () => {
     wrap(
       <ConvergencePanel

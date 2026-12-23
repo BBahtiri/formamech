@@ -22,7 +22,7 @@ function Figures({ c }: { c: Convergence }) {
   return (
     <>
       <div className="grid grid-3">
-        <Stat label="Load solved" value={`${formatNumber(100 * c.reached)} %`} />
+        {c.reached !== null ? <Stat label="Load solved" value={`${formatNumber(100 * c.reached)} %`} /> : null}
         <Stat label="Load steps solved" value={c.incrementsSolved} hint={c.cutbacks ? `${plural(c.cutbacks, "cutback")} to a smaller step` : undefined} />
         <Stat label="Iterations" value={c.iterations} />
         {c.energyBalanceError !== null ? (
@@ -42,7 +42,7 @@ function advice(env: Envelope, c: Convergence | null, offered: boolean): string 
   if (env.error_code !== null && env.recovery_hint && !offered) return env.recovery_hint;
   if (!offered) return "The numbers are not a solution. Try a smaller load, more load steps or a finer mesh.";
   // Other solvers hand back the iterate they stopped at, also after steps that were solved.
-  return c && env.error_code === "LOAD_PATH_INCOMPLETE"
+  return c && c.reached !== null && env.error_code === "LOAD_PATH_INCOMPLETE"
     ? `The result is solved up to ${formatNumber(100 * c.reached)} % of the load and says nothing about the rest.`
     : "The numbers are not a solution.";
 }

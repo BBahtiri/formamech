@@ -104,6 +104,19 @@ export function fieldLabel(name: string, title?: string, serverUnit?: string): s
 
 /** What the values of a choice are called, where their own names would not tell. */
 const CHOICES: Record<string, Record<string, string>> = {
+  crack_model: {
+    cohesive: "Cohesive: starts at the tensile strength",
+    at1: "Brittle with an elastic start (AT1)",
+    at2: "Classic brittle (AT2)",
+  },
+  tension_split: {
+    spectral: "Stretched directions (spectral)",
+    volumetric_deviatoric: "Growth in volume, and shear",
+  },
+  method: {
+    staggered: "In turn (staggered)",
+    monolithic: "Both at once (monolithic BFGS)",
+  },
   tool_shape: {
     ball: "Ball",
     roller: "Roller",
@@ -197,6 +210,8 @@ const FIELD_NAMES: Record<string, [string, string | null]> = {
   plastic_strain: ["Plastic strain", null],
   softening: ["Softening", null],
   contact_pressure_mpa: ["Contact pressure", "MPa"],
+  damage: ["Damage (1 is broken)", null],
+  strength_used: ["Share of the strength used", null],
   speed_mm_per_s: ["Speed", "mm/s"],
 };
 

@@ -1,4 +1,4 @@
-"""ASTM E1049 Rainflow Fatigue & Staggered AT2 Phase-Field Fracture (V4-3).
+"""ASTM E1049 Rainflow Fatigue & Phase-Field Fracture (V4-3).
 
 Implements two production durability & damage modules:
 
@@ -8,13 +8,11 @@ Implements two production durability & damage modules:
    * Goodman and Gerber mean-stress corrections,
    * Basquin stress-life (S-N) and Coffin-Manson strain-life (E-N),
    * Palmgren-Miner linear cumulative damage rule ``D = sum_i n_i / N_{f,i}``.
-2. **Staggered AT2 Brittle Phase-Field Fracture**
-   (:func:`solve_phase_field_fracture`):
-   * Quadratic degradation ``g(d) = (1 - d)^2 + k_res``,
-   * Miehe spectral tension-compression strain split (``psi^+ / psi^-``) so
-     cracks cannot nucleate or propagate under pure compression,
-   * Irreversible history field ``H = max_{tau <= t} psi^+(eps(tau))``
-     guaranteeing thermodynamic monotonicity ``d_dot >= 0`` and ``0 <= d <= 1``.
+2. **Phase-Field Fracture at Prescribed Loads** (:func:`solve_phase_field_fracture`):
+   displacement and damage in balance at each load step, by
+   :func:`~piginot.stateful.crack_loading_3d.settle`, with the damage bounded by that of
+   the step before. To follow a crack past the highest load, see
+   :mod:`~piginot.stateful.part_fracture_3d`.
 """
 
 from __future__ import annotations
@@ -32,8 +30,6 @@ from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import coo_matrix, csr_matrix, diags  # type: ignore[import-untyped]
-from scipy.sparse.linalg import spsolve  # type: ignore[import-untyped]
 
 from piginot.contracts.canonical import canonical_json_bytes
 from piginot.contracts.convergence import (
@@ -43,12 +39,16 @@ from piginot.contracts.convergence import (
     SolveStatus,
     StopCause,
 )
-from piginot.fem.backend_3d import (
-    DirichletBC3D,
-    _tet_shape_grads_ref,
-    face_node_indices_3d,
-)
+from piginot.fem.backend_3d import DirichletBC3D, TractionBC3D
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
+from piginot.stateful.crack_growth_3d import CrackingBody3D
+from piginot.stateful.crack_loading_3d import LoadMethod, settle
+from piginot.stateful.crack_models import (
+    CrackLaw,
+    CrackModel,
+    Softening,
+    TensionSplit,
+)
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -57,12 +57,8 @@ FATIGUE_RESULT_SCHEMA: Final = "formamech.fatigue-life-v1"
 PHASE_FIELD_RESULT_SCHEMA: Final = "formamech.phase-field-fracture-v1"
 PHASE_FIELD_STATE_SCHEMA: Final = "formamech.phase-field-state-v1"
 
-# Displacement half of a phase-field step: what Newton aims for, and what still counts as
-# in equilibrium where rounding stops it short of that.
-_MECHANICS_ITERATIONS: Final = 25
-_MECHANICS_TARGET: Final = 1.0e-10
-_MECHANICS_TOLERANCE: Final = 1.0e-7
-_ACTIVE_SET_ITERATIONS: Final = 50
+#: Largest force out of balance, over the forces in the part, in a settled load step.
+_FORCE_TOLERANCE: Final = 1.0e-7
 
 
 class MeanStressModel(StrEnum):
@@ -436,13 +432,13 @@ def evaluate_fatigue_life(
 
 
 # ---------------------------------------------------------------------------
-# Staggered AT2 Brittle Phase-Field Fracture (Miehe Spectral Split)
+# Phase-Field Fracture at Prescribed Loads
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
 class PhaseFieldConfig:
-    """Configuration for staggered AT2 brittle phase-field fracture on 3D TET4."""
+    """A material that cracks, and how its load steps are solved, on 3D TET4."""
 
     youngs_modulus_mpa: float = 20_000.0
     poisson_ratio: float = 0.25
@@ -450,27 +446,22 @@ class PhaseFieldConfig:
     length_scale_lc_mm: float = 2.0
     residual_stiffness_k: float = 1.0e-6
     load_steps: int = 8
-    # The most passes between displacement and damage in one load step. A step in which
-    # a crack runs needs many; a step that has not settled by then ends the solve.
+    # The most passes between displacement and damage in one load step, or steps of the
+    # monolithic method. A step in which a crack runs needs many; a step that has not
+    # settled by then ends the solve.
     staggered_iters: int = 400
     tolerance: float = 1.0e-4
+    method: LoadMethod = LoadMethod.STAGGERED
+    model: CrackModel = CrackModel.AT2
+    tensile_strength_mpa: float | None = None  # of the cohesive model only
+    softening: Softening = Softening.LINEAR
+    split: TensionSplit = TensionSplit.SPECTRAL
 
     def __post_init__(self) -> None:
-        if not math.isfinite(self.youngs_modulus_mpa) or self.youngs_modulus_mpa <= 0.0:
-            raise ValueError("youngs_modulus_mpa must be finite and positive")
-        if not math.isfinite(self.poisson_ratio) or not (
-            -1.0 < self.poisson_ratio < 0.5
-        ):
-            raise ValueError("poisson_ratio must lie in (-1, 0.5)")
-        if (
-            not math.isfinite(self.fracture_toughness_gc_n_per_mm)
-            or self.fracture_toughness_gc_n_per_mm <= 0.0
-        ):
-            raise ValueError(
-                "fracture_toughness_gc_n_per_mm must be finite and positive"
-            )
-        if not math.isfinite(self.length_scale_lc_mm) or self.length_scale_lc_mm <= 0.0:
-            raise ValueError("length_scale_lc_mm must be finite and positive")
+        for name in ("fracture_toughness_gc_n_per_mm", "length_scale_lc_mm"):
+            value = getattr(self, name)
+            if not math.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and positive")
         if not math.isfinite(self.residual_stiffness_k) or not (
             0.0 < self.residual_stiffness_k < 1.0
         ):
@@ -481,6 +472,21 @@ class PhaseFieldConfig:
             raise ValueError("staggered_iters must be an integer >= 1")
         if not math.isfinite(self.tolerance) or self.tolerance <= 0.0:
             raise ValueError("tolerance must be finite and positive")
+        _ = self.law  # checks the material
+
+    @property
+    def law(self) -> CrackLaw:
+        return CrackLaw(
+            youngs_modulus_mpa=self.youngs_modulus_mpa,
+            poisson_ratio=self.poisson_ratio,
+            toughness_n_per_mm=self.fracture_toughness_gc_n_per_mm,
+            length_scale_mm=self.length_scale_lc_mm,
+            model=self.model,
+            tensile_strength_mpa=self.tensile_strength_mpa,
+            softening=self.softening,
+            split=self.split,
+            residual_stiffness=self.residual_stiffness_k,
+        )
 
 
 PhaseFieldWarmStartPredictor = Callable[
@@ -491,7 +497,7 @@ PhaseFieldWarmStartPredictor = Callable[
 
 @dataclass(frozen=True, slots=True)
 class PhaseFieldFractureResult:
-    """Auditable staggered AT2 phase-field fracture history & fields.
+    """Auditable phase-field fracture history & fields at prescribed loads.
 
     Holds the load steps that were solved and nothing else: the solve ends at the first
     step that does not settle, ``convergence`` says why, and the final fields are those
@@ -514,9 +520,6 @@ class PhaseFieldFractureResult:
     reaction_force_history_n: tuple[float, ...] = ()
     damage_snapshots: tuple[FloatArray, ...] = ()
     displacement_snapshots: tuple[FloatArray, ...] = ()
-    # Largest tensile energy density each element has seen (MPa): what drives the crack
-    # and what keeps it from healing.
-    history_energy_mpa: FloatArray | None = None  # (N_elements,)
     external_work_mj: float = 0.0
     initial_crack_surface_energy_mj: float = 0.0  # of a crack given at the start
     convergence: ConvergenceReport | None = None
@@ -554,120 +557,11 @@ class PhaseFieldFractureResult:
         }
 
 
-def _spectral_tensile_energy_density(
-    eps_3x3: FloatArray, lam: float, mu: float
-) -> tuple[float, float]:
-    """Miehe spectral tension-compression split ``(psi_plus, psi_minus)``."""
-    tr = float(eps_3x3[0, 0] + eps_3x3[1, 1] + eps_3x3[2, 2])
-    eigvals = np.linalg.eigvalsh(0.5 * (eps_3x3 + eps_3x3.T))
-    tr_pos = max(tr, 0.0)
-    tr_neg = min(tr, 0.0)
-    eig_pos = np.maximum(eigvals, 0.0)
-    eig_neg = np.minimum(eigvals, 0.0)
-    psi_plus = 0.5 * lam * (tr_pos**2) + mu * float(np.sum(eig_pos**2))
-    psi_minus = 0.5 * lam * (tr_neg**2) + mu * float(np.sum(eig_neg**2))
-    return psi_plus, psi_minus
-
-
-def _miehe_spectral_stress_tangent_batch(
-    eps_v: FloatArray,
-    g_deg: FloatArray,
-    lam: float,
-    mu: float,
-) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]:
-    """Exact vectorized Miehe (2010) spectral split: ``(sigma_v, d_tan, psi_plus, psi_tot)``.
-
-    Uses Voigt order ``[xx, yy, zz, yz, xz, xy]`` with engineering shear strains.
-    Degrades ONLY the tensile volumetric/principal parts ``sigma = g sigma^+ + sigma^-``
-    so compressed elements retain 100% compressive stiffness and pre-cracks act on step 0.
-    """
-    n_elem = int(eps_v.shape[0])
-    eps_mat = np.empty((n_elem, 3, 3), dtype=np.float64)
-    eps_mat[:, 0, 0] = eps_v[:, 0]
-    eps_mat[:, 1, 1] = eps_v[:, 1]
-    eps_mat[:, 2, 2] = eps_v[:, 2]
-    eps_mat[:, 1, 2] = eps_mat[:, 2, 1] = 0.5 * eps_v[:, 3]
-    eps_mat[:, 0, 2] = eps_mat[:, 2, 0] = 0.5 * eps_v[:, 4]
-    eps_mat[:, 0, 1] = eps_mat[:, 1, 0] = 0.5 * eps_v[:, 5]
-
-    eigvals, eigvecs = np.linalg.eigh(eps_mat)  # (E, 3), (E, 3, 3) cols=n_a
-    tr = eps_v[:, 0] + eps_v[:, 1] + eps_v[:, 2]
-    tr_pos = np.maximum(tr, 0.0)
-    tr_neg = np.minimum(tr, 0.0)
-    h_tr_pos = (tr > 0.0).astype(np.float64)
-    h_tr_neg = 1.0 - h_tr_pos
-
-    ep_pos = np.maximum(eigvals, 0.0)
-    ep_neg = np.minimum(eigvals, 0.0)
-    psi_plus = 0.5 * lam * (tr_pos**2) + mu * np.sum(ep_pos**2, axis=1)
-    psi_minus = 0.5 * lam * (tr_neg**2) + mu * np.sum(ep_neg**2, axis=1)
-    psi_tot = g_deg * psi_plus + psi_minus
-
-    g_col = g_deg[:, None]
-    phi_e = g_col * ep_pos + ep_neg
-    dphi_e = np.where(eigvals > 0.0, g_col, 1.0)
-
-    sig_iso = lam * (g_deg * tr_pos + tr_neg)
-    sig_mat = 2.0 * mu * np.einsum("ea,eia,eja->eij", phi_e, eigvecs, eigvecs)
-    sig_mat[:, 0, 0] += sig_iso
-    sig_mat[:, 1, 1] += sig_iso
-    sig_mat[:, 2, 2] += sig_iso
-
-    sig_v = np.empty((n_elem, 6), dtype=np.float64)
-    sig_v[:, 0] = sig_mat[:, 0, 0]
-    sig_v[:, 1] = sig_mat[:, 1, 1]
-    sig_v[:, 2] = sig_mat[:, 2, 2]
-    sig_v[:, 3] = sig_mat[:, 1, 2]
-    sig_v[:, 4] = sig_mat[:, 0, 2]
-    sig_v[:, 5] = sig_mat[:, 0, 1]
-
-    v_eye = np.array([1.0, 1.0, 1.0, 0.0, 0.0, 0.0], dtype=np.float64)
-    vol_coeff = lam * (g_deg * h_tr_pos + h_tr_neg)
-    d_tan = vol_coeff[:, None, None] * np.outer(v_eye, v_eye)[None, :, :]
-
-    n0 = eigvecs[:, 0, :]
-    n1 = eigvecs[:, 1, :]
-    n2 = eigvecs[:, 2, :]
-    v_aa = np.stack(
-        (n0 * n0, n1 * n1, n2 * n2, n1 * n2, n0 * n2, n0 * n1), axis=-1
-    )  # (E, 3, 6)
-    d_tan += 2.0 * mu * np.einsum("ea,eai,eaj->eij", dphi_e, v_aa, v_aa)
-
-    inv_sqrt2 = 1.0 / math.sqrt(2.0)
-    for a, b in ((0, 1), (0, 2), (1, 2)):
-        diff = eigvals[:, a] - eigvals[:, b]
-        scale = np.maximum(
-            np.maximum(np.abs(eigvals[:, a]), np.abs(eigvals[:, b])), 1.0
-        )
-        distinct = np.abs(diff) > 1.0e-12 * scale
-        safe_diff = np.where(distinct, diff, 1.0)
-        theta_ab = np.where(
-            distinct,
-            (phi_e[:, a] - phi_e[:, b]) / safe_diff,
-            0.5 * (dphi_e[:, a] + dphi_e[:, b]),
-        )
-        na = eigvecs[:, :, a]
-        nb = eigvecs[:, :, b]
-        v_ab = inv_sqrt2 * np.stack(
-            (
-                2.0 * na[:, 0] * nb[:, 0],
-                2.0 * na[:, 1] * nb[:, 1],
-                2.0 * na[:, 2] * nb[:, 2],
-                na[:, 1] * nb[:, 2] + na[:, 2] * nb[:, 1],
-                na[:, 0] * nb[:, 2] + na[:, 2] * nb[:, 0],
-                na[:, 0] * nb[:, 1] + na[:, 1] * nb[:, 0],
-            ),
-            axis=-1,
-        )
-        d_tan += 2.0 * mu * np.einsum("e,ei,ej->eij", theta_ab, v_ab, v_ab)
-
-    return sig_v, d_tan, psi_plus, psi_tot
-
-
 def solve_phase_field_fracture(
     mesh: CanonicalMesh3D,
     *,
     dirichlet_bcs: Sequence[DirichletBC3D],
+    traction_bcs: Sequence[TractionBC3D] = (),
     config: PhaseFieldConfig | None = None,
     initial_damage_nodal: FloatArray | None = None,
     warm_start_predictor: PhaseFieldWarmStartPredictor | None = None,
@@ -675,433 +569,180 @@ def solve_phase_field_fracture(
     cold_start_each_step: bool = False,
     resume_from: PhaseFieldFractureResult | None = None,
 ) -> PhaseFieldFractureResult:
-    """Solve quasi-static staggered AT2 brittle phase-field fracture on a 3D ``TET4`` mesh.
+    """Raise moved supports, or loads, in even steps on a 3D ``TET4`` mesh that cracks.
 
-    Uses exact Miehe (2010) spectral tension-compression stress/tangent splitting
-    so compressed regions retain full elastic stiffness and pre-cracks degrade
-    tensile resistance immediately, coupled to a lumped-mass AT2 phase-field
-    problem with primal-dual active-set irreversibility ``d >= d_prev``.
-
-    A load step counts as solved when the damage no longer changes between two passes
-    and the displacement is in equilibrium with it. The first step that does not get
-    there within ``config.staggered_iters`` ends the solve, because everything after it
-    would grow from a crack that was never settled.
+    A load step counts as solved when the damage no longer changes between two passes and
+    the displacement is in equilibrium with it. The first step that does not get there
+    within ``config.staggered_iters`` ends the solve, because everything after it would
+    grow from a crack that was never settled. No damage is below that of the step before.
 
     ``resume_from`` is an earlier result on the same mesh and loads: its solved steps are
     kept and the solve goes on with the steps of ``config`` beyond them.
+    ``warm_start_predictor`` offers a first guess for each step. It can not change what a
+    step converges to, only how fast.
     """
     t0 = time.perf_counter()
     if mesh.cell_type is not CellType3D.TET4:
         raise ValueError("solve_phase_field_fracture currently requires TET4 meshes")
     cfg = PhaseFieldConfig() if config is None else config
-    mesh.validate_incompressibility_locking(cfg.poisson_ratio)
-    e_mpa = float(cfg.youngs_modulus_mpa)
-    nu = float(cfg.poisson_ratio)
-    mu = e_mpa / (2.0 * (1.0 + nu))
-    lam = e_mpa * nu / ((1.0 + nu) * (1.0 - 2.0 * nu))
-    gc = float(cfg.fracture_toughness_gc_n_per_mm)
-    lc = float(cfg.length_scale_lc_mm)
-    k_res = float(cfg.residual_stiffness_k)
-
-    nodes = np.asarray(mesh.nodes, dtype=np.float64)
-    cells = np.asarray(mesh.cells, dtype=np.int64)
-    n_nodes = int(nodes.shape[0])
-    n_elem = int(cells.shape[0])
-    n_dofs = 3 * n_nodes
-
-    # Precompute constant TET4 gradients & element volumes
-    xi_c = np.array([[0.25, 0.25, 0.25]], dtype=np.float64)
-    d_ref = _tet_shape_grads_ref(CellType3D.TET4, xi_c)[0]  # (4, 3)
-    x_e = nodes[cells]  # (E, 4, 3)
-    jac = np.einsum("eni,na->eia", x_e, d_ref)  # (E, 3, 3)
-    det_j = np.linalg.det(jac)
-    if np.any(~np.isfinite(det_j)) or np.any(det_j <= 0.0):
-        raise ValueError(
-            "mesh contains degenerate or inverted TET4 elements (det_j <= 0)"
-        )
-    vols = det_j / 6.0  # (E,)
-    jac_inv = np.linalg.inv(jac)
-    d_phys = np.einsum("na,eai->eni", d_ref, jac_inv)  # (E, 4, 3)
-
-    # Precompute B_e (E, 6, 12), gradient stiffness K_d_grad, and lumped nodal volumes
-    b_all = np.zeros((n_elem, 6, 12), dtype=np.float64)
-    for a in range(4):
-        gx, gy, gz = d_phys[:, a, 0], d_phys[:, a, 1], d_phys[:, a, 2]
-        b_all[:, 0, 3 * a] = gx
-        b_all[:, 1, 3 * a + 1] = gy
-        b_all[:, 2, 3 * a + 2] = gz
-        b_all[:, 3, 3 * a + 1] = gz
-        b_all[:, 3, 3 * a + 2] = gy
-        b_all[:, 4, 3 * a] = gz
-        b_all[:, 4, 3 * a + 2] = gx
-        b_all[:, 5, 3 * a] = gy
-        b_all[:, 5, 3 * a + 1] = gx
-
-    k_d_grad = (gc * lc) * np.einsum("e,eai,ebi->eab", vols, d_phys, d_phys)
-    m_d_lump = np.zeros(n_nodes, dtype=np.float64)
-    np.add.at(m_d_lump, cells, (vols / 4.0)[:, None])
-
-    # Sparse assembly index arrays
-    elem_u_dofs = np.empty((n_elem, 12), dtype=np.int64)
-    for a in range(4):
-        elem_u_dofs[:, 3 * a] = 3 * cells[:, a]
-        elem_u_dofs[:, 3 * a + 1] = 3 * cells[:, a] + 1
-        elem_u_dofs[:, 3 * a + 2] = 3 * cells[:, a] + 2
-    u_rows = np.repeat(elem_u_dofs[:, :, None], 12, axis=2).reshape(-1)
-    u_cols = np.repeat(elem_u_dofs[:, None, :], 12, axis=1).reshape(-1)
-    d_rows = np.repeat(cells[:, :, None], 4, axis=2).reshape(-1)
-    d_cols = np.repeat(cells[:, None, :], 4, axis=1).reshape(-1)
-    k_d_grad_mat: csr_matrix = coo_matrix(
-        (k_d_grad.reshape(-1), (d_rows, d_cols)), shape=(n_nodes, n_nodes)
-    ).tocsr()
-
-    # Collect target Dirichlet constraints
-    comp_idx = {"x": 0, "y": 1, "z": 2}
-    constrained = np.zeros(n_dofs, dtype=bool)
-    u_target = np.zeros(n_dofs, dtype=np.float64)
-    for bc in dirichlet_bcs:
-        nids = face_node_indices_3d(mesh, bc.face_tags)
-        for comp, val in zip(bc.components, bc.values_mm, strict=True):
-            c = comp_idx[comp]
-            for nid in nids:
-                constrained[3 * nid + c] = True
-                u_target[3 * nid + c] = float(val)
-    free_u = np.nonzero(~constrained)[0]
-    if free_u.size == 0:
-        raise ValueError("all displacement DOFs are constrained")
-
-    if initial_damage_nodal is None:
-        d_nodal: FloatArray = np.zeros(n_nodes, dtype=np.float64)
-    else:
-        d_init = np.asarray(initial_damage_nodal, dtype=np.float64).reshape(-1)
-        if d_init.shape != (n_nodes,) or not np.all(np.isfinite(d_init)):
-            raise ValueError(
-                f"initial_damage_nodal must be finite with length {n_nodes}"
-            )
-        d_nodal = np.clip(d_init.copy(), 0.0, 1.0)
-
-    u_full: FloatArray = np.zeros(n_dofs, dtype=np.float64)
-    hist_h: FloatArray = np.zeros(n_elem, dtype=np.float64)
-
-    load_factors: list[float] = []
-    max_d_hist: list[float] = []
-    crack_e_hist: list[float] = []
-    reaction_hist: list[float] = []
-    per_step_newton: list[int] = []
-    per_step_staggered: list[int] = []
-    damage_snaps: list[FloatArray] = []
-    disp_snaps: list[FloatArray] = []
-    violations = 0
-    external_work = 0.0
-    total_newton = 0
-    total_staggered = 0
-    if resume_from is not None:
-        if resume_from.mesh_id != mesh.mesh_id:
+    body = CrackingBody3D(
+        mesh, cfg.law, dirichlet_bcs=dirichlet_bcs, traction_bcs=traction_bcs
+    )
+    n = len(body.nodes)
+    damage: FloatArray = np.zeros(n)
+    if initial_damage_nodal is not None:
+        damage = _nodal(initial_damage_nodal, n, "initial_damage_nodal")
+        damage = np.clip(damage, 0.0, 1.0)
+    #: Displacement divided by the load factor.
+    shape: FloatArray = body.moved.copy()
+    done = resume_from
+    if done is not None:
+        if done.mesh_id != mesh.mesh_id:
             raise ValueError("resume_from was solved on another mesh")
-        if resume_from.history_energy_mpa is None or resume_from.convergence is None:
+        if done.convergence is None:
             raise ValueError("resume_from does not hold the state to go on from")
-        d_nodal = resume_from.final_damage_nodal.copy()
-        u_full = resume_from.final_displacement_mm.reshape(-1).copy()
-        hist_h = resume_from.history_energy_mpa.copy()
-        load_factors = list(resume_from.load_factors)
-        max_d_hist = list(resume_from.max_damage_history)
-        crack_e_hist = list(resume_from.crack_surface_energy_mj)
-        reaction_hist = list(resume_from.reaction_force_history_n)
-        per_step_newton = list(resume_from.per_step_newton_iterations)
-        per_step_staggered = list(resume_from.per_step_staggered_iterations)
-        damage_snaps = list(resume_from.damage_snapshots)
-        disp_snaps = list(resume_from.displacement_snapshots)
-        violations = resume_from.convergence.irreversibility_violations or 0
-        external_work = float(resume_from.external_work_mj)
-        total_newton = resume_from.total_newton_iterations
-        total_staggered = resume_from.total_staggered_iterations
+        damage = done.final_damage_nodal.copy()
+        if done.load_factors:
+            shape = done.final_displacement_mm.reshape(-1) / done.load_factors[-1]
     trace = ConvergenceRecorder(
-        "phase-field-at2",
-        resume_from=None if resume_from is None else resume_from.convergence,
+        f"phase-field-{cfg.model.value}",
+        resume_from=None if done is None else done.convergence,
     )
-    solved_factor = load_factors[-1] if load_factors else 0.0
-
-    loaded_dofs = np.nonzero(np.abs(u_target) > 1.0e-15)[0]
-    loaded_signs = np.sign(u_target[loaded_dofs])
-
-    def _assemble_mechanics(
-        u_vec: FloatArray, g_deg: FloatArray
-    ) -> tuple[FloatArray, csr_matrix, FloatArray, float]:
-        u_e_vec = u_vec[elem_u_dofs]
-        eps_v = np.einsum("eij,ej->ei", b_all, u_e_vec)
-        sig_v, d_tan, psi_p, psi_tot = _miehe_spectral_stress_tangent_batch(
-            eps_v, g_deg, lam, mu
-        )
-        f_elem = np.einsum("e,eij,ei->ej", vols, b_all, sig_v)
-        f_int = np.zeros(n_dofs, dtype=np.float64)
-        np.add.at(f_int, elem_u_dofs, f_elem)
-        k_e = np.einsum("e,eik,eij,ejl->ekl", vols, b_all, d_tan, b_all)
-        k_u: csr_matrix = coo_matrix(
-            (k_e.reshape(-1), (u_rows, u_cols)), shape=(n_dofs, n_dofs)
-        ).tocsr()
-        total_psi = float(np.sum(vols * psi_tot))
-        return f_int, k_u, psi_p, total_psi
-
-    def _crack_energy(d_vec: FloatArray) -> float:
-        """AT2 crack surface energy: integral G_c (d^2 / (2 lc) + lc/2 |grad d|^2) dV."""
-        return 0.5 * (
-            float(d_vec @ (k_d_grad_mat @ d_vec))
-            + (gc / lc) * float(np.sum(m_d_lump * d_vec * d_vec))
-        )
-
-    initial_crack_e = (
-        _crack_energy(d_nodal)
-        if resume_from is None
-        else resume_from.initial_crack_surface_energy_mj
-    )
-    f_int_solved, _, _, stored_energy = _assemble_mechanics(
-        u_full, (1.0 - np.mean(d_nodal[cells], axis=1)) ** 2 + k_res
+    factors = [] if done is None else list(done.load_factors)
+    peaks = [] if done is None else list(done.max_damage_history)
+    crack_energies = [] if done is None else list(done.crack_surface_energy_mj)
+    reactions = [] if done is None else list(done.reaction_force_history_n)
+    solves = [] if done is None else list(done.per_step_newton_iterations)
+    turns = [] if done is None else list(done.per_step_staggered_iterations)
+    damages = [] if done is None else list(done.damage_snapshots)
+    moves = [] if done is None else list(done.displacement_snapshots)
+    work = 0.0 if done is None else float(done.external_work_mj)
+    at_start = (
+        body.crack_energy(damage)
+        if done is None
+        else done.initial_crack_surface_energy_mj
     )
 
+    def watch(residual: float, change: float) -> None:
+        trace.residual(residual, 1.0)
+        trace.change(change)
+
+    solved = factors[-1] if factors else 0.0
+    pushing = _pushing(body, shape, damage, solved)
     for step in range(1, cfg.load_steps + 1):
-        lam_load = step / float(cfg.load_steps)
-        if lam_load <= solved_factor + 1.0e-12:
+        factor = step / cfg.load_steps
+        if factor <= solved + 1.0e-12:
             continue
-        trace.start(lam_load)
-        u_solved = u_full.copy()
-        u_pres = lam_load * u_target
-        d_prev_step = d_nodal.copy()
-        hist_h_prev = hist_h.copy()
-        hist_h_trial = hist_h_prev.copy()
-        u_prev_3d = u_full.reshape(n_nodes, 3).copy()
-
-        if cold_start_each_step:
-            u_full[:] = 0.0
-
-        # Optional neural-operator / physics warm start for free DOFs and trial damage.
-        # Irreversible history (d_prev_step, hist_h_prev) stays strictly frozen until
-        # exact FEM equilibrium and active-set phase-field convergence complete.
+        trace.start(factor)
+        guess_u: FloatArray = (
+            body.moved.copy() if cold_start_each_step else shape.copy()
+        )
+        guess_d: FloatArray = damage
         if warm_start_predictor is not None:
-            u_guess, d_guess = warm_start_predictor(lam_load, u_prev_3d, d_prev_step)
-            if u_guess is not None:
-                u_arr = np.asarray(u_guess, dtype=np.float64).reshape(-1)
-                if u_arr.shape != (n_dofs,) or not np.all(np.isfinite(u_arr)):
-                    raise ValueError(
-                        f"warm-start displacement must be finite with {n_dofs} entries"
-                    )
-                u_full = u_arr.copy()
-            if d_guess is not None:
-                d_arr = np.asarray(d_guess, dtype=np.float64).reshape(-1)
-                if d_arr.shape != (n_nodes,) or not np.all(np.isfinite(d_arr)):
-                    raise ValueError(
-                        f"warm-start damage must be finite with {n_nodes} entries"
-                    )
-                d_nodal = np.clip(np.maximum(d_arr, d_prev_step), 0.0, 1.0)
-
-        # Apply exact boundary displacements
-        u_full[constrained] = u_pres[constrained]
-
-        step_staggered = 0
-        step_newton = 0
-        step_conv = False
-        # Set where the step gives up; still None when the passes ran out.
-        failure: str | None = None
-        for _st in range(cfg.staggered_iters):
-            step_staggered += 1
-            d_old = d_nodal.copy()
-            # 1) Nonlinear mechanics equilibrium with exact Miehe spectral stress & tangent
-            d_elem = np.mean(d_nodal[cells], axis=1)
-            g_deg = (1.0 - d_elem) ** 2 + k_res
-            psi_p: FloatArray = np.zeros(n_elem, dtype=np.float64)
-
-            unbalance = float("inf")  # force out of balance over the force applied
-            for _n_it in range(_MECHANICS_ITERATIONS):
-                f_int, k_u, psi_p, total_psi = _assemble_mechanics(u_full, g_deg)
-                res_free = f_int[free_u]
-                res_norm = float(np.linalg.norm(res_free))
-                f_scale = max(float(np.linalg.norm(f_int)), 1.0)
-                unbalance = res_norm / f_scale
-                if unbalance <= _MECHANICS_TARGET:
-                    break
-                step_newton += 1
-                du_f = np.asarray(
-                    spsolve(k_u[free_u][:, free_u].tocsc(), -res_free),
-                    dtype=np.float64,
-                )
-                if not np.all(np.isfinite(du_f)):
-                    failure = "the displacement solve is singular"
-                    break
-                # Convex potential-energy backtracking guarantees global convergence
-                alpha = 1.0
-                for _ls in range(10):
-                    u_cand = u_full.copy()
-                    u_cand[free_u] += alpha * du_f
-                    eps_c = np.einsum("eij,ej->ei", b_all, u_cand[elem_u_dofs])
-                    _, _, _, psi_c = _miehe_spectral_stress_tangent_batch(
-                        eps_c, g_deg, lam, mu
-                    )
-                    if float(np.sum(vols * psi_c)) <= total_psi + 1.0e-10 * max(
-                        abs(total_psi), 1.0
-                    ):
-                        u_full = u_cand
-                        break
-                    alpha *= 0.5
-                else:
-                    # No step lowers the energy any further: this is as close as the
-                    # rounding of the energy allows, and the check below decides.
-                    break
-            if failure is not None:
-                break
-
-            # Re-evaluate tensile energy at converged u_full for history trial
-            eps_v_fin = np.einsum("eij,ej->ei", b_all, u_full[elem_u_dofs])
-            _, _, psi_p, _ = _miehe_spectral_stress_tangent_batch(
-                eps_v_fin, g_deg, lam, mu
+            offered_u, offered_d = warm_start_predictor(
+                factor, (solved * shape).reshape(-1, 3), damage
             )
-            # Keep hist_h_prev frozen across staggered iterations (commit only after step)
-            hist_h_trial = np.maximum(hist_h_prev, psi_p)
-
-            # 2) Lumped-mass AT2 phase-field step with primal-dual active-set irreversibility
-            h_lump = np.zeros(n_nodes, dtype=np.float64)
-            np.add.at(h_lump, cells, (hist_h_trial * vols / 4.0)[:, None])
-            diag_d = (gc / lc) * m_d_lump + 2.0 * h_lump
-            k_d: csr_matrix = (k_d_grad_mat + diags(diag_d, format="csr")).tocsr()
-            rhs_d = 2.0 * h_lump
-
-            active = np.zeros(n_nodes, dtype=bool)
-            d_cand = d_prev_step.copy()
-            active_settled = False
-            for _as in range(_ACTIVE_SET_ITERATIONS):
-                free_d = np.nonzero(~active)[0]
-                if free_d.size == 0:
-                    d_cand = d_prev_step.copy()
-                    active_settled = True
-                    break
-                rhs_free = rhs_d[free_d] - (
-                    k_d[free_d][:, active] @ d_prev_step[active]
-                )
-                d_sol = np.asarray(
-                    spsolve(k_d[free_d][:, free_d].tocsc(), rhs_free),
-                    dtype=np.float64,
-                )
-                d_next = d_prev_step.copy()
-                d_next[free_d] = d_sol
-                res_dual = k_d @ d_next - rhs_d
-                new_active = (d_next < d_prev_step - 1.0e-12) | (
-                    active & (res_dual >= -1.0e-12)
-                )
-                d_cand = d_next
-                if np.array_equal(new_active, active):
-                    active_settled = True
-                    break
-                active = new_active
-
-            if not np.all(np.isfinite(d_cand)):
-                failure = "the damage solve is singular"
-                break
-            healed = int(np.count_nonzero(d_cand < d_prev_step - 1.0e-9))
-            d_nodal = np.clip(np.maximum(d_cand, d_prev_step), 0.0, 1.0)
-            damage_change = float(np.max(np.abs(d_nodal - d_old)))
-            # The step is solved when both halves are: worst of the two, over its limit.
-            trace.residual(
-                max(damage_change / cfg.tolerance, unbalance / _MECHANICS_TOLERANCE)
-                if active_settled
-                else float("inf"),
-                1.0,
-            )
-            trace.change(damage_change)
-            if (
-                damage_change <= cfg.tolerance
-                and unbalance <= _MECHANICS_TOLERANCE
-                and active_settled
-            ):
-                step_conv = True
-                violations += healed
-                break
-
-        total_newton += step_newton
-        total_staggered += step_staggered
-        if not step_conv:
+            if offered_u is not None:
+                guess_u = _nodal(offered_u, 3 * n, "warm-start displacement") / factor
+            if offered_d is not None:
+                guess_d = _nodal(offered_d, n, "warm-start damage")
+                guess_d = np.clip(guess_d, damage, 1.0)
+            held = np.ones(3 * n, dtype=bool)
+            held[body.free] = False
+            guess_u[held] = body.moved[held]
+        now = settle(
+            body,
+            guess_u,
+            guess_d,
+            damage,
+            factor,
+            method=cfg.method,
+            max_turns=cfg.staggered_iters,
+            damage_tolerance=cfg.tolerance,
+            force_tolerance=_FORCE_TOLERANCE,
+            watch=watch,
+        )
+        if not now.converged:
+            # Nothing of the unsolved step is kept.
             trace.stop(
-                StopCause.MAX_ITER if failure is None else StopCause.DIVERGED,
+                StopCause.MAX_ITER if now.failure is None else StopCause.DIVERGED,
                 f"load step {step} of {cfg.load_steps} did not settle"
                 + (
                     f" in {cfg.staggered_iters} passes between displacement and damage"
-                    if failure is None
-                    else f": {failure}"
+                    if now.failure is None
+                    else f": {now.failure}"
                 ),
             )
-            # Nothing of the unsolved step is kept.
-            u_full, d_nodal = u_solved, d_prev_step
+            solves_lost, turns_lost = now.linear_solves, now.turns
             break
         trace.accept()
-
-        # Commit irreversible history ONLY after load step completes
-        hist_h = hist_h_trial
-        # Compute exact reaction force at converged state along prescribed non-zero BCs
-        d_elem_fin = np.mean(d_nodal[cells], axis=1)
-        g_deg_fin = (1.0 - d_elem_fin) ** 2 + k_res
-        eps_v_post = np.einsum("eij,ej->ei", b_all, u_full[elem_u_dofs])
-        sig_v_post, _, _, psi_post = _miehe_spectral_stress_tangent_batch(
-            eps_v_post, g_deg_fin, lam, mu
+        # Rounded as in a saved state, so that a run that goes on gives the same digits.
+        reached = factor * now.displacement / factor
+        pushes = _pushing(body, reached, now.damage, factor)
+        work += 0.5 * float((pushing + pushes) @ (factor * reached - solved * shape))
+        shape, damage, solved, pushing = reached, now.damage, factor, pushes
+        factors.append(factor)
+        peaks.append(float(np.max(damage)))
+        crack_energies.append(body.crack_energy(damage))
+        reactions.append(
+            factor * body.unit_load_n
+            if body.by_force
+            else float(pushes @ np.sign(body.moved))
         )
-        stored_energy = float(np.sum(vols * psi_post))
-        f_elem_post = np.einsum("e,eij,ei->ej", vols, b_all, sig_v_post)
-        f_int_post = np.zeros(n_dofs, dtype=np.float64)
-        np.add.at(f_int_post, elem_u_dofs, f_elem_post)
-        react_n = (
-            float(np.sum(f_int_post[loaded_dofs] * loaded_signs))
-            if loaded_dofs.size > 0
-            else 0.0
-        )
-
-        external_work += 0.5 * float(
-            np.dot(
-                (f_int_solved + f_int_post)[constrained],
-                (u_full - u_solved)[constrained],
-            )
-        )
-        f_int_solved = f_int_post
-        crack_e = _crack_energy(d_nodal)
-        load_factors.append(float(lam_load))
-        max_d_hist.append(float(np.max(d_nodal)))
-        crack_e_hist.append(crack_e)
-        reaction_hist.append(react_n)
-        per_step_newton.append(step_newton)
-        per_step_staggered.append(step_staggered)
+        solves.append(now.linear_solves)
+        turns.append(now.turns)
         if record_history:
-            damage_snaps.append(d_nodal.copy())
-            disp_snaps.append(u_full.reshape(n_nodes, 3).copy())
+            damages.append(damage.copy())
+            moves.append((factor * shape).reshape(-1, 3))
+    else:
+        solves_lost = turns_lost = 0
 
-    # Work done by the moved supports against what the part stores and what the crack
-    # took. A crack that jumps within one step releases more than it takes, which shows
-    # up here.
-    spent = stored_energy + (
-        crack_e_hist[-1] - initial_crack_e if crack_e_hist else 0.0
-    )
-    energy_error = (
-        abs(external_work - spent) / external_work if external_work > 0.0 else None
-    )
+    # Work done on the part against what it stores and what the crack took. A crack that
+    # jumps within one step releases more than it takes, which shows up here.
+    spent = solved**2 * body.elastic_energy(shape, damage)[0]
+    if crack_energies:
+        spent += crack_energies[-1] - at_start
     return PhaseFieldFractureResult(
         mesh_id=mesh.mesh_id,
-        load_factors=tuple(load_factors),
-        max_damage_history=tuple(max_d_hist),
-        crack_surface_energy_mj=tuple(crack_e_hist),
-        monotone_irreversible=violations == 0,
-        final_damage_nodal=d_nodal,
-        final_displacement_mm=u_full.reshape(n_nodes, 3),
+        load_factors=tuple(factors),
+        max_damage_history=tuple(peaks),
+        crack_surface_energy_mj=tuple(crack_energies),
+        monotone_irreversible=True,
+        final_damage_nodal=damage,
+        final_displacement_mm=(solved * shape).reshape(-1, 3),
         wall_time_s=time.perf_counter() - t0,
-        total_newton_iterations=total_newton,
-        total_staggered_iterations=total_staggered,
-        per_step_newton_iterations=tuple(per_step_newton),
-        per_step_staggered_iterations=tuple(per_step_staggered),
-        reaction_force_history_n=tuple(reaction_hist),
-        damage_snapshots=tuple(damage_snaps),
-        displacement_snapshots=tuple(disp_snaps),
-        history_energy_mpa=hist_h,
-        external_work_mj=external_work,
-        initial_crack_surface_energy_mj=initial_crack_e,
+        total_newton_iterations=sum(solves) + solves_lost,
+        total_staggered_iterations=sum(turns) + turns_lost,
+        per_step_newton_iterations=tuple(solves),
+        per_step_staggered_iterations=tuple(turns),
+        reaction_force_history_n=tuple(reactions),
+        damage_snapshots=tuple(damages),
+        displacement_snapshots=tuple(moves),
+        external_work_mj=work,
+        initial_crack_surface_energy_mj=at_start,
         convergence=trace.report(
             returns_last_solved_state=True,
-            irreversibility_violations=violations,
-            energy_balance_error_rel=energy_error,
+            irreversibility_violations=0,
+            energy_balance_error_rel=abs(work - spent) / work if work > 0.0 else None,
         ),
     )
+
+
+def _nodal(values: FloatArray, size: int, name: str) -> FloatArray:
+    out = np.array(values, dtype=np.float64).reshape(-1)
+    if out.shape != (size,) or not np.all(np.isfinite(out)):
+        raise ValueError(f"{name} must be finite with {size} entries")
+    return out
+
+
+def _pushing(
+    body: CrackingBody3D, shape: FloatArray, damage: FloatArray, factor: float
+) -> FloatArray:
+    """The forces (N) that do work on the part: its loads, or those at moved supports."""
+    if body.by_force:
+        return factor * body.load
+    forces, _ = body.internal_forces(shape, damage, with_tangent=False)
+    return np.asarray(np.where(body.moved != 0.0, factor * forces, 0.0))
 
 
 def phase_field_problem_sha256(
@@ -1110,6 +751,16 @@ def phase_field_problem_sha256(
     config: PhaseFieldConfig,
 ) -> str:
     """Hash of the problem itself: mesh, loads and material, not how it is stepped."""
+    law = config.law
+    # The brittle model with the spectral split had no name in states written earlier.
+    named = (
+        {}
+        if law.model is CrackModel.AT2 and law.split is TensionSplit.SPECTRAL
+        else {
+            "model": [law.model.value, law.split.value, law.softening.value],
+            "strength": law.strength_mpa,
+        }
+    )
     digest = hashlib.sha256()
     digest.update(np.asarray(mesh.nodes, dtype="<f8").tobytes())
     digest.update(np.asarray(mesh.cells, dtype="<i8").tobytes())
@@ -1127,6 +778,7 @@ def phase_field_problem_sha256(
                     float(config.length_scale_lc_mm),
                     float(config.residual_stiffness_k),
                 ],
+                **named,
             }
         )
     )
@@ -1140,7 +792,7 @@ def save_phase_field_state(
 
     Holds no pickled objects. Field snapshots of the steps before it are not kept.
     """
-    if result.history_energy_mpa is None or result.convergence is None:
+    if result.convergence is None:
         raise ValueError("the result does not hold the state to go on from")
     head = {
         "schema": PHASE_FIELD_STATE_SCHEMA,
@@ -1163,7 +815,6 @@ def save_phase_field_state(
         head=np.array(json.dumps(head)),
         final_damage_nodal=result.final_damage_nodal,
         final_displacement_mm=result.final_displacement_mm,
-        history_energy_mpa=result.history_energy_mpa,
         load_factors=np.array(result.load_factors),
         max_damage_history=np.array(result.max_damage_history),
         crack_surface_energy_mj=np.array(result.crack_surface_energy_mj),
@@ -1230,7 +881,6 @@ def load_phase_field_state(
         reaction_force_history_n=tuple(
             float(v) for v in arrays["reaction_force_history_n"]
         ),
-        history_energy_mpa=arrays["history_energy_mpa"],
         external_work_mj=float(head["external_work_mj"]),
         initial_crack_surface_energy_mj=float(head["initial_crack_surface_energy_mj"]),
         convergence=trace,

@@ -25,11 +25,12 @@ A brief names:
 - **Loaded faces.** Either a total *force* in N, spread evenly over the face, or a *pressure* in MPa pushing into
   the face. A load on a face is the force divided by that face's area, so the number you type is the number the part
   carries.
-- **Material.** A preset (aluminium 6061-T6 and 7075-T6, titanium Ti-6Al-4V, steel S355, stainless 316L) or your own
-  Young's modulus, Poisson's ratio and density. The preset numbers are typical handbook values, not a material
-  certificate.
+- **Material.** A preset (aluminium 6061-T6 and 7075-T6, titanium Ti-6Al-4V, steel S355, stainless 316L,
+  grey cast iron GJL-250, concrete C30/37) or your own Young's modulus, Poisson's ratio and density. The preset
+  numbers are typical handbook values, not a material certificate.
 - **Allowable von Mises stress.** Your decision. A preset suggests the yield strength; derate it as your standard
-  requires.
+  requires. Cast iron and concrete crack before they yield, so theirs is the tensile strength, and
+  [the load at which the part breaks](breaking-load.md) says more about them.
 - **Safety factor to reach** (default 1.5, between 1 and 20).
 
 Every face you do not name is free. Faces are referred to by tag (`face-0004`), and a brief that names a face the

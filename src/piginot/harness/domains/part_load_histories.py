@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 
-from piginot.certify.material_presets import MATERIAL_PRESETS
+from piginot.certify.material_presets import FRACTURE_PRESETS, MATERIAL_PRESETS
 from piginot.harness.domains.part_inputs import (
     PART_MATERIAL_PROPERTIES,
     PartMaterial,
@@ -285,11 +285,23 @@ def preset_of(brief: DesignBrief3D | None) -> str | None:
     )
 
 
+def metal_of(brief: DesignBrief3D | None) -> str | None:
+    """:func:`preset_of`, for the materials that yield before they break."""
+    preset = preset_of(brief)
+    return None if preset in FRACTURE_PRESETS else preset
+
+
 def yielding_metal(part: OpenPart, args: Mapping[str, Any]) -> tuple[Any, str]:
     """The metal's law past yield, and where its yield stress comes from."""
     from piginot.stateful.j2_advanced import FiniteStrainJ2Config
 
     preset = preset_of(part.brief)
+    if preset in FRACTURE_PRESETS and args.get("yield_stress_mpa") is None:
+        raise ValueError(
+            f"{MATERIAL_PRESETS[preset]['name']} cracks before it yields: look for the "
+            "load at which the part breaks (multiphysics.solve_phase_field_fracture_3d), "
+            "or give yield_stress_mpa"
+        )
     if args.get("yield_stress_mpa") is not None:
         stress, source = float(args["yield_stress_mpa"]), "as given in the call"
     elif preset is not None:
@@ -330,6 +342,7 @@ def _save_close_up(
 ) -> dict[str, Any]:
     """The surface of the finer mesh with its fields, for the viewer."""
     from piginot.contracts import canonical_json_bytes
+    from piginot.stateful.part_fracture_3d import crack_surface
     from piginot.ui.workbench_3d.state_3d import surface_face_groups
 
     mesh = history.mesh
@@ -353,8 +366,23 @@ def _save_close_up(
         + b"\n"
     )
     ctx.record_artifact(path)
+    cracks: dict[str, str] = {}
+    for state in history.states if "open_damage" in history.findings else ():
+        crack = crack_surface(mesh, state.fields, history.findings)
+        if crack is None:
+            continue
+        at = folder / f"{name}_{state.id}_crack.json"
+        document = {
+            "nodes_mm": crack.at(np.asarray(mesh.nodes, dtype=np.float64)).tolist(),
+            "displacement_mm": crack.at(state.fields.displacement_mm).tolist(),
+            "triangles": crack.triangles.tolist(),
+        }
+        at.write_bytes(canonical_json_bytes(document) + b"\n")
+        ctx.record_artifact(at)
+        cracks[state.id] = ctx.relative_path(at)
     return {
         "mesh": ctx.relative_path(path),
+        **({"cracks": cracks} if cracks else {}),
         "fields": {
             state.id: save_nodal_fields(
                 ctx,
@@ -378,13 +406,20 @@ def finish(
     meaning: str,
     settings: Mapping[str, Any],
     limits: Sequence[str],
+    stopped: str | None = None,
+    material_model: str | None = None,
 ) -> Mapping[str, Any]:
-    """Save the fields and the result of a history, and return its document."""
+    """Save the fields and the result of a history, and return its document.
+
+    ``stopped``: what to say first when the solve ended before its goal, where that is not
+    a share of the stated load. ``material_model``: the law that was solved, where it is
+    not the one of the brief.
+    """
     document: dict[str, Any] = history.result.document()
     document["schema"] = PART_HISTORY_SCHEMA
     document["findings"] = dict(history.findings)
     document["settings"] = dict(settings)
-    document["material_model"] = part.material.model
+    document["material_model"] = material_model or part.material.model
     document["design_brief_sha256"] = part.chosen.design_brief_sha256
     document["allowable_von_mises_mpa"] = part.chosen.allowable_von_mises_mpa
     document["warnings"] = [*part.warnings, *history.warnings]
@@ -399,6 +434,8 @@ def finish(
             "Not even the first step was solved, so there is no answer: "
             f"{history.result.convergence.reason}."
         )
+    elif not history.converged and stopped is not None:
+        meaning = stopped
     elif not history.converged:
         reached = history.result.convergence.last_converged_load_factor
         meaning = (
@@ -805,6 +842,7 @@ __all__ = (
     "hit_part",
     "load_part_past_yield",
     "open_part",
+    "metal_of",
     "preset_of",
     "put_part_under_pressure",
     "short",

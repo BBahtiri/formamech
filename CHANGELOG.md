@@ -6,6 +6,20 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (at which load does your part break?)
+
+- **The breaking load of the part in your project.** `multiphysics.solve_phase_field_fracture_3d` takes `workspace_dir`: it raises the loads of the design brief until the part breaks and says at which load that is, where the crack starts, which way it goes and whether anything warns you before ([At which load does your part break?](docs/breaking-load.md)). It ran on a built-in brick only. The crack is followed past the highest load, also where it runs by itself, and the mesh gets finer ahead of it.
+- **Cohesive cracks (PF-CZM), AT1 and a volumetric-deviatoric split** beside AT2 and the spectral one, in the one energy formula. A cohesive crack starts at the tensile strength that you give, and its answer hardly depends on the length over which it is smeared.
+- **A part that is cracked already:** name the place, direction and radius of the crack, and the toughness from the datasheet.
+- **A monolithic solver** (`method: "monolithic"`, BFGS on displacement and damage together) for loads that are given step by step. It gives the same loads, and settles steps that only just make the crack run, where solving in turn can need thousands of passes.
+- **Grey cast iron GJL-250 and concrete C30/37** as materials, with typical strength and fracture energy.
+- **Workbench.** *Breaking load and crack* on Analysis: the load over the travel with every solved step, and the crack as a surface inside the see-through part.
+- **A comparison with published numbers** that anyone can repeat (`scripts/verify_crack_growth.py`): notched plate, L-shaped panel, mortar beam, cracked strip.
+
+### Fixed (at which load does your part break?)
+
+- **The advice after an unsolved run on a part named arguments of the built-in test piece,** such as `load_steps`. It now names those that a run on a part takes.
+
 ### Added (bend, squeeze, dent or hit your own part)
 
 - **Five nonlinear analyses run on the part in your project,** with the mesh, supports, loads and material of its design brief: plasticity (`multiphysics.solve_stateful_j2_3d`), pressure that turns with the surface (`fem.solve_follower_pressure_3d`), rubber that softens and relaxes under repeated load (`fem.solve_visco_hysteresis_3d`), a tool or another part pressed in (`fem.solve_sdf_contact_3d`) and a load that comes at once (`multiphysics.solve_transient_dynamics_3d`). They ran on built-in test pieces only. Each answers in sentences, with a load curve, the states of the part and their fields for the viewer and for export ([Bend, squeeze, dent or hit your own part](docs/analyses-on-your-part.md)).

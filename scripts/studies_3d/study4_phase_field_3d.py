@@ -479,16 +479,27 @@ def compute_reaction_from_fields(
     mu_lame: float,
 ) -> float:
     """Compute exact 3D Miehe spectral reaction force (N) from any predicted (u, d) pair."""
-    from piginot.stateful.fatigue_fracture import _miehe_spectral_stress_tangent_batch
+    from piginot.stateful.crack_models import CrackLaw, CrackModel
 
     n_dofs = u_nodal.size
     u_flat = u_nodal.reshape(-1)
     d_elem = np.mean(d_nodal[cells], axis=1)
     g_deg = (1.0 - d_elem) ** 2 + 1.0e-6
     eps_v = np.einsum("eij,ej->ei", b_all, u_flat[elem_u_dofs])
-    sig_v, _, _, _ = _miehe_spectral_stress_tangent_batch(
-        eps_v, g_deg, lam_lame, mu_lame
+    # The stress needs the elastic constants only, not the toughness or the length scale.
+    law = CrackLaw(
+        youngs_modulus_mpa=mu_lame
+        * (3.0 * lam_lame + 2.0 * mu_lame)
+        / (lam_lame + mu_lame),
+        poisson_ratio=lam_lame / (2.0 * (lam_lame + mu_lame)),
+        toughness_n_per_mm=1.0,
+        length_scale_mm=1.0,
+        model=CrackModel.AT2,
     )
+    order = np.asarray(((0, 5, 4), (5, 1, 3), (4, 3, 2)))
+    shear = np.where(np.eye(3, dtype=bool), 1.0, 0.5)
+    stress = law.stress(eps_v[:, order] * shear, g_deg)
+    sig_v = stress[:, (0, 1, 2, 1, 0, 0), (0, 1, 2, 2, 2, 1)]
     f_elem = np.einsum("e,eij,ei->ej", vols, b_all, sig_v)
     f_int = np.zeros(n_dofs, dtype=np.float64)
     np.add.at(f_int, elem_u_dofs, f_elem)

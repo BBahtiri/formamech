@@ -49,6 +49,7 @@ class ArtifactKind(StrEnum):
     FEM_RESULT_3D = "fem_result_3d"
     POST_BUCKLING = "post_buckling"
     PAST_YIELD = "past_yield"
+    BREAKING_LOAD = "breaking_load"
     UNDER_PRESSURE = "under_pressure"
     RUBBER_CYCLES = "rubber_cycles"
     TOOL_CONTACT = "tool_contact"
@@ -179,6 +180,9 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         "results_3d/post_buckling.json",
         follows_geometry=True,
         with_files=("post_buckling_end.npz", "post_buckling_limit.npz"),
+    ),
+    ArtifactKind.BREAKING_LOAD: _history(
+        "breaking load", "breaking_load", "highest_load", "cracking", "broken", "last"
     ),
     ArtifactKind.PAST_YIELD: _history(
         "loading past yield", "past_yield", "loaded", "unloaded", "stopped"
@@ -1188,6 +1192,10 @@ BUILTIN_ARTIFACT_IO: Final[
         needs(*_PART_OR_TEST_PIECE),
         produces(ArtifactOutput(K.PAST_YIELD, when=_given("workspace_dir"))),
     ),
+    "multiphysics.solve_phase_field_fracture_3d": (
+        needs(*_PART_OR_TEST_PIECE),
+        produces(ArtifactOutput(K.BREAKING_LOAD, when=_given("workspace_dir"))),
+    ),
     "multiphysics.solve_transient_dynamics_3d": (
         needs(*_PART_OR_TEST_PIECE),
         produces(ArtifactOutput(K.SUDDEN_LOAD, when=_given("workspace_dir"))),
@@ -1223,7 +1231,6 @@ BUILTIN_ARTIFACT_IO: Final[
     "fem.solve_timoshenko_beam_3d": (needs(), produces()),
     "multiphysics.evaluate_fatigue_rainflow": (needs(), produces()),
     "multiphysics.solve_electro_thermal_3d": (needs(), produces()),
-    "multiphysics.solve_phase_field_fracture_3d": (needs(), produces()),
     "optimize.ffd_shape_3d": (needs(), produces()),
     "optimize.topology_simp_3d": (needs(), produces()),
     "verify.surface_3d_scaling_benchmark": (needs(), produces()),

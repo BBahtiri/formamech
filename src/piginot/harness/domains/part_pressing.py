@@ -23,8 +23,8 @@ from piginot.harness.domains.part_load_histories import (
     OpenPart,
     against_allowable,
     finish,
+    metal_of,
     open_part,
-    preset_of,
     short,
     yielding_metal,
 )
@@ -261,7 +261,7 @@ def _force_of_setup(part: OpenPart, face: str, direction: tuple[float, ...]) -> 
     return force
 
 
-def _rounded(part: OpenPart) -> OpenPart:
+def with_round_faces_of(part: OpenPart) -> OpenPart:
     """The part with round faces where its linear mesh has flat facets."""
     from piginot.geometry.mesh3d import CellType3D
     from piginot.geometry.round_faces_3d import with_round_faces
@@ -283,7 +283,7 @@ def press_into_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str
     shape = str(args.get("tool_shape", "ball"))
     if shape == "part" and not other_folder:
         raise ValueError("name the folder of the other part in tool_part_dir")
-    part = _rounded(open_part(ctx, args))
+    part = with_round_faces_of(open_part(ctx, args))
     face, aim, direction = _aim(part, args)
     held = {t for b in part.supports for t in b.face_tags}
     if face in held:
@@ -299,8 +299,7 @@ def press_into_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str
     yields = args.get("with_yielding")
     if yields is None:
         yields = (
-            args.get("yield_stress_mpa") is not None
-            or preset_of(part.brief) is not None
+            args.get("yield_stress_mpa") is not None or metal_of(part.brief) is not None
         )
     settings: dict[str, Any] = {
         "tool_shape": shape,
@@ -468,7 +467,7 @@ def _with_other_part(
     )
 
     aim, direction = aimed
-    other = _rounded(open_part(ctx, args, second=folder))
+    other = with_round_faces_of(open_part(ctx, args, second=folder))
     if other.mesh.cell_type is not part.mesh.cell_type:
         raise ValueError(
             "one of the two parts is too large for quadratic elements: mesh it more "
@@ -485,7 +484,7 @@ def _with_other_part(
     its = _behaviour(
         other,
         {},
-        args.get("with_yielding") is not False and preset_of(other.brief) is not None,
+        args.get("with_yielding") is not False and metal_of(other.brief) is not None,
     )
     along = np.asarray(direction) / float(np.linalg.norm(direction))
     settings |= {
@@ -623,4 +622,4 @@ def _left_behind(
     return f" {who} yields, and a dent of {short(dent)} mm stays when {then}."
 
 
-__all__ = ("CONTACT_PROPERTIES", "press_into_part")
+__all__ = ("CONTACT_PROPERTIES", "press_into_part", "with_round_faces_of")

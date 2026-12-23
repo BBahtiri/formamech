@@ -77,6 +77,10 @@ than their sum, so double precision leaves a residual that a fixed tolerance may
 residual no longer falls and has reached that rounding level, the solve counts as converged. The level is
 estimated from the stiffness and the displacement of the part, and `residual_history` is divided by it.
 
+**The load at which a part breaks** has no end to be on the way to: `last_converged_load_factor` is the
+highest load solved, as a multiple of yours, and the solve counts as converged once the part has let go of
+its load.
+
 **Running out of time.** The [analyses on your part](analyses-on-your-part.md) stop shortly before the time
 limit of the call and keep the steps they solved, with `time_limit` in `stopped_by`. The hint then names a
 coarser mesh, fewer steps or a longer limit.
@@ -94,9 +98,10 @@ iterations per linear solve, as many as with an eighth of the elements.
 smaller load steps where the iteration broke down. It is missing where neither helps, and
 `recovery_hint` then says what does (a lower load, a finer mesh).
 
-A fracture run goes on where it stopped. Each run saves its solved steps
+A fracture run of the built-in brick goes on where it stopped. Each run saves its solved steps
 (`result.resume_state`); with `resume_from` the next one starts after them and gives the same curve
-as a run that never stopped. The file belongs to one problem: another mesh, load or material is
+as a run that never stopped. The [breaking load of your part](breaking-load.md) starts anew instead. The
+file belongs to one problem: another mesh, load or material is
 refused. In Python, `save_phase_field_state` and `load_phase_field_state` do the same.
 
 ## In the Workbench

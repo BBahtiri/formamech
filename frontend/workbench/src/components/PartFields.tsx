@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Suspense, lazy, useMemo } from "react";
 import { api } from "../api/client";
-import type { FieldSet, PreviewMesh } from "../api/types";
+import type { FieldSet, InnerSurface, PreviewMesh } from "../api/types";
 import { Spinner } from "../kit";
 import { inWorkspace } from "../lib/faceRoles";
 
@@ -16,6 +16,7 @@ export function PartFields({
   mesh,
   opensWith,
   onlyFaces,
+  crack,
 }: {
   workspace: string;
   file: string;
@@ -28,6 +29,8 @@ export function PartFields({
   opensWith?: string | undefined;
   /** Show only the faces whose names begin with this: one of the parts of a mesh of several. */
   onlyFaces?: string | undefined;
+  /** File with the surface around a crack, drawn inside the part. */
+  crack?: string | undefined;
 }) {
   const preview = useQuery({
     queryKey: ["preview-mesh", workspace, ...(mesh ? [mesh, version] : [])],
@@ -36,6 +39,12 @@ export function PartFields({
   const fields = useQuery<FieldSet>({
     queryKey: ["fields", file, version],
     queryFn: () => api.fields(file),
+    retry: false,
+  });
+  const inside = useQuery({
+    queryKey: ["inner-surface", crack, version],
+    queryFn: () => api.artifactJson<InnerSurface>(crack as string),
+    enabled: crack !== undefined,
     retry: false,
   });
   const shown = useMemo(() => {
@@ -47,11 +56,18 @@ export function PartFields({
     const triangles = kept.flatMap((g) => g.triangle_indices.map((i) => whole.triangles[i]).filter((t) => t !== undefined));
     return { ...whole, triangles, face_groups: [] };
   }, [preview.data, onlyFaces]);
-  if (preview.isLoading || fields.isLoading) return <Spinner />;
+  if (preview.isLoading || fields.isLoading || inside.isLoading) return <Spinner />;
   if (!shown || !fields.data) return null;
   return (
     <Suspense fallback={<Spinner />}>
-      <Viewer3D mesh={shown} fieldSet={fields.data} height={380} {...(trueScale ? { trueScale } : {})} {...(opensWith ? { opensWith } : {})} />
+      <Viewer3D
+        mesh={shown}
+        fieldSet={fields.data}
+        height={380}
+        {...(trueScale ? { trueScale } : {})}
+        {...(opensWith ? { opensWith } : {})}
+        {...(inside.data ? { crack: inside.data } : {})}
+      />
     </Suspense>
   );
 }

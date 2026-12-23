@@ -15,7 +15,7 @@ interface RubberCycle {
   energy_lost_share: number;
 }
 
-type Finding = number | null | undefined | RubberCycle[];
+type Finding = number | boolean | null | undefined | RubberCycle[];
 
 /** What the page reads from a `formamech.part-load-history-3d-v1` document. */
 interface LoadHistoryDoc {
@@ -30,7 +30,7 @@ interface LoadHistoryDoc {
   total_load_n: number;
   history: Record<string, number[]>;
   states: { id: string; label: string; step: number; fields_npz: string }[];
-  close_up?: { mesh: string; fields: Record<string, string> };
+  close_up?: { mesh: string; fields: Record<string, string>; cracks?: Record<string, string> };
   receipt_sha256: string;
 }
 
@@ -99,6 +99,40 @@ const VIEWS: Record<string, View> = {
       label: "Load against travel, loading and unloading",
       levels: [{ y: doc.total_load_n, label: "your load" }],
     }),
+  },
+  "multiphysics.solve_phase_field_fracture_3d": {
+    field: "nodal_damage",
+    stats: (doc) => {
+      const load = num(doc, "highest_load_n");
+      const known = doc.findings["highest_load_known"] === true;
+      const area = num(doc, "crack_area_mm2");
+      return [
+        item(known ? "Breaks at (times your load)" : "Holds at least (times your load)", num(doc, "highest_load_factor"), load === null ? undefined : `${formatNumber(load)} N`),
+        known
+          ? doc.findings["breaks_suddenly"] === true
+            ? { label: "How it breaks", value: "At once", hint: "the crack runs even if nothing moves the part further" }
+            : { label: "How it breaks", value: "Bit by bit", hint: "the crack goes only as far as the part is moved" }
+          : null,
+        area ? item("Cracked area (mm²)", area, `took ${formatNumber(num(doc, "energy_taken_n_mm") ?? 0)} N·mm`) : null,
+      ];
+    },
+    chart: (doc) => {
+      const x = track(doc, "load_displacement_mm");
+      const y = track(doc, "load_n");
+      const peak = y.indexOf(Math.max(...y));
+      const known = doc.findings["highest_load_known"] === true;
+      return {
+        x,
+        y,
+        xLabel: "Travel of the loaded faces along the load (mm)",
+        yLabel: "Load (N)",
+        label: "Load against travel until the part breaks. Every dot is a solved step.",
+        dots: true,
+        points: known && peak >= 0 ? [{ x: x[peak] ?? 0, y: y[peak] ?? 0, label: "breaks" }] : [],
+        // A load far above the curve would press it flat.
+        levels: doc.total_load_n < 2 * Math.max(...y, 0) ? [{ y: doc.total_load_n, label: "your load" }] : [],
+      };
+    },
   },
   "fem.solve_follower_pressure_3d": {
     stats: (doc) => [
@@ -204,6 +238,7 @@ function States({ doc, field }: { doc: LoadHistoryDoc; field?: string | undefine
       trueScale
       opensWith={field}
       onlyFaces={both ? faces : undefined}
+      crack={doc.close_up?.cracks?.[state.id]}
     />
   );
   const view = both ? (

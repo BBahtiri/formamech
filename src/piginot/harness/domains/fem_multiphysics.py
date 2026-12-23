@@ -9,7 +9,15 @@ import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT, RESUME_STATE_KEY
+from piginot.harness.domains.part_breaking import (
+    BREAKING_PROPERTIES,
+    CRACK_MODEL,
+    SOFTENING,
+    TENSION_SPLIT,
+    break_the_part,
+)
 from piginot.harness.domains.part_inputs import (
+    ONLY_WITH_KEY,
     PART_MATERIAL_PROPERTIES,
     PartOrTestPiece,
     resolve_part_material,
@@ -1077,6 +1085,8 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
     ) -> dict[str, Any]:
         from piginot.fem.backend_3d import DirichletBC3D
         from piginot.geometry.mesh3d import make_brick_tet4_mesh
+        from piginot.stateful.crack_loading_3d import LoadMethod
+        from piginot.stateful.crack_models import CrackModel, Softening, TensionSplit
         from piginot.stateful.fatigue_fracture import (
             PhaseFieldConfig,
             load_phase_field_state,
@@ -1105,6 +1115,15 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
             length_scale_lc_mm=float(args.get("length_scale_lc_mm", 2.0)),
             load_steps=int(args.get("load_steps", 6)),
             staggered_iters=int(args.get("staggered_iters", 400)),
+            method=LoadMethod(str(args.get("method", "staggered"))),
+            model=CrackModel(str(args.get("crack_model", "at2"))),
+            tensile_strength_mpa=(
+                None
+                if args.get("tensile_strength_mpa") is None
+                else float(args["tensile_strength_mpa"])
+            ),
+            softening=Softening(str(args.get("softening", "linear"))),
+            split=TensionSplit(str(args.get("tension_split", "spectral"))),
         )
         bcs = (
             DirichletBC3D("x0", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
@@ -1143,69 +1162,96 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
             },
         }
 
+    fracture_arguments = PartOrTestPiece(
+        BREAKING_PROPERTIES,
+        {
+            "lx_mm": {"type": "number", "minimum": 1.0},
+            "ly_mm": {"type": "number", "minimum": 1.0},
+            "lz_mm": {"type": "number", "minimum": 1.0},
+            "nx": {"type": "integer", "minimum": 1, "maximum": 10},
+            "ny": {"type": "integer", "minimum": 1, "maximum": 4},
+            "nz": {"type": "integer", "minimum": 1, "maximum": 4},
+            "end_displacement_x_mm": {"type": "number"},
+            "youngs_modulus_mpa": {"type": "number", "minimum": 1.0},
+            "poisson_ratio": {"type": "number", "minimum": 0.0, "maximum": 0.49},
+            "fracture_toughness_gc_n_per_mm": {"type": "number", "minimum": 1.0e-6},
+            "length_scale_lc_mm": {"type": "number", "minimum": 1.0e-3},
+            "crack_model": {**CRACK_MODEL, "default": "at2"},
+            "tensile_strength_mpa": {
+                "type": "number",
+                "exclusiveMinimum": 0.0,
+                "description": "Stress at which the material cracks.",
+                ONLY_WITH_KEY: {"crack_model": ["cohesive"]},
+            },
+            "softening": SOFTENING,
+            "tension_split": TENSION_SPLIT,
+            "method": {
+                "type": "string",
+                "enum": ["staggered", "monolithic"],
+                "default": "staggered",
+                "description": (
+                    "Solve for displacement and damage in turn, or for both at once by "
+                    "BFGS. Try the second when a step in which the crack runs does not "
+                    "settle. Both lead to the same loads."
+                ),
+            },
+            "load_steps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200,
+                "default": 6,
+            },
+            "staggered_iters": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5000,
+                "default": 400,
+                "description": (
+                    "Most passes between displacement and damage in one load step."
+                ),
+            },
+            _RESUME_FROM: {
+                "type": "string",
+                "description": (
+                    "The resume_state file of an earlier run of the same part, loads and "
+                    "material. Its solved steps are kept."
+                ),
+            },
+            "output_dir": {"type": "string", "default": "phase_field_3d"},
+        },
+    )
     reg.register(
         CapabilitySpec(
             name="multiphysics.solve_phase_field_fracture_3d",
             domain=CapabilityDomain.MULTIPHYSICS,
-            summary="Solve staggered AT2 brittle phase-field fracture with spectral tension split.",
-            description=(
-                "Guarantees d_dot >= 0 irreversibility and zero damage under compression. "
-                "Stops at the first load step that does not settle, keeps the steps solved "
-                "before it, and can go on from them with resume_from."
+            summary=(
+                "Load your part until it breaks: breaking load, where the crack starts "
+                "and which way it goes."
             ),
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "lx_mm": {"type": "number", "minimum": 1.0},
-                    "ly_mm": {"type": "number", "minimum": 1.0},
-                    "lz_mm": {"type": "number", "minimum": 1.0},
-                    "nx": {"type": "integer", "minimum": 1, "maximum": 10},
-                    "ny": {"type": "integer", "minimum": 1, "maximum": 4},
-                    "nz": {"type": "integer", "minimum": 1, "maximum": 4},
-                    "end_displacement_x_mm": {"type": "number"},
-                    "youngs_modulus_mpa": {"type": "number", "minimum": 1.0},
-                    "poisson_ratio": {
-                        "type": "number",
-                        "minimum": 0.0,
-                        "maximum": 0.49,
-                    },
-                    "fracture_toughness_gc_n_per_mm": {
-                        "type": "number",
-                        "minimum": 1.0e-6,
-                    },
-                    "length_scale_lc_mm": {"type": "number", "minimum": 1.0e-3},
-                    "load_steps": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 200,
-                        "default": 6,
-                    },
-                    "staggered_iters": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 5000,
-                        "default": 400,
-                        "description": (
-                            "Most passes between displacement and damage in one load step."
-                        ),
-                    },
-                    _RESUME_FROM: {
-                        "type": "string",
-                        "description": (
-                            "The resume_state file of an earlier run of the same part, "
-                            "loads and material. Its solved steps are kept."
-                        ),
-                    },
-                    "output_dir": {"type": "string", "default": "phase_field_3d"},
-                },
-                "additionalProperties": False,
-            },
+            description=(
+                "Follows a crack through a brittle part by phase-field fracture. With "
+                "workspace_dir: raises the loads of the part's setup, follows the crack "
+                "past the highest load, also where it runs by itself, and makes the mesh "
+                "finer ahead of it. Without it: pulls a small brick in even steps, stops "
+                "at the first one that does not settle, keeps those solved before it, and "
+                "can go on from them with resume_from. Cracks never heal, and compression "
+                "does not open any."
+            ),
+            input_schema=fracture_arguments.schema,
             output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
-            tags=("fracture", "phase-field", "at2", "damage", "3d"),
+            tags=(
+                "fracture",
+                "phase-field",
+                "crack",
+                "breaking-load",
+                "brittle",
+                "concrete",
+                "3d",
+            ),
         ),
-        _solve_phase_field,
+        fracture_arguments.handler(break_the_part, _solve_phase_field),
     )
 
 

@@ -275,6 +275,14 @@ export interface PreviewMesh {
   cell_count: number;
 }
 
+/** A surface inside a part, such as the one around its crack. */
+export interface InnerSurface {
+  nodes_mm: number[][];
+  triangles: number[][];
+  /** How far each of its points moves with the part. */
+  displacement_mm?: number[][];
+}
+
 export interface BriefRow {
   path: string;
   workspace: string;

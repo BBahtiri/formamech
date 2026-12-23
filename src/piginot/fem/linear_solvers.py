@@ -1364,10 +1364,16 @@ class TangentSequence:
     #: Building a multigrid takes about as long as this many iterations with it.
     ITERATIONS_TO_BUILD = 10
 
-    __slots__ = ("_multigrid", "_per_digit", "_unknowns", "builds")
+    __slots__ = ("_direct_up_to", "_multigrid", "_per_digit", "_unknowns", "builds")
 
-    def __init__(self, unknowns: DisplacementUnknowns) -> None:
+    def __init__(
+        self, unknowns: DisplacementUnknowns, *, direct_up_to: int | None = None
+    ) -> None:
+        """``direct_up_to``: in place of :attr:`DIRECT_UP_TO`. A flat part one or two
+        elements thick is factorised quickly at ten times that size, while its long and
+        thin elements are hard on a multigrid."""
         self._unknowns = unknowns
+        self._direct_up_to = self.DIRECT_UP_TO if direct_up_to is None else direct_up_to
         self._multigrid: LinearOperator | None = None
         self._per_digit = 0.0  # iterations of a new multigrid for a digit of accuracy
         self.builds = 0
@@ -1376,9 +1382,9 @@ class TangentSequence:
         self, matrix: csr_matrix, rhs: FloatArray, *, rtol: float, is_symmetric: bool
     ) -> tuple[FloatArray, LinearSolveReport]:
         """Solve ``matrix @ x = rhs`` to ``rtol``, or exactly where the part is small."""
-        config = LinearSolverConfig(rtol=rtol, direct_dof_threshold=self.DIRECT_UP_TO)
+        config = LinearSolverConfig(rtol=rtol, direct_dof_threshold=self._direct_up_to)
         n = int(matrix.shape[0])
-        if n <= self.DIRECT_UP_TO or not is_pyamg_available():
+        if n <= self._direct_up_to or not is_pyamg_available():
             return solve_linear_system(
                 matrix,
                 rhs,
