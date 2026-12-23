@@ -101,5 +101,6 @@ Loads count relative to the stiffness of the material, so a softer rubber is the
 - It helps static solves only. Analyses that follow a load step by step (past yield, rubber cycles, breaking
   load) start each step from the one before, and that is close already. Measured on a metal bracket past
   yield, a trained start saved 2 of 36 iterations over the whole history, so it is not offered there.
-- The prediction is never shown or used as a result.
+- The prediction is not shown or used as a result here. To answer loads from it, with an error band measured on
+  your part, see [Try other loads without a solve](quick-answers.md).
 - One lesson for one part and one way of holding and loading it. A new lesson replaces the last one.

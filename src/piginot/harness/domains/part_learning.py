@@ -22,6 +22,7 @@ import numpy as np
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.part_inputs import (
     PART_MATERIAL_PROPERTIES,
+    PartMaterial,
     resolve_part_material,
 )
 from piginot.harness.registry import CapabilityRegistry
@@ -29,10 +30,10 @@ from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
     from piginot.fem.backend_3d import FemRequest3D, FemResult3D
+    from piginot.fem.part_family_3d import PartFamily
     from piginot.geometry.mesh3d import CanonicalMesh3D
     from piginot.serving.part_model_3d import PartModel3D
     from piginot.serving.trained_start_3d import TrainedStartSolver
-    from piginot.training.part_model_3d import PartFamily
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
 TEACH_SOLVER: Final = "surrogate.teach_solver_3d"
@@ -51,7 +52,7 @@ TRAINED_START: Final[Mapping[str, Any]] = {
 }
 
 #: Of the time of one call, as in the other trainings.
-_TIME_SHARE: Final = 0.85
+TIME_SHARE: Final = 0.85
 #: Two answers further apart than this are two different shapes of the part.
 _SAME_ANSWER: Final = 1.0e-6
 #: Time of a solve over the number of nodes, for estimates only.
@@ -152,13 +153,11 @@ class _Lesson:
         return 0 if self.learns_on_own_mesh else 2
 
 
-def _read(ctx: HarnessContext, args: Mapping[str, Any]) -> _Lesson:
+def own_part(
+    ctx: HarnessContext, args: Mapping[str, Any]
+) -> tuple[Workbench3DWorkspace, FemRequest3D, PartMaterial]:
+    """The static solve of the project's part as it is, and where its material is from."""
     from piginot.fem.backend_3d import FemRequest3D
-    from piginot.training.part_model_3d import (
-        PartFamily,
-        PartMembers,
-        recommended_solves,
-    )
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
     folder = str(
@@ -179,6 +178,14 @@ def _read(ctx: HarnessContext, args: Mapping[str, Any]) -> _Lesson:
         load_steps=int(args.get("load_steps", 2)),
         solver_tolerance=chosen.solver_tolerance or 1.0e-9,
     )
+    return ws, own, chosen
+
+
+def _read(ctx: HarnessContext, args: Mapping[str, Any]) -> _Lesson:
+    from piginot.fem.part_family_3d import PartFamily, PartMembers
+    from piginot.training.part_model_3d import recommended_solves
+
+    ws, own, chosen = own_part(ctx, args)
     default = PartFamily()
     family = PartFamily(
         **{
@@ -274,7 +281,7 @@ def _coarser_mesh(ctx: HarnessContext, lesson: _Lesson) -> CanonicalMesh3D:
     return mesh if known and len(mesh.nodes) < len(own.nodes) else own
 
 
-def _progress(ctx: HarnessContext) -> Path:
+def progress_folder(ctx: HarnessContext) -> Path:
     return ctx.workspace_root / ".formamech-agent" / "training-progress"
 
 
@@ -288,13 +295,13 @@ def _behind(ctx: HarnessContext, lesson: _Lesson, mesh: CanonicalMesh3D) -> int:
         solves=lesson.solves,
         held_out=lesson.held_out,
         seed=lesson.seed,
-        store_root=_progress(ctx),
+        store_root=progress_folder(ctx),
     )
 
 
 def _solves_to_go(ctx: HarnessContext, args: Mapping[str, Any]) -> int:
     lesson = _read(ctx, args)
-    if not _progress(ctx).is_dir():
+    if not progress_folder(ctx).is_dir():
         return lesson.fem_solves
     return lesson.fem_solves - _behind(ctx, lesson, _coarser_mesh(ctx, lesson))
 
@@ -303,7 +310,7 @@ def _teach_solver(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, 
     from piginot.training.parametric_3d_progress import TrainingControl
     from piginot.training.part_model_3d import train_part_model
 
-    deadline = time.monotonic() + _TIME_SHARE * ctx.harness.seconds_per_call
+    deadline = time.monotonic() + TIME_SHARE * ctx.harness.seconds_per_call
     lesson = _read(ctx, args)
     ctx.check_dofs(len(lesson.own.mesh.nodes) * 3)
     ctx.check_mesh_3d(lesson.own.mesh)
@@ -318,7 +325,7 @@ def _teach_solver(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, 
         control=TrainingControl(
             deadline=deadline,
             charge_solve=ctx.consume_fem_solves,
-            store_root=_progress(ctx),
+            store_root=progress_folder(ctx),
         ),
     )
     gain = _gain(ctx, lesson, model, mesh, deadline)
@@ -343,7 +350,7 @@ def _teach_solver(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, 
         meaning = (
             f"A static solve of this part now takes about {after:.0f} iterations instead "
             f"of {before:.0f}, and gives the same result. Teaching it took "
-            f"{_duration(effort)}"
+            f"{in_words(effort)}"
         )
         meaning += (
             "."
@@ -442,7 +449,7 @@ def _gain(
     }
 
 
-def _duration(seconds: float) -> str:
+def in_words(seconds: float) -> str:
     return f"{seconds:.0f} s" if seconds < 120.0 else f"{seconds / 60.0:.0f} min"
 
 
@@ -565,8 +572,12 @@ def register_part_learning(reg: CapabilityRegistry) -> None:
 __all__ = (
     "TAUGHT_SOLVER_SCHEMA",
     "TEACH_SOLVER",
+    "TIME_SHARE",
     "TRAINED_START",
+    "in_words",
     "keep_solve_time",
+    "own_part",
+    "progress_folder",
     "register_part_learning",
     "taught_model",
     "taught_solver",

@@ -100,6 +100,13 @@ class ProjectPatch(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+class MoreSolves(BaseModel):
+    """What the person at the Workbench wants to have left of the session's limits."""
+
+    fem_solves: int = Field(ge=1, le=2000)
+    seconds: float = Field(default=1_800.0, gt=0, le=86_400.0)
+
+
 class HarnessGate:
     """Single shared harness session for synchronous invocations.
 
@@ -173,6 +180,22 @@ class HarnessGate:
                 # Another client (an agent over MCP, a job) is running a call. The
                 # Workbench starts anyway; a refused call's hint says how to grant more.
                 return False
+
+    def allow(self, more: MoreSolves) -> bool:
+        """Make sure so many FEM solves, and so much time for them, are left.
+
+        Asked for by the person at the Workbench, never by an agent over MCP. The
+        ledger records it like every other grant.
+        """
+        with self.lock:
+            return self.get().grant_headroom(
+                HarnessBudget(
+                    max_fem_solves=more.fem_solves,
+                    max_training_epochs=0,
+                    max_wall_time_s=more.seconds,
+                ),
+                reason=f"{more.fem_solves} FEM solves allowed in the Workbench",
+            )
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -633,6 +656,18 @@ def create_app(
             "budget": harness.budget_status(),
             "busy_job": jobs.busy_job(),
         }
+
+    @app.post(f"{API_PREFIX}/session/budget", dependencies=[api])
+    def allow_solves(body: MoreSolves) -> dict[str, Any]:
+        try:
+            granted = gate.allow(body)
+        except LockTimeoutError as exc:
+            raise _error(
+                409,
+                "SESSION_BUSY",
+                "A run is using this project. Allow more solves when it has ended.",
+            ) from exc
+        return {"granted": granted, "budget": gate.get().budget_status()}
 
     # ---- static app ------------------------------------------------------
 

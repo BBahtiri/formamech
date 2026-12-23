@@ -10,6 +10,9 @@ import { humanize } from "./run";
 // Longest suffix first, so `_n_s_per_m` wins over `_per_m` and `_m`.
 const UNIT_SUFFIXES: [string, string][] = [
   ["_n_s_per_m", "N·s/m"],
+  ["_w_per_mm2_k", "W/(mm²·K)"],
+  ["_w_per_mm_k", "W/(mm·K)"],
+  ["_mj_per_t_k", "mJ/(t·K)"],
   ["_t_per_mm3", "t/mm³"],
   ["_g_per_cm3", "g/cm³"],
   ["_n_per_mm", "N/mm"],
@@ -19,6 +22,7 @@ const UNIT_SUFFIXES: [string, string][] = [
   ["_k_per_w", "K/W"],
   ["_ohm", "Ω"],
   ["_j_per_k", "J/K"],
+  ["_per_k", "1/K"],
   ["_mm_per_s", "mm/s"],
   ["_mm_s", "mm/s"],
   ["_rad_per_s", "rad/s"],
@@ -77,6 +81,8 @@ const PLUMBING = new Set(["workspace_dir", "workspace", "workspace_root", "sessi
 export function unitOf(name: string): { base: string; unit: string | null } {
   // A multiplier between units has none itself (`torque_unit_scale_to_n_mm`).
   if (name.includes("_scale_to_")) return { base: name, unit: null };
+  // A lone `k` is often a count or a gain, so it is kelvin only after a temperature.
+  if (/_(temperature|temp|rise)_k$/.test(name)) return { base: name.slice(0, -2), unit: "K" };
   for (const [suffix, unit] of UNIT_SUFFIXES) {
     if (name.endsWith(suffix) && name.length > suffix.length) return { base: name.slice(0, -suffix.length), unit };
   }

@@ -26,6 +26,7 @@ nav:
   - Bend, squeeze, dent or hit your own part: analyses-on-your-part.md
   - At which load does your part break?: breaking-load.md
   - Teach the solver your part: teach-the-solver.md
+  - Try other loads without a solve: quick-answers.md
   - Buckling and snap-through: buckling-and-snap-through.md
   - Epistemic assurance, PI-CP & CLPM: epistemic-assurance.md
   - Deterministic certification (Tier 1.25): deterministic-certification.md

@@ -1,0 +1,235 @@
+{
+  "rubber": {
+    "nodes": 1576,
+    "coverage": 0.9,
+    "confidence": 0.95,
+    "training_solves": 16,
+    "calibration_solves": 29,
+    "held_out": {
+      "loads": 200,
+      "answered_by_model": 159,
+      "seconds_per_answer": 0.011557607500435552,
+      "seconds_per_solve_from_prediction": 0.4791879699987476,
+      "quantities": {
+        "max_displacement_mm": {
+          "band": 0.011037367740839415,
+          "covered": 0.985,
+          "covered_of_those_answered": 0.9937106918238994,
+          "median_gap": 0.001984781726192625,
+          "largest_gap": 0.012541643620174897,
+          "largest_gap_of_those_answered": 0.012432067392458638,
+          "redrawn_calibrations_mean": 0.9663099415204678,
+          "redrawn_calibrations_that_cover": 0.9455
+        },
+        "peak_von_mises_mpa": {
+          "band": 0.009164378159437646,
+          "covered": 0.955,
+          "covered_of_those_answered": 1.0,
+          "median_gap": 0.0016275208179872647,
+          "largest_gap": 0.017372504661001393,
+          "largest_gap_of_those_answered": 0.008381993835869626,
+          "redrawn_calibrations_mean": 0.9670555555555554,
+          "redrawn_calibrations_that_cover": 0.9475
+        },
+        "quadrature_peak_von_mises_mpa": {
+          "band": 0.0095220690928244,
+          "covered": 0.95,
+          "covered_of_those_answered": 1.0,
+          "median_gap": 0.0020823845158576774,
+          "largest_gap": 0.018293024455630524,
+          "largest_gap_of_those_answered": 0.00913548431000502,
+          "redrawn_calibrations_mean": 0.9660029239766081,
+          "redrawn_calibrations_that_cover": 0.9405
+        }
+      }
+    },
+    "other_kinds": {
+      "larger": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "smaller": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "turned_further": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "pushed_back": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_proportions": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_mesh": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_material": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_loaded_face": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_support": {
+        "asked": 20,
+        "answered_by_model": 0
+      }
+    }
+  },
+  "stiff_plastic": {
+    "nodes": 1576,
+    "coverage": 0.9,
+    "confidence": 0.95,
+    "training_solves": 16,
+    "calibration_solves": 29,
+    "held_out": {
+      "loads": 200,
+      "answered_by_model": 182,
+      "seconds_per_answer": 0.01104454949927458,
+      "seconds_per_solve_from_prediction": 0.2620771904985304,
+      "quantities": {
+        "max_displacement_mm": {
+          "band": 0.002997727115750659,
+          "covered": 0.97,
+          "covered_of_those_answered": 1.0,
+          "median_gap": 0.0004262465789486539,
+          "largest_gap": 0.008125552058749857,
+          "largest_gap_of_those_answered": 0.0029606316893913114,
+          "redrawn_calibrations_mean": 0.9673567251461987,
+          "redrawn_calibrations_that_cover": 0.9525
+        },
+        "peak_von_mises_mpa": {
+          "band": 0.0010467837884154446,
+          "covered": 0.9,
+          "covered_of_those_answered": 0.9230769230769231,
+          "median_gap": 0.0003838296935093047,
+          "largest_gap": 0.004300802626940314,
+          "largest_gap_of_those_answered": 0.0020301402374573087,
+          "redrawn_calibrations_mean": 0.966985380116959,
+          "redrawn_calibrations_that_cover": 0.9525
+        },
+        "quadrature_peak_von_mises_mpa": {
+          "band": 0.0011477217629033867,
+          "covered": 0.89,
+          "covered_of_those_answered": 0.9175824175824175,
+          "median_gap": 0.00044172273155245113,
+          "largest_gap": 0.005270208753201878,
+          "largest_gap_of_those_answered": 0.0024405140730354904,
+          "redrawn_calibrations_mean": 0.9664385964912281,
+          "redrawn_calibrations_that_cover": 0.9455
+        }
+      }
+    },
+    "other_kinds": {
+      "larger": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "smaller": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "turned_further": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "pushed_back": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_proportions": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_mesh": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_material": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_loaded_face": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_support": {
+        "asked": 20,
+        "answered_by_model": 0
+      }
+    }
+  },
+  "self_heating": {
+    "nodes": 1576,
+    "coverage": 0.9,
+    "confidence": 0.95,
+    "learned_runs": 16,
+    "test_runs": 29,
+    "held_out": {
+      "loads": 200,
+      "answered_by_model": 192,
+      "seconds_per_answer": 6.0703998315148056e-05,
+      "seconds_per_run": 16.78683726899908,
+      "quantities": {
+        "peak_temperature_rise_k": {
+          "band": 0.009505299127198764,
+          "covered": 0.905,
+          "covered_of_those_answered": 0.90625,
+          "median_gap": 0.0017170490714033492,
+          "largest_gap": 0.016378454914662294,
+          "largest_gap_of_those_answered": 0.016378454914662294,
+          "redrawn_calibrations_mean": 0.9679532163742689,
+          "redrawn_calibrations_that_cover": 0.954
+        },
+        "total_dissipation_mj": {
+          "band": 0.014789412111502347,
+          "covered": 0.965,
+          "covered_of_those_answered": 0.9635416666666666,
+          "median_gap": 0.0019439525683574042,
+          "largest_gap": 0.02284373237899926,
+          "largest_gap_of_those_answered": 0.02284373237899926,
+          "redrawn_calibrations_mean": 0.9677543859649123,
+          "redrawn_calibrations_that_cover": 0.9495
+        },
+        "adiabatic_rise_per_cycle_k_max": {
+          "band": 0.006309204026824481,
+          "covered": 0.995,
+          "covered_of_those_answered": 1.0,
+          "median_gap": 0.0007567080252815938,
+          "largest_gap": 0.007103581719996144,
+          "largest_gap_of_those_answered": 0.006263083561090695,
+          "redrawn_calibrations_mean": 0.9666959064327484,
+          "redrawn_calibrations_that_cover": 0.945
+        }
+      }
+    },
+    "other_kinds": {
+      "larger": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "smaller": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "faster": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "slower": {
+        "asked": 20,
+        "answered_by_model": 0
+      },
+      "other_mesh": {
+        "asked": 20,
+        "answered_by_model": 0
+      }
+    }
+  }
+}

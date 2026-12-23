@@ -8,6 +8,7 @@ is fitted in about a second on a laptop, and it knows how sure it is.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
@@ -29,6 +30,8 @@ _LEFT_OUT: Final = 1.0e-7
 _MOST_SHAPES: Final = 40
 #: The length scales are found on this many examples, and then used with all of them.
 _EXAMPLES_FOR_SCALES: Final = 150
+#: Up to so many inputs, short and long scales are tried in every combination.
+_TRIED_IN_EVERY_WAY: Final = 3
 
 
 def _kernel(a: FloatArray, b: FloatArray, lengths: FloatArray) -> FloatArray:
@@ -176,14 +179,21 @@ def _likely_scales(
         )
 
     bounds = [(math.log(0.1), math.log(50.0))] * d + [(math.log(1e-10), math.log(0.1))]
+    # With few inputs one can be far smoother than another, and then a start with all
+    # lengths alike may end beside the best one.
+    starts = (
+        itertools.product((0.7, 3.0), repeat=d)
+        if d <= _TRIED_IN_EVERY_WAY
+        else ((first,) * d for first in (0.7, 3.0))
+    )
     found = [
         minimize(
             unlikely,
-            np.append(np.full(d, math.log(first)), math.log(1.0e-6)),
+            np.append(np.log(first), math.log(1.0e-6)),
             method="L-BFGS-B",
             bounds=bounds,
         )
-        for first in (0.7, 3.0)
+        for first in starts
     ]
     best = min(found, key=lambda r: float(r.fun)).x
     return np.asarray(np.exp(best[:-1])), math.exp(float(best[-1]))

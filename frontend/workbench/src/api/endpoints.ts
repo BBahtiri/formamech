@@ -27,6 +27,7 @@ export const ENDPOINTS = {
   runs: "/api/v1/runs",
   run: "/api/v1/runs/{entry_sha256}",
   session: "/api/v1/session",
+  sessionBudget: "/api/v1/session/budget",
   doctor: "/api/v1/doctor",
   referenceSolvers: "/api/v1/reference-solvers",
   planCheck: "/api/v1/plan/check",

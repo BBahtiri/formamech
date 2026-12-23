@@ -26,11 +26,10 @@ from piginot.fem.backend_3d import (
     TorchFemBackend3D,
     TractionBC3D,
 )
+from piginot.fem.part_family_3d import PartFamily, PartMembers
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.serving.trained_start_3d import TrainedStartSolver
 from piginot.training.part_model_3d import (
-    PartFamily,
-    PartMembers,
     summary_of,
     train_part_model,
 )
@@ -48,7 +47,7 @@ def _bracket(size_mm: float) -> CanonicalMesh3D:
         ).mesh
 
 
-def _request(
+def bracket_request(
     modulus_mpa: float, poisson: float, push_n: float, size_mm: float = 8.0
 ) -> FemRequest3D:
     material = MaterialSpec(
@@ -112,27 +111,30 @@ def _taught(base: FemRequest3D, family: PartFamily, held_out: int) -> dict[str, 
 def rubber_loads(held_out: int) -> dict[str, Any]:
     """A rubber bracket that bends far, under loads of changing size and direction."""
     return _report(
-        "rubber_loads", _taught(_request(3.0, 0.4, 2.5), PartFamily(), held_out)
+        "rubber_loads", _taught(bracket_request(3.0, 0.4, 2.5), PartFamily(), held_out)
     )
 
 
 def rubber_shapes(held_out: int) -> dict[str, Any]:
     """The same with its length, width and height changing as well."""
     family = PartFamily(proportions=0.1)
-    return _report("rubber_shapes", _taught(_request(3.0, 0.4, 2.5), family, held_out))
+    return _report(
+        "rubber_shapes", _taught(bracket_request(3.0, 0.4, 2.5), family, held_out)
+    )
 
 
 def stiff_plastic(held_out: int) -> dict[str, Any]:
     """A bracket of a stiff plastic that hardly moves: there is less to save."""
     return _report(
-        "stiff_plastic", _taught(_request(2400.0, 0.38, 100.0), PartFamily(), held_out)
+        "stiff_plastic",
+        _taught(bracket_request(2400.0, 0.38, 100.0), PartFamily(), held_out),
     )
 
 
 def finer_mesh(held_out: int) -> dict[str, Any]:
     """Taught on a coarse mesh, used on one with about three times the nodes."""
-    model = train_part_model(_request(3.0, 0.4, 2.5), held_out=1)
-    fine = _request(3.0, 0.4, 2.5, size_mm=3.0)
+    model = train_part_model(bracket_request(3.0, 0.4, 2.5), held_out=1)
+    fine = bracket_request(3.0, 0.4, 2.5, size_mm=3.0)
     members = PartMembers(fine, PartFamily(), seed=1)
     count = max(held_out // 5, 2)
     tried = []

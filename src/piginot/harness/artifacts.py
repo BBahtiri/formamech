@@ -55,6 +55,10 @@ class ArtifactKind(StrEnum):
     TOOL_CONTACT = "tool_contact"
     SUDDEN_LOAD = "sudden_load"
     TAUGHT_SOLVER = "taught_solver"
+    PART_ANSWERS = "part_answers"
+    ANSWERED_LOADS = "answered_loads"
+    HEATING_MAP = "heating_map"
+    ANSWERED_HEATING = "answered_heating"
     SENSOR_READINGS = "sensor_readings"
     SENSOR_LAYOUT = "sensor_layout"
     SENSOR_LOG = "sensor_log"
@@ -210,6 +214,30 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         "what the solver was taught about the part",
         "part_model_3d/report.json",
         with_files=("model.npz",),
+    ),
+    ArtifactKind.PART_ANSWERS: KindInfo(
+        "quick answers for the part, with their error bands",
+        "part_answers_3d/answer_bands.json",
+        follows_geometry=True,
+        with_files=("model.npz", "report.json"),
+    ),
+    ArtifactKind.ANSWERED_LOADS: KindInfo(
+        "what other loads do to the part",
+        "results_3d/answered_loads.json",
+        follows_geometry=True,
+        with_files=("answered_load.npz",),
+    ),
+    ArtifactKind.HEATING_MAP: KindInfo(
+        "map of how warm the part gets under repeated load",
+        "heating_map_3d/heating_map.json",
+        follows_geometry=True,
+        with_files=("heating_map.npz",),
+    ),
+    ArtifactKind.ANSWERED_HEATING: KindInfo(
+        "how warm other repeated loads make the part",
+        "results_3d/answered_self_heating.json",
+        follows_geometry=True,
+        with_files=("answered_self_heating.npz",),
     ),
     ArtifactKind.SENSOR_READINGS: KindInfo(
         "sensor readings", "identification/simulated_readings.csv"
@@ -1184,6 +1212,25 @@ BUILTIN_ARTIFACT_IO: Final[
     "surrogate.teach_solver_3d": (
         needs(*_LOADED_PART),
         produces(K.TAUGHT_SOLVER),
+    ),
+    "surrogate.calibrate_part_3d": (
+        needs(*_LOADED_PART, K.TAUGHT_SOLVER),
+        produces(K.PART_ANSWERS),
+    ),
+    "surrogate.predict_part_3d": (
+        needs(
+            *_LOADED_PART,
+            _TAUGHT_SOLVER,
+            ArtifactNeed(K.PART_ANSWERS, side_input=True),
+            # The allowed stress and the safety factor.
+            _ANY_BRIEF,
+        ),
+        produces(K.ANSWERED_LOADS),
+    ),
+    "surrogate.map_self_heating_3d": (needs(K.PART_MESH), produces(K.HEATING_MAP)),
+    "surrogate.predict_self_heating_3d": (
+        needs(K.PART_MESH, K.HEATING_MAP),
+        produces(K.ANSWERED_HEATING),
     ),
     "fem.solve_post_buckling_3d": (needs(*_LOADED_PART), produces(K.POST_BUCKLING)),
     "fem.solve_follower_pressure_3d": (

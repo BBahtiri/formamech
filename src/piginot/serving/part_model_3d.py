@@ -11,6 +11,7 @@ It is not a result.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import math
@@ -24,7 +25,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from piginot.contracts import canonical_json_bytes
-from piginot.fem.backend_3d import FemRequest3D
+from piginot.fem.backend_3d import DirichletBC3D, FemRequest3D
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.geometry.point_location_3d import TetMeshInterpolator
 from piginot.physics import reference_modulus
@@ -205,6 +206,9 @@ class PartModel3D:
     regression: FieldRegression
     #: How it was trained and how well it did on solves it had not seen.
     training: Mapping[str, Any]
+    #: A finer mesh of the part, and what its solutions add to those of the coarse one.
+    fine_nodes: FloatArray | None = None
+    fine: FieldRegression | None = None
 
     @classmethod
     def fit(
@@ -245,6 +249,75 @@ class PartModel3D:
             training=dict(training or {}),
         )
 
+    def refined(
+        self,
+        base: FemRequest3D,
+        members: Sequence[FemRequest3D],
+        displacements_mm: Sequence[FloatArray],
+    ) -> PartModel3D:
+        """The same model, closer to the solutions on the mesh of ``base``.
+
+        A few solved ``members`` on that mesh are enough: the difference from what the
+        model says already is small and changes slowly from load to load.
+        """
+        plain = dataclasses.replace(self, fine_nodes=None, fine=None)
+        at, missed = [], []
+        for member, moved in zip(members, displacements_mm, strict=True):
+            size, pushes, stretch = _numbers(self.setup, PartSetup.of(member))
+            numbers = np.concatenate(([size], self.turns @ pushes, stretch))
+            at.append(_scaled(numbers[None], self.ranges)[0])
+            said = plain.predict(member).displacement_mm
+            missed.append((np.asarray(moved) - said).ravel() / size)
+        return dataclasses.replace(
+            plain,
+            fine_nodes=self._home(np.asarray(base.mesh.nodes), PartSetup.of(base)),
+            fine=FieldRegression.fit(np.stack(at), np.stack(missed)),
+        )
+
+    def with_taught_loads(self, request: FemRequest3D) -> FemRequest3D:
+        """``request`` under the loads that the family was built around."""
+        here = PartSetup.of(request)
+        _numbers(self.setup, here)  # refuses another part
+        stiffer = here.stiffness_mpa / self.setup.stiffness_mpa
+        new: dict[str, list[tuple[float, float, float]]] = {}
+        for kind, factor in (("load", stiffer), ("movement", 1.0)):
+            known = [a for a in self.setup.actions if a.kind == kind]
+            given = [a for a in here.actions if a.kind == kind]
+            order = _in_order(
+                [a.centre for a in known], [a.centre for a in given], kind + "s"
+            )
+            new[kind] = [(0.0, 0.0, 0.0)] * len(given)
+            for action, i in zip(known, order, strict=True):
+                x, y, z = action.vector
+                new[kind][i] = (factor * x, factor * y, factor * z)
+        loads, moves = iter(new["load"]), iter(new["movement"])
+        return dataclasses.replace(
+            request,
+            traction_bcs=tuple(
+                dataclasses.replace(bc, traction_mpa=next(loads))
+                if any(bc.traction_mpa)
+                else bc
+                for bc in request.traction_bcs
+            ),
+            dirichlet_bcs=tuple(
+                _moved_to(bc, next(moves)) if any(bc.values_mm) else bc
+                for bc in request.dirichlet_bcs
+            ),
+        )
+
+    def _home(self, nodes: FloatArray, here: PartSetup) -> FloatArray:
+        """The nodes of a part in the proportions that the model was trained on."""
+        stretch = np.asarray(self.setup.size_mm) / np.asarray(here.size_mm)
+        moved = (nodes - np.asarray(here.low_mm)) * stretch
+        return np.asarray(np.asarray(self.setup.low_mm) + moved)
+
+    def _same_nodes(self, there: FloatArray, known: FloatArray | None) -> bool:
+        return (
+            known is not None
+            and there.shape == known.shape
+            and np.allclose(there, known, atol=1.0e-9 * max(self.setup.size_mm))
+        )
+
     def predict(self, request: FemRequest3D) -> PartPrediction:
         """How the part of ``request`` moves. :class:`OtherPartError` when it is another."""
         here = PartSetup.of(request)
@@ -252,17 +325,13 @@ class PartModel3D:
         numbers = np.concatenate(([size], self.turns @ pushes, stretch))
         at = _scaled(numbers[None], self.ranges)[0]
         field = size * self.regression(at)
-        nodes = np.asarray(request.mesh.nodes, dtype=np.float64)
-        # Back to the proportions it was trained on.
-        there = np.asarray(self.setup.low_mm) + (nodes - np.asarray(here.low_mm)) * (
-            np.asarray(self.setup.size_mm) / np.asarray(here.size_mm)
-        )
+        there = self._home(np.asarray(request.mesh.nodes, dtype=np.float64), here)
         moved: FloatArray = field.reshape(-1, 3)
-        if there.shape != self.nodes.shape or not np.allclose(
-            there, self.nodes, atol=1.0e-9 * max(self.setup.size_mm)
-        ):
+        if not self._same_nodes(there, self.nodes):
             mesh = TetMeshInterpolator.from_arrays(self.nodes, self.cells)
             moved = mesh.interpolate(moved, *mesh.nearest(there))
+        if self.fine is not None and self._same_nodes(there, self.fine_nodes):
+            moved = moved + size * self.fine(at).reshape(-1, 3)
         return PartPrediction(
             moved, self._outside(numbers, pushes), self.regression.expected_error(at)
         )
@@ -294,6 +363,14 @@ class PartModel3D:
             "ranges": self.ranges,
             "farthest_turn": self.farthest_turn,
             **{f"regression_{k}": v for k, v in self.regression.arrays().items()},
+            **(
+                {}
+                if self.fine is None or self.fine_nodes is None
+                else {
+                    "fine_nodes": self.fine_nodes,
+                    **{f"fine_{k}": v for k, v in self.fine.arrays().items()},
+                }
+            ),
         }
 
     @property
@@ -348,18 +425,30 @@ class PartModel3D:
             turns=arrays["turns"],
             ranges=arrays["ranges"],
             farthest_turn=arrays["farthest_turn"],
-            regression=FieldRegression.from_arrays(
-                {
-                    k.removeprefix("regression_"): v
-                    for k, v in arrays.items()
-                    if k.startswith("regression_")
-                }
-            ),
+            regression=_regression("regression_", arrays),
             training=doc["training"],
+            fine_nodes=arrays.get("fine_nodes"),
+            fine=_regression("fine_", arrays) if "fine_nodes" in arrays else None,
         )
         if model.sha256 != doc.get("model_sha256"):
             raise ValueError("the model does not have the hash its report gives")
         return model
+
+
+def _regression(prefix: str, arrays: Mapping[str, FloatArray]) -> FieldRegression:
+    return FieldRegression.from_arrays(
+        {
+            k.removeprefix(prefix): v
+            for k, v in arrays.items()
+            if k.startswith(prefix) and k != "fine_nodes"
+        }
+    )
+
+
+def _moved_to(bc: DirichletBC3D, vector: tuple[float, ...]) -> DirichletBC3D:
+    return dataclasses.replace(
+        bc, values_mm=tuple(vector["xyz".index(axis)] for axis in bc.components)
+    )
 
 
 _WEIGHTS: Final = "model.npz"

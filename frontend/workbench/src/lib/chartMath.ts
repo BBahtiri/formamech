@@ -34,10 +34,17 @@ export function decadeTicks(min: number, max: number): number[] {
   return out;
 }
 
-export function linePath(xs: number[], ys: number[], sx: Scale, sy: Scale): string {
-  return xs
-    .map((x, i) => `${i === 0 ? "M" : "L"}${sx(x).toFixed(1)},${sy(ys[i] ?? 0).toFixed(1)}`)
-    .join(" ");
+/** A line through the points. It breaks where a value is `null`, and a point between two breaks is a dot. */
+export function linePath(xs: number[], ys: (number | null)[], sx: Scale, sy: Scale): string {
+  const out: string[] = [];
+  xs.forEach((x, i) => {
+    const y = ys[i];
+    if (y === null) return;
+    const starts = i === 0 || ys[i - 1] === null;
+    out.push(`${starts ? "M" : "L"}${sx(x).toFixed(1)},${sy(y ?? 0).toFixed(1)}`);
+    if (starts && ys[i + 1] === null) out.push("h0");
+  });
+  return out.join(" ");
 }
 
 /** "1 s", "2 min", "3 h", "4 d" for axis ticks and labels. */

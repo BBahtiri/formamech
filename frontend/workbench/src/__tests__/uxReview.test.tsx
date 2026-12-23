@@ -57,6 +57,12 @@ describe("schema labels", () => {
     expect(fieldLabel("stiffness_xyz_n_per_m")).toContain("(N/m)");
     expect(fieldLabel("anything", "Expected queries")).toBe("Expected queries");
     expect(fieldLabel("speed_mm_s")).toBe("Speed (mm/s)");
+    expect(fieldLabel("activation_temperature_k")).toBe("Activation temperature (K)");
+    expect(fieldLabel("specific_heat_mj_per_t_k")).toBe("Specific heat (mJ/(t·K))");
+    expect(fieldLabel("convection_w_per_mm2_k")).toBe("Convection (W/(mm²·K))");
+    // A `k` that is no temperature stays part of the name.
+    expect(fieldLabel("cusum_k")).toBe("Cusum k");
+    expect(fieldTitle("nodal_temperature_rise_k")).toEqual({ label: "Temperature rise", unit: "K" });
     // A multiplier between units has no unit of its own.
     expect(fieldLabel("length_unit_scale_to_mm", "Multiplier to mm")).toBe("Multiplier to mm");
   });

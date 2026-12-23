@@ -104,6 +104,9 @@ export const api = {
   jobs: () => request<Job[]>("GET", ENDPOINTS.jobs),
   job: (id: string) => request<Job>("GET", fill(ENDPOINTS.job, { job_id: id })),
   cancelJob: (id: string) => request<Job>("POST", fill(ENDPOINTS.jobCancel, { job_id: id })),
+  /** Make sure so many FEM solves, and so much time, are left for this project. The ledger records it. */
+  allowSolves: (count: number, seconds?: number) =>
+    request<{ granted: boolean }>("POST", ENDPOINTS.sessionBudget, { fem_solves: count, ...(seconds ? { seconds } : {}) }),
   project: () => request<Project>("GET", ENDPOINTS.project),
   doctor: () => request<Doctor>("GET", ENDPOINTS.doctor),
   referenceSolvers: () => request<ReferenceSolverList>("GET", ENDPOINTS.referenceSolvers),

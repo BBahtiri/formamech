@@ -21,7 +21,8 @@ and the API refuses requests without it. `--no-open` prints the address without 
 `--port` changes the port (default 8765), and `--max-fem-solves` and `--max-dofs` set the budget of the session.
 When the project already holds a session that another client spent (an MCP agent or `formamech agent invoke`), the
 Workbench resumes it and, if fewer FEM solves are left than `--max-fem-solves`, grants that many on top of what was
-spent; the grant is written to the session ledger. Fast surrogate predictions and inspection keep working when the FEM
+spent; the grant is written to the session ledger. Where a run needs more solves than are left, the page shows *Allow
+FEM solves* next to it, which writes the same kind of grant. Fast surrogate predictions and inspection keep working when the FEM
 budget is spent; certified and exact predictions, solves and training wait for more budget.
 The server listens on the loopback interface only unless you give another `--host`. `formamech workbench` is the
 same command with the full set of options.

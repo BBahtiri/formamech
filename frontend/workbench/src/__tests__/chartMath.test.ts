@@ -33,6 +33,7 @@ describe("chartMath", () => {
     const sx = logScale([1, 10], [0, 100]);
     const sy = logScale([1, 10], [100, 0]);
     expect(linePath([1, 10], [1, 10], sx, sy)).toBe("M0.0,100.0 L100.0,0.0");
+    expect(linePath([1, 2, 10, 10, 10], [1, null, 10, null, 1], sx, sy)).toBe("M0.0,100.0 h0 M100.0,0.0 h0 M100.0,100.0");
   });
 
   it("durationLabel picks a readable unit", () => {

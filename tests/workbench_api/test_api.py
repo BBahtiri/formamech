@@ -404,3 +404,42 @@ def test_ledger_lineage_lists_the_files_runs_wrote(client: TestClient) -> None:
     # Read-only: looking at the lineage writes nothing to the ledger.
     assert client.get(f"{API_PREFIX}/ledger", headers=AUTH).json()["total"] == before
     assert client.get(f"{API_PREFIX}/ledger/lineage").status_code == 401
+
+
+def test_more_solves_are_allowed_and_recorded(client: TestClient) -> None:
+    before = client.get(f"{API_PREFIX}/session", headers=AUTH).json()["budget"]
+    url = f"{API_PREFIX}/session/budget"
+    assert client.post(url, json={"fem_solves": 90}).status_code == 401
+    assert client.post(url, headers=AUTH, json={"fem_solves": 0}).status_code == 422
+    done = client.post(
+        url, headers=AUTH, json={"fem_solves": 90, "seconds": 7200}
+    ).json()
+    assert done["granted"]
+    assert before["fem_solves_remaining"] < 90
+    assert done["budget"]["fem_solves_remaining"] == 90
+    assert done["budget"]["max_wall_time_s"] >= 7200
+    assert done["budget"]["max_training_epochs"] == before["max_training_epochs"]
+    # Nothing is taken away, and a grant of nothing is not recorded.
+    less = client.post(url, headers=AUTH, json={"fem_solves": 5}).json()
+    assert not less["granted"]
+    assert less["budget"]["fem_solves_remaining"] == 90
+    said = [
+        str(e)
+        for e in client.get(f"{API_PREFIX}/ledger", headers=AUTH).json()["entries"]
+    ]
+    assert sum("90 FEM solves allowed in the Workbench" in e for e in said) == 1
+
+
+def test_more_solves_wait_for_a_run(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from piginot._filelock import exclusive_lock
+
+    monkeypatch.setattr("piginot.workbench_api.app.SYNC_LOCK_TIMEOUT_S", 0.0)
+    client.get(f"{API_PREFIX}/session", headers=AUTH)
+    with exclusive_lock(tmp_path / "ws/.formamech-agent/session.lock", timeout_s=1.0):
+        busy = client.post(
+            f"{API_PREFIX}/session/budget", headers=AUTH, json={"fem_solves": 90}
+        )
+    assert busy.status_code == 409
+    assert busy.json()["detail"]["error"] == "SESSION_BUSY"

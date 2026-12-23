@@ -18,6 +18,7 @@ from piginot.fem.backend_3d import (
     TorchFemBackend3D,
     TractionBC3D,
 )
+from piginot.fem.part_family_3d import PartFamily, PartMembers
 from piginot.geometry.mesh3d import make_brick_tet10_mesh
 from piginot.serving.part_model_3d import OtherPartError, PartModel3D
 from piginot.serving.trained_start_3d import TrainedStartSolver
@@ -26,8 +27,6 @@ from piginot.training.parametric_3d_progress import (
     TrainingStoppedAtTimeLimit,
 )
 from piginot.training.part_model_3d import (
-    PartFamily,
-    PartMembers,
     recommended_solves,
     solves_kept,
     train_part_model,

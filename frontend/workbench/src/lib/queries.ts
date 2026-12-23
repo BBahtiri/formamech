@@ -61,6 +61,8 @@ const PROJECT_VIEWS = [
   "qualification",
   "discretization",
   "red-team",
+  "part-answers",
+  "heating-map",
   "bundle-manifest",
   "reference-solvers",
   "plan",

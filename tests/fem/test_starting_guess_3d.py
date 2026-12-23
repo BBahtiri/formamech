@@ -15,8 +15,8 @@ from piginot.fem.backend_3d import (
     FemResult3D,
     TorchFemBackend3D,
 )
+from piginot.fem.loaded_part_3d import LoadedPart3D
 from piginot.fem.starting_guess_3d import (
-    LoadedPart3D,
     Start,
     solve_from_best_start,
 )

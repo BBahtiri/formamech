@@ -24,7 +24,10 @@ from piginot.bounds.conformal import (
     NoFiniteBound,
     acceptance_count,
     beta_binomial_pmf,
+    confident_bound,
+    confident_rank,
     conformal_rank,
+    fewest_cases,
     split_conformal_bound,
 )
 from piginot.bounds.conformal_3d import (
@@ -145,7 +148,10 @@ __all__ = (
     "calibration_path",
     "case_ids_sha256",
     "confirmation_path",
+    "confident_bound",
+    "confident_rank",
     "conformal_rank",
+    "fewest_cases",
     "spearman_rank_correlation",
     "split_conformal_bound",
     "summarize_physical_errors",

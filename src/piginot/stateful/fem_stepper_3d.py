@@ -18,6 +18,7 @@ from typing import Any, Final
 import numpy as np
 import torch
 from numpy.typing import NDArray
+from scipy.sparse import csr_matrix  # type: ignore[import-untyped]
 
 from piginot.contracts.convergence import (
     ConvergenceRecorder,
@@ -33,6 +34,8 @@ from piginot.fem.backend_3d import (
 from piginot.fem.linear_solvers import (
     DisplacementUnknowns,
     LinearSolverConfig,
+    LinearSolveReport,
+    TangentSequence,
     solve_linear_system,
 )
 from piginot.fem.tangent_assembly_3d import deformation_gradient_3d
@@ -47,6 +50,8 @@ from piginot.stateful.law_assembly_3d import LawAssembly, LawMesh3D
 
 FloatArray = NDArray[np.float64]
 STATEFUL_3D_TRAJECTORY_SCHEMA: Final = "formamech.stateful-3d-trajectory-v1"
+#: How exact one linear solve has to be. The Newton iteration checks the balance itself.
+_TANGENT_RTOL: Final = 1.0e-6
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +177,21 @@ def _hash_state_dict(state: Mapping[str, torch.Tensor]) -> str:
     return h.hexdigest()
 
 
+def _solve_tangent(
+    matrix: csr_matrix,
+    rhs: FloatArray,
+    tangents: TangentSequence,
+    config: LinearSolverConfig | None,
+    unknowns: DisplacementUnknowns,
+) -> tuple[FloatArray, LinearSolveReport]:
+    """With what was built for the tangents before it, unless the caller chose a solver."""
+    if config is None:
+        return tangents.solve(matrix, rhs, rtol=_TANGENT_RTOL, is_symmetric=None)
+    return solve_linear_system(
+        matrix, rhs, config=config, is_symmetric=None, unknowns=unknowns
+    )
+
+
 def solve_incremental_fem_3d_trajectory(
     mesh: CanonicalMesh3D,
     model: ConstitutiveModel,
@@ -208,7 +228,8 @@ def solve_incremental_fem_3d_trajectory(
     part = LawMesh3D(mesh, model)
     w_vol = part.w_vol
     n_elem, n_q = w_vol.shape
-    lin_cfg = LinearSolverConfig() if linear_solver is None else linear_solver
+    tangents: TangentSequence | None = None
+    solved_dofs: NDArray[np.int64] | None = None
     comp_idx = {"x": 0, "y": 1, "z": 2}
 
     state_curr: Mapping[str, torch.Tensor] = part.initial_state()
@@ -342,6 +363,12 @@ def solve_incremental_fem_3d_trajectory(
         unknowns = DisplacementUnknowns(
             np.asarray(mesh.nodes, dtype=np.float64), free_dofs
         )
+        if (
+            tangents is None
+            or solved_dofs is None
+            or not np.array_equal(free_dofs, solved_dofs)
+        ):
+            tangents, solved_dofs = TangentSequence(unknowns), free_dofs
         boundary_returned = bool(
             all(abs(v) <= 1.0e-12 for v in target_d.values())
             and not np.any(f_ext != 0.0)
@@ -404,12 +431,8 @@ def solve_incremental_fem_3d_trajectory(
                 - before.internal_force[free_dofs]
                 - k_rows[:, constrained_dofs] @ du_dirichlet
             )
-            du_pred, pred_rep = solve_linear_system(
-                k_rows[:, free_dofs],
-                rhs_pred,
-                config=lin_cfg,
-                is_symmetric=None,
-                unknowns=unknowns,
+            du_pred, pred_rep = _solve_tangent(
+                k_rows[:, free_dofs], rhs_pred, tangents, linear_solver, unknowns
             )
             if pred_rep.converged and np.all(np.isfinite(du_pred)):
                 for alpha_p in (1.0, 0.5, 0.25):
@@ -433,12 +456,12 @@ def solve_incremental_fem_3d_trajectory(
         else:
             for it in range(1, max_newton_iterations + 1):
                 n_iters = it
-                du_free, lin_rep = solve_linear_system(
+                du_free, lin_rep = _solve_tangent(
                     now.stiffness[free_dofs][:, free_dofs],
                     -res_free,
-                    config=lin_cfg,
-                    is_symmetric=None,
-                    unknowns=unknowns,
+                    tangents,
+                    linear_solver,
+                    unknowns,
                 )
                 if not lin_rep.converged or not np.all(np.isfinite(du_free)):
                     failure = f"linear solve failed ({lin_rep.reason})"
