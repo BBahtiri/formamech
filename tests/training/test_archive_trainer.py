@@ -88,17 +88,16 @@ def test_archive_pretrain_and_few_shot_lora_transfer(tmp_path: Path) -> None:
     target_ds = _populate_synthetic_dataset(
         tmp_path / "target_family", n_train=3, n_holdout=2, stiffness_scale=1.25
     )
+    lora_config = ArchiveLoraTransferConfig(
+        rank=2,
+        target_substrings=("out_proj", "decoder_head"),
+        epochs=10,
+        learning_rate=2.0e-2,
+        max_trainable_param_fraction=0.10,
+        seed=0,
+    )
     _, lora_report = adapt_archive_operator_lora_3d(
-        pretrained,
-        target_ds,
-        config=ArchiveLoraTransferConfig(
-            rank=2,
-            target_substrings=("out_proj", "decoder_head"),
-            epochs=10,
-            learning_rate=2.0e-2,
-            max_trainable_param_fraction=0.10,
-            seed=0,
-        ),
+        pretrained, target_ds, config=lora_config
     )
     assert lora_report.trainable_param_fraction <= 0.10
     assert lora_report.trainable_parameter_count > 0
@@ -107,19 +106,32 @@ def test_archive_pretrain_and_few_shot_lora_transfer(tmp_path: Path) -> None:
     assert len(lora_report.report_hash) == 64
 
     # Compare against from-scratch training on the same target family
+    scratch_config = ArchivePretrainConfig(
+        parameter_dim=2,
+        hidden_dim=24,
+        epochs=50,
+        learning_rate=8.0e-3,
+        seed=1,
+    )
     _, scratch_report = train_operator_from_sharded_archive(
-        target_ds,
-        config=ArchivePretrainConfig(
-            parameter_dim=2,
-            hidden_dim=24,
-            epochs=50,
-            learning_rate=8.0e-3,
-            seed=1,
-        ),
+        target_ds, config=scratch_config
     )
     assert scratch_report.holdout_metrics is not None
-    # LoRA updates <=10% params in 5x fewer epochs than from-scratch
-    assert lora_report.wall_time_s < scratch_report.wall_time_s
+    # LoRA updates <=10% params in 5x fewer epochs than from-scratch. Both take well under a
+    # second, so one busy moment of the machine can turn the order round. The fastest of
+    # three runs is the time that the work itself needs.
+    lora_s = [lora_report.wall_time_s]
+    scratch_s = [scratch_report.wall_time_s]
+    for _ in range(2):
+        _, again = adapt_archive_operator_lora_3d(
+            pretrained, target_ds, config=lora_config
+        )
+        lora_s.append(again.wall_time_s)
+        _, afresh = train_operator_from_sharded_archive(
+            target_ds, config=scratch_config
+        )
+        scratch_s.append(afresh.wall_time_s)
+    assert min(lora_s) < min(scratch_s)
 
 
 def test_preflight_breakeven_n_star_matches_amortization_formula() -> None:
