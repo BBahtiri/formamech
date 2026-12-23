@@ -144,10 +144,18 @@ def _output_path(
     return _join(base, info.marker) if info.marker else base
 
 
+#: Files made for one robot that say so in their JSON, and what the robot changed after. A
+#: recorded run says it in the first line of its log.
+_MADE_FOR_A_ROBOT: Final[Mapping[ArtifactKind, str]] = {
+    ArtifactKind.ROBOT_GUARD: "this filter was tested",
+    ArtifactKind.HUMANOID_CONTROLLER: "this stand or walk was tested",
+}
+
+
 def _made_for_another_robot(
     kind: ArtifactKind, root: Path, path: str, robot: str | None
 ) -> str | None:
-    """Why a run or a tested filter does not fit the robot as it is now, or None if it does."""
+    """Why a run or a tested controller does not fit the robot as it is now, or None if it does."""
     from piginot.identify.joint_drives import read_log_note
 
     if robot is None:
@@ -156,7 +164,7 @@ def _made_for_another_robot(
         with (root / path).open(encoding="utf-8") as file:
             note = (
                 json.load(file)
-                if kind is ArtifactKind.ROBOT_GUARD
+                if kind in _MADE_FOR_A_ROBOT
                 else read_log_note(file.readline())
             )
         now = json.loads((root / robot).read_text(encoding="utf-8")).get("model_sha256")
@@ -164,11 +172,8 @@ def _made_for_another_robot(
         return None
     made_for = note.get("model_sha256")
     if made_for and now and made_for != now:
-        return (
-            "the robot changed after this filter was tested"
-            if kind is ArtifactKind.ROBOT_GUARD
-            else "the robot changed after this run was recorded"
-        )
+        done = _MADE_FOR_A_ROBOT.get(kind, "this run was recorded")
+        return f"the robot changed after {done}"
     return None
 
 
@@ -177,7 +182,7 @@ def _stale_on_disk(
 ) -> str | None:
     """Why an existing file cannot be used as it is, or None when it can."""
     root, workspace = state.root, state.workspace
-    if kind in (ArtifactKind.ROBOT_RUN, ArtifactKind.ROBOT_GUARD):
+    if kind is ArtifactKind.ROBOT_RUN or kind in _MADE_FOR_A_ROBOT:
         return _made_for_another_robot(kind, root, path, robot)
     if kind is not ArtifactKind.DESIGN_BRIEF:
         return None

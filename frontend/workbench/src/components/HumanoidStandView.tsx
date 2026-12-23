@@ -1,6 +1,7 @@
 import { Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge } from "../kit";
 import { formatNumber } from "../lib/run";
 import { type HumanoidStand, type HumanoidStandRun, downloadText, toCsv } from "../lib/robotics";
+import { ControllerCodeLink } from "./ControllerCodeView";
 import { MotorHeatLink } from "./MotorHeatLink";
 import { MultiLineChart } from "./MultiLineChart";
 import { RobotScene } from "./RobotScene";
@@ -214,6 +215,7 @@ export function HumanoidStandView({ stand }: { stand: HumanoidStand }) {
           </Button>
           <ReceiptChip sha={stand.receipt_sha256} />
         </div>
+        <ControllerCodeLink controller={stand.controller} />
         <MotorHeatLink run={stand.joint_run} what="standing" />
         <EpistemicBanner>
           {stand.scope} Masses, inertias and limits come from the robot file, which FormaMech has not checked against the real
