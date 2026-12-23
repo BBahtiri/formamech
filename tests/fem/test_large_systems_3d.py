@@ -21,6 +21,7 @@ from piginot.fem.linear_solvers import (
     LinearSolverConfig,
     LinearSolverMethod,
     SingularTangentError,
+    TangentSequence,
     is_pyamg_available,
     solve_linear_system,
 )
@@ -247,3 +248,54 @@ def test_a_thin_steel_sheet_is_solved_down_to_its_rounding() -> None:
     floor = rounding_of_internal_forces(tangent, u, typical_element_size(part.weights))
     assert 1.0e-9 < floor < 1.0e-5
     assert result.final_residual_norm <= floor
+
+
+@needs_pyamg
+class TestTangentSequence:
+    """One multigrid for the tangents of a load history."""
+
+    @pytest.fixture(autouse=True)
+    def _multigrid_for_small_parts(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(TangentSequence, "DIRECT_UP_TO", 0)
+
+    def test_keeps_its_multigrid_while_it_serves(self) -> None:
+        part = _bar(2)
+        tangent, free = part.held_at_the_end(sliding=False)
+        solver = TangentSequence(DisplacementUnknowns(part.nodes, free))
+        rng = np.random.default_rng(0)
+        # Softer from step to step, at random places, as where a metal yields.
+        for softer in (1.0, 0.9, 0.7):
+            scale = np.sqrt(rng.uniform(softer, 1.0, tangent.shape[0]))
+            now = tangent.multiply(scale[:, None]).multiply(scale[None, :]).tocsr()
+            rhs = rng.standard_normal(tangent.shape[0])
+            x, report = solver.solve(now, rhs, rtol=1.0e-6, is_symmetric=True)
+            assert report.converged and not report.used_fallback
+            assert np.linalg.norm(now @ x - rhs) <= 1.0e-6 * np.linalg.norm(rhs)
+        assert solver.builds == 1
+
+    @pytest.mark.parametrize("is_symmetric", [True, False])
+    def test_builds_a_new_one_where_the_old_one_does_not_serve(
+        self, is_symmetric: bool
+    ) -> None:
+        part = _bar(2)
+        tangent, free = part.held_at_the_end(sliding=False)
+        solver = TangentSequence(DisplacementUnknowns(part.nodes, free))
+        rhs = np.ones(tangent.shape[0])
+        solver.solve(tangent, rhs, rtol=1.0e-6, is_symmetric=is_symmetric)
+        # Every other node a thousand times as stiff as it was.
+        scale = np.where(free // 3 % 2 == 0, 30.0, 1.0)
+        other = tangent.multiply(scale[:, None]).multiply(scale[None, :]).tocsr()
+        x, report = solver.solve(other, rhs, rtol=1.0e-6, is_symmetric=is_symmetric)
+        assert report.converged
+        assert np.linalg.norm(other @ x - rhs) <= 1.0e-6 * np.linalg.norm(rhs)
+        assert solver.builds == 2
+
+
+def test_small_parts_are_solved_directly_in_a_load_history() -> None:
+    part = _bar(1)
+    tangent, free = part.held_at_the_end(sliding=False)
+    solver = TangentSequence(DisplacementUnknowns(part.nodes, free))
+    rhs = np.ones(tangent.shape[0])
+    x, report = solver.solve(tangent, rhs, rtol=1.0e-2, is_symmetric=True)
+    assert report.method_used is LinearSolverMethod.DIRECT and solver.builds == 0
+    assert np.linalg.norm(tangent @ x - rhs) <= 1.0e-10 * np.linalg.norm(rhs)

@@ -80,6 +80,7 @@ class JobStore:
         *,
         max_fem_solves: int = 32,
         max_dofs: int = 150_000,
+        max_call_seconds: float = 600.0,
         autostart: bool = True,
     ) -> None:
         self.root = Path(root).resolve()
@@ -87,6 +88,7 @@ class JobStore:
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
         self.max_fem_solves = int(max_fem_solves)
         self.max_dofs = int(max_dofs)
+        self.max_call_seconds = float(max_call_seconds)
         self.generation = 0
         self._queue: queue.Queue[str] = queue.Queue()
         self._lock = threading.RLock()
@@ -297,6 +299,8 @@ class JobStore:
             str(self.max_fem_solves),
             "--max-dofs",
             str(self.max_dofs),
+            "--max-call-seconds",
+            str(self.max_call_seconds),
             "--client",
             "workbench",
         ]

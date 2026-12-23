@@ -9,6 +9,7 @@ import { Button, Spinner } from "../kit";
 import { useActiveJob } from "../lib/queries";
 import type { FormPatch } from "../lib/robotSelection";
 import { runsAsJob } from "../lib/run";
+import { idleArguments, only, wholeVectors, without } from "../lib/formArguments";
 import { labelledUiSchema } from "../lib/schemaLabels";
 import { ProjectFileWidget, pathUiSchema } from "./ProjectFileWidget";
 
@@ -67,23 +68,29 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runL
   // A background job keeps running after it is submitted: the buttons stay off until it ends, so the
   // same solve or meshing run is not started twice.
   const running = useActiveJob([cap.name]) && asJob;
-  const uiSchema = useMemo(
-    () => labelledUiSchema(cap.input_schema, pathUiSchema(cap.input_schema), cap.units),
-    [cap.input_schema, cap.units],
-  );
+  // What means nothing beside the other values is neither asked for nor sent, but kept in case it
+  // means something again.
+  const idle = idleArguments(cap.input_schema, formData).join(",");
+  const schema = useMemo(() => {
+    if (!idle) return cap.input_schema;
+    const all = (cap.input_schema["properties"] ?? {}) as Record<string, unknown>;
+    return { ...cap.input_schema, properties: without(all, idle.split(",")) };
+  }, [cap.input_schema, idle]);
+  const shown = useMemo(() => without(formData, idle.split(",")), [formData, idle]);
+  const uiSchema = useMemo(() => labelledUiSchema(schema, pathUiSchema(schema), cap.units), [schema, cap.units]);
 
   const submit = async () => {
     setBusy(true);
     setError(null);
-    onSubmit?.(formData);
+    onSubmit?.(shown);
     try {
       if (intent === "run" && asJob) {
-        const job = await api.submitJob(cap.name, formData, false);
+        const job = await api.submitJob(cap.name, shown, false);
         void qc.invalidateQueries({ queryKey: ["jobs"] });
         onJob?.(job);
         return;
       }
-      const env = await api.invoke(cap.name, formData, intent === "dry");
+      const env = await api.invoke(cap.name, shown, intent === "dry");
       for (const key of ["project", "session", "files", "measurements", "ledger", "plan", "robot"])
         void qc.invalidateQueries({ queryKey: [key] });
       onResult?.(env);
@@ -98,16 +105,18 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runL
     <div className="stack">
       <div className="card rjsf">
         <Form
-          schema={cap.input_schema as RJSFSchema}
+          schema={schema as RJSFSchema}
           validator={validator}
           widgets={{ ProjectFile: ProjectFileWidget }}
           uiSchema={uiSchema}
           templates={{ ButtonTemplates: BUTTONS }}
-          formData={formData}
+          formData={shown}
           // An optional list with a minimum length is left empty (the capability then uses its own
           // default) instead of being filled with blank rows that can never validate.
           experimental_defaultFormStateBehavior={{ arrayMinItems: { populate: "requiredOnly" } }}
-          onChange={(e) => setFormData((e.formData ?? {}) as Record<string, unknown>)}
+          onChange={({ formData: next = {} }) =>
+            setFormData((prev) => ({ ...only(prev, idle.split(",")), ...wholeVectors(schema, prev, next as Record<string, unknown>) }))
+          }
           onSubmit={() => void submit()}
           showErrorList={false}
           noHtml5Validate

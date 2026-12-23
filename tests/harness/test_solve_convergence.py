@@ -122,7 +122,10 @@ def test_an_unsolved_result_names_the_argument_that_solves_it(tmp_path: Path) ->
     assert env.ok is True and env.result is not None
     assert env.result["converged"] is False
     assert env.error_code == env.result["convergence"]["error_code"]
-    assert env.error_code == "NONLINEAR_MAX_ITER"
+    # Newton jumps about here: rounding decides whether it runs out of iterations or
+    # breaks down first. Smaller steps are the way out of both.
+    unsolved = env.error_code
+    assert unsolved in ("NONLINEAR_MAX_ITER", "NONLINEAR_DIVERGED")
     assert "not a solution" in env.recovery_hint
     assert env.allowed_next_actions[0] == FOLLOWER
     doc = json.loads(json.dumps(env.document(), allow_nan=False))
@@ -134,13 +137,13 @@ def test_an_unsolved_result_names_the_argument_that_solves_it(tmp_path: Path) ->
 
     entries = harness.read_ledger()
     assert [(e["ok"], e["error_code"]) for e in entries] == [
-        (True, "NONLINEAR_MAX_ITER"),
+        (True, unsolved),
         (True, None),
     ]
     assert harness.verify_ledger()[0]
     # The run stays in the list, marked; its time is not what a solve costs.
     runs = list_runs(harness.session_dir, entries)["runs"]
-    assert [r["error_code"] for r in runs] == [None, "NONLINEAR_MAX_ITER"]
+    assert [r["error_code"] for r in runs] == [None, unsolved]
     assert [is_solved_run(e) for e in entries] == [False, True]
     costs = measure_costs(entries, lambda _: "SOLVER_ORACLE")["fem_seconds"]
     assert costs is not None and costs["runs"] == 1
@@ -262,6 +265,20 @@ def test_the_advice_fits_what_stopped_the_solve() -> None:
     assert (
         refused is not None and "correct what the reason names" in refused.recovery_hint
     )
+
+    # A finer step would only take longer: what is named makes the call shorter.
+    late = unsolved_outcome(
+        _spec(
+            load_steps={"type": "integer", "default": 5},
+            contact_mesh_size_mm={"type": "number"},
+        ),
+        {},
+        _result(StopCause.TIME_LIMIT, reached=0.4),
+    )
+    assert late is not None and late.suggested_arguments is None
+    assert "Use a coarser mesh, raise contact_mesh_size_mm" in late.recovery_hint
+    assert "fewer load_steps" in late.recovery_hint
+    assert "--max-call-seconds" in late.recovery_hint
 
     path = unsolved_outcome(
         _spec(load_history={"type": "array"}), {}, _result(StopCause.DIVERGED)

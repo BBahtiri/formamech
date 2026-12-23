@@ -23,6 +23,7 @@ nav:
   - User guide: user-guide.md
   - Limitations: limitations.md
   - Did the solve converge?: convergence.md
+  - Bend, squeeze, dent or hit your own part: analyses-on-your-part.md
   - Buckling and snap-through: buckling-and-snap-through.md
   - Epistemic assurance, PI-CP & CLPM: epistemic-assurance.md
   - Deterministic certification (Tier 1.25): deterministic-certification.md
@@ -42,7 +43,7 @@ nav:
       - Bushing for a target hysteresis (behaviour to part): bushing-design-for-hysteresis.md
       - Parametric CAD exploration: parametric_cad.md
       - 3D CAD and nonlinear FEM: workflow_3d.md
-      - 3D deformable contact checked against Hertz: contact-hertz-check.md
+      - 3D contact checked against Hertz: contact-hertz-check.md
       - Design brief and certified part check: design-brief-and-part-check.md
       - Requirement contracts: requirement-contracts.md
       - Loads from sensors, and a brief from words: identify-from-sensors-and-words.md

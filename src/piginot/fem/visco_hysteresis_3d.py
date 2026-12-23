@@ -285,6 +285,18 @@ def solve_3d_visco_hysteresis(
             w_max_new,
         )
 
+    def _damage_function(w_cur: FloatArray, w_max: FloatArray) -> FloatArray:
+        """``phi``, which makes ``eta W + phi`` the potential of the softened stress.
+
+        At no strain it is the energy that softening has taken for good.
+        """
+        if not cfg.mullins.enabled:
+            return np.zeros_like(w_cur)
+        denom = cfg.mullins.m_energy_density * s_fac + cfg.mullins.beta_param * w_max
+        arg = np.maximum(w_max - w_cur, 0.0) / denom
+        phi = w_max * erf(arg) + denom * np.expm1(-arg * arg) / math.sqrt(math.pi)
+        return np.asarray(phi / cfg.mullins.r_param, dtype=np.float64)
+
     def _assemble_visco(
         u_vec: FloatArray,
     ) -> tuple[
@@ -339,7 +351,13 @@ def solve_3d_visco_hysteresis(
         c_eff = eff_tangent_factor * (
             eta_np[..., None, None, None, None] * c0_np + c_mullins
         )
-        stored_e = float(np.sum((gamma_inf * eta_np * w0_np) * w_vol))
+        lost_now = _damage_function(np.zeros_like(w0_np), w_max_trial)
+        stored_e = gamma_inf * float(
+            np.sum(
+                (eta_np * w0_np + _damage_function(w0_np, w_max_trial) - lost_now)
+                * w_vol
+            )
+        )
 
         f_elem = np.einsum("eq,eqij,eqnj->eni", w_vol, p_total, d_phys)
         f_int = np.zeros((n_nodes, 3), dtype=np.float64)
@@ -517,9 +535,12 @@ def solve_3d_visco_hysteresis(
             d_visc += float(
                 np.sum(h_sq * w_vol) * (dt / max(taus[k] * gammas[k] * e_eff, 1.0e-12))
             )
-        # 2) Ogden-Roxburgh Mullins damage dissipation: int (1 - eta) * dW_max^+ dV >= 0
-        dw_max_pos = np.maximum(w_max_commit - w_max_prev, 0.0)
-        d_mullins = float(np.sum((1.0 - eta_commit) * dw_max_pos * w_vol))
+        # 2) Ogden-Roxburgh softening: what the new largest energy has taken for good
+        at_rest = np.zeros_like(w_max_commit)
+        taken = _damage_function(at_rest, w_max_commit) - _damage_function(
+            at_rest, w_max_prev
+        )
+        d_mullins = gamma_inf * float(np.sum(taken * w_vol))
         d_step_phys = max(0.0, (d_visc + d_mullins) / s_fac)
 
         # Trapezoidal external mechanical work integral sum 0.5*(f_prev + f_cur) . du

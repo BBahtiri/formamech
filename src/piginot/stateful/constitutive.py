@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import torch
 
@@ -66,6 +66,29 @@ class ConstitutiveModel(Protocol):
         *,
         temperature: torch.Tensor | None = None,
     ) -> MaterialUpdate: ...
+
+
+@runtime_checkable
+class GuidedConstitutiveModel(ConstitutiveModel, Protocol):
+    """A law whose tangent can be guided by the stress the iteration expects."""
+
+    def guided_update(
+        self,
+        f_old: torch.Tensor,
+        f_new: torch.Tensor,
+        state_old: Mapping[str, torch.Tensor],
+        dt: float,
+        expected_stress: torch.Tensor,
+        *,
+        temperature: torch.Tensor | None = None,
+    ) -> MaterialUpdate:
+        """:meth:`update` with a tangent that keeps a Newton iteration on its way.
+
+        ``expected_stress`` is the Kirchhoff stress to which the last tangent led. Only
+        the tangent depends on it, and it is the consistent one where both stresses agree,
+        so at the solution.
+        """
+        ...
 
 
 class StatelessHyperelasticModel:
@@ -189,6 +212,7 @@ def verify_algorithmic_tangent(
 
 __all__ = (
     "ConstitutiveModel",
+    "GuidedConstitutiveModel",
     "MaterialUpdate",
     "StatelessHyperelasticModel",
     "TangentCheckResult",

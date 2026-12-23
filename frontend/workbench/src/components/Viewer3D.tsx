@@ -19,6 +19,8 @@ interface Props {
   emptyHint?: string;
   /** Open with the displacement as large as it really is, for parts that move a lot. */
   trueScale?: boolean;
+  /** Field to open with. Default: the von Mises stress. */
+  opensWith?: string;
 }
 
 /** A displacement drawn at the end of the slider: a quarter of the part, or its true size if larger. */
@@ -31,6 +33,7 @@ export default function Viewer3D({
   height = 460,
   emptyHint = "Geometry only. Run an analysis to see fields.",
   trueScale: opensTrue = false,
+  opensWith,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -45,7 +48,8 @@ export default function Viewer3D({
   const [trueScale, setTrueScale] = useState(opensTrue);
   // Where the camera stood, kept when the same part is drawn again with another field or shape.
   const view = useRef<{ mesh: PreviewMesh; position: THREE.Vector3; target: THREE.Vector3 } | null>(null);
-  const active = fieldName && names.includes(fieldName) ? fieldName : (names.find((n) => /von_mises/i.test(n)) ?? names[0] ?? "");
+  const first = opensWith && names.includes(opensWith) ? opensWith : (names.find((n) => /von_mises/i.test(n)) ?? names[0] ?? "");
+  const active = fieldName && names.includes(fieldName) ? fieldName : first;
   const displacement = fieldSet?.fields["nodal_displacement"];
   const largest = useMemo(() => {
     if (!displacement) return 1;

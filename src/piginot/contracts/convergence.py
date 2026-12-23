@@ -45,6 +45,7 @@ class StopCause(StrEnum):
     DIVERGED = "diverged"
     LOAD_LIMITED = "load_limited"
     REFUSED = "refused"
+    TIME_LIMIT = "time_limit"
 
 
 _SOLVED: Final = frozenset({SolveStatus.CONVERGED, SolveStatus.CONVERGED_WITH_CUTBACKS})
@@ -53,6 +54,7 @@ _STATUS_OF_CAUSE: Final = {
     StopCause.DIVERGED: SolveStatus.DIVERGED,
     StopCause.LOAD_LIMITED: SolveStatus.PARTIAL_LOAD_PATH,
     StopCause.REFUSED: SolveStatus.REFUSED,
+    StopCause.TIME_LIMIT: SolveStatus.PARTIAL_LOAD_PATH,
 }
 _ERROR_CODES: Final = {
     SolveStatus.CONVERGED: None,
@@ -276,7 +278,10 @@ class ConvergenceRecorder:
         if load_factor is not None:
             self._load_factor = float(load_factor)
 
-    def accept(self) -> None:
+    def accept(self, load_factor: float | None = None) -> None:
+        """The increment is solved, up to ``load_factor`` where that is only known now."""
+        if load_factor is not None:
+            self._load_factor = float(load_factor)
         self._close(converged=True)
 
     def stop(self, cause: StopCause, reason: str) -> None:
@@ -286,6 +291,16 @@ class ConvergenceRecorder:
         if self._cause is None:
             self._cause = cause
             self._reason = reason
+
+    def mark(self) -> int:
+        """The present place in the record, for :meth:`rewind`."""
+        return len(self._records)
+
+    def rewind(self, mark: int) -> None:
+        """Forget the increments since ``mark``: the caller took them back."""
+        if self._open:
+            self._close(converged=False)
+        del self._records[mark:]
 
     def complete(self) -> None:
         """The caller ended the load path here, where its length was not known before.

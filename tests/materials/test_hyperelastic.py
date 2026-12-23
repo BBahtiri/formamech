@@ -17,6 +17,7 @@ from piginot.materials import (
     register,
     resolve,
 )
+from piginot.materials.hyperelastic import FormulaMaterial
 from piginot.physics import (
     InadmissibleDeformationError,
     InvalidMaterialError,
@@ -64,6 +65,45 @@ def test_a_neo_hookean_formula_equals_the_closed_form() -> None:
     assert torch.allclose(actual_grad, expected_grad, rtol=1e-11, atol=1e-14)
     assert physics.reference_modulus(closed) == 760.0
     assert physics.reference_modulus(formula) == pytest.approx(760.0, rel=1e-12)
+
+
+EVERY_INVARIANT = EnergyFormula.from_document(
+    {
+        "energy": "mu / 4 * (I1 - 3) + mu / 40 * (I1 - 3) * (I2 - 3) + mu / 4 * (I2bar - 3)"
+        " + mu / 60 * (I1bar - 3) ** 2 - mu * log(J) + k / 2 * (J - 1) ** 2",
+        "parameters": {"mu": "MPa", "k": "MPa"},
+        "positive": ["mu", "k"],
+        "small_strain": {"shear_modulus": "mu", "bulk_modulus": "k + 2 / 3 * mu"},
+    }
+)
+
+
+@pytest.mark.parametrize("model", [*BUILTIN_VALUES, "every invariant"])
+def test_tangent_is_the_derivative_of_the_stress(model: str) -> None:
+    law = (
+        FormulaMaterial(EVERY_INVARIANT, {"mu": 300.0, "k": 500.0})
+        if model == "every invariant"
+        else FormulaMaterial(BUILTIN_FORMULAS[model], BUILTIN_VALUES[model])
+    )
+    rng = torch.Generator().manual_seed(11)
+    f = torch.eye(3, dtype=F64) + 0.15 * (
+        2.0 * torch.rand(12, 3, 3, dtype=F64, generator=rng) - 1.0
+    )
+    f = f.requires_grad_(True)
+    stress = law.first_piola(f)
+    expected = torch.stack(
+        [
+            torch.autograd.grad(stress[:, i, j].sum(), f, retain_graph=True)[0]
+            for i in range(3)
+            for j in range(3)
+        ],
+        dim=1,
+    ).reshape(12, 3, 3, 3, 3)
+    tangent = law.consistent_tangent(f.reshape(3, 4, 3, 3)).reshape(12, 3, 3, 3, 3)
+    assert not tangent.requires_grad
+    assert float((tangent - expected).abs().max()) <= 1e-12 * float(
+        expected.abs().max()
+    )
 
 
 def test_stress_is_differentiable_for_training() -> None:

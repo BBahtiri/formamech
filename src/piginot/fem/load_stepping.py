@@ -24,13 +24,19 @@ class LoadStepper:
         n_steps: int,
         *,
         max_halvings: int = MAX_LOAD_STEP_HALVINGS,
+        first_step: float | None = None,
     ) -> None:
+        """``first_step``: start with a step that is smaller than the planned one."""
         if n_steps < 1:
             raise ValueError("a load path needs at least one step")
         self._plan = [float(i) / float(n_steps) for i in range(1, n_steps + 1)]
         self._max_step = self._plan[0]
         self._min_step = self._max_step / 2.0**max_halvings
-        self._step = self._max_step
+        self._step = (
+            self._max_step
+            if first_step is None
+            else min(max(first_step, self._min_step), self._max_step)
+        )
         self.reached = 0.0
         self.retrying = False
 
