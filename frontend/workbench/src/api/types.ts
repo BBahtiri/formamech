@@ -1051,6 +1051,8 @@ export interface ProvNode {
   atLocation?: string[];
   used?: string[];
   wasGeneratedBy?: string;
+  /** Later runs that wrote the same bytes again, oldest first. Absent when there are none. */
+  writtenAgainBy?: string[];
   wasRevisionOf?: string;
   wasAssociatedWith?: string;
   endedAtTime?: string;
@@ -1066,6 +1068,10 @@ export interface ProvNode {
   /** False when the capability does not declare which files it reads; absent on older entries. */
   "fm:inputsDeclared"?: boolean;
   "fm:verdict"?: string;
+  /** What a sign-off names: the project path it was given for, or any other name. */
+  "fm:subject"?: string;
+  /** The ledger a sign-off is recorded in. */
+  "fm:ledger"?: string;
   "fm:role"?: string;
   "fm:trustReceiptSha256"?: string;
 }

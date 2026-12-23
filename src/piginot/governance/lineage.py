@@ -26,7 +26,10 @@ Two ledgers record what happened in a project:
 Entries written before file hashes were recorded name their files by path only;
 they appear as ``unhashed`` and are never matched to a version by guess. Bytes a
 run read before any run wrote them came from outside the recorded runs: a later
-run that writes the same bytes again is not named as their origin.
+run that writes the same bytes again is not named as their origin. A version has
+one origin, the first run that wrote it; later runs that arrived at the same bytes
+are listed as ``writtenAgainBy``, so a reader can tell that a result made anew from
+the files of today is the same one.
 """
 
 from __future__ import annotations
@@ -63,6 +66,11 @@ LINEAGE_JSONLD_CONTEXT: Final[Mapping[str, Any]] = {
     },
     "wasRevisionOf": {"@id": "prov:wasRevisionOf", "@type": "@id"},
     "wasAssociatedWith": {"@id": "prov:wasAssociatedWith", "@type": "@id"},
+    "writtenAgainBy": {
+        "@id": f"{LINEAGE_VOCAB}writtenAgainBy",
+        "@type": "@id",
+        "@container": "@set",
+    },
 }
 
 #: Serving and sign-off ledgers looked for at the project root.
@@ -327,6 +335,12 @@ def build_lineage(
                 graph[eid]["wasGeneratedBy"] = run_id
                 if input_ids:
                     graph[eid]["wasDerivedFrom"] = list(input_ids)
+            elif (
+                eid is not None
+                and eid not in input_ids
+                and graph[eid].get("wasGeneratedBy", run_id) != run_id
+            ):
+                graph[eid].setdefault("writtenAgainBy", []).append(run_id)
             if v is not None and v.made_by is None and not v.used_by:
                 v.made_by = ref
                 v.inputs = [i for i in inputs if i["sha256"] != v.sha256]

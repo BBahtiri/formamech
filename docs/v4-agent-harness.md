@@ -74,9 +74,10 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   W3C PROV-O graph in JSON-LD (`lineage/prov.jsonld`): runs and serving events are
   `prov:Activity`, file versions are `prov:Entity` named `urn:sha256:<hash>` with
   `wasGeneratedBy`, `used`, `wasDerivedFrom` and `wasRevisionOf`, and a sign-off
-  uses the file version it approves. Its own terms sit under
-  `https://formamech.dev/schemas/`, the domain the Credibility Passport and the PLM
-  dossier (`piginot.governance`) use too. For each
+  uses the file version it approves. The origin of a version is the first run that
+  wrote it; later runs that arrived at the same bytes are its `writtenAgainBy`. Its
+  own terms sit under `https://formamech.dev/schemas/`, the domain the Credibility
+  Passport and the PLM dossier (`piginot.governance`) use too. For each
   file it says whether the file on disk is the version the ledger last recorded,
   an older one, or one no run wrote. It shows which bytes a run, receipt or
   sign-off refers to, not that they are right.

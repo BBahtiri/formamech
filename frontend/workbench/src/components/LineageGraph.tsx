@@ -269,8 +269,8 @@ function Findings({ focus, ix, direction, goto }: { focus: FileNode; ix: Lineage
   const origin = originOf(ix, focus.id);
   const uses = usesOf(ix, focus);
   const back = direction !== "used_in";
-  const allHere =
-    origin.files.length > 0 && origin.files.every((n) => n.disk === "on_disk" || origin.updated.includes(n));
+  const sameResult = [...origin.updated, ...origin.repeated];
+  const allHere = origin.files.length > 0 && origin.files.every((n) => n.disk === "on_disk" || sameResult.includes(n));
   const row = (tone: Tone, badge: string, text: string, nodes: readonly GraphNode[] = []) => (
     <li key={badge} className="row" style={{ gap: 8 }}>
       <StatusBadge tone={tone}>{badge}</StatusBadge>
@@ -311,13 +311,17 @@ function Findings({ focus, ix, direction, goto }: { focus: FileNode; ix: Lineage
                 origin.outdated,
               )
             : allHere
-              ? origin.updated.length === 0
+              ? sameResult.length === 0
                 ? row("ok", "inputs unchanged", "Every recorded file it was made from is still the copy in the project.")
                 : row(
                     "ok",
                     "inputs unchanged",
-                    "Every recorded file it was made from is still the copy in the project, or was updated by a step on the way:",
-                    origin.updated,
+                    origin.repeated.length === 0
+                      ? "Every recorded file it was made from is still the copy in the project, or was updated by a step on the way:"
+                      : origin.updated.length === 0
+                        ? "Every recorded file it was made from is still the copy in the project, or belongs to a step that ran again since with the same result:"
+                        : "Every recorded file it was made from is still the copy in the project, was updated by a step on the way, or belongs to a step that ran again since with the same result:",
+                    sameResult,
                   )
               : null}
         {back && origin.openEnded.length > 0

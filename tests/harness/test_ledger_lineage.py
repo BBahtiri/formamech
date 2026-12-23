@@ -109,8 +109,15 @@ def test_the_jsonld_uses_prov_and_the_formamech_domain() -> None:
     ctx = LINEAGE_JSONLD_CONTEXT
     assert ctx["prov"] == "http://www.w3.org/ns/prov#"
     assert str(ctx["fm"]).startswith(FORMAMECH_LD_DOMAIN)
-    for term in ("used", "wasGeneratedBy", "wasDerivedFrom", "wasRevisionOf"):
+    for term in (
+        "used",
+        "wasGeneratedBy",
+        "wasDerivedFrom",
+        "wasRevisionOf",
+        "writtenAgainBy",
+    ):
         assert ctx[term]["@type"] == "@id"
+    assert str(ctx["writtenAgainBy"]["@id"]).startswith(FORMAMECH_LD_DOMAIN)
 
 
 def test_a_file_edited_outside_a_run_is_flagged(tmp_path: Path) -> None:
@@ -219,6 +226,31 @@ def test_inputs_come_from_the_run_named_as_the_origin(tmp_path: Path) -> None:
     ]
     assert node["wasGeneratedBy"] == f"urn:formamech:run:{'1' * 64}"
     assert "wasDerivedFrom" not in node
+    # The second run is not the origin, but it did arrive at the same bytes from b.
+    assert node["writtenAgainBy"] == [f"urn:formamech:run:{'2' * 64}"]
+
+
+def test_only_a_run_that_made_the_bytes_anew_is_listed_as_writing_them_again(
+    tmp_path: Path,
+) -> None:
+    """Not a run that read the same bytes, nor one that wrote bytes from outside."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "outside.json").write_text("o", encoding="utf-8")
+    (ws / "made.json").write_text("m", encoding="utf-8")
+    outside = file_hashes.hash_project_paths(ws, [("outside.json", None)])
+    made = file_hashes.hash_project_paths(ws, [("made.json", None)])
+    doc = build_lineage(
+        ws,
+        [
+            _entry(1, "x.make", used_files=outside, generated_files=[*made, *made]),
+            _entry(2, "x.touch", used_files=made, generated_files=made),
+            _entry(3, "x.rewrite", generated_files=outside),
+        ],
+    )
+    nodes = [n for n in doc["jsonld"]["@graph"] if n["@type"] == "prov:Entity"]
+    assert len(nodes) == 2
+    assert not any("writtenAgainBy" in n for n in nodes)
 
 
 def test_a_run_says_whether_its_inputs_were_declared(

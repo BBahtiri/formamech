@@ -8,13 +8,16 @@ import numpy as np
 import pytest
 
 from piginot.contracts import CanonicalQuantity, MaterialSpec, Unit
+from piginot.fem.backend_3d import DirichletBC3D
 from piginot.fem.ipc_contact_3d import (
     IpcContact3DConfig,
     SurfaceContactTopology3D,
     _broadphase_candidates,
+    _elastic_energy_rounding,
     assemble_ipc_contact_3d,
     compute_ccd_max_step,
     extract_surface_contact_topology,
+    solve_ipc_deformable_contact_3d,
 )
 from piginot.fem.ipc_hertz_check import (
     HERTZ_CHECK_SCHEMA,
@@ -26,12 +29,12 @@ from piginot.geometry import CanonicalMesh3D, make_brick_tet4_mesh
 from piginot.geometry.assembly_3d import AssemblyMesh3D, merge_3d_parts
 
 
-def _mat() -> MaterialSpec:
+def _mat(elastic_modulus_mpa: float = 10.0) -> MaterialSpec:
     return MaterialSpec(
         name="ipc-bp",
         model="compressible_neo_hookean",
         properties={
-            "elastic_modulus": CanonicalQuantity(10.0, Unit.MPA),
+            "elastic_modulus": CanonicalQuantity(elastic_modulus_mpa, Unit.MPA),
             "poisson_ratio": CanonicalQuantity(0.3, Unit.ONE),
         },
     )
@@ -95,6 +98,76 @@ def test_ccd_stops_a_block_before_it_passes_through_a_large_triangle() -> None:
         x, du, topo, d_hat_mm=0.03, enable_self_contact=False, enable_edge_edge=True
     )
     assert 0.0 < alpha < 0.2 / 0.6
+
+
+@pytest.mark.parametrize(
+    ("modulus_mpa", "size_mm", "barrier_stiffness", "push_mm"),
+    [
+        (1.0e3, 60.0, 1.0e3, 0.045),
+        (1.0e3, 60.0, 1.0e4, 0.045),
+        (1.0e4, 20.0, 1.0e5, 0.03),
+        (1.0e4, 60.0, 1.0e3, 0.06),
+        (1.0e4, 60.0, 1.0e4, 0.045),
+        (1.0e4, 60.0, 1.0e5, 0.045),
+    ],
+)
+def test_rounding_of_the_energy_does_not_stop_a_stiff_contact(
+    modulus_mpa: float, size_mm: float, barrier_stiffness: float, push_mm: float
+) -> None:
+    # In stiff blocks the last Newton steps change the energy by less than its rounding
+    # error. They were refused, and the solve ended just above its tolerance. Which of
+    # these cases stopped depends on the machine.
+    s = size_mm
+    low = make_brick_tet4_mesh(s, s, s / 2, 3, 3, 2)
+    up = _shift(
+        make_brick_tet4_mesh(s / 2, s / 2, s / 2, 2, 2, 2),
+        s / 4 + 0.3,
+        s / 4 + 0.2,
+        s / 2 + 0.02,
+    )
+    mat = _mat(modulus_mpa)
+    asm = merge_3d_parts([("low", low, mat), ("up", up, mat)])
+    fixed = ("x", "y", "z")
+    cfg = IpcContact3DConfig(
+        d_hat_mm=0.01,
+        barrier_stiffness=barrier_stiffness,
+        enable_self_contact=False,
+        enable_edge_edge=False,
+        load_steps=2,
+        max_newton_iterations=60,
+        residual_tol=1.0e-6,
+    )
+    res = solve_ipc_deformable_contact_3d(
+        asm,
+        dirichlet_bcs=(
+            DirichletBC3D("base", ("low:z_min",), fixed, (0.0, 0.0, 0.0)),
+            DirichletBC3D("push", ("up:z_max",), fixed, (0.0, 0.0, -push_mm)),
+        ),
+        config=cfg,
+    )
+    assert res.converged, res.reason
+    # Solved to the tolerance itself: a step is still taken only if the residual falls.
+    assert res.convergence is not None
+    # The report gives each residual over its tolerance.
+    assert all(
+        r <= 1.0 for r in res.convergence.document()["increments"]["final_residual"]
+    )
+
+
+def test_energy_rounding_grows_with_stiffness_and_volume() -> None:
+    small = np.full(4, 0.25)
+    base = _elastic_energy_rounding([(small, _mat(10.0))])
+    # Largest entry of the tangent at rest: E (1 - nu) / ((1 + nu) (1 - 2 nu)).
+    stiffness = 10.0 * 0.7 / (1.3 * 0.4)
+    assert base == pytest.approx(np.finfo(np.float64).eps * stiffness, rel=1e-12)
+    assert _elastic_energy_rounding([(small, _mat(1000.0))]) == pytest.approx(
+        100 * base
+    )
+    assert _elastic_energy_rounding([(8 * small, _mat(10.0))]) == pytest.approx(
+        8 * base
+    )
+    both = _elastic_energy_rounding([(small, _mat(10.0)), (small, _mat(1000.0))])
+    assert both == pytest.approx(101 * base)
 
 
 def test_hertz_force_formula() -> None:
