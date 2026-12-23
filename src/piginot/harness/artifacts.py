@@ -75,6 +75,7 @@ class ArtifactKind(StrEnum):
     SOLE_PAD = "sole_pad"
     ROBOT_RUN = "robot_run"
     ROBOT_GUARD = "robot_guard"
+    HUMANOID_CONTROLLER = "humanoid_controller"
     WARM_UP_LOG = "warm_up_log"
     MOTOR_VALUES = "motor_values"
     CONTACT_CHECK = "contact_check"
@@ -288,6 +289,12 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ),
     ArtifactKind.ROBOT_GUARD: KindInfo(
         "tested safety filter", None, beside_robot=".guard.json", follows_robot=True
+    ),
+    ArtifactKind.HUMANOID_CONTROLLER: KindInfo(
+        "tested stand or walk",
+        None,
+        beside_robot=".controller.json",
+        follows_robot=True,
     ),
     ArtifactKind.WARM_UP_LOG: KindInfo(
         "warm-up log",
@@ -916,7 +923,7 @@ ROBOT_ARTIFACT_IO: Final[
     ),
     "control.humanoid_stand": (
         needs(_ROBOT, ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles"))),
-        produces(K.ROBOT_RUN),
+        produces(K.ROBOT_RUN, K.HUMANOID_CONTROLLER),
     ),
     "control.humanoid_walk": (
         needs(
@@ -933,7 +940,7 @@ ROBOT_ARTIFACT_IO: Final[
                 find=_mounted_part(K.DESIGN_BRIEF),
             ),
         ),
-        produces(K.ROBOT_RUN),
+        produces(K.ROBOT_RUN, K.HUMANOID_CONTROLLER),
     ),
     # The motors
     "robotics.motor_heat": (
@@ -1023,6 +1030,10 @@ ROBOT_ARTIFACT_IO: Final[
                 when=lambda a: a.get("tested_filter", True) is not False,
             ),
         ),
+        produces(),
+    ),
+    "export.humanoid_controller_c99": (
+        needs(_ROBOT, K.HUMANOID_CONTROLLER),
         produces(),
     ),
     # Logs and built-in plants that need no robot

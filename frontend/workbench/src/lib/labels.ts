@@ -48,6 +48,7 @@ const OTHER_TITLES: Record<string, string> = {
   "design.rank_candidates_3d": "Rank design candidates",
   "export.c99_edge_runtime": "Put the surrogate on a controller (C99)",
   "export.fmu": "Export the surrogate as FMU",
+  "export.humanoid_controller_c99": "Get the humanoid's controller as C code",
   "export.mujoco_compliance": "Export for MuJoCo",
   "export.robot_model": "Export your robot to URDF, MJCF and USD",
   "export.ros2_robot_safety_package": "Generate a ROS 2 safety node",
