@@ -13,16 +13,22 @@ export function CurveChart({
   xLabel,
   yLabel,
   label,
+  points = [],
+  levels = [],
 }: {
   x: number[];
   y: number[];
   xLabel: string;
   yLabel: string;
   label: string;
+  /** Places on the curve worth a name, e.g. the load at which a part gives way. */
+  points?: { x: number; y: number; label: string }[];
+  /** Values to read the curve against, drawn as dashed lines. */
+  levels?: { y: number; label: string }[];
 }) {
   if (x.length < 2 || x.length !== y.length) return null;
   const [xMin, xMax] = extent(x);
-  const [yLo, yHi] = extent(y);
+  const [yLo, yHi] = extent([...y, ...levels.map((l) => l.y), ...points.map((q) => q.y)]);
   const yMin = Math.min(0, yLo);
   const yMax = Math.max(0, yHi);
   const pad = (yMax - yMin) * 0.08 || 1;
@@ -62,7 +68,28 @@ export function CurveChart({
         >
           {yLabel}
         </text>
+        {levels.map((l) => (
+          <g key={l.label}>
+            <line x1={M.l} x2={W - M.r} y1={sy(l.y)} y2={sy(l.y)} stroke="var(--ink-subtle)" strokeDasharray="6 4" />
+            <text x={M.l + 6} y={sy(l.y) - 6} fontSize="12" fill="var(--ink-muted)">
+              {l.label}
+            </text>
+          </g>
+        ))}
         <path d={linePath(x, y, sx, sy)} fill="none" stroke="var(--chart-1, #7170ff)" strokeWidth={2} />
+        {points.map((q) => {
+          const right = sx(q.x) > W / 2;
+          // Under the point when a level and its name are just above it.
+          const under = levels.some((l) => sy(q.y) - sy(l.y) > -4 && sy(q.y) - sy(l.y) < 26);
+          return (
+            <g key={q.label}>
+              <circle cx={sx(q.x)} cy={sy(q.y)} r={4} fill="var(--chart-1, #7170ff)" stroke="var(--surface-1)" strokeWidth={2} />
+              <text x={sx(q.x) + (right ? -8 : 8)} y={sy(q.y) + (under ? 18 : -8)} textAnchor={right ? "end" : "start"} fontSize="12" fill="var(--ink)">
+                {q.label}
+              </text>
+            </g>
+          );
+        })}
       </svg>
       <ChartData caption={label} columns={[xLabel, yLabel]} rows={x.map((xv, i) => [xv, y[i] as number])} />
     </figure>

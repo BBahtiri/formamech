@@ -1,15 +1,13 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Suspense, lazy, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
-import type { FaceSensitivityRow, FieldSet, PartCheckDoc, PartCheckScenario, PartVerdict, PreviewMesh } from "../api/types";
-import { Bar, Button, Card, EpistemicBanner, ReceiptChip, Spinner, Stat, StatusBadge, type Tone } from "../kit";
-import { inWorkspace } from "../lib/faceRoles";
+import type { FaceSensitivityRow, PartCheckDoc, PartCheckScenario, PartVerdict } from "../api/types";
+import { Bar, Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
 import { traceHref } from "../lib/lineage";
 import { formatNumber } from "../lib/run";
+import { PartFields } from "./PartFields";
 import { downloadJson } from "./ReceiptVerify";
-
-const Viewer3D = lazy(() => import("./Viewer3D"));
 
 export const VERDICT_LABEL: Record<PartVerdict, string> = {
   PASS: "passes",
@@ -125,29 +123,6 @@ function PassportVerify({ path }: { path: string }) {
       ) : null}
       {error ? <span className="muted">{error}</span> : null}
     </span>
-  );
-}
-
-function Fields({ doc }: { doc: PartCheckDoc }) {
-  const ws = doc.workspace_dir;
-  const preview = useQuery({
-    queryKey: ["preview-mesh", ws],
-    queryFn: () => api.artifactJson<PreviewMesh>(inWorkspace(ws ?? ".", "geometry_3d/preview_3d.json")),
-    enabled: ws !== undefined && doc.fields_npz !== undefined,
-  });
-  const fields = useQuery<FieldSet>({
-    queryKey: ["fields", doc.fields_npz],
-    queryFn: () => api.fields(doc.fields_npz as string),
-    enabled: doc.fields_npz !== undefined,
-    retry: false,
-  });
-  if (!doc.fields_npz) return null;
-  if (preview.isLoading || fields.isLoading) return <Spinner />;
-  if (!preview.data || !fields.data) return null;
-  return (
-    <Suspense fallback={<Spinner />}>
-      <Viewer3D mesh={preview.data} fieldSet={fields.data} height={380} />
-    </Suspense>
   );
 }
 
@@ -290,7 +265,9 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
           </p>
         ) : null}
         <Sensitivities doc={doc} />
-        <Fields doc={doc} />
+        {doc.workspace_dir !== undefined && doc.fields_npz !== undefined ? (
+        <PartFields workspace={doc.workspace_dir} file={doc.fields_npz} />
+      ) : null}
 
         <div className="row">
           {doc.passport_path ? <PassportVerify path={doc.passport_path} /> : null}

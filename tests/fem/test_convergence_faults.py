@@ -131,9 +131,15 @@ CLAMP = DirichletBC3D("clamp", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0))
 
 
 def _squeeze(fault: Fault) -> DirichletBC3D:
-    """Push the free end in; by more than the bar is long, no element survives it."""
+    """Push the free end in; by more than the bar is long, no element survives it.
+
+    The end is held sideways: a bar that is free to turn evades the load instead.
+    """
     return DirichletBC3D(
-        "push", ("x_max",), ("x",), (-9.0 if fault.overload else -0.4,)
+        "push",
+        ("x_max",),
+        ("x", "y", "z"),
+        (-9.0 if fault.overload else -0.4, 0.0, 0.0),
     )
 
 
@@ -477,10 +483,15 @@ NEVER_DIVERGES = {"self_heating", "phase_field"}
 
 # Its load history starts with a step at rest, which is solved and handed back.
 SOLVES_A_FIRST_STEP = {"visco"}
+# These go on in smaller steps up to the load that no step size gets past, and hand
+# back the last state they solved.
+STEPS_BACK = {"torch", "snap"}
 
 
-def _expected(solver: str, status: SolveStatus, code: str) -> tuple[SolveStatus, str]:
-    if solver in SOLVES_A_FIRST_STEP:
+def _expected(
+    solver: str, status: SolveStatus, code: str, solved_in_part: set[str]
+) -> tuple[SolveStatus, str]:
+    if solver in solved_in_part:
         return SolveStatus.PARTIAL_LOAD_PATH, "LOAD_PATH_INCOMPLETE"
     return status, code
 
@@ -514,7 +525,10 @@ def test_running_out_of_iterations_is_reported(solver: str) -> None:
     assert not report.converged
     assert report.stopped_by is StopCause.MAX_ITER, report.reason
     assert (report.status, report.error_code) == _expected(
-        solver, SolveStatus.STALLED_MAX_ITER, "NONLINEAR_MAX_ITER"
+        solver,
+        SolveStatus.STALLED_MAX_ITER,
+        "NONLINEAR_MAX_ITER",
+        SOLVES_A_FIRST_STEP,
     )
     assert report.reason not in ("", "converged")
 
@@ -525,7 +539,10 @@ def test_breaking_down_is_reported(solver: str) -> None:
     assert not report.converged
     assert report.stopped_by is StopCause.DIVERGED, report.reason
     assert (report.status, report.error_code) == _expected(
-        solver, SolveStatus.DIVERGED, "NONLINEAR_DIVERGED"
+        solver,
+        SolveStatus.DIVERGED,
+        "NONLINEAR_DIVERGED",
+        SOLVES_A_FIRST_STEP | STEPS_BACK,
     )
     assert report.reason not in ("", "converged")
 

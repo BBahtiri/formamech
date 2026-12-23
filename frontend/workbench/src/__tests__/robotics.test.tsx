@@ -5,7 +5,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SafetyExplorer, safetyArguments } from "../components/SafetyExplorer";
 import { SOFT_ROBOT_PHYSICS, SoftRobotCards } from "../components/SoftRobotCards";
-import { AnalysisPage, SolveSummary } from "../pages/AnalysisPage";
+import { SolveSummary } from "../components/AnalysisResult";
+import { AnalysisPage } from "../pages/AnalysisPage";
 import { type ClosedLoop, parseNumber, summarize, timeAxis } from "../lib/robotics";
 import type { CapabilityDoc, Envelope } from "../api/types";
 

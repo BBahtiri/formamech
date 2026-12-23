@@ -142,6 +142,8 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
 * **Buckling & Post-Buckling (`piginot.fem.buckling_3d`):** Linearized 3D
   eigen-buckling `(K_0 + lambda K_G) phi = 0` and Crisfield spherical arc-length
   (Riks) continuation tracking snap-through past limit points (`RIKS_SOLVER_MACHINE`).
+  On your own part: `fem.solve_post_buckling_3d`
+  ([Buckling and snap-through](buckling-and-snap-through.md)).
 * **Transient Dynamics (`piginot.fem.dynamics_3d`):** Implicit Newmark-beta,
   HHT-alpha with Rayleigh damping, and Explicit central-difference with automatic
   fail-closed `CflStabilityError` guards.

@@ -40,7 +40,11 @@ from piginot.fem.backend_3d import (
     assemble_surface_tractions_3d,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.fem.modal_3d import assemble_3d_mass_matrix
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.physics import consistent_tangent, energy_density, first_piola
@@ -191,6 +195,7 @@ def solve_3d_nonlinear_dynamics(
                 constrained[dof] = True
                 u_fixed[dof] = float(val)
     free = np.nonzero(~constrained)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free)
 
     def _assemble_internal(
         u_vec: FloatArray,
@@ -251,7 +256,11 @@ def solve_3d_nonlinear_dynamics(
     a_n: FloatArray = np.zeros(n_dofs, dtype=np.float64)
     rhs_a0 = (f_ext_n - (c_mat @ v_n) - f_int_n)[free]
     a_free0, rep0 = solve_linear_system(
-        m_mat[free][:, free], rhs_a0, config=lin_cfg, is_symmetric=True
+        m_mat[free][:, free],
+        rhs_a0,
+        config=lin_cfg,
+        is_symmetric=True,
+        unknowns=unknowns,
     )
     # Without the starting acceleration, or from a folded mesh, every later step would
     # integrate from a state that is not the one asked for.
@@ -355,7 +364,11 @@ def solve_3d_nonlinear_dynamics(
                 a0 * m_mat + (1.0 + alpha_f) * a1 * c_mat + (1.0 + alpha_f) * k_int
             ).tocsr()
             du_free, rep = solve_linear_system(
-                k_eff[free][:, free], -res_free, config=lin_cfg, is_symmetric=True
+                k_eff[free][:, free],
+                -res_free,
+                config=lin_cfg,
+                is_symmetric=True,
+                unknowns=unknowns,
             )
             if not rep.converged:
                 failure = f"linear solve failed ({rep.reason})"

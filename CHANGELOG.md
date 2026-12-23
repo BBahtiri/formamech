@@ -6,6 +6,27 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (large parts, and parts that buckle)
+
+- **`fem.solve_post_buckling_3d`: at which load does your part buckle or snap through?** It takes the mesh, supports, loads and material of the design brief, follows the part up to the load it cannot be pushed past and beyond it, and compares that load with linear buckling and the stress there with the allowable. It saves the load curve and the shape at the limit load and at the end ([Buckling and snap-through](docs/buckling-and-snap-through.md)).
+- **Workbench.** *Analysis > Buckling and snap-through* shows the load at which the part gives way, the load curve with your load on it, and the part at true scale. The 3D viewer now names the factor by which it exaggerates the displacement, has a true-scale switch, and keeps the camera when another field is chosen. A job opened later shows the same result view as right after its run.
+- **`export.vtu_or_glb_3d` and `export.usd_3d` take `fields_npz`,** so any saved state of the part goes to ParaView, glTF or Omniverse. A file from another mesh is refused.
+- **`gmres-amg`,** multigrid for systems that are not symmetric, and `FactoredTangent`, one tangent for several right-hand sides.
+- **Benchmarks.** Exact patch tests at large strain, and Cook's membrane: 23.9 mm at small load as published, and within 0.2 % of the 2D plane-stress solver when its tip moves by 18 mm. `scripts/benchmark_million_dof_3d.py` solves 1.03 million unknowns in 3 minutes and 5.2 GB on 4 cores.
+
+### Changed (large parts, and parts that buckle)
+
+- **The static 3D solve takes smaller load steps by itself** where one fails, and grows them again. If it still cannot carry the whole load it returns the last solved state with `LOAD_PATH_INCOMPLETE`, where it used to return zeros, and saves its fields as `stopped_fields_npz`, apart from the normal result.
+- **Multigrid now knows which way every node can move.** Its number of iterations no longer grows with the mesh, also with sliding supports. All 3D displacement solvers use it beyond 15,000 unknowns.
+- **3D assembly is faster and needs less memory.** The tangent is built in 3x3 blocks on a pattern that is worked out once per mesh.
+- **Arc length works on parts of your size.** Its tangent is sparse; it was a dense matrix before.
+- CI installs the `scale` extra, so the multigrid tests run there.
+
+### Fixed (large parts, and parts that buckle)
+
+- **Thin steel parts stopped just above the tolerance** although they were solved as well as double precision allows. A residual that no longer falls and is at its rounding level now counts as converged.
+- **A Young's modulus above 10,000 MPa was refused as an argument** of `fem.solve_3d_solid`; the limit is now 1,000,000 MPa, as in the design brief.
+
 ### Added (did the solve converge?)
 
 - **Every nonlinear 3D solver says how it ended.** New contract `piginot.contracts.ConvergenceReport`: solved or not, what stopped it, the part of the load up to which every step was solved, and the residual at every iteration over its tolerance. 18 solvers carry it on their result, and tests drive each of them out of iterations and into divergence ([Did the solve converge?](docs/convergence.md)).

@@ -39,6 +39,10 @@ from piginot.fem.backend_3d import (
     face_node_indices_3d,
 )
 from piginot.fem.modal_3d import assemble_3d_mass_matrix
+from piginot.fem.tangent_assembly_3d import (
+    TangentPattern3D,
+    assemble_hyperelastic_3d,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D
 
 FloatArray = NDArray[np.float64]
@@ -209,10 +213,11 @@ def solve_3d_transient_dynamics(
     n_dofs = 3 * n_nodes
 
     helper = TorchFemBackend3D()
-    cells, d_phys, w_vol, _, rows, cols = helper._precompute_geometry(mesh)
+    cells, d_phys, w_vol, _ = helper._element_geometry(mesh)
     u_zero = np.zeros(n_dofs, dtype=np.float64)
-    _, k_mat, _, _, _, _ = helper._assemble(
-        u_zero, cells, d_phys, w_vol, rows, cols, material, n_dofs
+    pattern = TangentPattern3D.from_cells(cells, n_nodes)
+    _, k_mat, _, _, _, _ = assemble_hyperelastic_3d(
+        u_zero, cells, d_phys, w_vol, pattern, material
     )
     k_sym = (0.5 * (k_mat + k_mat.T)).tocsr()
     use_lumped = cfg.lumped_mass or (cfg.scheme is DynamicsScheme.EXPLICIT_CENTRAL_DIFF)

@@ -34,6 +34,14 @@ _BASE_FIXED_ARGUMENTS: tuple[str, ...] = (
     "traction_x_mpa",
 )
 _MAX_EXTRA_DESIGNS = 16
+# Input schema of the exports that can write another result than the latest one.
+_FIELDS_NPZ: Final[Mapping[str, Any]] = {
+    "type": "string",
+    "description": (
+        "Another result file of the same part to export instead of its latest stress "
+        "analysis, such as results_3d/post_buckling_limit.npz in its workspace."
+    ),
+}
 # Share of the per-call wall-time limit 3D training may use before it stops and
 # keeps its progress (the share the red-team search and elastomer design use).
 _TRAIN_TIME_SHARE: Final = 0.85
@@ -750,7 +758,11 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
     )
 
     def _load_3d_result(ctx: HarnessContext, args: Mapping[str, Any]) -> Any:
-        """Mesh and latest solved nodal fields of the 3D study named by ``workspace_dir``."""
+        """Mesh and nodal fields of the 3D study named by ``workspace_dir``.
+
+        The fields are the latest solved ones unless ``fields_npz`` names another result
+        of the same part, such as its shape after buckling.
+        """
         from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
         ws_path = ctx.resolve_path(
@@ -764,13 +776,25 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         mesh = ws.load_mesh()
         if mesh is None:
             raise FileNotFoundError(f"no 3D mesh in workspace {ws_path}")
-        npz = ws.results_dir / "latest_fem_3d.npz"
+        named = args.get("fields_npz")
+        npz = (
+            ctx.resolve_path(str(named))
+            if named
+            else ws.results_dir / "latest_fem_3d.npz"
+        )
+        if named and not npz.is_file():
+            raise FileNotFoundError(f"no result file {named}")
         disp = None
         vm = None
         if npz.is_file():
-            data = np.load(npz)
-            disp = np.asarray(data["nodal_displacement"], dtype=np.float64)
-            vm = np.asarray(data["nodal_von_mises_mpa"], dtype=np.float64)
+            with np.load(npz, allow_pickle=False) as data:
+                disp = np.asarray(data["nodal_displacement"], dtype=np.float64)
+                vm = np.asarray(data["nodal_von_mises_mpa"], dtype=np.float64)
+            if disp.shape != (len(mesh.nodes), 3) or vm.shape != (len(mesh.nodes),):
+                raise ValueError(
+                    f"{npz.name} belongs to another mesh: it has {len(disp)} nodes, the "
+                    f"part has {len(mesh.nodes)}"
+                )
         return ws, mesh, npz, disp, vm
 
     def _export_3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -810,6 +834,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 "required": ["output_path"],
                 "properties": {
                     "workspace_dir": {"type": "string"},
+                    "fields_npz": _FIELDS_NPZ,
                     "output_path": {"type": "string"},
                     "format": {
                         "type": "string",
@@ -886,6 +911,7 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
                 "required": ["output_path"],
                 "properties": {
                     "workspace_dir": {"type": "string"},
+                    "fields_npz": _FIELDS_NPZ,
                     "output_path": {"type": "string", "pattern": r"\.usda$"},
                     "displacement_scale": {
                         "type": "number",

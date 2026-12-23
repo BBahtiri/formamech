@@ -52,7 +52,11 @@ from piginot.fem.follower_3d import (
     FollowerPressureBC3D,
     assemble_follower_pressure_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.physics import consistent_tangent, energy_density, first_piola
 
@@ -227,6 +231,7 @@ def solve_3d_visco_hysteresis(
                 constrained[dof] = True
                 u_fixed[dof] = float(val)
     free = np.nonzero(~constrained)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free)
 
     # Exact discrete exponential Prony factors
     dt = float(cfg.dt_s)
@@ -428,7 +433,11 @@ def solve_3d_visco_hysteresis(
                 break
 
             du_free, rep = solve_linear_system(
-                k_tan[free][:, free], -res_free, config=lin_cfg, is_symmetric=is_sym
+                k_tan[free][:, free],
+                -res_free,
+                config=lin_cfg,
+                is_symmetric=is_sym,
+                unknowns=unknowns,
             )
             if not rep.converged:
                 failure = f"linear solve failed ({rep.reason})"

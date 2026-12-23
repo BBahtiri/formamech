@@ -56,10 +56,32 @@ the arm's backbone), `ok` is false with the same codes.
 
 These capabilities report it: `fem.solve_3d_solid`, `fem.solve_snap_3d`,
 `fem.solve_follower_pressure_3d`, `fem.solve_tendon_continuum_3d`, `fem.solve_visco_hysteresis_3d`,
-`fem.solve_sdf_contact_3d`, `multiphysics.solve_stateful_j2_3d`,
+`fem.solve_sdf_contact_3d`, `fem.solve_post_buckling_3d`, `multiphysics.solve_stateful_j2_3d`,
 `multiphysics.solve_thermo_mechanical_3d`, `multiphysics.solve_electro_thermal_3d`,
 `multiphysics.solve_cyclic_self_heating_3d` and `multiphysics.solve_phase_field_fracture_3d`. In
 Python, each 3D solver's result has the same report as `result.convergence`.
+
+## What the static solver does on its own
+
+`fem.solve_3d_solid` halves a load step that fails, up to five times, and goes back to the full step
+once that works. If a step still fails, you get the last solved state: `last_converged_load_factor` says
+how much of the load it carries, and `stopped_fields_npz` holds its displacement and stress for the
+viewer. It is kept apart from the normal result, so no export or later step takes it for a solution.
+
+A part that gives way under its load is the usual reason. `fem.solve_post_buckling_3d` finds that load
+and goes past it ([Buckling and snap-through](buckling-and-snap-through.md)).
+
+**Thin and stiff parts.** The internal forces of a 0.2 mm steel sheet add up terms a billion times larger
+than their sum, so double precision leaves a residual that a fixed tolerance may never reach. Where the
+residual no longer falls and has reached that rounding level, the solve counts as converged. The level is
+estimated from the stiffness and the displacement of the part, and `residual_history` is divided by it.
+
+**Large meshes.** Beyond 15,000 unknowns the equations are solved with conjugate gradients and algebraic
+multigrid, or with GMRES where the system is unsymmetric or the part has passed its buckling load. This
+needs the `scale` extra (`pip install 'formamech[scale]'`, part of `all-mit`); without it an incomplete
+factorisation is used, which takes more time and memory. A cube with 1.03 million unknowns takes 3
+minutes and 5.2 GB on a computer with 4 cores (`scripts/benchmark_million_dof_3d.py`), with 13 to 15
+iterations per linear solve, as many as with an eighth of the elements.
 
 ## Trying again
 

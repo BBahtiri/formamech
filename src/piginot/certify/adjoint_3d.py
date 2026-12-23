@@ -36,7 +36,15 @@ from piginot.fem.backend_3d import (
     assemble_surface_tractions_3d,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
+from piginot.fem.tangent_assembly_3d import (
+    TangentPattern3D,
+    assemble_hyperelastic_3d,
+)
 from piginot.physics import consistent_tangent
 
 FloatArray = NDArray[np.float64]
@@ -353,10 +361,15 @@ def linearize_3d_state(
     free_dofs = np.nonzero(~constrained)[0].astype(np.int64)
 
     backend = TorchFemBackend3D()
-    cells, d_phys, w_vol, _, rows, cols = backend._precompute_geometry(mesh)
+    cells, d_phys, w_vol, _ = backend._element_geometry(mesh)
     f_ext = assemble_surface_tractions_3d(mesh, request.traction_bcs).reshape(n_dofs)
-    f_int, k_mat, p_np, f_np, energy, min_det = backend._assemble(
-        u_lifted, cells, d_phys, w_vol, rows, cols, request.material, n_dofs
+    f_int, k_mat, p_np, f_np, energy, min_det = assemble_hyperelastic_3d(
+        u_lifted,
+        cells,
+        d_phys,
+        w_vol,
+        TangentPattern3D.from_cells(cells, n_dofs // 3),
+        request.material,
     )
     return Linearized3DState(
         request=request,
@@ -478,8 +491,11 @@ def estimate_qoi_dwr_3d(
             )
 
     lin_cfg = request.linear_solver if linear_solver is None else linear_solver
+    unknowns = DisplacementUnknowns(
+        np.asarray(request.mesh.nodes, dtype=np.float64), state.free_dofs
+    )
     du_free, rep_du = solve_linear_system(
-        k_ff, -r_free, config=lin_cfg, is_symmetric=True
+        k_ff, -r_free, config=lin_cfg, is_symmetric=True, unknowns=unknowns
     )
     if not rep_du.converged or not np.all(np.isfinite(du_free)):
         return Dwr3DCertificationResult(
@@ -531,7 +547,11 @@ def estimate_qoi_dwr_3d(
         q_val = qoi.evaluate(state)
         g_q = qoi.free_gradient(state)
         z_free, rep_adj = solve_linear_system(
-            k_ff.T.tocsr(), g_q, config=lin_cfg, is_symmetric=True
+            k_ff.T.tocsr(),
+            g_q,
+            config=lin_cfg,
+            is_symmetric=True,
+            unknowns=unknowns,
         )
         if not rep_adj.converged or not np.all(np.isfinite(z_free)):
             any_failed = True

@@ -40,7 +40,11 @@ from piginot.fem.backend_3d import (
     compute_3d_element_hotspots,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.physics import consistent_tangent, energy_density, first_piola
 
@@ -619,6 +623,7 @@ def solve_3d_sdf_contact(
     for dof in target_dirichlet:
         constrained[dof] = True
     free_dofs = np.nonzero(~constrained)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free_dofs)
 
     contact_nids = face_node_indices_3d(mesh, indenter_eff.contact_face_tags)
     lambda_n: FloatArray = np.zeros(len(contact_nids), dtype=np.float64)
@@ -865,6 +870,7 @@ def solve_3d_sdf_contact(
                     -res_free,
                     config=lin_cfg,
                     is_symmetric=not has_friction,
+                    unknowns=unknowns,
                 )
                 if not lin_rep.converged:
                     stopped = (
@@ -950,6 +956,7 @@ def solve_3d_sdf_contact(
                             -res_free,
                             config=lin_cfg,
                             is_symmetric=True,
+                            unknowns=unknowns,
                         )
                         if rep_psd.converged and float(np.dot(res_free, du_psd)) < 0.0:
                             queue.append((du_psd, 1.0, 12))
@@ -967,6 +974,7 @@ def solve_3d_sdf_contact(
                                 -res_free,
                                 config=lin_cfg,
                                 is_symmetric=True,
+                                unknowns=unknowns,
                             )
                             if rep_lm.converged:
                                 queue.append((du_lm, 1.0, 12))

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, streamJob } from "../api/client";
+import { AnalysisResult } from "../components/AnalysisResult";
 import { Button, Card, EmptyState, Spinner } from "../kit";
 import { useJobRetry } from "../lib/retry";
 import { JobBadge } from "./Jobs";
@@ -56,7 +57,11 @@ export default function JobDetail() {
         </div>
         {job.error && !job.result ? <p className="muted">{job.error}</p> : null}
       </div>
-      {job.result ? <ResultView env={job.result} onRetry={retry} /> : null}
+      {job.result ? (
+        <ResultView env={job.result} onRetry={retry}>
+          {/^(fem|multiphysics)\./.test(job.capability) ? <AnalysisResult env={job.result} /> : null}
+        </ResultView>
+      ) : null}
       <Card>
         <div className="stack">
           <span className="eyebrow">Log</span>

@@ -32,6 +32,10 @@ from piginot.fem.backend_3d import (
     assemble_surface_tractions_3d,
     face_node_indices_3d,
 )
+from piginot.fem.tangent_assembly_3d import (
+    TangentPattern3D,
+    assemble_hyperelastic_3d,
+)
 from piginot.fem.thermo_mechanical_3d import tet_shape_values_ref
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.identify.contracts import ObservationError, SensorReading
@@ -148,24 +152,20 @@ class LinearPartModel:
         self.lame_lambda = e_mod * nu / ((1.0 + nu) * (1.0 - 2.0 * nu))
         self.lame_mu = e_mod / (2.0 * (1.0 + nu))
         backend = TorchFemBackend3D()
-        cells, d_phys, w_vol, cell_vols, rows, cols = backend._precompute_geometry(
-            self.mesh
-        )
+        cells, d_phys, w_vol, cell_vols = backend._element_geometry(self.mesh)
         self._cells = cells
         self._d_phys = d_phys
         self._w_vol = w_vol
         self._cell_vols = cell_vols
         self.n_nodes = len(self.mesh.nodes)
         self.n_dofs = 3 * self.n_nodes
-        _, k_mat, _, _, _, _ = backend._assemble(
+        _, k_mat, _, _, _, _ = assemble_hyperelastic_3d(
             np.zeros(self.n_dofs, dtype=np.float64),
             cells,
             d_phys,
             w_vol,
-            rows,
-            cols,
+            TangentPattern3D.from_cells(cells, self.n_nodes),
             neo_hookean_material_spec(e_mod, nu),
-            self.n_dofs,
         )
         k_sym = (0.5 * (k_mat + k_mat.T)).tocsr()
         constrained = np.zeros(self.n_dofs, dtype=bool)
