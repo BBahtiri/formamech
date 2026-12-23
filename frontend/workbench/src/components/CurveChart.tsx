@@ -15,6 +15,7 @@ export function CurveChart({
   label,
   points = [],
   levels = [],
+  dots = false,
 }: {
   x: number[];
   y: number[];
@@ -25,6 +26,8 @@ export function CurveChart({
   points?: { x: number; y: number; label: string }[];
   /** Values to read the curve against, drawn as dashed lines. */
   levels?: { y: number; label: string }[];
+  /** Mark every value, where each is a step that was solved. */
+  dots?: boolean;
 }) {
   if (x.length < 2 || x.length !== y.length) return null;
   const [xMin, xMax] = extent(x);
@@ -77,6 +80,7 @@ export function CurveChart({
           </g>
         ))}
         <path d={linePath(x, y, sx, sy)} fill="none" stroke="var(--chart-1, #7170ff)" strokeWidth={2} />
+        {dots ? x.map((v, i) => <circle key={i} cx={sx(v)} cy={sy(y[i] as number)} r={2.5} fill="var(--chart-1, #7170ff)" />) : null}
         {points.map((q) => {
           const right = sx(q.x) > W / 2;
           // Under the point when a level and its name are just above it.

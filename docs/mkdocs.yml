@@ -24,6 +24,7 @@ nav:
   - Limitations: limitations.md
   - Did the solve converge?: convergence.md
   - Bend, squeeze, dent or hit your own part: analyses-on-your-part.md
+  - At which load does your part break?: breaking-load.md
   - Buckling and snap-through: buckling-and-snap-through.md
   - Epistemic assurance, PI-CP & CLPM: epistemic-assurance.md
   - Deterministic certification (Tier 1.25): deterministic-certification.md

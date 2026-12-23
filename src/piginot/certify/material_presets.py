@@ -44,6 +44,38 @@ MATERIAL_PRESETS: Final[dict[str, dict[str, float | str]]] = {
         "density_g_per_cm3": 8.00,
         "allowable_von_mises_mpa": 170.0,
     },
+    # These two do not yield, they crack. Their allowable stress is the tensile strength.
+    "cast-iron-gjl-250": {
+        "name": "Grey cast iron GJL-250",
+        "youngs_modulus_mpa": 110_000.0,
+        "poisson_ratio": 0.26,
+        "density_g_per_cm3": 7.20,
+        "allowable_von_mises_mpa": 250.0,
+    },
+    "concrete-c30-37": {
+        "name": "Concrete C30/37 (without reinforcement)",
+        "youngs_modulus_mpa": 33_000.0,
+        "poisson_ratio": 0.20,
+        "density_g_per_cm3": 2.40,
+        "allowable_von_mises_mpa": 2.9,
+    },
+}
+
+# What the brittle presets resist a crack with. Grey iron: tensile strength of EN 1561, and
+# the lower end of the 15 to 20 MPa sqrt(m) that datasheets give for its toughness.
+# Concrete: mean tensile strength 0.3 fck^(2/3) and fracture energy 73 fcm^0.18 N/m of the
+# fib Model Code 2010, equations 5.1-3 and 5.1-9.
+FRACTURE_PRESETS: Final[dict[str, dict[str, float | str]]] = {
+    "cast-iron-gjl-250": {
+        "tensile_strength_mpa": 250.0,
+        "toughness_n_per_mm": 1.9,
+        "softening": "linear",
+    },
+    "concrete-c30-37": {
+        "tensile_strength_mpa": 2.9,
+        "toughness_n_per_mm": 0.14,
+        "softening": "concrete",
+    },
 }
 
 # Ultimate tensile strength (typical or specified minimum) and the alloy family of each preset,
@@ -56,4 +88,4 @@ FATIGUE_PRESETS: Final[dict[str, dict[str, float | str]]] = {
     "steel-316l": {"ultimate_tensile_mpa": 485.0, "family": "steel"},
 }
 
-__all__ = ("FATIGUE_PRESETS", "MATERIAL_PRESETS")
+__all__ = ("FATIGUE_PRESETS", "FRACTURE_PRESETS", "MATERIAL_PRESETS")

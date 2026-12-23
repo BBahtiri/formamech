@@ -55,6 +55,8 @@ _STEP_ARGUMENTS: Final = ("load_steps", "steps_per_cycle")
 # Lists that are the load path itself.
 _PATH_ARGUMENTS: Final = ("ux_sequence_mm", "load_history")
 _RESUME_ARGUMENT: Final = "resume_from"
+#: Name of the solver that raises the load until the part breaks.
+CRACK_PATH: Final = "crack-path"
 #: Result key of the file a stopped solve can be continued from.
 RESUME_STATE_KEY: Final = "resume_state"
 
@@ -74,11 +76,25 @@ def declares_nonlinear_solve(spec: CapabilitySpec) -> bool:
     return "convergence" in spec.output_schema.get("required", ())
 
 
+def _arguments(spec: CapabilitySpec, args: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The arguments that this call can have: those of a part or those of a test piece."""
+    from piginot.harness.domains.part_inputs import (
+        PART_ARGUMENTS_KEY,
+        TEST_PIECE_ARGUMENTS_KEY,
+    )
+
+    on_part = bool(args.get("workspace_dir"))
+    others = TEST_PIECE_ARGUMENTS_KEY if on_part else PART_ARGUMENTS_KEY
+    left_out = spec.input_schema.get(others, ())
+    properties = spec.input_schema.get("properties", {})
+    return {n: schema for n, schema in properties.items() if n not in left_out}
+
+
 def _more(
     spec: CapabilitySpec, args: Mapping[str, Any], names: tuple[str, ...]
 ) -> dict[str, int]:
-    """The first of ``names`` this capability takes, doubled within its limit."""
-    properties = spec.input_schema.get("properties", {})
+    """The first of ``names`` this call takes, doubled within its limit."""
+    properties = _arguments(spec, args)
     for name in names:
         schema = properties.get(name)
         if schema is None:
@@ -101,9 +117,9 @@ def _next_actions(spec: CapabilitySpec) -> tuple[str, ...]:
     return (spec.name, *remesh, "discover.describe")
 
 
-def _general_advice(spec: CapabilitySpec) -> str:
+def _general_advice(spec: CapabilitySpec, args: Mapping[str, Any]) -> str:
     """What to change where doubling an argument is not the way, or was used up."""
-    properties = spec.input_schema.get("properties", {})
+    properties = _arguments(spec, args)
     path = next((n for n in _PATH_ARGUMENTS if n in properties), None)
     options = ["lower it" if path is not None else "lower the load"]
     if path is not None:
@@ -116,10 +132,10 @@ def _general_advice(spec: CapabilitySpec) -> str:
     return text[0].upper() + text[1:] + "."
 
 
-def _faster(spec: CapabilitySpec) -> str:
+def _faster(spec: CapabilitySpec, args: Mapping[str, Any]) -> str:
     """What to change where the time for one call ran out."""
-    properties = spec.input_schema.get("properties", {})
-    options = ["use a coarser mesh"]
+    properties = _arguments(spec, args)
+    options = ["lower max_nodes" if "max_nodes" in properties else "use a coarser mesh"]
     if "contact_mesh_size_mm" in properties:
         options.append("raise contact_mesh_size_mm")
     steps = next((n for n in _STEP_ARGUMENTS if n in properties), None)
@@ -161,12 +177,18 @@ def unsolved_outcome(
         suggested = _more(spec, args, (*_ITERATION_ARGUMENTS, *_STEP_ARGUMENTS))
     elif stopped_by is StopCause.DIVERGED:
         suggested = _more(spec, args, _STEP_ARGUMENTS)
-    properties = spec.input_schema.get("properties", {})
+    properties = _arguments(spec, args)
     state = result.get(RESUME_STATE_KEY)
     if suggested and isinstance(state, str) and _RESUME_ARGUMENT in properties:
         suggested[_RESUME_ARGUMENT] = state
 
-    if status is SolveStatus.PARTIAL_LOAD_PATH:
+    if status is SolveStatus.PARTIAL_LOAD_PATH and report.get("solver") == CRACK_PATH:
+        # Its load has no end to be on the way to.
+        usable = (
+            f"The result is solved up to {reached:.3g} times the stated load and says "
+            "nothing about more."
+        )
+    elif status is SolveStatus.PARTIAL_LOAD_PATH:
         usable = (
             f"The result is solved up to {reached:.1%} of the load path and says nothing "
             "about the rest."
@@ -183,11 +205,11 @@ def unsolved_outcome(
             "the shape."
         )
     elif stopped_by is StopCause.TIME_LIMIT:
-        advice = _faster(spec)
+        advice = _faster(spec, args)
     elif stopped_by is StopCause.REFUSED:
         advice = "Nothing was solved: correct what the reason names and call it again."
     else:
-        advice = _general_advice(spec)
+        advice = _general_advice(spec, args)
     return UnsolvedOutcome(
         str(report["error_code"]),
         f"The solve did not converge: {reason}",

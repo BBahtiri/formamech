@@ -1,14 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
-import type { Envelope, FieldSet, PreviewMesh } from "../api/types";
+import type { Envelope, FieldSet, InnerSurface, PreviewMesh } from "../api/types";
 import { LoadHistoryResult } from "../components/LoadHistoryResult";
 
 vi.mock("../components/Viewer3D", () => ({
-  default: ({ mesh, fieldSet, opensWith }: { mesh: PreviewMesh; fieldSet: FieldSet; opensWith?: string }) => (
-    <div data-testid="viewer-3d" data-opens-with={opensWith} data-triangles={JSON.stringify(mesh.triangles)}>
+  default: ({ mesh, fieldSet, opensWith, crack }: { mesh: PreviewMesh; fieldSet: FieldSet; opensWith?: string; crack?: InnerSurface }) => (
+    <div
+      data-testid="viewer-3d"
+      data-opens-with={opensWith}
+      data-triangles={JSON.stringify(mesh.triangles)}
+      data-crack={crack ? JSON.stringify(crack.triangles) : undefined}
+    >
       {fieldSet.path}
     </div>
   ),
@@ -19,6 +24,7 @@ const PRESSURE = "fem.solve_follower_pressure_3d";
 const CYCLED = "fem.solve_visco_hysteresis_3d";
 const PRESSED = "fem.solve_sdf_contact_3d";
 const HIT = "multiphysics.solve_transient_dynamics_3d";
+const BROKEN = "multiphysics.solve_phase_field_fracture_3d";
 
 const document = (over: Record<string, unknown> = {}) => ({
   schema: "formamech.part-load-history-3d-v1",
@@ -265,6 +271,71 @@ describe("LoadHistoryResult", () => {
     expect(stat("Counts as much as (times the slow load)")).toHaveTextContent("1.9");
     expect(screen.getByText("slowest natural frequency 125 Hz")).toBeInTheDocument();
     expect(screen.getByRole("img", { name: /over time/ })).toHaveTextContent("same load, slowly");
+  });
+
+  it("says at which load a part breaks and how, and shows the crack inside it", async () => {
+    const crack = "bracket/results_3d/close_ups/broken_crack.json";
+    vi.mocked(api.artifactJson).mockImplementation((path) =>
+      Promise.resolve({ nodes_mm: [], triangles: path === crack ? [[7, 8, 9]] : [[0, 1, 2]] } as never),
+    );
+    show(
+      envelope(
+        BROKEN,
+        document({
+          findings: {
+            highest_load_known: true,
+            highest_load_factor: 0.8,
+            highest_load_n: 240,
+            breaks_suddenly: true,
+            crack_area_mm2: 31,
+            energy_taken_n_mm: 58,
+          },
+          history: { load_displacement_mm: [0, 0.2, 0.3, 0.25], load_n: [0, 200, 240, 110] },
+          states: [
+            { id: "highest_load", label: "At its highest load", step: 2, fields_npz: "bracket/results_3d/highest.npz" },
+            { id: "broken", label: "Broken", step: 3, fields_npz: "bracket/results_3d/broken.npz" },
+          ],
+          close_up: {
+            mesh: "bracket/results_3d/close_ups/mesh.json",
+            fields: { highest_load: "close_ups/highest.npz", broken: "close_ups/broken.npz" },
+            cracks: { broken: crack },
+          },
+        }),
+      ),
+    );
+    expect(stat("Breaks at (times your load)")).toHaveTextContent("0.8");
+    expect(screen.getByText("240 N")).toBeInTheDocument();
+    expect(stat("How it breaks")).toHaveTextContent("At once");
+    expect(stat("Cracked area (mm²)")).toHaveTextContent("31");
+    const chart = screen.getByRole("img", { name: /until the part breaks/ });
+    expect(chart).toHaveTextContent("breaks");
+    expect(chart).toHaveTextContent("your load");
+    const viewer = await screen.findByTestId("viewer-3d");
+    expect(viewer).toHaveAttribute("data-opens-with", "nodal_damage");
+    // Nothing is broken at the highest load yet.
+    expect(viewer).not.toHaveAttribute("data-crack");
+    await userEvent.click(screen.getByRole("tab", { name: "Broken" }));
+    await waitFor(() => expect(screen.getByTestId("viewer-3d")).toHaveAttribute("data-crack", "[[7,8,9]]"));
+  });
+
+  it("does not call a load the part still held the load at which it breaks", () => {
+    show(
+      envelope(
+        BROKEN,
+        document({
+          findings: { highest_load_known: false, highest_load_factor: 0.1, highest_load_n: 30, breaks_suddenly: null, crack_area_mm2: 0 },
+          history: { load_displacement_mm: [0, 0.1, 0.2], load_n: [0, 15, 30] },
+        }),
+        { error_code: "LOAD_PATH_INCOMPLETE" },
+      ),
+    );
+    expect(stat("Holds at least (times your load)")).toHaveTextContent("0.1");
+    expect(screen.queryByText("How it breaks")).not.toBeInTheDocument();
+    expect(screen.queryByText("Cracked area (mm²)")).not.toBeInTheDocument();
+    const chart = screen.getByRole("img", { name: /until the part breaks/ });
+    expect(chart).not.toHaveTextContent("breaks");
+    // Ten times above the curve: it would press the curve flat.
+    expect(chart).not.toHaveTextContent("your load");
   });
 
   it("draws nothing to look at when not even the first step was solved", () => {

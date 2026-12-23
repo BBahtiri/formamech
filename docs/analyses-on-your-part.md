@@ -13,7 +13,8 @@ one. Five analyses answer this on the part you already have in the project.
 | What does a tool, or another part, do where it presses? | Contact with a tool or another part | `fem.solve_sdf_contact_3d` |
 | What if the load comes at once? | Sudden load (dynamics) | `multiphysics.solve_transient_dynamics_3d` |
 
-For a part that gives way sideways or snaps through, see
+For a brittle part that cracks before it yields, see [At which load does your part
+break?](breaking-load.md), and for one that gives way sideways or snaps through,
 [Buckling and snap-through](buckling-and-snap-through.md).
 
 ## Run one
@@ -140,7 +141,8 @@ This is numerical verification. None of these analyses has been compared with a 
 
 ## What they do not cover
 
-- Tearing and fracture. A large plastic strain is a warning, not a crack.
+- Tearing of a metal that has yielded. A large plastic strain is a warning, not a crack. Cast iron,
+  concrete and other brittle materials have [an analysis of their own](breaking-load.md).
 - Friction between tool or part and the surface. The built-in test piece of the contact analysis has it.
 - A part whose own faces come to touch each other.
 - Metals that harden differently in tension and compression, or with speed.

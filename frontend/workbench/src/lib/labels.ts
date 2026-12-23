@@ -20,7 +20,7 @@ export const ANALYSIS_TITLES: Record<string, string> = {
   "multiphysics.solve_thermo_mechanical_3d": "Thermo-mechanical",
   "multiphysics.solve_electro_thermal_3d": "Electro-thermal",
   "multiphysics.solve_transient_dynamics_3d": "Sudden load (dynamics)",
-  "multiphysics.solve_phase_field_fracture_3d": "Fracture (phase field)",
+  "multiphysics.solve_phase_field_fracture_3d": "Breaking load and crack (phase field)",
   "multiphysics.solve_stateful_j2_3d": "Plasticity (past yield)",
   "multiphysics.solve_cyclic_self_heating_3d": "Cyclic self-heating",
   "multiphysics.evaluate_fatigue_rainflow": "Fatigue (rainflow)",

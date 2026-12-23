@@ -3,6 +3,7 @@
 import type { Envelope } from "../api/types";
 
 export const CONVERGENCE_SCHEMA = "piginot.convergence-report-v1";
+const CRACK_PATH = "crack-path";
 /** The argument that lets a solve go on from the last solved step of an earlier run. */
 export const RESUME = "resume_from";
 
@@ -20,8 +21,8 @@ export interface Convergence {
   converged: boolean;
   status: string;
   reason: string;
-  /** Fraction of the load path up to which every increment was solved. */
-  reached: number;
+  /** Fraction of the load path up to which every increment was solved. Null where no load was set to reach. */
+  reached: number | null;
   iterations: number;
   cutbacks: number;
   incrementsSolved: number;
@@ -45,7 +46,8 @@ export function parseConvergence(result: Record<string, unknown> | null): Conver
     converged: doc.converged === true,
     status: String(doc.status ?? ""),
     reason: String(doc.reason ?? ""),
-    reached: num(doc.last_converged_load_factor) ?? 0,
+    // A crack is followed to wherever it takes the load, so no load was set.
+    reached: doc.solver === CRACK_PATH ? null : (num(doc.last_converged_load_factor) ?? 0),
     iterations: num(doc.total_iterations) ?? 0,
     cutbacks: num(doc.cutbacks) ?? 0,
     // Increments left out of a long report came before those in it, and were solved.

@@ -1,0 +1,176 @@
+"""Where a crack needs small elements, how long its length scale is, and whose node is whose."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from piginot.fem.backend_3d import DirichletBC3D, TractionBC3D, face_node_indices_3d
+from piginot.geometry.mesh3d import (
+    CanonicalMesh3D,
+    make_brick_tet4_mesh,
+    make_brick_tet10_mesh,
+)
+from piginot.geometry.refinement_3d import longest_edges, refine_tetrahedra
+from piginot.stateful.crack_mesh_3d import (
+    CrackSetup,
+    FlatCrack,
+    OwnNumbers,
+    choose_length,
+    corner_mesh,
+    cross_section_mm2,
+    fine_where_it_starts,
+    opening_density,
+    section_to_break_mm2,
+    whole_part,
+)
+from piginot.stateful.crack_models import BrittleMaterial, CrackModel
+
+BAR = make_brick_tet4_mesh(60.0, 12.0, 8.0, 15, 3, 2)
+CLAMPED = DirichletBC3D("held", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0))
+SIDEWAYS = TractionBC3D("push", ("x_max",), (0.0, 0.0, -1.0))
+CONCRETE = BrittleMaterial(30_000.0, 0.2, 0.12, 3.0)
+
+
+def _arrays(mesh: CanonicalMesh3D) -> tuple[np.ndarray, np.ndarray]:
+    return np.asarray(mesh.nodes, dtype=np.float64), np.asarray(mesh.cells)
+
+
+def _setup(
+    mesh: CanonicalMesh3D, length: float, max_nodes: int, intact: tuple[str, ...] = ()
+) -> CrackSetup:
+    return CrackSetup(CONCRETE.law(length), [CLAMPED], [SIDEWAYS], intact, max_nodes)
+
+
+def test_flat_cuts_have_their_exact_area() -> None:
+    nodes, cells = _arrays(BAR)
+    middle = np.asarray((31.0, 6.0, 4.0))
+    area, crossed = cross_section_mm2(nodes, cells, middle, np.asarray((1.0, 0.0, 0.0)))
+    assert area == pytest.approx(12.0 * 8.0, rel=1.0e-9)
+    assert 0 < crossed.sum() < len(cells)
+    slanted = np.asarray((1.0, 1.0, 0.0)) / math.sqrt(2.0)
+    area, _ = cross_section_mm2(nodes, cells, middle, slanted)
+    assert area == pytest.approx(math.sqrt(2.0) * 12.0 * 8.0, rel=1.0e-3)
+    far = np.asarray((-50.0, 0.0, 0.0))
+    area, crossed = cross_section_mm2(nodes, cells, far, np.asarray((1.0, 0.0, 0.0)))
+    assert area == 0.0 and not crossed.any()
+
+
+def test_the_section_to_break_parts_loads_from_supports() -> None:
+    nodes, cells = _arrays(BAR)
+    held = np.asarray(face_node_indices_3d(BAR, ("x_min",)))
+    loaded = np.asarray(face_node_indices_3d(BAR, ("x_max",)))
+    near_a_corner = np.asarray((30.0, 1.0, 1.0))
+    # A cut across the corner of the bar would be smaller, but the bar would hold.
+    area = section_to_break_mm2(nodes, cells, near_a_corner, held, loaded)
+    assert area == pytest.approx(12.0 * 8.0, rel=1.0e-6)
+
+
+def test_the_length_scale_is_small_beside_the_section_or_what_the_mesh_allows() -> None:
+    roomy = choose_length(CONCRETE, 100.0**2, 1_000_000)
+    assert roomy.length_scale_mm == pytest.approx(100.0 / 8.0)
+    assert roomy.material is CONCRETE and not roomy.warnings
+    # Four times the nodes for half the length: the crack is a surface.
+    coarse = choose_length(CONCRETE, 100.0**2, 4_000)
+    finer = choose_length(CONCRETE, 100.0**2, 16_000)
+    assert coarse.length_scale_mm == pytest.approx(2.0 * finer.length_scale_mm)
+    tiny = choose_length(CONCRETE, 100.0**2, 1_000)
+    assert "Allow more nodes" in tiny.warnings[0]
+
+
+def test_a_very_brittle_material_is_followed_with_less_strength_and_says_so() -> None:
+    glass = BrittleMaterial(70_000.0, 0.22, 0.01, 60.0)
+    chosen = choose_length(glass, 30.0**2, 10_000)
+    assert chosen.material.tensile_strength_mpa is not None
+    assert chosen.material.tensile_strength_mpa < 60.0
+    chosen.material.law(chosen.length_scale_mm)  # is one that the law takes
+    assert "so brittle" in chosen.warnings[0]
+    # With a crack that is there, the toughness decides and nothing is lost.
+    crack = FlatCrack((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 20.0)
+    assert not choose_length(glass, 30.0**2, 100_000, crack).warnings
+    small = FlatCrack((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 0.5)
+    assert "small beside" in choose_length(glass, 30.0**2, 10_000, small).warnings[0]
+
+
+def test_a_brittle_model_has_the_length_that_gives_its_strength() -> None:
+    material = BrittleMaterial(30_000.0, 0.2, 0.12, 3.0, model=CrackModel.AT2)
+    chosen = choose_length(material, 300.0**2, 1_000_000)
+    assert chosen.length_scale_mm == pytest.approx(material.fitting_length_mm)
+    assert "cohesive model" in choose_length(material, 50.0**2, 1_000_000).warnings[0]
+
+
+def test_a_given_crack_is_cut_into_the_mesh() -> None:
+    nodes, cells = _arrays(BAR)
+    crack = FlatCrack((31.0, 0.0, 4.0), (2.0, 0.0, 0.0), 5.0)
+    height, beyond = crack.distances(np.asarray([(32.0, 0.0, 4.0), (31.0, 7.0, 4.0)]))
+    np.testing.assert_allclose(height, [1.0, 0.0])
+    np.testing.assert_allclose(beyond, [-5.0, 2.0])
+    marked = nodes[crack.cracked(nodes, cells) == 1.0]
+    assert len(marked) and np.all(np.abs(marked[:, 0] - 31.0) <= 4.0)
+    assert not np.any(
+        FlatCrack((99.0, 0.0, 0.0), (1.0, 0.0, 0.0), 5.0).cracked(nodes, cells)
+    )
+    with pytest.raises(ValueError, match="radius"):
+        FlatCrack((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 0.0)
+    with pytest.raises(ValueError, match="normal"):
+        FlatCrack((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.0)
+
+
+@pytest.mark.parametrize("quadratic", [False, True])
+def test_a_field_comes_back_to_the_nodes_of_the_part(quadratic: bool) -> None:
+    make = make_brick_tet10_mesh if quadratic else make_brick_tet4_mesh
+    own = make(30.0, 12.0, 8.0, 5, 2, 2)
+    fine = refine_tetrahedra(
+        own, lambda at: np.maximum(1.5, np.abs(at[:, 0] - 10.0)), max_nodes=50_000
+    )
+    linear, number = corner_mesh(fine)
+    assert len(number) == len(fine.nodes)
+    numbers = OwnNumbers(own, number, linear)
+    at = np.asarray(linear.nodes)
+
+    def field(points: np.ndarray) -> np.ndarray:
+        return points @ np.asarray((1.0, -2.0, 0.5)) + 3.0
+
+    values = numbers.of(field(at))
+    nodes = np.asarray(numbers.mesh.nodes)
+    np.testing.assert_allclose(nodes[: len(own.nodes)], np.asarray(own.nodes))
+    np.testing.assert_allclose(values, field(nodes), atol=1.0e-12)
+    corners = nodes[np.asarray(numbers.mesh.cells)]
+    volume = np.linalg.det(corners[:, 1:] - corners[:, :1]).sum() / 6.0
+    assert volume == pytest.approx(30.0 * 12.0 * 8.0)
+
+
+@pytest.mark.parametrize("quadratic", [False, True])
+def test_the_mesh_gets_fine_where_the_bar_is_bent_most(quadratic: bool) -> None:
+    make = make_brick_tet10_mesh if quadratic else make_brick_tet4_mesh
+    mesh = make(60.0, 12.0, 8.0, 6, 2, 1)
+    setup = _setup(mesh, 4.0, 20_000)
+    start = fine_where_it_starts(mesh, setup, None)
+    assert len(start.mesh.nodes) < 20_000
+    # Linear elements bend too little, so all of the bar is made finer than it came.
+    assert 0.9 < start.elastic_share < 1.0
+    body = setup.body(start.mesh)
+    density = opening_density(body, whole_part(body)[0])
+    hottest = body.nodes[np.argmax(density)]
+    assert hottest[0] < 4.0
+    centers, longest = longest_edges(start.mesh)
+    near = np.linalg.norm(centers - hottest, axis=1) < setup.law.length_scale_mm
+    assert np.max(longest[near]) <= 1.05 * setup.longest_edge_mm
+    assert np.max(longest[centers[:, 0] > 30.0]) > 1.5 * setup.longest_edge_mm
+
+
+def test_the_mesh_stays_coarse_at_a_face_that_stays_intact() -> None:
+    mesh = make_brick_tet4_mesh(60.0, 12.0, 8.0, 12, 2, 2)
+    setup = _setup(mesh, 4.0, 6_000, ("x_min",))
+    body = setup.body(mesh)
+    at_root = np.asarray(mesh.nodes)[:, 0] <= 4.0
+    np.testing.assert_array_equal(body.intact, at_root)
+
+
+def test_a_part_that_can_move_freely_is_refused() -> None:
+    loose = DirichletBC3D("held", ("x_min",), ("x",), (0.0,))
+    setup = CrackSetup(CONCRETE.law(4.0), [loose], [SIDEWAYS], (), 6_000)
+    with pytest.raises(ValueError, match="supports hold it"):
+        fine_where_it_starts(BAR, setup, None)

@@ -14,7 +14,12 @@ from piginot.geometry.mesh3d import (
     make_brick_tet4_mesh,
     make_brick_tet10_mesh,
 )
-from piginot.geometry.refinement_3d import longest_edges, refine_tetrahedra
+from piginot.geometry.refinement_3d import (
+    carry_over,
+    longest_edges,
+    refine_tetrahedra,
+    refine_with_parents,
+)
 
 SPOT = np.array([31.0, 29.0, 60.0])
 PAIRS = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
@@ -111,3 +116,21 @@ def test_only_tetrahedra() -> None:
     assert mesh.cell_type is CellType3D.HEX8
     with pytest.raises(ValueError, match="tetrahedr"):
         refine_tetrahedra(mesh, _wanted)
+
+
+def test_fields_are_carried_to_a_finer_mesh_as_they_are() -> None:
+    mesh = make_brick_tet4_mesh(60.0, 60.0, 60.0, 4, 4, 4)
+    fine, parents = refine_with_parents(mesh, _wanted)
+    assert len(fine.nodes) == len(mesh.nodes) + len(parents)
+    nodes = carry_over(np.asarray(mesh.nodes), parents)
+    np.testing.assert_allclose(nodes, np.asarray(fine.nodes), atol=1.0e-12)
+    # New nodes of new edges are counted after those they lie between.
+    assert np.all(parents.max(axis=1) < len(mesh.nodes) + np.arange(len(parents)))
+    again, more = refine_with_parents(fine, lambda at: 0.6 * _wanted(at))
+    assert again.metadata["refined_from"] == mesh.mesh_id
+    both = np.concatenate((parents, more))
+    np.testing.assert_allclose(
+        carry_over(np.asarray(mesh.nodes)[:, 0], both), np.asarray(again.nodes)[:, 0]
+    )
+    with pytest.raises(ValueError, match="half way"):
+        refine_with_parents(make_brick_tet10_mesh(2.0, 2.0, 2.0), _wanted)

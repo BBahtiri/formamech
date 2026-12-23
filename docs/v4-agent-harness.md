@@ -150,8 +150,11 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   fail-closed `CflStabilityError` guards.
 * **Fatigue & Fracture (`piginot.stateful.fatigue_fracture`):** ASTM E1049-85
   rainflow counting, Goodman/Gerber mean-stress correction, Basquin S-N &
-  Coffin-Manson E-N life curves, Palmgren-Miner damage, and staggered AT2 brittle
-  phase-field fracture with Miehe spectral tension-compression split.
+  Coffin-Manson E-N life curves, Palmgren-Miner damage, and phase-field fracture
+  (AT1, AT2, cohesive; staggered or monolithic BFGS; spectral or
+  volumetric-deviatoric split). On your own part, past the highest load:
+  `multiphysics.solve_phase_field_fracture_3d`
+  ([At which load does your part break?](breaking-load.md)).
 
 ## 5. Multi-Topology 3D Operators & Verified Generative Design (`V4-4`)
 
