@@ -54,14 +54,6 @@ FloatArray = NDArray[np.float64]
 
 CORE_FILES: Final = ("controller.h", "controller.c", "replay.c")
 """The C files that are the same for every robot."""
-WARNINGS: Final = (
-    "-Wall",
-    "-Wextra",
-    "-Wpedantic",
-    "-Wconversion",
-    "-Wshadow",
-    "-Werror",
-)
 
 FAULTS: Final = (
     "none",
@@ -445,14 +437,23 @@ def _own_time() -> float:
 
 
 def find_compiler() -> str | None:
-    """A C compiler of this computer, or None."""
-    return shutil.which("gcc") or shutil.which("clang")
+    """A C compiler of this computer that builds the controller's library, or None.
+
+    Clang on Windows builds for Microsoft's linker, which takes other options.
+    """
+    return shutil.which("gcc") or (
+        None if sys.platform == "win32" else shutil.which("clang")
+    )
 
 
 def compile_c(compiler: str, arguments: Sequence[str | Path]) -> None:
-    """Run ``compiler`` with the warnings the exported code is free of; raises when it fails."""
+    """Run ``compiler``; raises when it fails.
+
+    Warnings are left to the tests: compilers differ in what they warn about, and that is no reason
+    to refuse somebody's export.
+    """
     done = subprocess.run(
-        [compiler, "-std=c99", "-O2", *WARNINGS, *map(str, arguments), "-lm"],
+        [compiler, "-std=c99", "-O2", *map(str, arguments), "-lm"],
         capture_output=True,
         text=True,
         timeout=300,
@@ -483,7 +484,7 @@ class CompiledController:
         compile_c(
             compiler,
             [
-                *("-shared", "-fPIC", "-Wno-missing-prototypes", f"-I{source_dir}"),
+                *("-shared", "-fPIC", f"-I{source_dir}"),
                 *(bridge, source_dir / "controller.c", "-o", library),
             ],
         )
@@ -676,7 +677,6 @@ __all__ = (
     "ControlledByC",
     "ControllerSpec",
     "RecordedPlant",
-    "WARNINGS",
     "compile_c",
     "find_compiler",
     "robot_config",

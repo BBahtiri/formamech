@@ -45,6 +45,9 @@ static const double EPS_REL = 1.0e-9;
 
 static double clamp(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+/* Not isfinite: some compilers' macro for it converts to float and warns about that. */
+static int is_finite(double v) { return fabs(v) <= DBL_MAX; }
+
 static double largest(const double *v, int n) {
     double most = 0.0;
     for (int i = 0; i < n; ++i) most = fmax(most, fabs(v[i]));
@@ -250,7 +253,7 @@ static int factorise(double *a, int stride, int n, int *pivot) {
                 other[j] = kept;
             }
         }
-        if (!(fabs(top[k]) > 0.0) || !isfinite(top[k])) return 0;
+        if (!(fabs(top[k]) > 0.0) || !is_finite(top[k])) return 0;
         for (int i = k + 1; i < n; ++i) {
             double *row = a + i * stride;
             const double share = row[k] /= top[k];
@@ -818,7 +821,7 @@ static fmc_fault balance(fmc_controller *c, const double q[N], const double qd[N
     out->solver_steps = solve_qp(c, &out->solver_converged);
     if (out->solver_steps < 0) return FMC_FAULT_SOLVER;
     for (int j = 0; j < NX; ++j)
-        if (!isfinite(c->x[j])) return FMC_FAULT_SOLVER;
+        if (!is_finite(c->x[j])) return FMC_FAULT_SOLVER;
     for (int i = 6; i < N; ++i) {
         const double limit = fmc_effort_limit[i];
         double torque = dot(c->mass_matrix[i], c->x, N) + h[i];
@@ -926,7 +929,7 @@ static fmc_fault control(fmc_controller *c, const double q_in[N], const double q
     double q[N], qd[N];
     if (c->off) return (fmc_fault)c->off;
     for (int i = 0; i < N; ++i)
-        if (!isfinite(q_in[i]) || !isfinite(qd_in[i])) return FMC_FAULT_INPUT;
+        if (!is_finite(q_in[i]) || !is_finite(qd_in[i])) return FMC_FAULT_INPUT;
     if (!c->started) {
         evaluate_robot(c, q_in, qd_in);
         find_frame(c);

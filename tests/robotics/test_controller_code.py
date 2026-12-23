@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import shutil
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -21,6 +23,7 @@ from piginot.robotics.controller_code import (
     ControlledByC,
     ControllerSpec,
     RecordedPlant,
+    compile_c,
     find_compiler,
     robot_config,
     robot_data,
@@ -287,7 +290,6 @@ def test_the_base_state_from_an_estimate(tmp_path: Path) -> None:
     import ctypes
 
     from piginot.export.c99_codegen import _unload_shared_library
-    from piginot.robotics.controller_code import compile_c
 
     robot = set_up_stand(_biped()).robot
     spec = ControllerSpec(robot=robot, q0=robot.q0, dt_s=DT, friction_mu=0.8)
@@ -325,6 +327,25 @@ def test_the_base_state_from_an_estimate(tmp_path: Path) -> None:
             np.testing.assert_allclose(got_qd[:6], qd[:6], atol=1.0e-9)
     finally:
         _unload_shared_library(lib)
+
+
+@pytest.mark.parametrize("compiler", ["gcc", "clang"])
+@pytest.mark.parametrize("walks", [False, True])
+def test_the_code_gives_no_warnings(compiler: str, walks: bool, tmp_path: Path) -> None:
+    if shutil.which(compiler) is None:
+        pytest.skip(f"no {compiler} on this computer")
+    if compiler == "clang" and sys.platform == "win32":
+        pytest.skip("clang builds for Microsoft's linker here, which has no -lm")
+    if walks:
+        setup = set_up_walk(_biped(), gait=GaitSpec(steps=2))
+        spec = _walk_spec(setup)
+    else:
+        robot = set_up_stand(_biped()).robot
+        spec = ControllerSpec(robot=robot, q0=robot.q0, dt_s=DT, friction_mu=0.8)
+    write_controller(spec, tmp_path, title="test")
+    strict = "-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror".split()
+    files = (tmp_path / "replay.c", tmp_path / "controller.c")
+    compile_c(compiler, [*strict, *files, "-o", tmp_path / "replay.exe"])
 
 
 def test_the_data_keeps_every_digit_and_no_name_becomes_code() -> None:
