@@ -155,7 +155,8 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   volumetric-deviatoric split). On your own part, past the highest load:
   `multiphysics.solve_phase_field_fracture_3d`
   ([At which load does your part break?](breaking-load.md)). Rubber with a cut is followed there
-  at large strains (`piginot.stateful.crack_tearing_3d`). The life of your part under load
+  at large strains (`piginot.stateful.crack_tearing_3d`), and metal past yield until it tears
+  (`piginot.stateful.crack_yielding_3d`). The life of your part under load
   cycles, from the S-N curve to a crack that grows through it: `multiphysics.solve_fatigue_life_3d`
   ([How many load cycles does your part take?](load-cycles.md)).
 * **Trained start (`surrogate.teach_solver_3d`):** a model of your part tells every

@@ -43,8 +43,9 @@ LAWS: dict[str, tuple[ConstitutiveModel, float]] = {
 
 @pytest.mark.parametrize("name", LAWS)
 @pytest.mark.parametrize("back", [False, True], ids=["loading", "unloading"])
+@pytest.mark.parametrize("torn", [False, True], ids=["whole", "torn in part"])
 def test_force_is_the_slope_of_the_potential_and_tangent_that_of_the_force(
-    name: str, back: bool
+    name: str, back: bool, torn: bool
 ) -> None:
     law, size = LAWS[name]
     mesh = make_brick_tet10_mesh(2.0, 1.0, 1.0, 2, 1, 1)
@@ -57,12 +58,20 @@ def test_force_is_the_slope_of_the_potential_and_tangent_that_of_the_force(
     first = body.assemble(u1, rest, body.initial_state(), 0.2)
     assert first.admissible
     u2 = (0.8 if back else 1.3) * u1
+    left = rng.uniform(0.0, 1.0, body.w_vol.shape) if torn else None
 
     def at(u: np.ndarray, tangent: bool = False) -> LawAssembly:
-        return body.assemble(u, first.gradient, first.state, 0.2, tangent=tangent)
+        return body.assemble(
+            u, first.gradient, first.state, 0.2, tangent=tangent, left=left
+        )
 
     here = at(u2, tangent=True)
     assert here.admissible and here.tangent is not None
+    if left is not None:
+        # The stress is that in what is left, so it is the one of the whole section.
+        whole = body.assemble(u2, first.gradient, first.state, 0.2)
+        np.testing.assert_allclose(here.piola, whole.piola)
+        assert here.free_energy < whole.free_energy
     way = rng.standard_normal(u2.size)
     h = 1.0e-6 * size
     plus, minus = at(u2 + h * way), at(u2 - h * way)

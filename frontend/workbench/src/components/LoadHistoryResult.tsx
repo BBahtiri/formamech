@@ -40,7 +40,7 @@ interface View {
   stats: (doc: LoadHistoryDoc) => (Item | null)[];
   chart: (doc: LoadHistoryDoc) => Parameters<typeof CurveChart>[0];
   /** Field the viewer opens with. Default: the von Mises stress. */
-  field?: string;
+  field?: string | ((doc: LoadHistoryDoc) => string);
 }
 
 const num = (doc: LoadHistoryDoc, name: string): number | null => {
@@ -102,6 +102,54 @@ const plan = (doc: LoadHistoryDoc): string | undefined => {
 
 const isRubber = (doc: LoadHistoryDoc): boolean => doc.settings["crack_model"] === "rubber";
 
+/** Whether the metal was let to yield before it tears. */
+const isDuctile = (doc: LoadHistoryDoc): boolean => doc.settings["crack_model"] === "ductile";
+
+const PATH_LABELS = { xLabel: "Travel of the loaded faces along the load (mm)", yLabel: "Load (N)", dots: true };
+
+/** A load far above the curve would press it flat. */
+const ownLoad = (doc: LoadHistoryDoc) =>
+  doc.total_load_n < 2 * Math.max(...track(doc, "load_n"), 0) ? [{ y: doc.total_load_n, label: "your load" }] : [];
+
+/** Metal that yields: what it carries at most, and when it tears, which need not be the same moment. */
+const DUCTILE: View = {
+  stats: (doc) => {
+    const load = num(doc, "highest_load_n");
+    const known = doc.findings["highest_load_known"] === true;
+    const tears = num(doc, "tear_starts_movement_mm");
+    return [
+      item(
+        known ? "Carries at most (times your load)" : "Carries at least (times your load)",
+        num(doc, "highest_load_factor"),
+        load === null ? undefined : `${formatNumber(load)} N`,
+      ),
+      item("Begins to yield at (times your load)", num(doc, "yield_load_factor"), yieldHint(doc)),
+      item("Movement at the highest load (mm)", num(doc, "movement_at_highest_load_mm"), "of the loaded faces, along the load"),
+      item("Tears after a movement of (mm)", tears, `at ${formatNumber(num(doc, "tear_starts_load_factor") ?? 0)} times your load`) ??
+        (load === null ? null : { label: "Tears after a movement of (mm)", value: "Not torn so far" }),
+    ];
+  },
+  chart: (doc) => {
+    const x = track(doc, "load_displacement_mm");
+    const y = track(doc, "load_n");
+    const peak = y.indexOf(Math.max(...y));
+    const tears = num(doc, "tear_starts_movement_mm");
+    const torn = tears === null ? -1 : x.findIndex((v) => v >= tears * (1 - 1e-9));
+    const known = doc.findings["highest_load_known"] === true && peak >= 0;
+    return {
+      ...PATH_LABELS,
+      x,
+      y,
+      label: "Load against travel until the part tears. Every dot is a solved step.",
+      points: [
+        ...(known && peak !== torn ? [{ x: x[peak] ?? 0, y: y[peak] ?? 0, label: "most" }] : []),
+        ...(torn >= 0 ? [{ x: x[torn] ?? 0, y: y[torn] ?? 0, label: "tears" }] : []),
+      ],
+      levels: ownLoad(doc),
+    };
+  },
+};
+
 const VIEWS: Record<string, View> = {
   "multiphysics.solve_stateful_j2_3d": {
     field: "nodal_plastic_strain",
@@ -120,8 +168,10 @@ const VIEWS: Record<string, View> = {
     }),
   },
   "multiphysics.solve_phase_field_fracture_3d": {
-    field: "nodal_damage",
+    // Metal has no damage at its highest load, only less and less to give.
+    field: (doc) => (isDuctile(doc) ? "nodal_ductility_used" : "nodal_damage"),
     stats: (doc) => {
+      if (isDuctile(doc)) return DUCTILE.stats(doc);
       const load = num(doc, "highest_load_n");
       const known = doc.findings["highest_load_known"] === true;
       const area = num(doc, "crack_area_mm2");
@@ -143,20 +193,18 @@ const VIEWS: Record<string, View> = {
       ];
     },
     chart: (doc) => {
+      if (isDuctile(doc)) return DUCTILE.chart(doc);
       const x = track(doc, "load_displacement_mm");
       const y = track(doc, "load_n");
       const peak = y.indexOf(Math.max(...y));
       const known = doc.findings["highest_load_known"] === true;
       return {
+        ...PATH_LABELS,
         x,
         y,
-        xLabel: "Travel of the loaded faces along the load (mm)",
-        yLabel: "Load (N)",
         label: "Load against travel until the part breaks. Every dot is a solved step.",
-        dots: true,
         points: known && peak >= 0 ? [{ x: x[peak] ?? 0, y: y[peak] ?? 0, label: isRubber(doc) ? "tears on" : "breaks" }] : [],
-        // A load far above the curve would press it flat.
-        levels: doc.total_load_n < 2 * Math.max(...y, 0) ? [{ y: doc.total_load_n, label: "your load" }] : [],
+        levels: ownLoad(doc),
       };
     },
   },
@@ -347,7 +395,7 @@ export function LoadHistoryResult({ env }: { env: Envelope }) {
         ))}
       </div>
       {chart.x.length > 1 ? <CurveChart {...chart} /> : null}
-      <States doc={doc} field={view.field} />
+      <States doc={doc} field={typeof view.field === "function" ? view.field(doc) : view.field} />
       <details>
         <summary>What this leaves out</summary>
         <ul className="muted" style={{ marginBottom: 0 }}>

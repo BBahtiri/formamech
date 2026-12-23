@@ -974,8 +974,8 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
             name="multiphysics.solve_phase_field_fracture_3d",
             domain=CapabilityDomain.MULTIPHYSICS,
             summary=(
-                "Load your part until it breaks: breaking load, where the crack starts "
-                "and which way it goes."
+                "Load your part until it breaks or tears: the most it carries, where the "
+                "crack starts and which way it goes."
             ),
             description=(
                 "Follows a crack through a brittle part by phase-field fracture. With "
@@ -984,19 +984,30 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
                 "finer ahead of it. Without it: pulls a small brick in even steps, stops "
                 "at the first one that does not settle, keeps those solved before it, and "
                 "can go on from them with resume_from. Cracks never heal, and compression "
-                "does not open any. Rubber parts (large_strains) are followed at large "
-                "strains from a cut that they have, until it tears on."
+                "does not open any. Metal parts (ductile) yield, harden and neck first: "
+                "from the strengths and the elongation of the datasheet it finds how much "
+                "they carry, how far they move, and where they tear. Rubber parts "
+                "(large_strains) are followed at large strains from a cut that they have, "
+                "until it tears on."
             ),
             input_schema=fracture_arguments.schema,
             output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
+            epistemic_scope=(
+                "Brittle material and cut rubber: numerically verified against published "
+                "solutions. Metal that yields before it tears: a converged solve that is "
+                "not verified yet. None of them is compared with a test on your part."
+            ),
             tags=(
                 "fracture",
                 "phase-field",
                 "crack",
                 "breaking-load",
+                "limit-load",
                 "brittle",
+                "ductile",
+                "metal",
                 "concrete",
                 "rubber",
                 "tearing",

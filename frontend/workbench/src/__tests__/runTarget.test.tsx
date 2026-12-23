@@ -63,6 +63,20 @@ describe("where an analysis runs", () => {
     expect(idleArguments(SCHEMA, {})).toEqual([]);
   });
 
+  it("knows what a switch that nobody has set leaves open", () => {
+    const schema = {
+      type: "object",
+      properties: {
+        ductile: { type: "boolean" },
+        crack_model: { type: "string", default: "cohesive", "x-only-with": { ductile: [false, null] } },
+        elongation_percent: { type: "number", "x-only-with": { ductile: [true, null] } },
+      },
+    };
+    expect(idleArguments(schema, {})).toEqual([]);
+    expect(idleArguments(schema, { ductile: true })).toEqual(["crack_model"]);
+    expect(idleArguments(schema, { ductile: false })).toEqual(["elongation_percent"]);
+  });
+
   it("takes an optional point as a whole", () => {
     const aim = { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 };
     const schema = { type: "object", properties: { aim_mm: aim, held_mm: aim, faces: { type: "array", minItems: 1 } }, required: ["held_mm"] };

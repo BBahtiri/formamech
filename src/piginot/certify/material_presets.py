@@ -103,6 +103,18 @@ FATIGUE_PRESETS: Final[dict[str, dict[str, float | str]]] = {
     "steel-316l": {"ultimate_tensile_mpa": 485.0, "family": "steel"},
 }
 
+# How far a tensile test bar of the metals that yield stretches until it breaks, as shares, and
+# how much smaller its section is there, where that is known. Aluminium (a 12.7 mm bar) and
+# titanium: typical values of their datasheets. S355: the least of EN 10025-2 across the
+# rolling direction, up to 16 mm thick. 316L: the least of ASTM A240.
+TENSILE_TEST_PRESETS: Final[dict[str, dict[str, float]]] = {
+    "aluminium-6061-t6": {"elongation_at_break": 0.17},
+    "aluminium-7075-t6": {"elongation_at_break": 0.11},
+    "titanium-ti-6al-4v": {"elongation_at_break": 0.14, "reduction_of_area": 0.36},
+    "steel-s355": {"elongation_at_break": 0.20},
+    "steel-316l": {"elongation_at_break": 0.40},
+}
+
 # How fast a crack grows at most in a metal in air, da/dN = C (Delta K)^3 with da/dN in
 # mm and Delta K in MPa sqrt(m), and the Delta K below which it stands still. C is the
 # upper bound of BS 7910 for steel (5.21e-13 with Delta K in N mm^-3/2, at any load ratio).
@@ -133,5 +145,6 @@ __all__ = (
     "FATIGUE_PRESETS",
     "FRACTURE_PRESETS",
     "MATERIAL_PRESETS",
+    "TENSILE_TEST_PRESETS",
     "crack_growth_constant",
 )

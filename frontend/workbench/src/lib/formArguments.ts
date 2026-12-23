@@ -2,7 +2,7 @@
 
 export type Schema = Record<string, unknown>;
 
-/** Schema key: `{other argument: [values]}` beside which this argument means something. */
+/** Schema key: `{other argument: [values]}` beside which this argument means something. `null` is the other one left out. */
 export const ONLY_WITH = "x-only-with";
 
 export const propertiesOf = (schema: Schema): Record<string, Schema> => (schema["properties"] ?? {}) as Record<string, Schema>;
@@ -13,7 +13,7 @@ export function idleArguments(schema: Schema, form: Record<string, unknown>): st
   const isIdle = (name: string): boolean =>
     Object.entries((properties[name]?.[ONLY_WITH] ?? {}) as Record<string, unknown[]>).some(([other, values]) => {
       const byDefault = properties[other]?.["default"];
-      return !values.includes(isIdle(other) ? byDefault : (form[other] ?? byDefault));
+      return !values.includes((isIdle(other) ? byDefault : (form[other] ?? byDefault)) ?? null);
     });
   return Object.keys(properties).filter(isIdle);
 }

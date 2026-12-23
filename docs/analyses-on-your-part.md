@@ -13,7 +13,7 @@ one. Five analyses answer this on the part you already have in the project.
 | What does a tool, or another part, do where it presses? | Contact with a tool or another part | `fem.solve_sdf_contact_3d` |
 | What if the load comes at once? | Sudden load (dynamics) | `multiphysics.solve_transient_dynamics_3d` |
 
-For a brittle part that cracks before it yields, or a rubber part with a cut, see [At which load does your
+For the load at which a brittle part, a metal part that yields or a cut rubber part breaks, see [At which load does your
 part break?](breaking-load.md), for one that takes its load again and again,
 [How many load cycles does your part take?](load-cycles.md), and for one that gives way sideways or snaps
 through, [Buckling and snap-through](buckling-and-snap-through.md). If you solve the same part statically again and
@@ -70,7 +70,8 @@ of Young's modulus. Large strains are covered. `unload: false` leaves the load o
 applies a multiple of the loads of the brief.
 
 At a sharp inner corner a small spot yields from a low load on. Judge the plastic strain on the part, not
-the first yield alone.
+the first yield alone. How much the part carries at most, and when it tears, is
+[an analysis of its own](breaking-load.md#metal-that-yields-before-it-tears).
 
 ## Pressure that turns with the surface
 
@@ -143,8 +144,8 @@ This is numerical verification. None of these analyses has been compared with a 
 
 ## What they do not cover
 
-- Tearing of a metal that has yielded. A large plastic strain is a warning, not a crack. Cast iron,
-  concrete and other brittle materials have [an analysis of their own](breaking-load.md).
+- Tearing. A large plastic strain is a warning, not a crack. The [breaking load](breaking-load.md) is an
+  analysis of its own, for metals that yield first and for brittle materials.
 - Friction between tool or part and the surface. The built-in test piece of the contact analysis has it.
 - A part whose own faces come to touch each other.
 - Metals that harden differently in tension and compression, or with speed.

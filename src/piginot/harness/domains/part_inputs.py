@@ -136,6 +136,7 @@ PART_ARGUMENTS_KEY: Final = "x-part-arguments"
 TEST_PIECE_ARGUMENTS_KEY: Final = "x-test-piece-arguments"
 #: Schema key of an argument that means something only with some values of another one, such
 #: as the radius of a tool: ``{other argument: [values]}``. The Workbench asks for it then.
+#: ``None`` among the values stands for the other one being left out.
 ONLY_WITH_KEY: Final = "x-only-with"
 #: Schema key of an argument that is the folder of another part of the project. The
 #: Workbench offers the parts there are.
@@ -154,7 +155,7 @@ def refuse_idle_arguments(
             if chosen is None:
                 chosen = properties[other].get("default")
             if chosen not in values:
-                told = " or ".join(json.dumps(v) for v in values)
+                told = " or ".join(json.dumps(v) for v in values if v is not None)
                 raise ValueError(
                     f"{name} means something only with {other} {told}, and here it is "
                     f"{json.dumps(chosen)}"

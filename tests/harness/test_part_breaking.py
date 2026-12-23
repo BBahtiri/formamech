@@ -39,6 +39,9 @@ CUT = {
     "crack_radius_mm": 200.0,
 }
 
+#: Metal that is not let to yield.
+ELASTIC = {"ductile": False}
+
 
 def _add_part(
     h: FormaMechAgentHarness,
@@ -137,8 +140,28 @@ def test_its_files_fit_the_part_and_hold_the_crack(
 @pytest.mark.parametrize(
     ("folder", "args", "said"),
     [
-        ("hook", {}, "fracture_toughness_kic_mpa_sqrt_m from its datasheet"),
-        ("hook", {"fracture_toughness_kic_mpa_sqrt_m": 60.0}, "give tensile_strength"),
+        ("hook", ELASTIC, "fracture_toughness_kic_mpa_sqrt_m from its datasheet"),
+        (
+            "hook",
+            {**ELASTIC, "fracture_toughness_kic_mpa_sqrt_m": 60.0},
+            "give tensile_strength",
+        ),
+        ("hook", {**CUT, "ductile": True}, "leave with_crack out"),
+        ("hook", {"tensile_strength_mpa": 300.0}, "larger than the yield stress"),
+        ("arm", {"ductile": True}, "cracks before it yields"),
+        (
+            "arm",
+            {"ductile": True, "yield_stress_mpa": 200.0},
+            "give tensile_strength_mpa and elongation_at_break_percent from",
+        ),
+        (
+            "hook",
+            {
+                "fracture_toughness_kic_mpa_sqrt_m": 15.0,
+                "fracture_toughness_gc_n_per_mm": 2.0,
+            },
+            "not both",
+        ),
         (
             "arm",
             {
@@ -193,6 +216,7 @@ def test_a_metal_that_yields_first_is_told_apart(
         {
             "workspace_dir": "hook",
             **QUICK,
+            **ELASTIC,
             "tensile_strength_mpa": 900.0,
             "fracture_toughness_kic_mpa_sqrt_m": 40.0,
         },
@@ -200,9 +224,118 @@ def test_a_metal_that_yields_first_is_told_apart(
     assert env.result is not None and env.error_code is None, env.error_message
     assert "yields at" in env.result["warnings"][0]
     assert "not its breaking load" in env.result["warnings"][0]
+    assert "ductile" in env.result["warnings"][0]
     # The other way round: a brittle material has no yield stress to load past.
     env = project.invoke(BEND, {"workspace_dir": "arm"})
     assert not env.ok and BREAK in str(env.error_message)
+
+
+@pytest.fixture(scope="module")
+def torn(project: FormaMechAgentHarness) -> dict[str, Any]:
+    # The form of the Workbench sends the defaults of the other materials along.
+    defaults = {"crack_model": "cohesive", "tension_split": "spectral"}
+    env = project.invoke(
+        BREAK,
+        {"workspace_dir": "hook", "max_nodes": 2_400, "with_crack": False, **defaults},
+    )
+    assert env.ok and env.error_code is None, env.error_message
+    assert env.result is not None
+    return dict(env.result)
+
+
+def test_a_steel_part_yields_before_it_tears_by_itself(torn: dict[str, Any]) -> None:
+    found, settings, says = torn["findings"], torn["settings"], torn["meaning"]
+    assert torn["converged"] is True and found["highest_load_known"] is True
+    assert settings["crack_model"] == "ductile"
+    assert torn["material_model"] == "ductile_metal"
+    factor = found["highest_load_factor"]
+    assert says.startswith(f"The part carries at most {factor:.3g} times the stated")
+    # Bent elastically up to 355 * 10**3 / 6 / 40 N, and by far more than that in the end.
+    assert found["yield_load_factor"] == pytest.approx(2.96, rel=0.3)
+    assert f"begins to yield at {found['yield_load_factor']:.3g} times" in says
+    assert factor > 1.5 * found["yield_load_factor"]
+    assert found["tears"] is True and "x_min" in found["crack_starts_at_faces"]
+    assert " tear" in says and "x_min" in says
+    # All of it is from the brief, and says so.
+    assert settings["yield_stress_mpa"] == 355.0
+    assert settings["tensile_strength_mpa"] == 470.0
+    assert settings["elongation_at_break_percent"] == pytest.approx(20.0)
+    assert settings["reduction_of_area_percent"] == pytest.approx(60.0)
+    for name in ("yield_stress", "tensile_test", "fracture_energy"):
+        assert settings[f"{name}_source"].startswith("typical for Structural steel")
+    assert any("have not been verified" in text for text in torn["limits"])
+    assert any("firm part of this answer" in text for text in torn["limits"])
+    assert not any("speed of the tear" in text for text in torn["limits"])
+
+
+def test_the_files_of_a_torn_part_show_where_its_ductility_is_used_up(
+    project: FormaMechAgentHarness, torn: dict[str, Any]
+) -> None:
+    root = project.workspace_root
+    assert [s["id"] for s in torn["states"]][0] == "highest_load"
+    names = {"nodal_damage", "nodal_plastic_strain", "nodal_ductility_used"}
+    for state in torn["states"]:
+        with np.load(root / state["fields_npz"]) as fields:
+            assert names <= set(fields.files)
+            assert all(len(fields[name]) == 9 * 3 * 3 for name in names)
+    history = torn["history"]
+    assert max(history["load_n"]) == pytest.approx(torn["findings"]["highest_load_n"])
+    assert torn["close_up"]["cracks"]
+
+
+def test_a_datasheet_of_another_metal_is_enough(
+    project: FormaMechAgentHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said: dict[str, Any] = {}
+
+    def stop(_mesh: Any, metal: Any, toughness: float, **_: Any) -> None:
+        said.update(metal=metal, toughness=toughness)
+        raise ValueError("far enough")
+
+    monkeypatch.setattr("piginot.stateful.part_yielding_3d.tear_metal_part", stop)
+    monkeypatch.setattr(
+        "piginot.stateful.tensile_test.critical_work",
+        lambda sheet, exponent: said.update(sheet=sheet) or 700.0,
+    )
+    # A material without a preset: what the brief allows is taken as its yield stress.
+    _add_part(
+        project,
+        "own-metal",
+        {
+            "name": "Brass",
+            "youngs_modulus_mpa": 100_000.0,
+            "poisson_ratio": 0.34,
+            "allowable_von_mises_mpa": 250.0,
+        },
+    )
+    numbers = {
+        "tensile_strength_mpa": 400.0,
+        "elongation_at_break_percent": 25.0,
+        "uniform_elongation_percent": 15.0,
+        "void_growth_exponent": 1.5,
+    }
+    env = project.invoke(BREAK, {"workspace_dir": "own-metal", **numbers})
+    assert "far enough" in str(env.error_message)
+    sheet = said["sheet"]
+    assert (sheet.yield_stress_mpa, sheet.tensile_strength_mpa) == (250.0, 400.0)
+    assert (sheet.elongation_at_break, sheet.uniform_elongation) == (0.25, 0.15)
+    assert sheet.reduction_of_area is None
+    assert said["metal"].void_growth_exponent == 1.5
+    assert said["toughness"] == 20.0
+    # What was measured on one bar is not mixed with what is typical.
+    env = project.invoke(
+        BREAK,
+        {
+            "workspace_dir": "hook",
+            "reduction_of_area_percent": 65.0,
+            "fracture_toughness_gc_n_per_mm": 90.0,
+        },
+    )
+    assert "far enough" in str(env.error_message)
+    assert said["sheet"].elongation_at_break is None
+    assert said["sheet"].reduction_of_area == pytest.approx(0.65)
+    assert said["sheet"].tensile_strength_mpa == 470.0
+    assert said["toughness"] == 90.0
 
 
 def test_a_part_that_is_cracked_already_needs_no_strength(

@@ -36,7 +36,7 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 | :--- | :--- |
 | How every nonlinear 3D solve reports whether it converged, how far it got and what to try next | [Did the solve converge?](convergence.md) |
 | Whether your part yields, how a tool or another part dents it, how rubber softens, and what a sudden load does | [Bend, squeeze, dent or hit your own part](analyses-on-your-part.md) |
-| At which load a brittle part breaks, or a cut in a rubber part tears on, and which way the crack goes | [At which load does your part break?](breaking-load.md) |
+| At which load a part breaks, brittle or after it has yielded, or a cut in a rubber part tears on, and which way the crack goes | [At which load does your part break?](breaking-load.md) |
 | How many load cycles a part takes until a crack starts and until it breaks, and how long a cracked one lasts | [How many load cycles does your part take?](load-cycles.md) |
 | How to make every further solve of a part take a third of the iterations | [Teach the solver your part](teach-the-solver.md) |
 | What other loads do to a part, and how warm it gets, at once and with an error band | [Try other loads without a solve](quick-answers.md) |

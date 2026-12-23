@@ -424,6 +424,11 @@ class MeshSetup(ABC, Generic[BodyT]):
         """Of an element at the crack."""
         return _LONGEST_TO_MEAN * self.law.length_scale_mm / self.elements_to_length
 
+    @property
+    def refines_on_the_way(self) -> bool:
+        """The state of the part can be brought to a finer mesh while the crack grows."""
+        return True
+
     def intact_nodes(self, mesh: CanonicalMesh3D) -> NDArray[np.bool_] | None:
         """The nodes at which no crack can be."""
         if not self.intact_faces:
@@ -614,6 +619,30 @@ def fine_where_it_starts(
     return StartMesh(linear, number, share)
 
 
+def fine_near(
+    mesh: CanonicalMesh3D, setup: MeshSetup[BodyT], points: FloatArray
+) -> StartMesh:
+    """Small elements around points where a crack is known to come, and the rest as it is.
+
+    For a displacement that is quadratic, which needs no smaller elements elsewhere.
+    """
+    near = _finer_near(
+        points, setup.longest_edge_mm, _AHEAD * setup.law.length_scale_mm
+    )
+    return _refined(mesh, near, setup.max_nodes)
+
+
+def _refined(mesh: CanonicalMesh3D, wanted: SizeField, max_corners: int) -> StartMesh:
+    # A mesh with a node on every edge has about eight nodes to a corner.
+    many = max_corners * (8 if mesh.cell_type is CellType3D.TET10 else 1)
+    for _ in range(4):
+        finer = refine_tetrahedra(mesh, wanted, max_nodes=many)
+        if finer is mesh:
+            break
+        mesh = finer
+    return StartMesh(*corner_mesh(mesh), 1.0)
+
+
 def fine_along_the_crack(
     mesh: CanonicalMesh3D,
     setup: MeshSetup[BodyT],
@@ -630,13 +659,7 @@ def fine_along_the_crack(
     near = _finer_along(
         crack, setup.longest_edge_mm, _AHEAD * length, tip_ahead * length
     )
-    many = setup.max_nodes * (8 if mesh.cell_type is CellType3D.TET10 else 1)
-    for _ in range(4):
-        finer = refine_tetrahedra(mesh, near, max_nodes=many)
-        if finer is mesh:
-            break
-        mesh = finer
-    return StartMesh(*corner_mesh(mesh), 1.0)
+    return _refined(mesh, near, setup.max_nodes)
 
 
 def _where_it_comes(path: EnergyPath3D[BodyT]) -> FloatArray:
@@ -701,6 +724,7 @@ __all__ = (
     "curved_solution",
     "fine_ahead",
     "fine_along_the_crack",
+    "fine_near",
     "fine_where_it_starts",
     "opening_density",
     "section_to_break_mm2",

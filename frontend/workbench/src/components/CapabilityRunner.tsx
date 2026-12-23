@@ -11,6 +11,7 @@ import type { FormPatch } from "../lib/robotSelection";
 import { runsAsJob } from "../lib/run";
 import { idleArguments, only, wholeVectors, without } from "../lib/formArguments";
 import { labelledUiSchema } from "../lib/schemaLabels";
+import { ByMaterialWidget } from "./ByMaterialWidget";
 import { ProjectFileWidget, pathUiSchema } from "./ProjectFileWidget";
 
 // Capability schemas are authored for agents; keep unknown keywords non-fatal.
@@ -107,7 +108,7 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runL
         <Form
           schema={schema as RJSFSchema}
           validator={validator}
-          widgets={{ ProjectFile: ProjectFileWidget }}
+          widgets={{ ProjectFile: ProjectFileWidget, ByMaterial: ByMaterialWidget }}
           uiSchema={uiSchema}
           templates={{ ButtonTemplates: BUTTONS }}
           formData={shown}

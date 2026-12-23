@@ -154,6 +154,9 @@ type PropDef = {
   maxItems?: number;
 };
 
+/** Switches that are on or off by the material when nobody sets them. */
+const BY_MATERIAL = new Set(["ductile", "large_strains", "with_yielding"]);
+
 /** Label for one item of a fixed-length array, such as the x, y and z of a stiffness. */
 function itemLabels(name: string, def: PropDef): string[] | null {
   const n = def.maxItems;
@@ -188,6 +191,7 @@ export function labelledUiSchema(
     const shown = formatDefault(def.default);
     if (shown !== null && def.type !== "boolean" && !def.enum && own["ui:placeholder"] === undefined)
       entry["ui:placeholder"] = `Default: ${shown}`;
+    if (BY_MATERIAL.has(name) && def.type === "boolean" && def.default === undefined) entry["ui:widget"] = "ByMaterial";
     const called = CHOICES[name];
     if (called && def.enum) entry["ui:enumNames"] = def.enum.map((v) => called[String(v)] ?? String(v));
     const types = Array.isArray(def.type) ? def.type : [def.type];
@@ -222,6 +226,7 @@ const FIELD_NAMES: Record<string, [string, string | null]> = {
   contact_pressure_mpa: ["Contact pressure", "MPa"],
   damage: ["Damage (1 is broken)", null],
   strength_used: ["Share of the strength used", null],
+  ductility_used: ["Share of the ductility used (1 is where it tears)", null],
   speed_mm_per_s: ["Speed", "mm/s"],
 };
 

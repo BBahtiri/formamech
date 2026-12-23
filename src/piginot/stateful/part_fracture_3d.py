@@ -91,6 +91,7 @@ class PathRecord:
     #: Of the last point.
     displacement_mm: FloatArray = field(default_factory=lambda: np.zeros((0, 3)))
     von_mises_mpa: FloatArray = field(default_factory=lambda: np.zeros(0))
+    fields: Mapping[str, FloatArray] = field(default_factory=dict)
 
     def refined(self, parents: IntArray) -> None:
         self.parents.append(parents)
@@ -111,6 +112,7 @@ class PathRecord:
         self.von_mises_mpa = body.at_nodes(
             state.von_mises_mpa * body.volumes
         ) / body.at_nodes(body.volumes)
+        self.fields = state.fields
         opens = state.opening_mpa
         self.seen_mpa = (
             np.maximum(self.seen_mpa, opens) if len(self.seen_mpa) else opens
@@ -131,10 +133,15 @@ class PathRecord:
                 peak_state={
                     "damage": point.largest_damage,
                     "crack_area_mm2": point.crack_area_mm2,
+                    **{
+                        name.removeprefix("nodal_"): float(np.max(values))
+                        for name, values in state.fields.items()
+                    },
                 },
                 applied_work_n_mm=point.work_n_mm,
                 stored_energy_n_mm=share**2 * point.elastic_energy_n_mm,
-                dissipated_energy_n_mm=point.crack_energy_n_mm,
+                dissipated_energy_n_mm=point.crack_energy_n_mm
+                + point.plastic_work_n_mm,
                 kinetic_energy_n_mm=0.0,
                 min_det_f=state.min_det_f,
                 newton_iterations=point.turns,
@@ -143,7 +150,7 @@ class PathRecord:
 
     def shot(self, id_: str, label: str) -> Shot:
         path = self.path
-        extra: dict[str, FloatArray] = {}
+        extra = dict(self.fields)
         if self.strength_mpa is not None:
             # The even bar reaches its strength at this energy density.
             at_strength = 0.5 * self.strength_mpa**2 / path.body.law.youngs_modulus_mpa
@@ -479,7 +486,9 @@ def follow(record: PathRecord, setup: MeshSetup[Any]) -> tuple[list[Shot], Crack
     halfway: Shot | None = None
     goal = path.config.follow_until
     while not path.finished:
-        fine, parents = fine_ahead(path, setup)
+        fine, parents = (
+            fine_ahead(path, setup) if setup.refines_on_the_way else (True, None)
+        )
         if parents is not None:
             record.refined(parents)
         if not fine:
