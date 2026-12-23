@@ -346,6 +346,9 @@ class HarnessEnvelope:
     artifact_paths: tuple[str, ...] = ()
     wall_time_s: float = 0.0
     ledger_entry_sha256: str | None = None
+    # Arguments to change in the next call of the same capability, where a solve that did
+    # not converge is worth another try. In the document only when there are some.
+    suggested_arguments: Mapping[str, Any] | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -366,6 +369,11 @@ class HarnessEnvelope:
             "artifact_paths": list(self.artifact_paths),
             "wall_time_s": float(self.wall_time_s),
             "ledger_entry_sha256": self.ledger_entry_sha256,
+            **(
+                {"suggested_arguments": dict(self.suggested_arguments)}
+                if self.suggested_arguments
+                else {}
+            ),
         }
 
     @property

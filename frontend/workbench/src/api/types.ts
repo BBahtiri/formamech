@@ -46,6 +46,8 @@ export interface Envelope {
   receipt_sha256: string | null;
   wall_time_s: number;
   budget: Record<string, unknown>;
+  /** Arguments to change in the next call, when a solve did not converge and another try can help. */
+  suggested_arguments?: Record<string, unknown>;
 }
 
 /** One input of a planned step (``discover.check_plan``, a dry run's ``inputs``). */
@@ -142,7 +144,11 @@ export interface Job {
   exit_code: number | null;
   error: string | null;
   ok: boolean | null;
+  /** Set on a refusal, and on a solve that ran but did not converge. Absent on older jobs. */
+  error_code?: string | null;
   result?: Envelope | null;
+  /** What the job was submitted with; only on a single job. */
+  arguments?: Record<string, unknown> | null;
 }
 
 export interface NextAction {

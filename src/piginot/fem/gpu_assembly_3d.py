@@ -36,6 +36,7 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix  # type: ignore[import-untyped]
 
 from piginot.contracts import MaterialSpec
+from piginot.contracts.convergence import ConvergenceRecorder, StopCause
 from piginot.fem.backend_3d import (
     FemRequest3D,
     FemResult3D,
@@ -465,12 +466,16 @@ class TorchGpuFemBackend3D:
         total_iters = 0
         last_asm: GpuAssemblyResult3D | None = None
         last_res = float("inf")
+        trace = ConvergenceRecorder(self.backend_name)
 
         for factor in factors:
+            trace.start(factor)
             f_ext = factor * f_ext_full
             u[bc_dof_idx] = factor * bc_base_vals
 
             converged_step = False
+            # Set where the loop gives up; still None when the iterations ran out.
+            failure: str | None = None
             for _ in range(request.max_newton_iterations):
                 asm = assemble_3d_hyperelastic_torch(
                     u,
@@ -481,6 +486,7 @@ class TorchGpuFemBackend3D:
                 )
                 last_asm = asm
                 if not math.isfinite(asm.total_energy) or asm.min_det_f <= 1.0e-8:
+                    failure = "non-positive det(F) or non-finite energy"
                     break
                 r_full = asm.f_int - f_ext
                 r_free = r_full[free_t]
@@ -491,6 +497,7 @@ class TorchGpuFemBackend3D:
                     float(torch.linalg.vector_norm(asm.f_int[free_t]).item()),
                 )
                 last_res = res_norm
+                trace.residual(res_norm, request.solver_tolerance * ref_scale)
                 if res_norm <= request.solver_tolerance * ref_scale:
                     converged_step = True
                     break
@@ -548,6 +555,7 @@ class TorchGpuFemBackend3D:
                     )
 
                 if not bool(torch.isfinite(du_free).all().item()):
+                    failure = "non-finite Newton increment"
                     break
 
                 # Backtracking line search enforcing det(F) > 0 and energy/residual decrease
@@ -580,10 +588,19 @@ class TorchGpuFemBackend3D:
                             break
                     alpha *= 0.5
                 total_iters += 1
+                trace.change(alpha * float(torch.linalg.vector_norm(du_free).item()))
                 if not accepted:
+                    failure = "line search failed to preserve det(F) > 0"
                     break
 
             if not converged_step:
+                reason = f"torch-sla-3d failed to converge at load factor {factor:.3f}"
+                if failure is not None:
+                    reason = f"{reason}: {failure}"
+                trace.stop(
+                    StopCause.MAX_ITER if failure is None else StopCause.DIVERGED,
+                    reason,
+                )
                 return FemResult3D(
                     request_id=request.request_id,
                     backend_name=self.backend_name,
@@ -600,8 +617,10 @@ class TorchGpuFemBackend3D:
                     final_residual_norm=last_res,
                     total_newton_iterations=total_iters,
                     wall_time_s=time.perf_counter() - t0,
-                    reason=f"torch-sla-3d failed to converge at load factor {factor:.3f}",
+                    reason=reason,
+                    convergence=trace.report(),
                 )
+            trace.accept()
 
         assert last_asm is not None
         u_flat_np = u.detach().cpu().numpy()
@@ -662,6 +681,7 @@ class TorchGpuFemBackend3D:
             element_peak_von_mises_mpa=elem_peak_vm,
             quadrature_peak_von_mises_mpa=quad_peak_vm,
             element_max_principal_strain=elem_max_strain,
+            convergence=trace.report(),
         )
 
 

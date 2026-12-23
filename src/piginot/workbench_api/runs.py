@@ -49,6 +49,8 @@ def run_summary(session_dir: Path, entry: Mapping[str, Any]) -> dict[str, Any]:
         "receipt_sha256": entry.get("receipt_sha256"),
         "artifact_paths": list(entry.get("artifact_paths") or []),
         "wall_time_s": entry.get("wall_time_s"),
+        # Set when a nonlinear solve ran but did not converge.
+        "error_code": entry.get("error_code"),
         "result_available": path is not None and path.is_file(),
     }
 

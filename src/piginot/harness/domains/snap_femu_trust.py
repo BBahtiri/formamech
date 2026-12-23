@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
@@ -138,6 +139,8 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
         ctx.set_receipt(res.result_hash)
         return {
             "converged": res.converged,
+            "reason": res.reason,
+            "convergence": doc.get("convergence"),
             "material_model": mat.model,
             "total_newton_iterations": res.total_newton_iterations,
             "cold_newton_iterations": cold_iters,
@@ -180,8 +183,18 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
                     "traction_x_mpa": {"type": "number"},
                     "traction_y_mpa": {"type": "number"},
                     "traction_z_mpa": {"type": "number"},
-                    "load_steps": {"type": "integer", "minimum": 1, "maximum": 20},
-                    "max_cycles": {"type": "integer", "minimum": 1, "maximum": 50},
+                    "load_steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 2,
+                    },
+                    "max_cycles": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200,
+                        "default": 25,
+                    },
                     "solver_tolerance": {"type": "number", "exclusiveMinimum": 0},
                     "max_consecutive_rejections": {"type": "integer", "minimum": 1},
                     "compare_cold": {"type": "boolean"},
@@ -189,6 +202,7 @@ def _register_v8_snap_and_femu_capabilities(reg: CapabilityRegistry) -> None:
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             tags=("fem", "3d", "snap", "preconditioning", "safeguarded"),
         ),

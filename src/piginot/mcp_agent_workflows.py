@@ -231,9 +231,9 @@ class AgentWorkflowTracker:
 
     def check_dofs(self, n_dofs: int) -> None:
         if n_dofs > self.budget.max_dofs:
-            from piginot.mcp_server import ResourceLimitError
+            from piginot.mcp_server import ProblemTooLargeError
 
-            raise ResourceLimitError(
+            raise ProblemTooLargeError(
                 f"mesh requires {n_dofs} DOFs, exceeding max_dof_limit={self.budget.max_dofs}"
             )
 

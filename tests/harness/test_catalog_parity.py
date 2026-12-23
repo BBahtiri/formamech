@@ -26,7 +26,7 @@ def test_modular_catalog_preserves_legacy_capabilities_and_adds_spine_v2() -> No
         .splitlines()
     )
     assert len(catalog_lines) < 60
-    assert len(DOMAIN_REGISTRARS) == 9
+    assert len(DOMAIN_REGISTRARS) == 10
 
     reg = build_default_registry()
     names = {item["name"] for item in reg.list_capabilities()}

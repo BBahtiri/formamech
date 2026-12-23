@@ -35,6 +35,11 @@ from scipy.special import erf  # type: ignore[import-untyped]
 from torch import nn
 
 from piginot.contracts import MaterialSpec, canonical_json_bytes
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem._similitude import resolve_similitude_material
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -47,7 +52,11 @@ from piginot.fem.follower_3d import (
     FollowerPressureBC3D,
     assemble_follower_pressure_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.physics import consistent_tangent, energy_density, first_piola
 
@@ -140,6 +149,7 @@ class ViscoHysteresis3DResult:
     total_newton_iterations: int
     wall_time_s: float
     reason: str = "converged"
+    convergence: ConvergenceReport | None = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
@@ -162,6 +172,8 @@ class ViscoHysteresis3DResult:
             "reason": self.reason,
         }
         doc["result_hash"] = _sha256_doc(doc)
+        if self.convergence is not None:
+            doc["convergence"] = self.convergence.document()
         return doc
 
 
@@ -219,6 +231,7 @@ def solve_3d_visco_hysteresis(
                 constrained[dof] = True
                 u_fixed[dof] = float(val)
     free = np.nonzero(~constrained)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free)
 
     # Exact discrete exponential Prony factors
     dt = float(cfg.dt_s)
@@ -363,8 +376,10 @@ def solve_3d_visco_hysteresis(
     total_work = 0.0
     total_newton = 0
     tol_eff = cfg.solver_tolerance * s_fac
+    trace = ConvergenceRecorder("visco-hysteresis-3d")
 
     for step_idx in range(n_steps):
+        trace.start((step_idx + 1) / n_steps)
         lam = float(mults[step_idx])
         u_prev_step = u_cur.copy()
         step_follower = tuple(fbc.at_factor(lam) for fbc in follower_scaled)
@@ -379,6 +394,8 @@ def solve_3d_visco_hysteresis(
         eta_commit: FloatArray = np.ones((n_elem, n_quad), dtype=np.float64)
         f_ext_cur = f_dead_step.copy()
 
+        # Set where the loop gives up; still None when the iterations ran out.
+        failure: str | None = None
         for _it in range(cfg.max_newton_iterations):
             total_newton += 1
             (
@@ -392,6 +409,7 @@ def solve_3d_visco_hysteresis(
                 eta_commit,
             ) = _assemble_visco(u_cur)
             if det_step <= 1.0e-8:
+                failure = "non-positive det(F)"
                 break
 
             if step_follower:
@@ -408,14 +426,21 @@ def solve_3d_visco_hysteresis(
             res_free = res[free]
             res_norm = float(np.linalg.norm(res_free))
             ref_norm = max(float(np.linalg.norm(f_ext_cur[free])), s_fac)
-            if res_norm <= max(tol_eff, cfg.solver_tolerance * ref_norm):
+            step_tol = max(tol_eff, cfg.solver_tolerance * ref_norm)
+            trace.residual(res_norm, step_tol)
+            if res_norm <= step_tol:
                 step_conv = True
                 break
 
             du_free, rep = solve_linear_system(
-                k_tan[free][:, free], -res_free, config=lin_cfg, is_symmetric=is_sym
+                k_tan[free][:, free],
+                -res_free,
+                config=lin_cfg,
+                is_symmetric=is_sym,
+                unknowns=unknowns,
             )
             if not rep.converged:
+                failure = f"linear solve failed ({rep.reason})"
                 break
 
             du_full = np.zeros(n_dofs, dtype=np.float64)
@@ -445,29 +470,43 @@ def solve_3d_visco_hysteresis(
                         accepted = True
                         break
                 alpha_ls *= 0.5
+            trace.change(alpha_ls * float(np.linalg.norm(du_free)))
             if not accepted:
+                failure = "line search found no step with det(F) > 0"
                 break
 
         if not step_conv:
+            reason = (
+                f"visco-hysteresis Newton failed at step {step_idx} "
+                f"(min_det_f={det_step:.4g})"
+                + ("" if failure is None else f": {failure}")
+            )
+            trace.stop(
+                StopCause.MAX_ITER if failure is None else StopCause.DIVERGED, reason
+            )
+            # Only the steps that were solved, not zeros for the ones that were not.
+            solved = slice(0, max(step_idx, 1))
             return ViscoHysteresis3DResult(
                 converged=False,
                 mesh_id=mesh.mesh_id,
                 dt_s=dt,
-                times_s=times,
-                load_multipliers=mults,
-                displacement_history_mm=u_hist,
-                stored_energy_n_mm=stored_hist,
-                step_dissipation_n_mm=diss_step_hist,
+                times_s=times[solved],
+                load_multipliers=mults[solved],
+                displacement_history_mm=u_hist[solved],
+                stored_energy_n_mm=stored_hist[solved],
+                step_dissipation_n_mm=diss_step_hist[solved],
                 cumulative_dissipation_n_mm=float(np.sum(diss_step_hist)),
                 hysteresis_loop_work_n_mm=float(total_work / s_fac),
-                min_det_f_history=det_hist,
-                min_mullins_eta_history=eta_hist,
+                min_det_f_history=det_hist[solved],
+                min_mullins_eta_history=eta_hist[solved],
                 step_dissipation_nonnegative=bool(np.all(diss_step_hist >= -1.0e-12)),
                 thermodynamically_admissible=False,
                 total_newton_iterations=total_newton,
                 wall_time_s=time.perf_counter() - t0,
-                reason=f"visco-hysteresis Newton failed at step {step_idx} (min_det_f={det_step:.4g})",
+                reason=reason,
+                convergence=trace.report(returns_last_solved_state=True),
             )
+        trace.accept()
 
         # Exact Clausius-Duhem per-step thermodynamic dissipation >= 0:
         # 1) Viscoelastic Prony arm dissipation: sum_k int (dt / (tau_k * gamma_k * E)) ||H_mid||_F^2 dV >= 0
@@ -520,6 +559,7 @@ def solve_3d_visco_hysteresis(
         thermodynamically_admissible=bool(step_nonneg and det_pos),
         total_newton_iterations=total_newton,
         wall_time_s=time.perf_counter() - t0,
+        convergence=trace.report(),
     )
 
 

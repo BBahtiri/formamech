@@ -21,6 +21,7 @@ from typing import Any, Final
 import numpy as np
 
 from piginot.contracts import Unit
+from piginot.contracts.convergence import ConvergenceReport, StopCause
 from piginot.contracts.state_machine import (
     StateMachineSpec,
     TransitionSpec,
@@ -432,6 +433,7 @@ class CalculixOracleBackend:
         vm: np.ndarray[Any, np.dtype[np.float64]] | None = None,
         min_det: float = float("nan"),
         iters: int = 0,
+        cause: StopCause = StopCause.REFUSED,
     ) -> FemResult3D:
         n_nodes = len(request.mesh.nodes)
         d_arr = np.zeros((n_nodes, 3), dtype=np.float64) if disp is None else disp
@@ -463,6 +465,9 @@ class CalculixOracleBackend:
             total_newton_iterations=iters,
             wall_time_s=time.perf_counter() - t0,
             reason=reason,
+            convergence=ConvergenceReport.from_flag(
+                self.backend_name, converged=False, reason=reason, cause=cause
+            ),
         )
 
     def solve(self, request: FemRequest3D) -> FemResult3D:
@@ -539,7 +544,9 @@ class CalculixOracleBackend:
                 EXTERNAL_SOLVER_MACHINE.require_transition(
                     state, ExternalSolverState.FAILED, trigger="fail_exec"
                 )
-                return self._failed_result(request, t0=t0, reason=log_err)
+                return self._failed_result(
+                    request, t0=t0, reason=log_err, cause=StopCause.DIVERGED
+                )
 
             state = EXTERNAL_SOLVER_MACHINE.require_transition(
                 state, ExternalSolverState.PARSING, trigger="parse_results"
@@ -603,6 +610,7 @@ class CalculixOracleBackend:
                     vm=vm,
                     min_det=min_det,
                     iters=1,
+                    cause=StopCause.DIVERGED,
                 )
 
             EXTERNAL_SOLVER_MACHINE.require_transition(
@@ -639,6 +647,11 @@ class CalculixOracleBackend:
                 total_newton_iterations=iterations,
                 wall_time_s=time.perf_counter() - t0,
                 reason="verified external CalculiX oracle solve",
+                convergence=ConvergenceReport.from_flag(
+                    self.backend_name,
+                    converged=True,
+                    reason="the solver reported that every step was completed",
+                ),
             )
         finally:
             if not self.config.keep_workdir:

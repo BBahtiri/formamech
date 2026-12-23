@@ -12,6 +12,43 @@ All notable changes to this project are recorded here. The format follows
 - **A part check that does not pass blocks the release**, and so does a requirement contract that is open or was closed on an earlier check. The card looks at the approved part, or at the last one checked when nothing is approved. Projects without a part check or a contract are not asked for one.
 - **"Inputs changed since" no longer appears when the steps were run again with the same result.** A part checked again has other timings but the same receipt, and a new export of the same CAD file gives the same mesh. The provenance graph and the card follow the last run that arrived at a file; the lineage lists such runs as `writtenAgainBy` and keeps the first one as the origin.
 
+### Added (large parts, and parts that buckle)
+
+- **`fem.solve_post_buckling_3d`: at which load does your part buckle or snap through?** It takes the mesh, supports, loads and material of the design brief, follows the part up to the load it cannot be pushed past and beyond it, and compares that load with linear buckling and the stress there with the allowable. It saves the load curve and the shape at the limit load and at the end ([Buckling and snap-through](docs/buckling-and-snap-through.md)).
+- **Workbench.** *Analysis > Buckling and snap-through* shows the load at which the part gives way, the load curve with your load on it, and the part at true scale. The 3D viewer now names the factor by which it exaggerates the displacement, has a true-scale switch, and keeps the camera when another field is chosen. A job opened later shows the same result view as right after its run.
+- **`export.vtu_or_glb_3d` and `export.usd_3d` take `fields_npz`,** so any saved state of the part goes to ParaView, glTF or Omniverse. A file from another mesh is refused.
+- **`gmres-amg`,** multigrid for systems that are not symmetric, and `FactoredTangent`, one tangent for several right-hand sides.
+- **Benchmarks.** Exact patch tests at large strain, and Cook's membrane: 23.9 mm at small load as published, and within 0.2 % of the 2D plane-stress solver when its tip moves by 18 mm. `scripts/benchmark_million_dof_3d.py` solves 1.03 million unknowns in 3 minutes and 5.2 GB on 4 cores.
+
+### Changed (large parts, and parts that buckle)
+
+- **The static 3D solve takes smaller load steps by itself** where one fails, and grows them again. If it still cannot carry the whole load it returns the last solved state with `LOAD_PATH_INCOMPLETE`, where it used to return zeros, and saves its fields as `stopped_fields_npz`, apart from the normal result.
+- **Multigrid now knows which way every node can move.** Its number of iterations no longer grows with the mesh, also with sliding supports. All 3D displacement solvers use it beyond 15,000 unknowns.
+- **3D assembly is faster and needs less memory.** The tangent is built in 3x3 blocks on a pattern that is worked out once per mesh.
+- **Arc length works on parts of your size.** Its tangent is sparse; it was a dense matrix before.
+- CI installs the `scale` extra, so the multigrid tests run there.
+
+### Fixed (large parts, and parts that buckle)
+
+- **Thin steel parts stopped just above the tolerance** although they were solved as well as double precision allows. A residual that no longer falls and is at its rounding level now counts as converged.
+- **A Young's modulus above 10,000 MPa was refused as an argument** of `fem.solve_3d_solid`; the limit is now 1,000,000 MPa, as in the design brief.
+
+### Added (did the solve converge?)
+
+- **Every nonlinear 3D solver says how it ended.** New contract `piginot.contracts.ConvergenceReport`: solved or not, what stopped it, the part of the load up to which every step was solved, and the residual at every iteration over its tolerance. 18 solvers carry it on their result, and tests drive each of them out of iterations and into divergence ([Did the solve converge?](docs/convergence.md)).
+- **A solve without a solution has an error code.** `NONLINEAR_MAX_ITER`, `NONLINEAR_DIVERGED` or `LOAD_PATH_INCOMPLETE` on the envelope and in the ledger, with `suggested_arguments` for the next call. `ok` stays true, because the call ran; the CLI exits with 3, and the run no longer counts as evidence, for example for a step of a robot's status. A nonlinear capability that returns no report is marked `CONVERGENCE_NOT_REPORTED`.
+- **A fracture run goes on where it stopped.** `multiphysics.solve_phase_field_fracture_3d` saves its solved steps and takes `resume_from`; the result is the same as from a run that never stopped. It also returns the curve of force and damage against displacement.
+- **Workbench.** A stopped solve shows the reason, how much of the load was solved and the residual history, with unsolved load steps greyed out, and one button runs it again with the suggested change. Jobs, the ledger and the provenance graph mark it, where a job used to say *succeeded*. The fracture analysis shows its force and damage curves.
+- `PROBLEM_TOO_LARGE` replaces the general resource error where a mesh has more unknowns than the session allows.
+
+### Fixed (solves that stopped without saying so)
+
+- **Phase-field fracture went on after a load step that had not settled**, and reported the damage as if it had. It now stops there and returns the steps it solved.
+- **Contact by augmented Lagrange accepted a penetration above its own tolerance** once its passes ran out. It now runs up to 20 passes and otherwise says that it did not converge.
+- **The electro-thermal, Cosserat rod, tendon and contact solvers crashed on an overload** (a folded element, a residual that is not a number). They now report that they diverged.
+- **The tactile probe and the soft arm's shape model used a shape that had not converged.** They now refuse.
+- `fem.solve_follower_pressure_3d` did not converge on its own default problem with the default 2 load steps; the default is now 4.
+
 ### Changed (one JSON-LD domain for the dossier, the passport and the lineage)
 
 - **The PLM dossier's JSON-LD terms move to `https://formamech.dev/schemas/plm/v1#`** (was `https://formamech.org/schema/plm/v1#`), the domain the Credibility Passport and the file lineage already use, so a tool that loads all three sees one publisher. The domain now lives in one place, `piginot.contracts.jsonld`.

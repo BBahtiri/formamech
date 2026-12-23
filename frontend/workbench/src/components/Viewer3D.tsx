@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { FieldSet, PreviewMesh } from "../api/types";
 import { useAppliedMode } from "../lib/mode";
+import { formatNumber } from "../lib/run";
 import { fieldTitle } from "../lib/schemaLabels";
 import { bounds, colormap, drawableFields, maxAbs, nodalScalar, normalize } from "./viewerMath";
 
@@ -16,14 +17,20 @@ interface Props {
   height?: number;
   /** Shown when there is no field to draw. */
   emptyHint?: string;
+  /** Open with the displacement as large as it really is, for parts that move a lot. */
+  trueScale?: boolean;
 }
 
-/** Surface mesh with an optional nodal field and exaggerated displacement. */
+/** A displacement drawn at the end of the slider: a quarter of the part, or its true size if larger. */
+const LARGEST_DRAWN = 0.25;
+
+/** Surface mesh with an optional nodal field and its displacement, exaggerated or at true scale. */
 export default function Viewer3D({
   mesh,
   fieldSet,
   height = 460,
   emptyHint = "Geometry only. Run an analysis to see fields.",
+  trueScale: opensTrue = false,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -35,8 +42,16 @@ export default function Viewer3D({
   const [fieldName, setFieldName] = useState<string>("");
   const [wire, setWire] = useState(false);
   const [deform, setDeform] = useState(0);
+  const [trueScale, setTrueScale] = useState(opensTrue);
+  // Where the camera stood, kept when the same part is drawn again with another field or shape.
+  const view = useRef<{ mesh: PreviewMesh; position: THREE.Vector3; target: THREE.Vector3 } | null>(null);
   const active = fieldName && names.includes(fieldName) ? fieldName : (names.find((n) => /von_mises/i.test(n)) ?? names[0] ?? "");
   const displacement = fieldSet?.fields["nodal_displacement"];
+  const largest = useMemo(() => {
+    if (!displacement) return 1;
+    return Math.max(1, (LARGEST_DRAWN * bounds(mesh.nodes_mm).size) / maxAbs(displacement.data, 1e-12));
+  }, [displacement, mesh]);
+  const factor = trueScale ? 1 : (deform / 100) * largest;
 
   useEffect(() => {
     const el = host.current;
@@ -57,12 +72,10 @@ export default function Viewer3D({
       displacement && displacement.shape[0] === nodes && displacement.shape[1] === 3
         ? displacement.data
         : null;
-    const maxDisp = dispArr ? maxAbs(dispArr, 1e-12) : 1;
-    const scale = dispArr && deform > 0 ? (deform / 100) * (b.size * 0.25) / maxDisp : 0;
     for (let i = 0; i < nodes; i++) {
       for (let k = 0; k < 3; k++) {
         const base = (mesh.nodes_mm[i]?.[k] ?? 0) - (centre[k] as number);
-        positions[i * 3 + k] = base + (dispArr ? (dispArr[i * 3 + k] ?? 0) * scale : 0);
+        positions[i * 3 + k] = base + (dispArr ? (dispArr[i * 3 + k] ?? 0) * factor : 0);
       }
     }
     const index = new Uint32Array(mesh.triangles.length * 3);
@@ -102,9 +115,13 @@ export default function Viewer3D({
     scene.add(key);
 
     const camera = new THREE.PerspectiveCamera(40, width / height, b.size / 100, b.size * 50);
-    camera.position.set(b.size * 1.4, b.size * 1.1, b.size * 1.8);
+    camera.position.set(b.size, b.size * 0.8, b.size * 1.3);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    if (view.current?.mesh === mesh) {
+      camera.position.copy(view.current.position);
+      controls.target.copy(view.current.target);
+    }
 
     let frame = 0;
     const loop = () => {
@@ -123,6 +140,7 @@ export default function Viewer3D({
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", onResize);
+      view.current = { mesh, position: camera.position.clone(), target: controls.target.clone() };
       controls.dispose();
       geometry.dispose();
       material.dispose();
@@ -130,7 +148,7 @@ export default function Viewer3D({
       rendererRef.current = null;
       renderer.domElement.remove();
     };
-  }, [mesh, fieldSet, active, wire, deform, displacement, height]);
+  }, [mesh, fieldSet, active, wire, factor, displacement, height]);
 
   // The background follows the light/dark switch without rebuilding the scene or resetting the camera.
   useEffect(() => {
@@ -170,17 +188,26 @@ export default function Viewer3D({
             <input type="checkbox" checked={wire} onChange={(e) => setWire(e.target.checked)} /> Wireframe
           </label>
           {displacement ? (
-            <label className="row muted" style={{ gap: 6 }}>
-              Deformation
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={deform}
-                onChange={(e) => setDeform(Number(e.target.value))}
-                style={{ width: 120, minHeight: 0, padding: 0 }}
-              />
-            </label>
+            <>
+              <label className="row muted" style={{ gap: 6 }}>
+                Deformation
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={trueScale ? 100 / largest : deform}
+                  onChange={(e) => {
+                    setTrueScale(false);
+                    setDeform(Number(e.target.value));
+                  }}
+                  style={{ width: 120, minHeight: 0, padding: 0 }}
+                />
+                <span className="mono">×{formatNumber(factor)}</span>
+              </label>
+              <label className="row muted" style={{ gap: 6 }}>
+                <input type="checkbox" checked={trueScale} onChange={(e) => setTrueScale(e.target.checked)} /> True scale
+              </label>
+            </>
           ) : null}
         </div>
         {range ? (

@@ -34,6 +34,8 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 
 | Capability Area | Guide |
 | :--- | :--- |
+| How every nonlinear 3D solve reports whether it converged, how far it got and what to try next | [Did the solve converge?](convergence.md) |
+| At which load your part buckles or snaps through, and what it does after that | [Buckling and snap-through](buckling-and-snap-through.md) |
 | Small-strain & finite-strain J2 elastoplasticity with guarded rollouts | [J2 Elastoplasticity](plasticity.md) |
 | Parametric CAD families, `TopologyStabilityGuard` & FEM-guarded lightweighting | [Parametric CAD Exploration](parametric_cad.md) |
 | End-to-end 3D STEP import, `TET10` dual FEM & 3D PI-GINOT | [3D CAD & Nonlinear FEM](workflow_3d.md) |

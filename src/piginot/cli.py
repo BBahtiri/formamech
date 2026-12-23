@@ -1945,7 +1945,10 @@ def _agent(args: argparse.Namespace) -> int:
                     str(args.capability), raw_args, dry_run=bool(args.dry_run)
                 )
             _emit(env.document(), args.output)
-            return EXIT_OK if env.ok else EXIT_REFUSED
+            if not env.ok:
+                return EXIT_REFUSED
+            # A solve that did not converge returned its last state, not a solution.
+            return EXIT_OK if env.error_code is None else EXIT_SCIENTIFIC_REFUSED
         if cmd == "session-status":
             harness = FormaMechAgentHarness.resume(ws)
             ok, errs = harness.verify_ledger()

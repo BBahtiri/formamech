@@ -8,8 +8,16 @@ from typing import Any
 import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT, RESUME_STATE_KEY
+from piginot.harness.domains.part_inputs import (
+    PART_MATERIAL_PROPERTIES,
+    resolve_part_material,
+    save_nodal_fields,
+)
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
+
+_RESUME_FROM = "resume_from"
 
 
 def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None:
@@ -36,103 +44,37 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
         ls_cfg = LinearSolverConfig(
             method=LinearSolverMethod(str(args.get("linear_solver", "auto")))
         )
-        mat_art_raw = args.get("material_artifact")
-        use_active_mat = bool(args.get("use_active_material", True))
-        mat_art_path = (
-            ctx.resolve_path(str(mat_art_raw))
-            if isinstance(mat_art_raw, str) and mat_art_raw.strip()
-            else (
-                ctx.resolve_path(str(ctx.state_kv["active_material_artifact"]))
-                if (
-                    use_active_mat
-                    and isinstance(ctx.state_kv.get("active_material_artifact"), str)
-                    and not ws.active_material_path.is_file()
-                )
-                else None
-            )
-        )
         snap_mode = str(args.get("snap_mode", "auto"))
-        # The material the person stated in the design brief is the fallback when the
-        # call names no material of its own and the workspace has no identified one.
-        brief_material = None
-        brief_sha = None
-        tolerance: float | None = None
-        if (
-            mat_art_path is None
-            and "youngs_modulus_mpa" not in args
-            and "poisson_ratio" not in args
-            and not (use_active_mat and ws.active_material_path.is_file())
-        ):
-            from piginot.certify.part_check import neo_hookean_material_spec
-            from piginot.ui.workbench_3d.brief_3d import (
-                brief_in_sync,
-                load_design_brief,
-            )
-
-            loaded_brief = load_design_brief(ws)
-            if loaded_brief is not None and brief_in_sync(ws, loaded_brief[1]):
-                brief, brief_doc = loaded_brief
-                brief_material = neo_hookean_material_spec(
-                    brief.material.youngs_modulus_mpa, brief.material.poisson_ratio
-                )
-                brief_sha = str(brief_doc["brief_sha256"])
-                # A stiff metal needs the residual tolerance scaled with its modulus,
-                # the same scaling the part check uses, or Newton stalls just above 1e-9.
-                tolerance = max(
-                    1.0e-9, 1.0e-12 * max(brief.material.youngs_modulus_mpa, 1.0)
-                )
-                ctx.record_resolved_argument(
-                    "youngs_modulus_mpa", brief.material.youngs_modulus_mpa
-                )
-                ctx.record_resolved_argument(
-                    "poisson_ratio", brief.material.poisson_ratio
-                )
-                ctx.record_resolved_argument("brief_sha256", brief_sha)
-        if tolerance is None and "youngs_modulus_mpa" in args:
-            # The same modulus scaling for a modulus stated in the call: the residual
-            # floor of a stiff part grows with its modulus.
-            tolerance = max(
-                1.0e-9, 1.0e-12 * max(float(args["youngs_modulus_mpa"]), 1.0)
-            )
-        resolved_mat, _ = ws.resolve_material(
-            material=brief_material,
-            material_artifact=mat_art_path,
-            use_active_material=use_active_mat,
-            youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 100.0)),
-            poisson_ratio=float(args.get("poisson_ratio", 0.30)),
-        )
+        chosen = resolve_part_material(ctx, ws, args)
         res = ws.solve_preview_fem(
             youngs_modulus_mpa=float(args.get("youngs_modulus_mpa", 100.0)),
             poisson_ratio=float(args.get("poisson_ratio", 0.30)),
             load_steps=int(args.get("load_steps", 2)),
             linear_solver=ls_cfg,
-            material=resolved_mat,
+            material=chosen.material,
             snap_mode=snap_mode,
-            solver_tolerance=tolerance,
+            solver_tolerance=chosen.solver_tolerance,
         )
-        # Save nodal fields for downstream export capabilities. A solve that did not
-        # converge has no fields (its arrays are zero placeholders), so it writes
-        # none: the last converged result stays in place with its own timestamp, and
-        # the next solve is not warm-started from zeros.
-        fields_npz: str | None = None
-        if res.converged:
-            res_dir = ws.results_dir
-            res_dir.mkdir(parents=True, exist_ok=True)
-            npz_path = res_dir / "latest_fem_3d.npz"
-            np.savez(
-                npz_path,
-                nodal_displacement=res.nodal_displacement,
-                nodal_von_mises_mpa=res.nodal_von_mises_mpa,
+        # Exports and the next solve's starting guess read the latest result, so only a
+        # solved one goes there. The last state of a solve that stopped on the way is
+        # kept beside it, to be looked at.
+        saved: dict[str, str | None] = {"fields_npz": None, "stopped_fields_npz": None}
+        if res.converged or bool(np.any(res.nodal_displacement)):
+            key, name = (
+                ("fields_npz", "latest_fem_3d.npz")
+                if res.converged
+                else ("stopped_fields_npz", "stopped_fem_3d.npz")
             )
-            ctx.record_artifact(npz_path)
-            fields_npz = ctx.relative_path(npz_path)
+            saved[key] = save_nodal_fields(
+                ctx, ws, name, res.nodal_displacement, res.nodal_von_mises_mpa
+            )
         ctx.set_receipt(res.result_hash)
         return {
             **res.summary_document(),
-            "material_model": resolved_mat.model,
+            "material_model": chosen.material.model,
             "snap_mode": snap_mode,
-            "fields_npz": fields_npz,
-            "design_brief_sha256": brief_sha,
+            **saved,
+            "design_brief_sha256": chosen.design_brief_sha256,
         }
 
     reg.register(
@@ -149,24 +91,18 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 "type": "object",
                 "properties": {
                     "workspace_dir": {"type": "string"},
-                    "material_artifact": {"type": "string"},
-                    "use_active_material": {"type": "boolean", "default": True},
+                    **PART_MATERIAL_PROPERTIES,
                     "snap_mode": {
                         "type": "string",
                         "enum": ["auto", "on", "off"],
                         "default": "auto",
                     },
-                    "youngs_modulus_mpa": {
-                        "type": "number",
-                        "minimum": 1.0,
-                        "maximum": 10000.0,
+                    "load_steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 2,
                     },
-                    "poisson_ratio": {
-                        "type": "number",
-                        "minimum": 0.0,
-                        "maximum": 0.49,
-                    },
-                    "load_steps": {"type": "integer", "minimum": 1, "maximum": 20},
                     "linear_solver": {
                         "type": "string",
                         "enum": [
@@ -177,12 +113,14 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                             "pcg-ilu",
                             "pcg-amg",
                             "gmres-ilu",
+                            "gmres-amg",
                         ],
                         "default": "auto",
                     },
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("fem", "3d", "hyperelastic", "snap", "pann"),
@@ -211,6 +149,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
         ctx.set_receipt(traj.steps[-1].state_blake2b if traj.steps else "")
         return {
             **doc,
+            "converged": traj.converged,
             "all_converged": summary.all_converged,
             "total_dissipation": summary.total_dissipation,
         }
@@ -236,6 +175,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=3,
             tags=("plasticity", "3d", "stateful"),
@@ -322,18 +262,25 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 closure_tolerance=float(args.get("closure_tolerance", 0.10))
             ),
         )
-        res_dir = ws.results_dir
-        res_dir.mkdir(parents=True, exist_ok=True)
-        npz_path = res_dir / "latest_self_heating_3d.npz"
-        np.savez(
-            npz_path,
-            nodal_temperature_rise_k=res.nodal_temperature_k
-            - thermal.initial_temperature_k,
-            nodal_temperature_k=res.nodal_temperature_k,
-            nodal_cycle_dissipation_mj_per_mm3=res.nodal_cycle_dissipation_mj_per_mm3,
-            nodal_displacement=res.nodal_displacement,
-        )
-        ctx.record_artifact(npz_path)
+        # As for a static solve: fields are written for the whole load history or not at
+        # all, so the last complete result stays in place.
+        fields_npz: str | None = None
+        if res.converged:
+            res_dir = ws.results_dir
+            res_dir.mkdir(parents=True, exist_ok=True)
+            npz_path = res_dir / "latest_self_heating_3d.npz"
+            np.savez(
+                npz_path,
+                nodal_temperature_rise_k=res.nodal_temperature_k
+                - thermal.initial_temperature_k,
+                nodal_temperature_k=res.nodal_temperature_k,
+                nodal_cycle_dissipation_mj_per_mm3=(
+                    res.nodal_cycle_dissipation_mj_per_mm3
+                ),
+                nodal_displacement=res.nodal_displacement,
+            )
+            ctx.record_artifact(npz_path)
+            fields_npz = ctx.relative_path(npz_path)
         doc = dict(res.document())
         ctx.set_receipt(str(doc["result_sha256"]))
         warnings: list[str] = []
@@ -350,12 +297,10 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
             warnings.append("A step reported negative dissipation.")
         if audit.cycle_work_ok is False:
             warnings.append("The net work over the closed cycle is negative.")
-        doc["fields_npz"] = ctx.relative_path(npz_path)
+        doc["fields_npz"] = fields_npz
         doc["warnings"] = warnings
-        if not res.converged:
-            doc["reason"] = (
-                "a load step did not converge; reduce peak_strain or add steps"
-            )
+        if res.convergence is not None and not res.converged:
+            doc["reason"] = res.convergence.reason
         return doc
 
     reg.register(
@@ -485,6 +430,7 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=2,
             tags=(
@@ -569,9 +515,13 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                 TemperatureBC3D("cold", tuple(bbox["x_min"]), t_cold),
                 TemperatureBC3D("hot", tuple(bbox["x_max"]), t_hot),
             ),
+            load_steps=int(args.get("load_steps", 2)),
         )
+        doc = res.document()
         return {
             "converged": res.converged,
+            "reason": doc["reason"],
+            "convergence": doc["convergence"],
             "min_temp_k": float(np.min(res.nodal_temperature_k)),
             "max_temp_k": float(np.max(res.nodal_temperature_k)),
             "max_displacement_mm": float(
@@ -604,9 +554,16 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
                     "cold_temp_k": {"type": "number", "minimum": 1.0},
                     "hot_temp_k": {"type": "number", "minimum": 1.0},
                     "thermal_expansion_per_k": {"type": "number", "minimum": 0.0},
+                    "load_steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100,
+                        "default": 2,
+                    },
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("thermo-mechanical", "heat", "3d"),
@@ -1104,6 +1061,9 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
         from piginot.geometry.mesh3d import make_brick_tet4_mesh
         from piginot.stateful.fatigue_fracture import (
             PhaseFieldConfig,
+            load_phase_field_state,
+            phase_field_problem_sha256,
+            save_phase_field_state,
             solve_phase_field_fracture,
         )
 
@@ -1126,23 +1086,55 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
             ),
             length_scale_lc_mm=float(args.get("length_scale_lc_mm", 2.0)),
             load_steps=int(args.get("load_steps", 6)),
+            staggered_iters=int(args.get("staggered_iters", 400)),
         )
+        bcs = (
+            DirichletBC3D("x0", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
+            DirichletBC3D("x1", ("x_max",), ("x",), (u_end,)),
+        )
+        problem = phase_field_problem_sha256(mesh, bcs, cfg)
+        earlier = None
+        if args.get(_RESUME_FROM):
+            state_in = ctx.resolve_path(str(args[_RESUME_FROM]))
+            ctx.record_input(state_in)
+            earlier = load_phase_field_state(state_in, problem_sha256=problem)
         res = solve_phase_field_fracture(
-            mesh,
-            dirichlet_bcs=(
-                DirichletBC3D("x0", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
-                DirichletBC3D("x1", ("x_max",), ("x",), (u_end,)),
-            ),
-            config=cfg,
+            mesh, dirichlet_bcs=bcs, config=cfg, resume_from=earlier
         )
-        return res.document()
+        # The state holds solved steps only, so it is worth keeping whether or not the
+        # solve got to the end: it is what a stopped run goes on from.
+        state_file: str | None = None
+        if res.load_factors:
+            folder = ctx.resolve_path(str(args.get("output_dir", "phase_field_3d")))
+            state_out = folder / f"state-{problem[:12]}.npz"
+            save_phase_field_state(state_out, res, problem_sha256=problem)
+            ctx.record_artifact(state_out)
+            state_file = ctx.relative_path(state_out)
+        return {
+            **res.document(),
+            "resumed_from_load_factor": (
+                None
+                if earlier is None or not earlier.load_factors
+                else earlier.load_factors[-1]
+            ),
+            RESUME_STATE_KEY: state_file,
+            "curve": {
+                "displacement_mm": [u_end * f for f in res.load_factors],
+                "reaction_force_n": list(res.reaction_force_history_n),
+                "max_damage": list(res.max_damage_history),
+            },
+        }
 
     reg.register(
         CapabilitySpec(
             name="multiphysics.solve_phase_field_fracture_3d",
             domain=CapabilityDomain.MULTIPHYSICS,
             summary="Solve staggered AT2 brittle phase-field fracture with spectral tension split.",
-            description="Guarantees d_dot >= 0 irreversibility and zero damage under compression.",
+            description=(
+                "Guarantees d_dot >= 0 irreversibility and zero damage under compression. "
+                "Stops at the first load step that does not settle, keeps the steps solved "
+                "before it, and can go on from them with resume_from."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1164,10 +1156,33 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
                         "minimum": 1.0e-6,
                     },
                     "length_scale_lc_mm": {"type": "number", "minimum": 1.0e-3},
-                    "load_steps": {"type": "integer", "minimum": 1, "maximum": 40},
+                    "load_steps": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 200,
+                        "default": 6,
+                    },
+                    "staggered_iters": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 5000,
+                        "default": 400,
+                        "description": (
+                            "Most passes between displacement and damage in one load step."
+                        ),
+                    },
+                    _RESUME_FROM: {
+                        "type": "string",
+                        "description": (
+                            "The resume_state file of an earlier run of the same part, "
+                            "loads and material. Its solved steps are kept."
+                        ),
+                    },
+                    "output_dir": {"type": "string", "default": "phase_field_3d"},
                 },
                 "additionalProperties": False,
             },
+            output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("fracture", "phase-field", "at2", "damage", "3d"),

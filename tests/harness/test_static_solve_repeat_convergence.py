@@ -7,6 +7,7 @@ steel part converged once and then failed every time after, saving a field of ze
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -150,3 +151,35 @@ def test_a_part_check_whose_nominal_solve_fails_writes_no_fields(
     results = h.workspace_root / "box" / "results_3d"
     assert not (results / "latest_fem_3d.npz").exists()
     assert not (results / "part_check_fields.npz").exists()
+
+
+def test_a_solve_that_stops_on_the_way_keeps_its_last_state_apart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The viewer can show it, but exports and the next solve do not start from it."""
+    from piginot.contracts.convergence import ConvergenceRecorder, StopCause
+    from piginot.fem.backend_3d import TorchFemBackend3D
+
+    h = _briefed_box(tmp_path)
+    good = h.invoke("fem.solve_3d_solid", {"workspace_dir": "box"})
+    assert good.ok and good.result is not None and good.result["converged"]
+    before = _fields(h).read_bytes()
+    real_solve = TorchFemBackend3D.solve
+
+    def _stops(self, request, **_kwargs):  # type: ignore[no-untyped-def]
+        trace = ConvergenceRecorder(self.backend_name)
+        trace.start(0.5)
+        trace.accept()
+        trace.start(1.0)
+        trace.stop(StopCause.DIVERGED, "forced failure")
+        report = trace.report(returns_last_solved_state=True)
+        return replace(real_solve(self, request), converged=False, convergence=report)
+
+    monkeypatch.setattr(TorchFemBackend3D, "solve", _stops)
+    env = h.invoke("fem.solve_3d_solid", {"workspace_dir": "box"})
+    assert env.ok and env.result is not None
+    assert env.error_code == "LOAD_PATH_INCOMPLETE"
+    assert env.result["fields_npz"] is None
+    kept = h.workspace_root / env.result["stopped_fields_npz"]
+    assert np.any(np.load(kept)["nodal_displacement"])
+    assert _fields(h).read_bytes() == before

@@ -27,6 +27,7 @@ from piginot.harness.artifacts import (
     beside_robot,
     saved_robots,
 )
+from piginot.harness.convergence import is_solved_run
 from piginot.harness.file_hashes import hash_project_paths
 
 if TYPE_CHECKING:
@@ -334,7 +335,7 @@ def _latest_run(
     for entry in view.ledger[::-1]:
         if entry.get("capability") != capability:
             continue
-        if not entry.get("ok") or entry.get("dry_run"):
+        if not is_solved_run(entry):
             continue
         for row in entry.get("used_files") or ():
             if row.get("kind") == ArtifactKind.ROBOT.value and row["path"] == robot:

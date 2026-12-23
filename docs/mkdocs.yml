@@ -22,6 +22,8 @@ nav:
   - Architecture and lineage: architecture.md
   - User guide: user-guide.md
   - Limitations: limitations.md
+  - Did the solve converge?: convergence.md
+  - Buckling and snap-through: buckling-and-snap-through.md
   - Epistemic assurance, PI-CP & CLPM: epistemic-assurance.md
   - Deterministic certification (Tier 1.25): deterministic-certification.md
   - GPU differentiable FEM backend: gpu-fem-backend.md

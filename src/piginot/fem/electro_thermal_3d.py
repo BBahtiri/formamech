@@ -35,6 +35,11 @@ from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
 from scipy.spatial import cKDTree  # type: ignore[import-untyped]
 
 from piginot.contracts import MaterialSpec
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem.backend_3d import (
     DirichletBC3D,
     TorchFemBackend3D,
@@ -48,7 +53,11 @@ from piginot.fem.backend_3d import (
     compute_3d_element_hotspots,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.fem.thermo_mechanical_3d import (
     _P1_TRI_LOAD,
     _P1_TRI_MASS,
@@ -62,6 +71,7 @@ from piginot.fem.thermo_mechanical_3d import (
 from piginot.geometry.assembly_3d import AssemblyMesh3D
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.physics import consistent_tangent, first_piola
+from piginot.physics._validation import DETERMINANT_MARGIN
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -209,6 +219,7 @@ class ElectroThermalMechanical3DResult:
     total_newton_iterations: int
     wall_time_s: float
     reason: str
+    convergence: ConvergenceReport | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -224,6 +235,9 @@ class ElectroThermalMechanical3DResult:
             "total_newton_iterations": self.total_newton_iterations,
             "wall_time_s": float(self.wall_time_s),
             "reason": self.reason,
+            "convergence": (
+                None if self.convergence is None else self.convergence.document()
+            ),
         }
 
 
@@ -685,7 +699,12 @@ def assemble_multi_material_thermo_mech_residual_and_tangent(
     part_cell_map: Mapping[str, Sequence[int]] | None = None,
     scale_thermal: float = 1.0,
 ) -> tuple[FloatArray, csr_matrix, FloatArray, FloatArray, float]:
-    """Assemble exact multi-material finite-strain ``F = F_m F_th`` internal force & tangent."""
+    """Assemble exact multi-material finite-strain ``F = F_m F_th`` internal force & tangent.
+
+    The last value returned is the smallest ``det(F)``. Where it is not positive an element
+    is folded and has no stress: the force and the stresses are then NaN, and the tangent is
+    empty.
+    """
     cell_mats = _resolve_cell_materials(mesh, materials, part_cell_map)
     helper = TorchFemBackend3D()
     cells, d_phys, w_vol, _, rows, cols = helper._precompute_geometry(mesh)
@@ -715,6 +734,14 @@ def assemble_multi_material_thermo_mech_residual_and_tangent(
 
     inv_lam = 1.0 / lam_th
     f_mech = f_tot * inv_lam[:, :, None, None]
+    if not float(np.min(np.linalg.det(f_mech))) > DETERMINANT_MARGIN:
+        return (
+            np.full(n_dofs, np.nan, dtype=np.float64),
+            csr_matrix((n_dofs, n_dofs), dtype=np.float64),
+            np.full((n_elem, n_q, 3, 3), np.nan, dtype=np.float64),
+            f_tot,
+            min(min_det, 0.0),
+        )
 
     # Group elements by unique mechanical MaterialSpec for vectorized batched autograd
     p_tot_all = np.zeros((n_elem, n_q, 3, 3), dtype=np.float64)
@@ -851,21 +878,26 @@ def solve_3d_electro_thermal_mechanical(
     for dof in target_d:
         constrained[dof] = True
     free_dofs = np.nonzero(~constrained)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free_dofs)
 
     u: FloatArray = np.zeros(n_dofs, dtype=np.float64)
     total_iters = 0
     converged = True
     reason = "converged"
     last_p: FloatArray = np.zeros((len(mesh.cells), 1, 3, 3), dtype=np.float64)
-    last_f: FloatArray = np.zeros_like(last_p)
+    last_f: FloatArray = np.broadcast_to(np.eye(3), last_p.shape).copy()
     last_min_det = 1.0
+    trace = ConvergenceRecorder("electro-thermal-mechanical-3d")
 
     for step in range(1, load_steps + 1):
         frac = step / float(load_steps)
+        trace.start(frac)
         f_ext = frac * f_ext_full
         for dof, val in target_d.items():
             u[dof] = frac * val
         step_conv = False
+        # Set where the loop gives up; still None when the iterations ran out.
+        failure: str | None = None
         for _ in range(max_newton_iterations):
             total_iters += 1
             f_int, k_mat, p_np, f_np, min_det = (
@@ -878,7 +910,11 @@ def solve_3d_electro_thermal_mechanical(
                     scale_thermal=frac,
                 )
             )
-            last_p, last_f, last_min_det = p_np, f_np, min_det
+            last_min_det = min_det
+            if min_det <= 0.0:
+                failure = "non-positive det(F)"
+                break
+            last_p, last_f = p_np, f_np
             res = f_int - f_ext
             res_free = res[free_dofs]
             scale = max(
@@ -887,6 +923,7 @@ def solve_3d_electro_thermal_mechanical(
                 1.0,
             )
             rel_res = float(np.linalg.norm(res_free)) / scale
+            trace.residual(rel_res, solver_tolerance)
             if rel_res <= solver_tolerance:
                 step_conv = True
                 break
@@ -895,10 +932,10 @@ def solve_3d_electro_thermal_mechanical(
                 -res_free,
                 config=linear_solver,
                 is_symmetric=True,
+                unknowns=unknowns,
             )
             if not rep.converged or not np.all(np.isfinite(du_free)):
-                converged = False
-                reason = f"ETM linear solve failed at step {step}: {rep.reason}"
+                failure = f"linear solve failed ({rep.reason})"
                 break
             # Armijo-like line search ensuring det(F) > 0
             alpha_ls = 1.0
@@ -919,10 +956,20 @@ def solve_3d_electro_thermal_mechanical(
                     u = u_try
                     break
                 alpha_ls *= 0.5
+            else:
+                failure = "line search found no step with det(F) > 0"
+                break
+            trace.change(alpha_ls * float(np.linalg.norm(du_free)))
         if not step_conv:
             converged = False
-            reason = f"ETM Newton loop did not converge at load step {step}"
+            reason = f"ETM Newton loop did not converge at load step {step}" + (
+                "" if failure is None else f": {failure}"
+            )
+            trace.stop(
+                StopCause.MAX_ITER if failure is None else StopCause.DIVERGED, reason
+            )
             break
+        trace.accept()
 
     # Compute nodal + unsmoothed element-bound quadrature stress hotspots
     helper = TorchFemBackend3D()
@@ -950,6 +997,7 @@ def solve_3d_electro_thermal_mechanical(
         total_newton_iterations=total_iters,
         wall_time_s=time.perf_counter() - t0,
         reason=reason,
+        convergence=trace.report(),
     )
 
 

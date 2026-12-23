@@ -47,6 +47,7 @@ class ArtifactKind(StrEnum):
     CONTRACT_CLOSURE = "contract_closure"
     CANDIDATE_RANKING = "candidate_ranking"
     FEM_RESULT_3D = "fem_result_3d"
+    POST_BUCKLING = "post_buckling"
     SENSOR_READINGS = "sensor_readings"
     SENSOR_LAYOUT = "sensor_layout"
     SENSOR_LOG = "sensor_log"
@@ -157,6 +158,12 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ),
     ArtifactKind.FEM_RESULT_3D: KindInfo(
         "3D FEM result", "results_3d/latest_fem_3d.npz", follows_geometry=True
+    ),
+    ArtifactKind.POST_BUCKLING: KindInfo(
+        "buckling path",
+        "results_3d/post_buckling.json",
+        follows_geometry=True,
+        with_files=("post_buckling_end.npz", "post_buckling_limit.npz"),
     ),
     ArtifactKind.SENSOR_READINGS: KindInfo(
         "sensor readings", "identification/simulated_readings.csv"
@@ -688,6 +695,25 @@ _ANY_PART = ArtifactNeed(K.PART_MESH, side_input=True)
 _ANY_CONTRACT = ArtifactNeed(K.REQUIREMENT_CONTRACT, side_input=True)
 
 
+# The part with its supports, loads and material, as its analyses read it.
+_LOADED_PART = (
+    ArtifactNeed(K.PART_MESH),
+    ArtifactNeed(K.IDENTIFIED_MATERIAL, path_arg="material_artifact", optional=True),
+    _LOADS,
+    ArtifactNeed(K.IDENTIFIED_MATERIAL, find=_part_material, side_input=True),
+    # The brief's material, when neither the call nor the part has one.
+    ArtifactNeed(
+        K.DESIGN_BRIEF,
+        when=lambda a: (
+            not a.get("material_artifact")
+            and all(n not in a for n in _FACES_AND_MATERIAL)
+        ),
+        given=lambda a, p: _part_material(a, p) is None,
+        side_input=True,
+    ),
+)
+
+
 def _motor_heat_inputs(session_key: str) -> tuple[ArtifactNeed, ...]:
     """The robot of a log, with the drives and motors saved beside it."""
     robot = _robot_in_log(session_key)
@@ -1057,22 +1083,7 @@ BUILTIN_ARTIFACT_IO: Final[
     # Analysis and export of the part
     "fem.solve_3d_solid": (
         needs(
-            K.PART_MESH,
-            ArtifactNeed(
-                K.IDENTIFIED_MATERIAL, path_arg="material_artifact", optional=True
-            ),
-            _LOADS,
-            ArtifactNeed(K.IDENTIFIED_MATERIAL, find=_part_material, side_input=True),
-            # The brief's material, when neither the call nor the part has one.
-            ArtifactNeed(
-                K.DESIGN_BRIEF,
-                when=lambda a: (
-                    not a.get("material_artifact")
-                    and all(n not in a for n in _FACES_AND_MATERIAL)
-                ),
-                given=lambda a, p: _part_material(a, p) is None,
-                side_input=True,
-            ),
+            *_LOADED_PART,
             # The last converged fields are the starting guess.
             ArtifactNeed(
                 K.FEM_RESULT_3D,
@@ -1082,6 +1093,7 @@ BUILTIN_ARTIFACT_IO: Final[
         ),
         produces(K.FEM_RESULT_3D),
     ),
+    "fem.solve_post_buckling_3d": (needs(*_LOADED_PART), produces(K.POST_BUCKLING)),
     "fem.solve_snap_3d": (
         needs(
             ArtifactNeed(K.PART_MESH, when=_given("workspace_dir")),
@@ -1095,9 +1107,15 @@ BUILTIN_ARTIFACT_IO: Final[
     "multiphysics.solve_modal_3d": (needs(K.PART_MESH), produces()),
     "multiphysics.solve_thermo_mechanical_3d": (needs(K.PART_MESH), produces()),
     "multiphysics.solve_cyclic_self_heating_3d": (needs(K.PART_MESH), produces()),
-    "export.vtu_or_glb_3d": (needs(K.PART_MESH, K.FEM_RESULT_3D), produces()),
+    "export.vtu_or_glb_3d": (
+        needs(K.PART_MESH, ArtifactNeed(K.FEM_RESULT_3D, path_arg="fields_npz")),
+        produces(),
+    ),
     "export.usd_3d": (
-        needs(K.PART_MESH, ArtifactNeed(K.FEM_RESULT_3D, side_input=True)),
+        needs(
+            K.PART_MESH,
+            ArtifactNeed(K.FEM_RESULT_3D, path_arg="fields_npz", side_input=True),
+        ),
         produces(),
     ),
     # Analyses and searches on geometry their arguments describe

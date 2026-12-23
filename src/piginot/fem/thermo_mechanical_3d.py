@@ -20,6 +20,11 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
 
 from piginot.contracts import MaterialSpec
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem.backend_3d import (
     DirichletBC3D,
     TorchFemBackend3D,
@@ -31,7 +36,11 @@ from piginot.fem.backend_3d import (
     assemble_surface_tractions_3d,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.physics import consistent_tangent, energy_density, first_piola
 
@@ -102,6 +111,7 @@ class ThermoMechanical3DResult:
     total_newton_iterations: int
     wall_time_s: float
     reason: str
+    convergence: ConvergenceReport | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -116,6 +126,9 @@ class ThermoMechanical3DResult:
             "total_newton_iterations": self.total_newton_iterations,
             "wall_time_s": float(self.wall_time_s),
             "reason": self.reason,
+            "convergence": (
+                None if self.convergence is None else self.convergence.document()
+            ),
         }
 
 
@@ -440,6 +453,7 @@ def solve_3d_thermo_mechanical(
     for dof in target_d:
         constrained[dof] = True
     free_dofs = np.nonzero(~constrained)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free_dofs)
 
     u = np.zeros(n_dofs, dtype=np.float64)
     total_iters = 0
@@ -447,9 +461,11 @@ def solve_3d_thermo_mechanical(
     last_min_det = 1.0
     last_p = np.zeros((n_elem, d_phys.shape[1], 3, 3), dtype=np.float64)
     last_f = np.zeros_like(last_p)
+    trace = ConvergenceRecorder("thermo-mechanical-3d")
 
     for step_idx in range(1, load_steps + 1):
         fac = float(step_idx) / float(load_steps)
+        trace.start(fac)
         f_ext = fac * f_ext_full
         for dof, val in target_d.items():
             u[dof] = fac * val
@@ -458,6 +474,8 @@ def solve_3d_thermo_mechanical(
         inv_lam = 1.0 / lam_step
 
         step_conv = False
+        # Set where the loop gives up; still None when the iterations ran out.
+        failure: str | None = None
         for _ in range(max_newton_iterations):
             total_iters += 1
             u_e = u.reshape(n_nodes, 3)[cells]
@@ -468,6 +486,7 @@ def solve_3d_thermo_mechanical(
             f_mech = f_tot * inv_lam[:, :, None, None]
             min_det = float(np.min(np.linalg.det(f_mech)))
             if min_det <= 1.0e-8:
+                failure = "non-positive det(F)"
                 break
             with torch.no_grad():
                 fm_t = torch.from_numpy(np.ascontiguousarray(f_mech))
@@ -496,6 +515,7 @@ def solve_3d_thermo_mechanical(
             last_min_det = min_det
             last_p = p_ref
             last_f = f_tot
+            trace.residual(res_norm, solver_tolerance)
             if res_norm <= solver_tolerance:
                 step_conv = True
                 break
@@ -504,12 +524,22 @@ def solve_3d_thermo_mechanical(
                 -res_free,
                 config=linear_solver,
                 is_symmetric=True,
+                unknowns=unknowns,
             )
             if not lin_rep.converged:
+                failure = f"linear solve failed ({lin_rep.reason})"
                 break
             u[free_dofs] += du_free
+            trace.change(float(np.linalg.norm(du_free)))
 
         if not step_conv:
+            reason = (
+                f"thermo-mechanical Newton did not converge (res={last_res:.3e})"
+                + ("" if failure is None else f": {failure}")
+            )
+            trace.stop(
+                StopCause.MAX_ITER if failure is None else StopCause.DIVERGED, reason
+            )
             return ThermoMechanical3DResult(
                 converged=False,
                 mesh_id=mesh.mesh_id,
@@ -523,8 +553,10 @@ def solve_3d_thermo_mechanical(
                 min_det_f=last_min_det,
                 total_newton_iterations=total_iters,
                 wall_time_s=time.perf_counter() - t0,
-                reason=f"thermo-mechanical Newton did not converge (res={last_res:.3e})",
+                reason=reason,
+                convergence=trace.report(),
             )
+        trace.accept()
 
     u_nodal = u.reshape(n_nodes, 3)
     vm_q = _cauchy_von_mises_3d(last_p, last_f)
@@ -545,6 +577,7 @@ def solve_3d_thermo_mechanical(
         total_newton_iterations=total_iters,
         wall_time_s=time.perf_counter() - t0,
         reason="converged",
+        convergence=trace.report(),
     )
 
 

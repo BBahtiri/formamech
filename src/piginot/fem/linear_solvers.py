@@ -5,10 +5,16 @@ providing symmetric and unsymmetric Krylov solvers with pure-MIT/BSD
 preconditioners (3x3 nodal block-Jacobi, symmetric Gauss-Seidel/SSOR, ILU,
 optional ``pyamg`` smoothed aggregation AMG, and two-level neural coarse-space
 deflation built from operator snapshots).
+
+A caller that says which node and direction each unknown belongs to
+(:class:`DisplacementUnknowns`) gets multigrid built on the rigid-body motions of the
+part. Its iteration count hardly grows with the mesh, which is what makes a million
+unknowns possible.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import math
 import time
@@ -28,7 +34,6 @@ from scipy.sparse import (  # type: ignore[import-untyped]
 )
 from scipy.sparse.linalg import (  # type: ignore[import-untyped]
     LinearOperator,
-    cg,
     gmres,
     spilu,
     splu,
@@ -57,6 +62,7 @@ class LinearSolverMethod(StrEnum):
     PCG_ILU = "pcg-ilu"
     PCG_AMG = "pcg-amg"
     GMRES_ILU = "gmres-ilu"
+    GMRES_AMG = "gmres-amg"
     TORCH_PCG_JACOBI = "torch-pcg-jacobi"
     TORCH_BICGSTAB_JACOBI = "torch-bicgstab-jacobi"
 
@@ -180,6 +186,10 @@ class LinearSolverConfig:
     use_neural_coarse_deflation: bool = False
     block_size: int = 3
     device: str | None = None
+    # A direct factor of a 3D mesh needs memory that grows much faster than the mesh.
+    # Beyond this many unknowns a stalled iteration is reported instead of being
+    # answered with a factorisation that takes the machine down.
+    direct_fallback_dof_limit: int = 300_000
 
     def __post_init__(self) -> None:
         method = LinearSolverMethod(self.method)
@@ -206,6 +216,11 @@ class LinearSolverConfig:
             raise TypeError("use_neural_coarse_deflation must be bool")
         if type(self.block_size) is not int or self.block_size < 1:
             raise ValueError("block_size must be >= 1")
+        if (
+            type(self.direct_fallback_dof_limit) is not int
+            or self.direct_fallback_dof_limit < 0
+        ):
+            raise ValueError("direct_fallback_dof_limit must be a nonnegative integer")
         if self.device is not None and (
             not isinstance(self.device, str) or not self.device.strip()
         ):
@@ -229,7 +244,55 @@ class LinearSolverConfig:
         }
         if self.device is not None:
             doc["device"] = self.device
+        if self.direct_fallback_dof_limit != 300_000:
+            doc["direct_fallback_dof_limit"] = self.direct_fallback_dof_limit
         return doc
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class DisplacementUnknowns:
+    """Node and direction of every row of a displacement system."""
+
+    node_coordinates: FloatArray  # (N_nodes, 3)
+    free_dofs: NDArray[np.intp]  # 3 * node + direction for each row, ascending
+
+    def __post_init__(self) -> None:
+        nodes = np.asarray(self.node_coordinates, dtype=np.float64)
+        free = np.asarray(self.free_dofs, dtype=np.intp).reshape(-1)
+        if nodes.ndim != 2 or nodes.shape[1] != 3:
+            raise ValueError("node_coordinates must have shape (N, 3)")
+        if free.size and (
+            np.any(np.diff(free) <= 0) or free[0] < 0 or free[-1] >= 3 * len(nodes)
+        ):
+            raise ValueError("free_dofs must be ascending indices of nodal unknowns")
+        object.__setattr__(self, "node_coordinates", nodes)
+        object.__setattr__(self, "free_dofs", free)
+
+    def whole_nodes(self) -> tuple[NDArray[np.intp], FloatArray]:
+        """Place of each row in a system of whole nodes, and its rigid-body motions.
+
+        Multigrid works on 3x3 blocks, but a sliding support takes single directions of
+        a node out of the system. The numbering returned here has all three directions
+        of every node that keeps at least one. The motions, of shape ``(3 M, 6)``, are
+        zero in the directions that are held.
+        """
+        nodes, which = np.unique(self.free_dofs // 3, return_inverse=True)
+        direction = self.free_dofs % 3
+        rows = 3 * which + direction
+        x = self.node_coordinates[nodes]
+        x = x - np.mean(x, axis=0)
+        # In units of the part, so all six motions have about the same size.
+        x = x / max(float(np.max(np.abs(x))), 1.0e-300)
+        motions = np.zeros((3 * len(nodes), 6), dtype=np.float64)
+        for c in range(3):
+            motions[c::3, c] = 1.0
+        motions[0::3, 3], motions[1::3, 3] = -x[:, 1], x[:, 0]
+        motions[1::3, 4], motions[2::3, 4] = -x[:, 2], x[:, 1]
+        motions[2::3, 5], motions[0::3, 5] = -x[:, 0], x[:, 2]
+        held = np.ones(3 * len(nodes), dtype=bool)
+        held[rows] = False
+        motions[held] = 0.0
+        return np.asarray(rows, dtype=np.intp), motions
 
 
 @dataclass(frozen=True, slots=True)
@@ -515,12 +578,187 @@ def _build_ilu_preconditioner(
     )
 
 
-def _build_amg_preconditioner(matrix: csr_matrix) -> LinearOperator:
+def _build_amg_preconditioner(
+    matrix: csr_matrix, unknowns: DisplacementUnknowns | None = None
+) -> LinearOperator:
     """Build an optional ``pyamg`` smoothed aggregation V-cycle preconditioner."""
     pyamg = importlib.import_module("pyamg")
-    ml = pyamg.smoothed_aggregation_solver(matrix)
-    op: LinearOperator = ml.aspreconditioner(cycle="V")
-    return op
+    if unknowns is None:
+        op: LinearOperator = pyamg.smoothed_aggregation_solver(matrix).aspreconditioner(
+            cycle="V"
+        )
+        return op
+    rows, motions = unknowns.whole_nodes()
+    n = int(matrix.shape[0])
+    n_full = int(motions.shape[0])
+    cycle = pyamg.smoothed_aggregation_solver(
+        _on_whole_nodes(matrix, rows, n_full).tobsr((3, 3)),
+        B=motions,
+        symmetry="symmetric",
+        # Chosen on a cube, a 40:1 beam, a 100:1 plate, flat elements and layers of
+        # very different stiffness. Coarsening along strong couplings only, and coarse
+        # shapes that cost little energy, are what thin parts need: the beam takes 30
+        # iterations with both and 116 with neither.
+        strength=("symmetric", {"theta": 0.05}),
+        smooth=("energy", {"krylov": "cg", "maxiter": 4, "degree": 1}),
+        improve_candidates=None,
+        max_coarse=100,
+    ).aspreconditioner(cycle="V")
+    if n == n_full:
+        return cycle
+
+    def _matvec(residual: FloatArray) -> FloatArray:
+        full = np.zeros(n_full, dtype=np.float64)
+        full[rows] = np.asarray(residual, dtype=np.float64).reshape(-1)
+        return np.asarray(cycle.matvec(full)[rows], dtype=np.float64)
+
+    return LinearOperator((n, n), matvec=_matvec, dtype=np.float64)
+
+
+def _on_whole_nodes(
+    matrix: csr_matrix, rows: NDArray[np.intp], n_full: int
+) -> csr_matrix:
+    """``matrix`` with its rows moved to ``rows``, and a lone diagonal in the others."""
+    n = int(matrix.shape[0])
+    if n == n_full:
+        return matrix
+    held = np.ones(n_full, dtype=bool)
+    held[rows] = False
+    counts = np.ones(n_full, dtype=np.int64)
+    counts[rows] = np.diff(matrix.indptr)
+    starts = np.concatenate(([0], np.cumsum(counts)))
+    # ``rows`` ascends, so the entries keep their order and only the held rows, one
+    # diagonal entry each, have to be let in between them.
+    lone = starts[:-1][held]
+    from_matrix = np.ones(int(starts[-1]), dtype=bool)
+    from_matrix[lone] = False
+    columns = np.empty(int(starts[-1]), dtype=matrix.indices.dtype)
+    values = np.empty(int(starts[-1]), dtype=np.float64)
+    columns[from_matrix] = rows[matrix.indices]
+    values[from_matrix] = matrix.data
+    columns[lone] = np.nonzero(held)[0]
+    values[lone] = float(np.mean(np.abs(matrix.diagonal())))
+    return csr_matrix((values, columns, starts), shape=(n_full, n_full))
+
+
+def _preconditioned_cg(
+    matrix: csr_matrix,
+    rhs: FloatArray,
+    precond: LinearOperator,
+    *,
+    target: float,
+    max_iterations: int,
+) -> tuple[FloatArray, int, str | None]:
+    """Conjugate gradients that stop as soon as the matrix shows a negative curvature.
+
+    Returns the last iterate, the iterations, and what stopped it before the residual
+    reached ``target`` (``None`` when nothing did). A part close to buckling has a
+    tangent without a minimum; plain CG then wanders until its iterations run out.
+
+    The residual CG carries along drifts away from the true one on a thin part. Where
+    it does, the iteration starts again from the true residual, until that gains
+    nothing more: the caller judges what was reached.
+    """
+    x = np.zeros_like(rhs)
+    res = rhs.copy()
+    true_norm = float(np.linalg.norm(rhs))
+    iteration = 0
+    while True:
+        z = np.asarray(precond.matvec(res), dtype=np.float64)
+        direction = z.copy()
+        rho = float(res @ z)
+        while float(np.linalg.norm(res)) > target:
+            if iteration == max_iterations:
+                return x, iteration, f"no convergence in {max_iterations} iterations"
+            if not rho > 0.0:
+                return x, iteration, "the preconditioner is not positive definite"
+            image = matrix @ direction
+            curvature = float(direction @ image)
+            if not curvature > 0.0:
+                return x, iteration, "the matrix is not positive definite"
+            iteration += 1
+            step = rho / curvature
+            x += step * direction
+            res -= step * image
+            z = np.asarray(precond.matvec(res), dtype=np.float64)
+            rho_next = float(res @ z)
+            direction = z + (rho_next / rho) * direction
+            rho = rho_next
+        res = rhs - matrix @ x
+        previous, true_norm = true_norm, float(np.linalg.norm(res))
+        if true_norm <= target or true_norm > 0.5 * previous:
+            return x, iteration, None
+
+
+def _restarted_gmres(
+    matrix: csr_matrix,
+    rhs: FloatArray,
+    precond: LinearOperator,
+    *,
+    target: float,
+    restart: int,
+    max_iterations: int,
+) -> tuple[FloatArray, int, str | None]:
+    """GMRES that ends once its residual is lost in rounding.
+
+    Returns what :func:`_preconditioned_cg` returns. SciPy counts restarts instead of
+    iterations, and on a thin part it uses all of them up for digits that the residual
+    does not have.
+    """
+    x = np.zeros_like(rhs)
+    rhs_norm = float(np.linalg.norm(rhs))
+    residual_norm = rhs_norm
+    iterations = 0
+    inner_target = target
+
+    def _count(_: Any) -> None:
+        nonlocal iterations
+        iterations += 1
+
+    while iterations < max_iterations:
+        before = iterations
+        x_next, _ = gmres(
+            matrix,
+            rhs,
+            x0=x,
+            rtol=0.0,
+            atol=inner_target,
+            restart=min(restart, max_iterations - iterations),
+            maxiter=1,
+            M=precond,
+            callback=_count,
+            callback_type="pr_norm",
+        )
+        if not np.all(np.isfinite(x_next)):
+            return x, iterations, "GMRES returned values that are not finite"
+        x = np.asarray(x_next, dtype=np.float64)
+        previous = residual_norm
+        residual_norm = float(np.linalg.norm(matrix @ x - rhs))
+        if residual_norm <= target:
+            return x, iterations, None
+        if residual_norm > 0.5 * previous:
+            if _as_exact_as_rounding_allows(matrix, x, rhs_norm, residual_norm):
+                return x, iterations, None
+            if iterations - before < restart and inner_target < 1.0e-6 * target:
+                return x, iterations, "GMRES stopped gaining accuracy"
+        if iterations - before < restart:
+            # It ended early on the preconditioned residual, which is not the true one.
+            inner_target *= 0.1
+    return x, iterations, f"no convergence in {max_iterations} iterations"
+
+
+def _as_exact_as_rounding_allows(
+    matrix: csr_matrix, solution: FloatArray, rhs_norm: float, residual_norm: float
+) -> bool:
+    """Whether the residual is down at the rounding of ``matrix @ solution`` itself.
+
+    A thin part moves far under a small load, so the products that make up its residual
+    are many orders larger than the load and their rounding hides it. A direct solve
+    ends at the same level.
+    """
+    row_sums = np.asarray(abs(matrix).sum(axis=1), dtype=np.float64)
+    scale = float(np.max(row_sums)) * float(np.linalg.norm(solution)) + rhs_norm
+    return residual_norm <= 1.0e-15 * scale
 
 
 def _check_matrix_symmetry(matrix: csr_matrix, tol: float = 1.0e-8) -> bool:
@@ -538,17 +776,22 @@ def _resolve_effective_method(
     *,
     n_dofs: int,
     is_symmetric: bool,
+    has_unknowns: bool = False,
 ) -> LinearSolverMethod:
     """Resolve AUTO dispatch and enforce symmetry safety."""
     method = config.method
     if method is LinearSolverMethod.AUTO:
         if n_dofs <= config.direct_dof_threshold:
             return LinearSolverMethod.DIRECT
-        if not is_symmetric:
+        if not is_pyamg_available():
             return LinearSolverMethod.GMRES_ILU
-        if is_pyamg_available():
+        if is_symmetric:
             return LinearSolverMethod.PCG_AMG
-        return LinearSolverMethod.GMRES_ILU
+        return (
+            LinearSolverMethod.GMRES_AMG
+            if has_unknowns
+            else LinearSolverMethod.GMRES_ILU
+        )
     if not is_symmetric and method in (
         LinearSolverMethod.PCG_JACOBI,
         LinearSolverMethod.PCG_SSOR,
@@ -570,8 +813,15 @@ def solve_linear_system(
     config: LinearSolverConfig | None = None,
     is_symmetric: bool | None = None,
     neural_preconditioner: NeuralCoarsePreconditioner | None = None,
+    unknowns: DisplacementUnknowns | None = None,
+    multigrid: LinearOperator | None = None,
 ) -> tuple[FloatArray, LinearSolveReport]:
-    """Solve ``matrix @ x = rhs`` with explicit state transitions and fallback control."""
+    """Solve ``matrix @ x = rhs`` with explicit state transitions and fallback control.
+
+    ``unknowns`` says which node and direction each row is, for a displacement system.
+    Multigrid then keeps its iteration count as the mesh grows. ``multigrid`` is one
+    that was built for this matrix before, so that it is not built again.
+    """
     t0 = time.perf_counter()
     cfg = LinearSolverConfig() if config is None else config
     rhs_arr = np.asarray(rhs, dtype=np.float64).reshape(-1)
@@ -652,7 +902,22 @@ def solve_linear_system(
     sym = (
         _check_matrix_symmetry(mat_csr) if is_symmetric is None else bool(is_symmetric)
     )
-    effective = _resolve_effective_method(cfg, n_dofs=n_dofs, is_symmetric=sym)
+    if unknowns is not None and unknowns.free_dofs.size != n_dofs:
+        raise ValueError(
+            f"unknowns name {unknowns.free_dofs.size} rows, the system has {n_dofs}"
+        )
+    effective = _resolve_effective_method(
+        cfg, n_dofs=n_dofs, is_symmetric=sym, has_unknowns=unknowns is not None
+    )
+    may_go_direct = (
+        cfg.allow_fallback_to_direct and n_dofs <= cfg.direct_fallback_dof_limit
+    )
+    no_direct = (
+        f"; a direct solve of {n_dofs} unknowns was not tried, because it can need more "
+        "memory than the machine has"
+        if cfg.allow_fallback_to_direct and not may_go_direct
+        else ""
+    )
 
     def _run_direct(
         curr_state: LinearSolverState, *, used_fb: bool
@@ -786,7 +1051,7 @@ def solve_linear_system(
                     reason=f"{t_stats.reason} ({t_stats.device})",
                 ),
             )
-        if cfg.allow_fallback_to_direct:
+        if may_go_direct:
             state = LINEAR_SOLVER_MACHINE.require_transition(
                 state, LinearSolverState.STAGNATED_FALLBACK, trigger="krylov_fallback"
             ).to_state
@@ -807,7 +1072,7 @@ def solve_linear_system(
                 wall_time_s=time.perf_counter() - t0,
                 used_fallback=False,
                 used_neural_deflation=t_stats.used_neural_deflation,
-                reason=t_stats.reason,
+                reason=t_stats.reason + no_direct,
             ),
         )
 
@@ -824,17 +1089,20 @@ def solve_linear_system(
                 drop_tol=cfg.ilu_drop_tol,
                 fill_factor=cfg.ilu_fill_factor,
             )
-        elif effective is LinearSolverMethod.PCG_AMG:
+        elif effective in (LinearSolverMethod.PCG_AMG, LinearSolverMethod.GMRES_AMG):
             if not is_pyamg_available():
                 raise ImportError(
-                    "pyamg is not installed; install formamech[scale] for pcg-amg"
+                    "pyamg is not installed; install formamech[scale] for "
+                    f"{effective.value}"
                 )
-            precond = _build_amg_preconditioner(mat_csr)
+            precond = multigrid or _build_amg_preconditioner(
+                mat_csr if sym else (0.5 * (mat_csr + mat_csr.T)).tocsr(), unknowns
+            )
     except Exception as exc:  # noqa: BLE001
         precond_error = str(exc)
 
     if precond is None:
-        if cfg.allow_fallback_to_direct:
+        if may_go_direct:
             state = LINEAR_SOLVER_MACHINE.require_transition(
                 state,
                 LinearSolverState.STAGNATED_FALLBACK,
@@ -857,7 +1125,7 @@ def solve_linear_system(
                 wall_time_s=time.perf_counter() - t0,
                 used_fallback=False,
                 used_neural_deflation=False,
-                reason=f"preconditioner failed: {precond_error}",
+                reason=f"preconditioner failed: {precond_error}{no_direct}",
             ),
         )
 
@@ -869,39 +1137,43 @@ def solve_linear_system(
     ).to_state
 
     iters = 0
-
-    def _count_iter(_: Any) -> None:
-        nonlocal iters
-        iters += 1
-
     # PCG_ILU uses GMRES internally because ILU(K) is non-symmetric even when K is SPD,
     # while PCG_JACOBI / PCG_SSOR / PCG_AMG preserve exact symmetry for CG.
+    trouble: str | None = None
+    sol_raw: FloatArray | None = None
     if effective in (
         LinearSolverMethod.PCG_JACOBI,
         LinearSolverMethod.PCG_SSOR,
         LinearSolverMethod.PCG_AMG,
     ):
-        sol_raw, info = cg(
+        cg_sol, iters, trouble = _preconditioned_cg(
             mat_csr,
             rhs_arr,
-            rtol=cfg.rtol,
-            atol=cfg.atol,
-            maxiter=cfg.max_iterations,
-            M=precond,
-            callback=_count_iter,
+            precond,
+            target=max(cfg.rtol * rhs_norm, cfg.atol),
+            max_iterations=cfg.max_iterations,
         )
-    else:
-        sol_raw, info = gmres(
+        # GMRES does without a positive definite matrix, and the multigrid built for CG
+        # serves it as well. The cheap preconditioners are too weak for that.
+        if trouble is None or effective is not LinearSolverMethod.PCG_AMG:
+            sol_raw = cg_sol
+        else:
+            effective = LinearSolverMethod.GMRES_AMG
+    if sol_raw is None:
+        restart = cfg.gmres_restart
+        if effective is LinearSolverMethod.GMRES_AMG and sym:
+            # A tangent with a negative eigenvalue: every restart forgets the direction
+            # that belongs to it, so GMRES gets as many vectors as fit into 1 GB.
+            restart = max(restart, min(200, int(1.0e9 / (8 * n_dofs))))
+        sol_raw, gmres_iters, trouble = _restarted_gmres(
             mat_csr,
             rhs_arr,
-            rtol=cfg.rtol,
-            atol=cfg.atol,
-            restart=min(cfg.gmres_restart, max(n_dofs, 1)),
-            maxiter=cfg.max_iterations,
-            M=precond,
-            callback=_count_iter,
-            callback_type="pr_norm",
+            precond,
+            target=max(cfg.rtol * rhs_norm, cfg.atol),
+            restart=min(restart, n_dofs),
+            max_iterations=cfg.max_iterations,
         )
+        iters += gmres_iters
 
     sol = np.asarray(sol_raw, dtype=np.float64)
     finite = bool(np.all(np.isfinite(sol)))
@@ -912,8 +1184,12 @@ def solve_linear_system(
     )
     ok = (
         finite
-        and int(info) == 0
-        and (rel_res <= cfg.rtol * 10.0 or rel_res * rhs_norm <= cfg.atol * 10.0)
+        and trouble is None
+        and (
+            rel_res <= cfg.rtol * 10.0
+            or rel_res * rhs_norm <= cfg.atol * 10.0
+            or _as_exact_as_rounding_allows(mat_csr, sol, rhs_norm, rel_res * rhs_norm)
+        )
     )
 
     if ok:
@@ -937,7 +1213,7 @@ def solve_linear_system(
             ),
         )
 
-    if cfg.allow_fallback_to_direct:
+    if may_go_direct:
         state = LINEAR_SOLVER_MACHINE.require_transition(
             state, LinearSolverState.STAGNATED_FALLBACK, trigger="krylov_fallback"
         ).to_state
@@ -959,9 +1235,96 @@ def solve_linear_system(
             wall_time_s=time.perf_counter() - t0,
             used_fallback=False,
             used_neural_deflation=use_deflation,
-            reason=f"krylov did not converge (info={info}, rel_res={rel_res:.3e})",
+            reason=(
+                f"krylov did not converge ({trouble}, rel_res={rel_res:.3e}){no_direct}"
+            ),
         ),
     )
+
+
+class SingularTangentError(RuntimeError):
+    """A tangent could not be solved with: it is singular, or the solver stalled."""
+
+
+class FactoredTangent:
+    """One symmetric tangent that several right-hand sides are solved with.
+
+    The matrix may be indefinite, as it is once a part has buckled. Up to
+    ``config.direct_dof_threshold`` unknowns it is factored once. A larger one gets one
+    multigrid, and the direct factor only where the iteration stalls, for instance
+    within a hair of a limit point.
+    """
+
+    __slots__ = ("_config", "_factor", "_matrix", "_multigrid", "_unknowns", "solves")
+
+    def __init__(
+        self,
+        matrix: csr_matrix | csc_matrix | FloatArray,
+        *,
+        config: LinearSolverConfig | None = None,
+        unknowns: DisplacementUnknowns | None = None,
+    ) -> None:
+        self._config = LinearSolverConfig() if config is None else config
+        self._matrix = csr_matrix(matrix)
+        self._unknowns = unknowns
+        self._factor: Any | None = None
+        self._multigrid: LinearOperator | None = None
+        self.solves = 0
+        n = int(self._matrix.shape[0])
+        if n > self._config.direct_dof_threshold and is_pyamg_available():
+            self._multigrid = _build_amg_preconditioner(self._matrix, unknowns)
+        else:
+            self._factorize()
+
+    @property
+    def _may_go_direct(self) -> bool:
+        return (
+            self._config.allow_fallback_to_direct
+            and int(self._matrix.shape[0]) <= self._config.direct_fallback_dof_limit
+        )
+
+    def _factorize(self) -> None:
+        try:
+            self._factor = splu(self._matrix.tocsc())
+        except RuntimeError as exc:  # SuperLU: "Factor is exactly singular"
+            raise SingularTangentError(str(exc)) from exc
+
+    def solve(self, rhs: FloatArray) -> FloatArray:
+        """The solution for one right-hand side.
+
+        Raises :class:`SingularTangentError` when there is none to be had.
+        """
+        self.solves += 1
+        b = np.asarray(rhs, dtype=np.float64).reshape(-1)
+        if self._factor is None:
+            x, report = solve_linear_system(
+                self._matrix,
+                b,
+                config=dataclasses.replace(
+                    self._config,
+                    method=LinearSolverMethod.PCG_AMG,
+                    allow_fallback_to_direct=False,
+                    # A stall costs little time where a direct solve can follow it.
+                    max_iterations=(
+                        min(self._config.max_iterations, 400)
+                        if self._may_go_direct
+                        else self._config.max_iterations
+                    ),
+                ),
+                is_symmetric=True,
+                unknowns=self._unknowns,
+                multigrid=self._multigrid,
+            )
+            if report.converged:
+                return x
+            if not self._may_go_direct:
+                raise SingularTangentError(report.reason)
+            self._factorize()
+        assert self._factor is not None
+        x = np.asarray(self._factor.solve(b), dtype=np.float64)
+        if not np.all(np.isfinite(x)):
+            raise SingularTangentError("the direct solve returned non-finite values")
+        return x
 
 
 class SparseLinearSolver3D:
@@ -977,6 +1340,7 @@ class SparseLinearSolver3D:
         *,
         is_symmetric: bool = True,
         neural_preconditioner: NeuralCoarsePreconditioner | None = None,
+        unknowns: DisplacementUnknowns | None = None,
     ) -> tuple[FloatArray, LinearSolveReport]:
         return solve_linear_system(
             matrix,
@@ -984,6 +1348,7 @@ class SparseLinearSolver3D:
             config=self.config,
             is_symmetric=is_symmetric,
             neural_preconditioner=neural_preconditioner,
+            unknowns=unknowns,
         )
 
 
@@ -991,12 +1356,15 @@ __all__ = (
     "LINEAR_SOLVER_CONFIG_SCHEMA",
     "LINEAR_SOLVER_MACHINE",
     "LINEAR_SOLVE_REPORT_SCHEMA",
+    "DisplacementUnknowns",
+    "FactoredTangent",
     "LinearSolveReport",
     "LinearSolver3D",
     "LinearSolverConfig",
     "LinearSolverMethod",
     "LinearSolverState",
     "NeuralCoarsePreconditioner",
+    "SingularTangentError",
     "SparseLinearSolver3D",
     "is_pyamg_available",
     "solve_linear_system",

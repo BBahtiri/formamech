@@ -46,6 +46,11 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
 
 from piginot.contracts import MaterialSpec, canonical_json_bytes
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem.backend_3d import (
     DirichletBC3D,
     TorchFemBackend3D,
@@ -55,7 +60,11 @@ from piginot.fem.backend_3d import (
     assemble_surface_tractions_3d,
     face_node_indices_3d,
 )
-from piginot.fem.linear_solvers import LinearSolverConfig, solve_linear_system
+from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
+    LinearSolverConfig,
+    solve_linear_system,
+)
 from piginot.geometry.assembly_3d import AssemblyMesh3D
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.physics import consistent_tangent, energy_density, first_piola
@@ -95,6 +104,10 @@ class IpcContact3DConfig:
     ccd_subdivisions: int = 12
     load_steps: int = 4
     max_newton_iterations: int = 35
+    # A load step whose prescribed motion would drive surfaces through each other is
+    # split: the bodies settle, then the rest of the motion follows. This is the most
+    # parts one load step may take.
+    max_step_parts: int = 24
     residual_tol: float = 1.0e-7
     max_line_search: int = 14
     linear_solver: LinearSolverConfig | None = None
@@ -117,6 +130,8 @@ class IpcContact3DConfig:
             or self.max_newton_iterations < 1
         ):
             raise ValueError("max_newton_iterations must be a positive integer")
+        if type(self.max_step_parts) is not int or self.max_step_parts < 1:
+            raise ValueError("max_step_parts must be a positive integer")
 
     def document(self) -> dict[str, Any]:
         return {
@@ -167,6 +182,7 @@ class IpcContact3DResult:
     wall_time_s: float
     used_ipctk: bool
     reason: str
+    convergence: ConvergenceReport | None = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
@@ -188,6 +204,8 @@ class IpcContact3DResult:
             "reason": self.reason,
         }
         doc["receipt_sha256"] = _sha256_doc(doc)
+        if self.convergence is not None:
+            doc["convergence"] = self.convergence.document()
         return doc
 
 
@@ -1024,6 +1042,7 @@ def solve_ipc_deformable_contact_3d(
     if fixed_dofs.size:
         fixed_mask[fixed_dofs] = True
     free_dofs = np.where(~fixed_mask)[0]
+    unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free_dofs)
 
     f_ext_full = (
         assemble_surface_tractions_3d(mesh, traction_bcs).reshape(-1)
@@ -1116,12 +1135,19 @@ def solve_ipc_deformable_contact_3d(
         ],
     ] = {}
 
-    for step_idx in range(1, cfg.load_steps + 1):
+    trace = ConvergenceRecorder("ipc-contact-3d")
+    lam_reached = 0.0
+    step_idx, parts = 1, 0
+    # Where the last solved state is kept, so a failed step does not overwrite it.
+    solved: tuple[Any, ...] | None = None
+
+    while step_idx <= cfg.load_steps:
         lam_step = float(step_idx) / float(cfg.load_steps)
         x_prev_step = nodes_ref + u.reshape(n_nodes, 3)
-        f_ext_step = lam_step * f_ext_full
 
-        # Apply incremental Dirichlet displacement safely through CCD!
+        # Move the prescribed nodes as far as they can go without surfaces crossing.
+        # The loads follow the same fraction, so every part is a state on the load path.
+        alpha_bc = 1.0
         if fixed_dofs.size:
             du_bc = np.zeros(n_dofs, dtype=np.float64)
             du_bc[fixed_dofs] = lam_step * fixed_vals_full - u[fixed_dofs]
@@ -1138,14 +1164,24 @@ def solve_ipc_deformable_contact_3d(
             if alpha_bc < 1.0:
                 ccd_filtered_steps += 1
             u = u + alpha_bc * du_bc
+        whole = alpha_bc >= 1.0
+        lam_part = (
+            lam_step if whole else lam_reached + alpha_bc * (lam_step - lam_reached)
+        )
+        parts += 1
+        trace.start(lam_part)
+        if not whole:
+            trace.cutback()
+        f_ext_step = lam_part * f_ext_full
 
         step_conv = False
+        # Set where the loop gives up; still None when the iterations ran out.
+        failure: str | None = None
         for _ in range(cfg.max_newton_iterations):
             x_cur = nodes_ref + u.reshape(n_nodes, 3)
             e_el, f_int, k_el, min_det, cell_vm = _assemble_elastic(u)
             if not math.isfinite(e_el) or min_det <= 1.0e-8:
-                converged_all = False
-                reason = f"elastic_inversion_step_{step_idx}"
+                failure = f"elastic_inversion_step_{step_idx}"
                 break
 
             e_bar, g_bar, h_bar, min_d, act_pt, act_ee, next_anc = (
@@ -1179,6 +1215,7 @@ def solve_ipc_deformable_contact_3d(
             min_det_final = min_det
             last_cell_vm = cell_vm
             final_res = rel_res
+            trace.residual(rel_res, cfg.residual_tol)
 
             if rel_res <= cfg.residual_tol:
                 friction_anchors = next_anc
@@ -1192,10 +1229,10 @@ def solve_ipc_deformable_contact_3d(
                 -res_free,
                 config=cfg.linear_solver,
                 is_symmetric=True,
+                unknowns=unknowns,
             )
             if not lrep.converged or not np.all(np.isfinite(du_free)):
-                converged_all = False
-                reason = f"linear_solve_failed_step_{step_idx}:{lrep.reason}"
+                failure = f"linear_solve_failed_step_{step_idx}:{lrep.reason}"
                 break
 
             du_full = np.zeros(n_dofs, dtype=np.float64)
@@ -1257,22 +1294,55 @@ def solve_ipc_deformable_contact_3d(
                                 break
                 alpha *= 0.5
 
+            trace.change(alpha * float(np.linalg.norm(du_free)))
             if not accepted:
-                # Take minimal CCD-safe & det(F)-safe step if near tolerance
-                if rel_res <= cfg.residual_tol * 50.0:
-                    friction_anchors = next_anc
-                    step_conv = True
-                    break
-                converged_all = False
-                reason = f"line_search_failed_step_{step_idx}"
+                failure = f"line_search_failed_step_{step_idx}"
                 break
             total_newton += 1
 
         if not step_conv:
             converged_all = False
-            if reason == "converged":
-                reason = f"max_newton_exceeded_step_{step_idx}"
+            cause = StopCause.MAX_ITER if failure is None else StopCause.DIVERGED
+            reason = failure or f"max_newton_exceeded_step_{step_idx}"
+            trace.stop(cause, reason)
             break
+        trace.accept()
+        solved = (
+            u.copy(),
+            last_e_el,
+            last_e_bar,
+            last_min_dist,
+            last_active_pt,
+            last_active_ee,
+            min_det_final,
+            last_cell_vm,
+            final_res,
+        )
+        advance = lam_part - lam_reached
+        lam_reached = lam_part
+        if whole:
+            step_idx, parts = step_idx + 1, 0
+        elif parts >= cfg.max_step_parts or advance <= 1.0e-6:
+            converged_all = False
+            reason = (
+                f"contact_blocks_motion_step_{step_idx}: the surfaces let the prescribed "
+                f"motion go to {100.0 * lam_reached:.3g}% only"
+            )
+            trace.stop(StopCause.LOAD_LIMITED, reason)
+            break
+
+    if not converged_all and solved is not None:
+        (
+            u,
+            last_e_el,
+            last_e_bar,
+            last_min_dist,
+            last_active_pt,
+            last_active_ee,
+            min_det_final,
+            last_cell_vm,
+            final_res,
+        ) = solved
 
     nodal_vm = _project_cell_scalar_to_nodes_3d(mesh, last_cell_vm, cell_vols_all)
     zero_interpen = bool(last_min_dist > 0.0 and math.isfinite(last_min_dist))
@@ -1296,6 +1366,7 @@ def solve_ipc_deformable_contact_3d(
         wall_time_s=time.perf_counter() - t_start,
         used_ipctk=False,
         reason=reason,
+        convergence=trace.report(returns_last_solved_state=True),
     )
 
 

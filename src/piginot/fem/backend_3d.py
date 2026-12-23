@@ -25,13 +25,12 @@ import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol, runtime_checkable
 
 import numpy as np
 import torch
 from numpy.typing import NDArray
 from scipy.sparse import (  # type: ignore[import-untyped]
-    coo_matrix,
     csr_matrix,
 )
 from scipy.sparse import (
@@ -56,13 +55,27 @@ from skfem import (  # type: ignore[import-untyped]
 from skfem.helpers import grad  # type: ignore[import-untyped]
 
 from piginot.contracts import MaterialSpec, canonical_json_bytes
+from piginot.contracts.convergence import (
+    ConvergenceRecorder,
+    ConvergenceReport,
+    StopCause,
+)
 from piginot.fem.linear_solvers import (
+    DisplacementUnknowns,
     LinearSolverConfig,
     LinearSolveReport,
     NeuralCoarsePreconditioner,
     solve_linear_system,
 )
+from piginot.fem.load_stepping import LoadStepper
 from piginot.fem.protocol import BackendCapabilities
+from piginot.fem.tangent_assembly_3d import (
+    TangentPattern3D,
+    assemble_hyperelastic_3d,
+    deformation_gradient_3d,
+    rounding_of_internal_forces,
+    typical_element_size,
+)
 from piginot.geometry.mesh3d import (
     CanonicalMesh3D,
     CellType3D,
@@ -229,6 +242,8 @@ class FemResult3D:
     # Set only by an external reference solver (CalculiX, ...): which program, which
     # version, and what it did not provide. ``None`` for the in-house solvers.
     reference_solver: Mapping[str, Any] | None = None
+    # How the solve ended, increment by increment.
+    convergence: ConvergenceReport | None = None
 
     @property
     def result_hash(self) -> str:
@@ -311,6 +326,11 @@ class FemResult3D:
             **(
                 {"reference_solver": dict(self.reference_solver)}
                 if self.reference_solver is not None
+                else {}
+            ),
+            **(
+                {"convergence": self.convergence.document()}
+                if self.convergence is not None
                 else {}
             ),
         }
@@ -451,14 +471,13 @@ def _project_cell_scalar_to_nodes_3d(
     mesh: CanonicalMesh3D, cell_values: FloatArray, cell_volumes: FloatArray
 ) -> FloatArray:
     n_nodes = len(mesh.nodes)
-    num = np.zeros(n_nodes, dtype=np.float64)
-    den = np.zeros(n_nodes, dtype=np.float64)
-    for c_idx, cell in enumerate(mesh.cells):
-        w = float(cell_volumes[c_idx])
-        val = float(cell_values[c_idx])
-        for nid in cell:
-            num[nid] += w * val
-            den[nid] += w
+    cells = np.asarray(mesh.cells, dtype=np.int64)
+    at = cells.reshape(-1)
+    per_node = cells.shape[1]
+    volumes = np.repeat(np.asarray(cell_volumes, dtype=np.float64), per_node)
+    values = np.repeat(np.asarray(cell_values, dtype=np.float64), per_node)
+    num = np.bincount(at, weights=volumes * values, minlength=n_nodes)
+    den = np.bincount(at, weights=volumes, minlength=n_nodes)
     return np.asarray(num / np.maximum(den, 1.0e-12), dtype=np.float64)
 
 
@@ -533,15 +552,13 @@ class _Fem3DSnapAdapter:
     def __init__(
         self,
         *,
-        backend: TorchFemBackend3D,
         cells: NDArray[np.int64],
         d_phys: FloatArray,
         w_vol: FloatArray,
-        rows: NDArray[np.int64],
-        cols: NDArray[np.int64],
+        pattern: TangentPattern3D,
         material: MaterialSpec,
         n_dofs: int,
-        free_idx: NDArray[np.intp],
+        unknowns: DisplacementUnknowns,
         step_dof_idx: NDArray[np.intp],
         step_vals: FloatArray,
         f_ext: FloatArray,
@@ -549,15 +566,14 @@ class _Fem3DSnapAdapter:
         neural_preconditioner: NeuralCoarsePreconditioner | None,
         lin_reports: list[LinearSolveReport],
     ) -> None:
-        self._backend = backend
         self._cells = cells
         self._d_phys = d_phys
         self._w_vol = w_vol
-        self._rows = rows
-        self._cols = cols
+        self._pattern = pattern
         self._material = material
         self._n_dofs = n_dofs
-        self._free_idx = free_idx
+        self._unknowns = unknowns
+        self._free_idx = unknowns.free_dofs
         self._step_dof_idx = step_dof_idx
         self._step_vals = step_vals
         self._f_ext = f_ext
@@ -591,15 +607,13 @@ class _Fem3DSnapAdapter:
     def evaluate(self, vector: FloatArray) -> Any:
         from piginot.serving.snap import SnapEvalState
 
-        f_int_s, k_mat_s, p_s, f_s, energy_s, min_det_s = self._backend._assemble(
+        f_int_s, k_mat_s, p_s, f_s, energy_s, min_det_s = assemble_hyperelastic_3d(
             vector,
             self._cells,
             self._d_phys,
             self._w_vol,
-            self._rows,
-            self._cols,
+            self._pattern,
             self._material,
-            self._n_dofs,
         )
         if min_det_s <= 1.0e-8 or not math.isfinite(energy_s):
             return None
@@ -629,6 +643,7 @@ class _Fem3DSnapAdapter:
             config=self._lin_cfg,
             is_symmetric=True,
             neural_preconditioner=self._neural_precond,
+            unknowns=self._unknowns,
         )
         self._lin_reports.append(lrep)
         if (
@@ -657,6 +672,7 @@ class _Fem3DSnapAdapter:
                 config=self._lin_cfg,
                 is_symmetric=True,
                 neural_preconditioner=None,
+                unknowns=self._unknowns,
             )
             self._lin_reports.append(lm_rep)
             if (
@@ -669,6 +685,18 @@ class _Fem3DSnapAdapter:
                 return full, True, "lm-spd-fallback"
             mu *= 4.0
         return None, True, "lm-fallback-exhausted"
+
+
+class _SolvedState3D(NamedTuple):
+    """One solved load step, with what its result is written from."""
+
+    u: FloatArray
+    f_int: FloatArray
+    first_piola: FloatArray
+    deformation_gradient: FloatArray
+    energy: float
+    min_det: float
+    residual_norm: float
 
 
 class TorchFemBackend3D:
@@ -690,16 +718,10 @@ class TorchFemBackend3D:
         license_spdx="MIT",
     )
 
-    def _precompute_geometry(
+    def _element_geometry(
         self, mesh: CanonicalMesh3D
-    ) -> tuple[
-        NDArray[np.int64],
-        FloatArray,
-        FloatArray,
-        FloatArray,
-        NDArray[np.int64],
-        NDArray[np.int64],
-    ]:
+    ) -> tuple[NDArray[np.int64], FloatArray, FloatArray, FloatArray]:
+        """Cells, shape gradients ``(E, Q, n_loc, 3)``, weights ``(E, Q)`` and volumes."""
         nodes = np.asarray(mesh.nodes, dtype=np.float64)
         cells = np.asarray(mesh.cells, dtype=np.int64)
         xi_pts, w_ref = _tet_quadrature(mesh.cell_type)
@@ -719,7 +741,25 @@ class TorchFemBackend3D:
         w_vol = det_j * w_ref[None, :]  # (E, Q)
         cell_vols = np.sum(w_vol, axis=1)  # (E,)
 
-        # Precompute sparse COO index arrays for vectorized global tangent assembly
+        return cells, d_phys, w_vol, cell_vols
+
+    def _precompute_geometry(
+        self, mesh: CanonicalMesh3D
+    ) -> tuple[
+        NDArray[np.int64],
+        FloatArray,
+        FloatArray,
+        FloatArray,
+        NDArray[np.int64],
+        NDArray[np.int64],
+    ]:
+        """:meth:`_element_geometry`, and the row and column of every element entry.
+
+        For solvers that add terms of their own to the element matrices. The two index
+        arrays outgrow the matrix, so a large mesh goes through
+        :class:`~piginot.fem.tangent_assembly_3d.TangentPattern3D` instead.
+        """
+        cells, d_phys, w_vol, cell_vols = self._element_geometry(mesh)
         n_elem, n_loc = cells.shape
         n_edof = 3 * n_loc
         edofs = np.empty((n_elem, n_edof), dtype=np.int64)
@@ -728,58 +768,6 @@ class TorchFemBackend3D:
         rows = np.repeat(edofs, n_edof, axis=1).reshape(-1)
         cols = np.tile(edofs, (1, n_edof)).reshape(-1)
         return cells, d_phys, w_vol, cell_vols, rows, cols
-
-    def _assemble(
-        self,
-        u_flat: FloatArray,
-        cells: NDArray[np.int64],
-        d_phys: FloatArray,
-        w_vol: FloatArray,
-        rows: NDArray[np.int64],
-        cols: NDArray[np.int64],
-        material: MaterialSpec,
-        n_dofs: int,
-    ) -> tuple[FloatArray, csr_matrix, FloatArray, FloatArray, float, float]:
-        u_nodal = u_flat.reshape(-1, 3)
-        u_elem = u_nodal[cells]  # (E, n_loc, 3)
-        grad_u = np.einsum("eni,eqnj->eqij", u_elem, d_phys)  # (E, Q, 3, 3)
-        f_np = grad_u + np.eye(3, dtype=np.float64)[None, None, :, :]
-        det_f = np.linalg.det(f_np)
-        min_det = float(np.min(det_f))
-        if min_det <= 1.0e-8 or not np.all(np.isfinite(f_np)):
-            return (
-                np.zeros(n_dofs, dtype=np.float64),
-                csr_matrix((n_dofs, n_dofs), dtype=np.float64),
-                np.zeros_like(f_np),
-                f_np,
-                float("inf"),
-                min_det,
-            )
-
-        with torch.no_grad():
-            f_t = torch.from_numpy(np.ascontiguousarray(f_np))
-            p_t = first_piola(f_t, material)
-            c_t = consistent_tangent(f_t, material)
-            w_t = energy_density(f_t, material)
-        p_np = p_t.numpy()  # (E, Q, 3, 3)
-        c_np = c_t.numpy()  # (E, Q, 3, 3, 3, 3)
-        w_np = w_t.numpy()  # (E, Q)
-        total_energy = float(np.sum(w_np * w_vol))
-
-        # Internal force per element: f_{e,n,i} = sum_{q,j} w_{e,q} * P_{e,q,i,j} * dN_{e,q,n,j}
-        f_elem = np.einsum("eq,eqij,eqnj->eni", w_vol, p_np, d_phys)  # (E, n_loc, 3)
-        f_int = np.zeros((n_dofs // 3, 3), dtype=np.float64)
-        np.add.at(f_int, cells, f_elem)
-
-        # Element tangent: K_{e, n, i, m, k} = sum_{q,j,l} w_{e,q} C_{e,q,i,j,k,l} dN_{e,q,n,j} dN_{e,q,m,l}
-        # Split into two contractions for optimal BLAS speed
-        tmp = np.einsum("eq,eqijkl,eqnj->eqnikl", w_vol, c_np, d_phys)
-        k_elem = np.einsum("eqnikl,eqml->enimk", tmp, d_phys)
-        n_elem, n_loc = cells.shape
-        n_edof = 3 * n_loc
-        k_flat = k_elem.reshape(n_elem, n_edof, n_edof).reshape(-1)
-        k_mat = coo_matrix((k_flat, (rows, cols)), shape=(n_dofs, n_dofs)).tocsr()
-        return f_int.reshape(-1), k_mat, p_np, f_np, total_energy, min_det
 
     def solve(
         self,
@@ -803,7 +791,9 @@ class TorchFemBackend3D:
         )
         lin_reports: list[LinearSolveReport] = []
 
-        cells, d_phys, w_vol, cell_vols, rows, cols = self._precompute_geometry(mesh)
+        cells, d_phys, w_vol, cell_vols = self._element_geometry(mesh)
+        pattern = TangentPattern3D.from_cells(cells, n_nodes)
+        element_size_mm = typical_element_size(w_vol)
         f_ext_full = assemble_surface_tractions_3d(mesh, request.traction_bcs).reshape(
             -1
         )
@@ -826,6 +816,9 @@ class TorchFemBackend3D:
         for dof in target_dirichlet:
             constrained_mask[dof] = True
         free_dofs = np.nonzero(~constrained_mask)[0]
+        unknowns = DisplacementUnknowns(
+            np.asarray(mesh.nodes, dtype=np.float64), free_dofs
+        )
 
         u: FloatArray
         if initial_displacement is not None:
@@ -834,27 +827,39 @@ class TorchFemBackend3D:
                 .reshape(n_dofs)
                 .copy()
             )
-            factors = [1.0]
         else:
             u = np.zeros(n_dofs, dtype=np.float64)
-            factors = [
-                float(step) / float(request.load_steps)
-                for step in range(1, request.load_steps + 1)
-            ]
 
         total_iters = 0
-        last_res = float("inf")
-        last_energy = 0.0
-        last_min_det = 1.0
-        last_f_int: FloatArray = np.zeros(n_dofs, dtype=np.float64)
-        last_p: FloatArray = np.zeros(
-            (cells.shape[0], d_phys.shape[1], 3, 3), dtype=np.float64
-        )
-        last_f: FloatArray = np.zeros_like(last_p)
         use_snap = snap_proposer is not None or snap_config is not None
         snap_step_reports: list[dict[str, Any]] = []
+        trace = ConvergenceRecorder(self.backend_name)
 
-        for factor in factors:
+        # A warm start is no solved state to go back to: it is solved in one step or not.
+        stepper = (
+            LoadStepper(request.load_steps)
+            if initial_displacement is None
+            else LoadStepper(1, max_halvings=0)
+        )
+        u_start: FloatArray = u.copy()
+        solved: _SolvedState3D | None = None
+        failure: tuple[StopCause, str] | None = None
+
+        while not stepper.done:
+            if failure is not None:
+                if not stepper.halve():
+                    cause, reason = failure
+                    if stepper.reduced:
+                        reason += f"; load steps down to {stepper.step:.3g} failed too"
+                    trace.stop(cause, reason)
+                    break
+                failure = None
+                u = u_start.copy() if solved is None else solved.u.copy()
+            factor = stepper.next_factor()
+            if stepper.retrying:
+                trace.cutback(factor)
+            else:
+                trace.start(factor)
             f_ext = factor * f_ext_full
             step_target = {dof: factor * val for dof, val in target_dirichlet.items()}
 
@@ -884,18 +889,15 @@ class TorchFemBackend3D:
                     [step_target[d] for d in step_dofs], dtype=np.float64
                 )
                 step_dof_idx = np.array(step_dofs, dtype=np.intp)
-                free_idx = np.asarray(free_dofs, dtype=np.intp)
 
                 adapter_3d = _Fem3DSnapAdapter(
-                    backend=self,
                     cells=cells,
                     d_phys=d_phys,
                     w_vol=w_vol,
-                    rows=rows,
-                    cols=cols,
+                    pattern=pattern,
                     material=request.material,
                     n_dofs=n_dofs,
-                    free_idx=free_idx,
+                    unknowns=unknowns,
                     step_dof_idx=step_dof_idx,
                     step_vals=step_vals,
                     f_ext=f_ext,
@@ -918,21 +920,35 @@ class TorchFemBackend3D:
                         **snap_rep.document(),
                     }
                 )
-                if not snap_rep.converged or snap_st is None:
-                    return self._failed_result(
-                        request,
-                        f"3D SNAP did not converge at load factor {factor:.3f}: {snap_rep.reason}",
-                        total_iters,
-                        time.perf_counter() - t0,
+                if snap_rep.initial_residual_norm is not None:
+                    trace.residual(
+                        snap_rep.initial_residual_norm, request.solver_tolerance
                     )
+                for cycle in snap_rep.history:
+                    trace.residual(cycle.residual_after, request.solver_tolerance)
+                if not snap_rep.converged or snap_st is None:
+                    # A cycle that fails is not in the history: a full history means
+                    # that the cycles ran out.
+                    ran_out = len(snap_rep.history) >= snap_cfg.max_cycles
+                    failure = (
+                        StopCause.MAX_ITER if ran_out else StopCause.DIVERGED,
+                        f"3D SNAP did not converge at load factor {factor:.3f}: "
+                        f"{snap_rep.reason}",
+                    )
+                    continue
                 u = u_snap
                 f_int_s, _, p_s, f_s, energy_s, min_det_s = snap_st.payload
-                last_res = snap_st.residual_norm
-                last_energy = energy_s
-                last_min_det = min_det_s
-                last_f_int = f_int_s
-                last_p = p_s
-                last_f = f_s
+                solved = _SolvedState3D(
+                    u.copy(),
+                    f_int_s,
+                    p_s,
+                    f_s,
+                    energy_s,
+                    min_det_s,
+                    snap_st.residual_norm,
+                )
+                trace.accept()
+                stepper.accept(factor)
                 continue
 
             # Linearized tangent predictor for smooth Dirichlet continuation
@@ -945,8 +961,8 @@ class TorchFemBackend3D:
                     has_du_d = True
 
             if has_du_d and free_dofs.size > 0 and initial_displacement is None:
-                f_int0, k0, _, _, _, min_det0 = self._assemble(
-                    u, cells, d_phys, w_vol, rows, cols, request.material, n_dofs
+                f_int0, k0, _, _, _, min_det0 = assemble_hyperelastic_3d(
+                    u, cells, d_phys, w_vol, pattern, request.material
                 )
                 if min_det0 > 1.0e-6:
                     rhs0 = -(f_int0 - f_ext + k0 @ du_d)[free_dofs]
@@ -956,6 +972,7 @@ class TorchFemBackend3D:
                         config=lin_cfg,
                         is_symmetric=True,
                         neural_preconditioner=neural_preconditioner,
+                        unknowns=unknowns,
                     )
                     lin_reports.append(pred_rep)
                     if pred_rep.converged and np.all(np.isfinite(du_pred)):
@@ -963,47 +980,53 @@ class TorchFemBackend3D:
                         u_try[free_dofs] += du_pred
                         for dof, val in step_target.items():
                             u_try[dof] = val
-                        _, _, _, _, _, det_try = self._assemble(
-                            u_try,
-                            cells,
-                            d_phys,
-                            w_vol,
-                            rows,
-                            cols,
-                            request.material,
-                            n_dofs,
+                        det_try = float(
+                            np.min(
+                                np.linalg.det(
+                                    deformation_gradient_3d(u_try, cells, d_phys)
+                                )
+                            )
                         )
                         if det_try > 1.0e-4:
                             u = u_try
             for dof, val in step_target.items():
                 u[dof] = val
 
-            step_converged = False
+            previous_norm = math.inf
             for step_iter in range(1, request.max_newton_iterations + 1):
                 total_iters += 1
-                f_int, k_mat, p_np, f_np, energy, min_det = self._assemble(
-                    u, cells, d_phys, w_vol, rows, cols, request.material, n_dofs
+                f_int, k_mat, p_np, f_np, energy, min_det = assemble_hyperelastic_3d(
+                    u, cells, d_phys, w_vol, pattern, request.material
                 )
-                if min_det <= 1.0e-8:
-                    return self._failed_result(
-                        request,
+                if not min_det > 1.0e-8:
+                    failure = (
+                        StopCause.DIVERGED,
                         "non-positive 3D Jacobian determinant det(F) <= 0",
-                        total_iters,
-                        time.perf_counter() - t0,
                     )
+                    break
                 res = f_int - f_ext
                 res_free = res[free_dofs]
                 res_norm = float(np.linalg.norm(res_free))
                 pi_curr = energy - float(np.dot(f_ext, u))
-                last_res = res_norm
-                last_energy = energy
-                last_min_det = min_det
-                last_f_int = f_int
-                last_p = p_np
-                last_f = f_np
+                tolerance = request.solver_tolerance
+                if max(tolerance, 0.5 * previous_norm) < res_norm:
+                    # No longer improving: solved if only rounding is left.
+                    tolerance = max(
+                        tolerance,
+                        rounding_of_internal_forces(
+                            k_mat[free_dofs], u, element_size_mm
+                        ),
+                    )
+                previous_norm = res_norm
+                trace.residual(res_norm, tolerance)
 
-                if res_norm <= request.solver_tolerance:
-                    step_converged = True
+                if res_norm <= tolerance:
+                    failure = None
+                    solved = _SolvedState3D(
+                        u.copy(), f_int, p_np, f_np, energy, min_det, res_norm
+                    )
+                    trace.accept()
+                    stepper.accept(factor)
                     break
 
                 du_free, lin_rep = solve_linear_system(
@@ -1012,15 +1035,15 @@ class TorchFemBackend3D:
                     config=lin_cfg,
                     is_symmetric=True,
                     neural_preconditioner=neural_preconditioner,
+                    unknowns=unknowns,
                 )
                 lin_reports.append(lin_rep)
                 if not lin_rep.converged or not np.all(np.isfinite(du_free)):
-                    return self._failed_result(
-                        request,
+                    failure = (
+                        StopCause.DIVERGED,
                         f"3D Newton linear solve failed ({lin_rep.reason})",
-                        total_iters,
-                        time.perf_counter() - t0,
                     )
+                    break
 
                 # Potential-energy & det(F) > 0 backtracking (finite-rotation safe)
                 alpha = 1.0
@@ -1028,11 +1051,7 @@ class TorchFemBackend3D:
                 for _ in range(10):
                     u_cand = u.copy()
                     u_cand[free_dofs] += alpha * du_free
-                    u_ec = u_cand.reshape(-1, 3)[cells]
-                    f_c = (
-                        np.einsum("eni,eqnj->eqij", u_ec, d_phys)
-                        + np.eye(3, dtype=np.float64)[None, None, :, :]
-                    )
+                    f_c = deformation_gradient_3d(u_cand, cells, d_phys)
                     det_c = float(np.min(np.linalg.det(f_c)))
                     if det_c > 1.0e-5 and np.all(np.isfinite(f_c)):
                         if step_iter == 1 or alpha <= 0.125:
@@ -1050,32 +1069,48 @@ class TorchFemBackend3D:
                             accepted_ls = True
                             break
                     alpha *= 0.5
+                trace.change(alpha * float(np.linalg.norm(du_free)))
                 if not accepted_ls:
-                    return self._failed_result(
-                        request,
+                    failure = (
+                        StopCause.DIVERGED,
                         "3D line search failed to preserve det(F) > 0",
-                        total_iters,
-                        time.perf_counter() - t0,
                     )
+                    break
 
-            if not step_converged:
-                return self._failed_result(
-                    request,
-                    f"3D Newton did not converge at load factor {factor:.3f} (res={last_res:.3e})",
-                    total_iters,
-                    time.perf_counter() - t0,
+            else:
+                failure = (
+                    StopCause.MAX_ITER,
+                    f"3D Newton did not converge at load factor {factor:.3f} "
+                    f"(res={res_norm:.3e})",
                 )
 
+        if solved is None:
+            cause, reason = failure or (StopCause.REFUSED, "no load step was solved")
+            return self._failed_result(
+                request,
+                reason,
+                total_iters,
+                time.perf_counter() - t0,
+                cause=cause,
+                trace=trace,
+            )
+        # The whole load, or the part of it up to the last step that was solved.
+        f_ext = stepper.reached * f_ext_full
+        u = solved.u
+        report = trace.report(returns_last_solved_state=True)
+
         # Post-process nodal von Mises stress, unsmoothed hotspots & per-BC reactions
-        vm_q = _cauchy_von_mises_3d(last_p, last_f)  # (E, Q)
+        vm_q = _cauchy_von_mises_3d(
+            solved.first_piola, solved.deformation_gradient
+        )  # (E, Q)
         elem_peak_vm, quad_peak_vm, elem_max_strain = compute_3d_element_hotspots(
-            last_p, last_f
+            solved.first_piola, solved.deformation_gradient
         )
         vm_cell = np.sum(vm_q * w_vol, axis=1) / np.maximum(cell_vols, 1.0e-12)
         vm_nodes = _project_cell_scalar_to_nodes_3d(mesh, vm_cell, cell_vols)
 
         reactions: dict[str, tuple[float, float, float]] = {}
-        r_vec = last_f_int - f_ext_full
+        r_vec = solved.f_int - f_ext
         for bc_name, (dx_l, dy_l, dz_l) in bc_dofs.items():
             reactions[bc_name] = (
                 float(np.sum(r_vec[dx_l])) if dx_l else 0.0,
@@ -1084,7 +1119,7 @@ class TorchFemBackend3D:
             )
 
         u_nodal = u.reshape(n_nodes, 3)
-        ext_work = float(np.dot(f_ext_full, u))
+        ext_work = float(np.dot(f_ext, u))
         lin_stats: dict[str, Any] | None = None
         if lin_reports:
             lin_stats = {
@@ -1100,7 +1135,7 @@ class TorchFemBackend3D:
         snap_stats: dict[str, Any] | None = None
         if snap_step_reports:
             snap_stats = {
-                "converged": True,
+                "converged": report.converged,
                 "steps": len(snap_step_reports),
                 "total_cycles": sum(
                     int(r["cycles_completed"]) for r in snap_step_reports
@@ -1135,24 +1170,25 @@ class TorchFemBackend3D:
             request_id=request.request_id,
             backend_name=self.backend_name,
             mesh_id=mesh.mesh_id,
-            converged=True,
+            converged=report.converged,
             nodal_displacement=u_nodal,
             nodal_von_mises_mpa=vm_nodes,
             reactions_n=reactions,
-            total_strain_energy_n_mm=last_energy,
+            total_strain_energy_n_mm=solved.energy,
             external_work_n_mm=ext_work,
-            min_det_f=last_min_det,
+            min_det_f=solved.min_det,
             max_displacement_mm=float(np.max(np.linalg.norm(u_nodal, axis=1))),
             peak_von_mises_mpa=float(np.max(vm_nodes)),
-            final_residual_norm=last_res,
+            final_residual_norm=solved.residual_norm,
             total_newton_iterations=total_iters,
             wall_time_s=time.perf_counter() - t0,
-            reason="converged",
+            reason=report.reason,
             linear_solver_stats=lin_stats,
             snap_stats=snap_stats,
             element_peak_von_mises_mpa=elem_peak_vm,
             quadrature_peak_von_mises_mpa=quad_peak_vm,
             element_max_principal_strain=elem_max_strain,
+            convergence=report,
         )
 
     def solve_many(
@@ -1180,9 +1216,19 @@ class TorchFemBackend3D:
         )
 
     def _failed_result(
-        self, request: FemRequest3D, reason: str, iters: int, elapsed: float
+        self,
+        request: FemRequest3D,
+        reason: str,
+        iters: int,
+        elapsed: float,
+        *,
+        cause: StopCause = StopCause.DIVERGED,
+        trace: ConvergenceRecorder | None = None,
     ) -> FemResult3D:
         n_nodes = len(request.mesh.nodes)
+        if trace is None:
+            trace = ConvergenceRecorder(self.backend_name)
+        trace.stop(cause, reason)
         return FemResult3D(
             request_id=request.request_id,
             backend_name=self.backend_name,
@@ -1200,6 +1246,7 @@ class TorchFemBackend3D:
             total_newton_iterations=iters,
             wall_time_s=elapsed,
             reason=reason,
+            convergence=trace.report(),
         )
 
 
@@ -1439,8 +1486,34 @@ class ScikitFemBackend3D:
             (dx_w.shape[0], dx_w.shape[1], 3, 3), dtype=np.float64
         )
         last_f: FloatArray = np.zeros_like(last_p)
+        trace = ConvergenceRecorder(self.backend_name)
+
+        def failed_result(
+            cause: StopCause, reason: str, *, min_det_f: float, residual_norm: float
+        ) -> FemResult3D:
+            trace.stop(cause, reason)
+            return FemResult3D(
+                request_id=request.request_id,
+                backend_name=self.backend_name,
+                mesh_id=mesh.mesh_id,
+                converged=False,
+                nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
+                nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
+                reactions_n={},
+                total_strain_energy_n_mm=0.0,
+                external_work_n_mm=0.0,
+                min_det_f=min_det_f,
+                max_displacement_mm=0.0,
+                peak_von_mises_mpa=0.0,
+                final_residual_norm=residual_norm,
+                total_newton_iterations=total_iters,
+                wall_time_s=time.perf_counter() - t0,
+                reason=reason,
+                convergence=trace.report(),
+            )
 
         for factor in factors:
+            trace.start(factor)
             f_ext = factor * f_ext_full
             step_target = {dof: factor * val for dof, val in target_dirichlet.items()}
             du_d = np.zeros(n_dofs, dtype=np.float64)
@@ -1483,23 +1556,11 @@ class ScikitFemBackend3D:
                 total_iters += 1
                 f_int, k_mat, p_np, f_np, energy, min_det = _eval_state(u)
                 if min_det <= 1.0e-8:
-                    return FemResult3D(
-                        request_id=request.request_id,
-                        backend_name=self.backend_name,
-                        mesh_id=mesh.mesh_id,
-                        converged=False,
-                        nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                        nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                        reactions_n={},
-                        total_strain_energy_n_mm=0.0,
-                        external_work_n_mm=0.0,
+                    return failed_result(
+                        StopCause.DIVERGED,
+                        "non-positive 3D det(F) <= 0",
                         min_det_f=min_det,
-                        max_displacement_mm=0.0,
-                        peak_von_mises_mpa=0.0,
-                        final_residual_norm=float("inf"),
-                        total_newton_iterations=total_iters,
-                        wall_time_s=time.perf_counter() - t0,
-                        reason="non-positive 3D det(F) <= 0",
+                        residual_norm=float("inf"),
                     )
                 res_free = (f_int - f_ext)[free_dofs]
                 res_norm = float(np.linalg.norm(res_free))
@@ -1510,6 +1571,7 @@ class ScikitFemBackend3D:
                 last_f_int = f_int
                 last_p = p_np
                 last_f = f_np
+                trace.residual(res_norm, request.solver_tolerance)
                 if res_norm <= request.solver_tolerance:
                     step_converged = True
                     break
@@ -1523,23 +1585,11 @@ class ScikitFemBackend3D:
                 )
                 lin_reports.append(lin_rep)
                 if not lin_rep.converged or not np.all(np.isfinite(du_free)):
-                    return FemResult3D(
-                        request_id=request.request_id,
-                        backend_name=self.backend_name,
-                        mesh_id=mesh.mesh_id,
-                        converged=False,
-                        nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                        nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                        reactions_n={},
-                        total_strain_energy_n_mm=0.0,
-                        external_work_n_mm=0.0,
+                    return failed_result(
+                        StopCause.DIVERGED,
+                        "non-finite 3D Newton linear solve increment",
                         min_det_f=last_min_det,
-                        max_displacement_mm=0.0,
-                        peak_von_mises_mpa=0.0,
-                        final_residual_norm=last_res,
-                        total_newton_iterations=total_iters,
-                        wall_time_s=time.perf_counter() - t0,
-                        reason="non-finite 3D Newton linear solve increment",
+                        residual_norm=last_res,
                     )
                 alpha = 1.0
                 accepted = False
@@ -1570,45 +1620,23 @@ class ScikitFemBackend3D:
                             accepted = True
                             break
                     alpha *= 0.5
+                trace.change(alpha * float(np.linalg.norm(du_free)))
                 if not accepted:
-                    return FemResult3D(
-                        request_id=request.request_id,
-                        backend_name=self.backend_name,
-                        mesh_id=mesh.mesh_id,
-                        converged=False,
-                        nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                        nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                        reactions_n={},
-                        total_strain_energy_n_mm=0.0,
-                        external_work_n_mm=0.0,
+                    return failed_result(
+                        StopCause.DIVERGED,
+                        "skfem 3D line search failed to preserve det(F) > 0",
                         min_det_f=last_min_det,
-                        max_displacement_mm=0.0,
-                        peak_von_mises_mpa=0.0,
-                        final_residual_norm=last_res,
-                        total_newton_iterations=total_iters,
-                        wall_time_s=time.perf_counter() - t0,
-                        reason="skfem 3D line search failed to preserve det(F) > 0",
+                        residual_norm=last_res,
                     )
 
             if not step_converged:
-                return FemResult3D(
-                    request_id=request.request_id,
-                    backend_name=self.backend_name,
-                    mesh_id=mesh.mesh_id,
-                    converged=False,
-                    nodal_displacement=np.zeros((n_nodes, 3), dtype=np.float64),
-                    nodal_von_mises_mpa=np.zeros(n_nodes, dtype=np.float64),
-                    reactions_n={},
-                    total_strain_energy_n_mm=0.0,
-                    external_work_n_mm=0.0,
+                return failed_result(
+                    StopCause.MAX_ITER,
+                    f"skfem 3D Newton did not converge (res={last_res:.3e})",
                     min_det_f=last_min_det,
-                    max_displacement_mm=0.0,
-                    peak_von_mises_mpa=0.0,
-                    final_residual_norm=last_res,
-                    total_newton_iterations=total_iters,
-                    wall_time_s=time.perf_counter() - t0,
-                    reason=f"skfem 3D Newton did not converge (res={last_res:.3e})",
+                    residual_norm=last_res,
                 )
+            trace.accept()
 
         # Map solution back to canonical mesh.nodes order
         u_nodal = np.zeros((n_nodes, 3), dtype=np.float64)
@@ -1665,6 +1693,7 @@ class ScikitFemBackend3D:
             element_peak_von_mises_mpa=elem_peak_vm,
             quadrature_peak_von_mises_mpa=quad_peak_vm,
             element_max_principal_strain=elem_max_strain,
+            convergence=trace.report(),
         )
 
 

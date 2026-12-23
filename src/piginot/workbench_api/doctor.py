@@ -52,7 +52,7 @@ _CHECKS: Final[tuple[dict[str, str], ...]] = (
     {
         "id": "pyamg",
         "module": "pyamg",
-        "label": "Algebraic multigrid (large meshes)",
+        "label": "Multigrid for 3D solves beyond 15,000 unknowns",
         "fix": "pip install 'formamech[scale]'",
         "license": "MIT",
     },

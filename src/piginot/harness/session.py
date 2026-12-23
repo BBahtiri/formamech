@@ -22,6 +22,7 @@ from piginot.certify.requirement_contract import (
     OpenContractError,
 )
 from piginot.contracts.canonical import canonical_json_bytes
+from piginot.contracts.convergence import SolveNotConvergedError
 from piginot.contracts.errors import UnitMismatchError, UnsupportedUnitError
 from piginot.contracts.state_machine import (
     InvalidTransitionError,
@@ -48,10 +49,15 @@ from piginot.harness.contracts import (
     HarnessEnvelope,
     HarnessSessionState,
 )
+from piginot.harness.convergence import unsolved_outcome, unsolved_refusal
 from piginot.harness.file_hashes import changed_rows, hash_project_paths
 from piginot.harness.registry import CapabilityRegistry, validate_json_schema_args
 from piginot.harness.units import UNIT_MISMATCH_HINT, coerce_quantities
-from piginot.mcp_server import ResourceLimitError, SandboxViolationError
+from piginot.mcp_server import (
+    ProblemTooLargeError,
+    ResourceLimitError,
+    SandboxViolationError,
+)
 from piginot.reference_solvers import ReferenceSolverUnavailableError
 
 if TYPE_CHECKING:
@@ -223,15 +229,25 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
             "Use a relative path inside the configured workspace root.",
             ("discover.workspace_tree",),
         )
+    if isinstance(exc, SolveNotConvergedError):
+        return (exc.error_code, *unsolved_refusal(exc))
+    if isinstance(exc, ProblemTooLargeError):
+        return (
+            "PROBLEM_TOO_LARGE",
+            "The mesh has more unknowns than this session allows, so nothing was solved. "
+            "Use a coarser mesh (a larger mesh_size_mm). The limit is set when a session "
+            "starts: a new workspace opened with a larger --max-dofs allows more, if this "
+            "machine has the memory for it.",
+            ("cad.generate_sample_3d", "cad.import_3d", "discover.workspace_tree"),
+        )
     if isinstance(exc, ResourceLimitError):
         return (
             "BUDGET_OR_RESOURCE_LIMIT",
-            "The session budget (FEM solves, training epochs or wall time) or the mesh "
-            "DOF limit is reached. Fast surrogate predictions and inspection still work. "
+            "The session budget (FEM solves, training epochs or wall time) is reached. "
+            "Fast surrogate predictions and inspection still work. "
             "For more FEM solves, restart the Workbench with a larger --max-fem-solves "
             "(it grants that many on top of what the session spent), or run `formamech "
-            "agent invoke --extend-budget --max-fem-solves N`; for DOFs, use a coarser "
-            "mesh.",
+            "agent invoke --extend-budget --max-fem-solves N`.",
             ("discover.capabilities", "governance.verify_session_ledger"),
         )
     progress = sys.modules.get("piginot.training.parametric_3d_progress")
@@ -349,7 +365,7 @@ class HarnessContext:
 
     def check_dofs(self, n_dofs: int) -> None:
         if n_dofs > self._harness.budget.max_dofs:
-            raise ResourceLimitError(
+            raise ProblemTooLargeError(
                 f"mesh requires {n_dofs} DOFs, exceeding max_dofs={self._harness.budget.max_dofs}"
             )
 
@@ -1223,12 +1239,15 @@ class FormaMechAgentHarness:
                     if isinstance(val, str) and val:
                         receipt = val
                         break
+            # A nonlinear solve that did not converge still returns its last state, but
+            # neither the envelope nor the ledger passes it on as a solution.
+            unsolved = unsolved_outcome(spec, args, result)
             entry_sha = self._append_ledger(
                 capability=capability,
                 arguments=args,
                 dry_run=False,
                 ok=True,
-                error_code=None,
+                error_code=None if unsolved is None else unsolved.error_code,
                 receipt_sha256=receipt,
                 artifact_paths=ctx.emitted_artifacts,
                 wall_time_s=dt,
@@ -1248,16 +1267,27 @@ class FormaMechAgentHarness:
                 invocation_index=self.invocation_count,
                 dry_run=False,
                 result=result,
-                error_code=None,
-                error_message=None,
-                recovery_hint="Capability succeeded.",
-                allowed_next_actions=self._suggest_next(spec),
+                error_code=None if unsolved is None else unsolved.error_code,
+                error_message=None if unsolved is None else unsolved.message,
+                recovery_hint=(
+                    "Capability succeeded."
+                    if unsolved is None
+                    else unsolved.recovery_hint
+                ),
+                allowed_next_actions=(
+                    self._suggest_next(spec)
+                    if unsolved is None
+                    else unsolved.next_actions
+                ),
                 state_snapshot=self.snapshot(),
                 budget=self.budget_status(),
                 receipt_sha256=receipt,
                 artifact_paths=ctx.emitted_artifacts,
                 wall_time_s=dt,
                 ledger_entry_sha256=entry_sha,
+                suggested_arguments=(
+                    None if unsolved is None else unsolved.suggested_arguments
+                ),
             )
 
         except Exception as exc:
@@ -1575,6 +1605,11 @@ class FormaMechAgentHarness:
                 "surrogate.train_parametric_3d",
                 "export.vtu_or_glb_3d",
                 "governance.verify_session_ledger",
+            ),
+            "fem.solve_post_buckling_3d": (
+                "export.vtu_or_glb_3d",
+                "fem.solve_3d_solid",
+                "certify.check_part_3d",
             ),
             "fem.solve_snap_3d": (
                 "export.vtu_or_glb_3d",

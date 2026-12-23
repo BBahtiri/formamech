@@ -59,6 +59,7 @@ function nodeTitle(n: GraphNode): string {
 function nodeBadge(n: GraphNode): { tone: Tone; text: string } | null {
   if (n.type === "run") {
     if (!n.ok) return { tone: "refused", text: (n.errorCode ?? "failed").toLowerCase() };
+    if (n.errorCode) return { tone: "fallback", text: n.errorCode.toLowerCase() };
     return n.inputsDeclared === false ? { tone: "unverified", text: "inputs not declared" } : null;
   }
   if (n.type === "signoff") return null;
@@ -211,9 +212,9 @@ function RunDetails({ n, ix, goto }: { n: RunNode; ix: LineageIndex; goto: Goto 
         {n.time ? <span className="muted" title={n.time}> · {runTime(n.time)}</span> : null}
         {n.index !== null ? <span className="muted mono"> · ledger #{n.index}</span> : null}
       </Fact>
-      {n.ok ? null : (
+      {n.ok && !n.errorCode ? null : (
         <Fact label="Outcome">
-          <StatusBadge tone="refused">{(n.errorCode ?? "failed").toLowerCase()}</StatusBadge>
+          <StatusBadge tone={n.ok ? "fallback" : "refused"}>{(n.errorCode ?? "failed").toLowerCase()}</StatusBadge>
         </Fact>
       )}
       {n.receipt ? (

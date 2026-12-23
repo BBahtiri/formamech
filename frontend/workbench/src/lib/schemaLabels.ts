@@ -66,6 +66,7 @@ const WORDS: Record<string, string> = {
   fbg: "FBG",
   j2: "J2",
   id: "ID",
+  iters: "iterations",
 };
 
 /** Fields the server fills in from the open project; asking a person for them only invites mistakes. */

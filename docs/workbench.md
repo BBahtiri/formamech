@@ -121,7 +121,10 @@ would need. It stays stable only while the deepest push is shallower than the el
 diverged. It is a simulation of a penalty contact on linear tetrahedra, not a validation of the part.
 
 Longer work (FEM, training, calibration, CAD generation) runs as a background job with a live log; the **Jobs**
-page lists them, and the top bar shows what is running. **All capabilities** lists everything with its cost
+page lists them, and the top bar shows what is running. A nonlinear solve that stopped without a solution is
+marked *did not converge* or *solved in part*; its result shows why, how much of the load was solved and the
+residual at every iteration, and a button runs it again with the suggested change
+([Did the solve converge?](convergence.md)). **All capabilities** lists everything with its cost
 class, and **Preflight** checks the optional dependencies of your install. Press `Ctrl K` to jump to any page or
 capability. A light theme is available from the top bar. A new project opens with a two-step guided start on Home (add a
 sample block, then run a stress analysis). The app works from the keyboard (skip link, arrow keys in tab lists), and
