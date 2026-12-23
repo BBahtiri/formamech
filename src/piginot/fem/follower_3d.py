@@ -44,7 +44,6 @@ from piginot.fem.backend_3d import (
     DirichletBC3D,
     TorchFemBackend3D,
     TractionBC3D,
-    _build_edge_midside_map,
     _cauchy_von_mises_3d,
     _project_cell_scalar_to_nodes_3d,
     assemble_surface_tractions_3d,
@@ -56,6 +55,7 @@ from piginot.fem.linear_solvers import (
     LinearSolverConfig,
     solve_linear_system,
 )
+from piginot.fem.surface_facets_3d import SurfaceFacets3D
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.physics import consistent_tangent, energy_density, first_piola
 
@@ -202,201 +202,75 @@ class FollowerPressure3DResult:
         return doc
 
 
-def _tri_quadrature(is_p2: bool) -> tuple[FloatArray, FloatArray]:
-    """Positive-weight symmetric Dunavant triangle quadrature on reference triangle."""
-    if not is_p2:
-        # 3-point degree-2 rule (exact for quadratic integrand N_a * (g1 x g2))
-        pts = np.array(
-            [[1.0 / 6.0, 1.0 / 6.0], [2.0 / 3.0, 1.0 / 6.0], [1.0 / 6.0, 2.0 / 3.0]],
-            dtype=np.float64,
-        )
-        wts: FloatArray = np.full(3, 1.0 / 6.0, dtype=np.float64)
-        return pts, wts
-    # 6-point degree-4 symmetric Dunavant rule (exact for P2 follower tangent)
-    a1, b1 = 0.445948490915965, 0.108103018168070
-    a2, b2 = 0.091576213509771, 0.816847572980459
-    w1, w2 = 0.111690794839005, 0.054975871827661
-    pts = np.array(
-        [[a1, a1], [b1, a1], [a1, b1], [a2, a2], [b2, a2], [a2, b2]],
-        dtype=np.float64,
+def compute_enclosed_surface_volume_3d(
+    nodes_ref: FloatArray, u_nodal: FloatArray, facets: SurfaceFacets3D
+) -> tuple[float, FloatArray]:
+    """Compute signed enclosed volume ``V`` and exact nodal gradient ``dV/du``."""
+    x_def = nodes_ref + u_nodal
+    x_q = facets.interpolate(x_def)
+    g1, g2 = facets.tangents(x_def)
+    g_cross = np.cross(g1, g2)
+    w3 = facets.weights / 3.0
+    vol = float(np.einsum("q,fqi,fqi->", w3, x_q, g_cross))
+    # Exact variation: delta V = int (delta x) . (g1 x g2) dxi deta
+    # (valid for closed surfaces via divergence theorem; we also add exact
+    # explicit boundary term so finite differences match even on open patches)
+    per_facet = (
+        np.einsum("q,qa,fqi->fai", w3, facets.shape, g_cross)
+        - np.einsum("q,qa,fqi->fai", w3, facets.d_xi, np.cross(x_q, g2))
+        - np.einsum("q,qa,fqi->fai", w3, facets.d_eta, np.cross(g1, x_q))
     )
-    wts = np.array([w1, w1, w1, w2, w2, w2], dtype=np.float64)
-    return pts, wts
-
-
-def _tri_shape_and_grads(
-    is_p2: bool, xi_eta: FloatArray
-) -> tuple[FloatArray, FloatArray, FloatArray]:
-    """Return ``(N (Q, n_loc), dN_dxi (Q, n_loc), dN_deta (Q, n_loc))``."""
-    q = int(xi_eta.shape[0])
-    xi = xi_eta[:, 0]
-    eta = xi_eta[:, 1]
-    l0 = 1.0 - xi - eta
-    l1 = xi
-    l2 = eta
-    if not is_p2:
-        n_val = np.stack((l0, l1, l2), axis=1)
-        dn_dxi = np.broadcast_to(
-            np.array([-1.0, 1.0, 0.0], dtype=np.float64)[None, :], (q, 3)
-        ).copy()
-        dn_deta = np.broadcast_to(
-            np.array([-1.0, 0.0, 1.0], dtype=np.float64)[None, :], (q, 3)
-        ).copy()
-        return n_val, dn_dxi, dn_deta
-
-    # 6-node P2 triangle: (v0, v1, v2, e01, e12, e20)
-    n_val = np.stack(
-        (
-            l0 * (2.0 * l0 - 1.0),
-            l1 * (2.0 * l1 - 1.0),
-            l2 * (2.0 * l2 - 1.0),
-            4.0 * l0 * l1,
-            4.0 * l1 * l2,
-            4.0 * l2 * l0,
-        ),
-        axis=1,
-    )
-    dn_dxi = np.stack(
-        (
-            -(4.0 * l0 - 1.0),
-            4.0 * l1 - 1.0,
-            np.zeros(q, dtype=np.float64),
-            4.0 * (l0 - l1),
-            4.0 * l2,
-            -4.0 * l2,
-        ),
-        axis=1,
-    )
-    dn_deta = np.stack(
-        (
-            -(4.0 * l0 - 1.0),
-            np.zeros(q, dtype=np.float64),
-            4.0 * l2 - 1.0,
-            -4.0 * l1,
-            4.0 * l1,
-            4.0 * (l0 - l2),
-        ),
-        axis=1,
-    )
-    return n_val, dn_dxi, dn_deta
+    return vol, facets.add_forces(per_facet)
 
 
 def _skew(v: FloatArray) -> FloatArray:
-    """Return 3x3 skew-symmetric matrix ``[v]_x`` such that ``[v]_x w = v x w``."""
-    return np.array(
-        [
-            [0.0, -v[2], v[1]],
-            [v[2], 0.0, -v[0]],
-            [-v[1], v[0], 0.0],
-        ],
-        dtype=np.float64,
-    )
+    """Cross-product matrices ``[v]_x`` with ``[v]_x w = v x w``, ``(..., 3, 3)``."""
+    out = np.zeros((*v.shape, 3), dtype=np.float64)
+    out[..., 0, 1], out[..., 0, 2] = -v[..., 2], v[..., 1]
+    out[..., 1, 0], out[..., 1, 2] = v[..., 2], -v[..., 0]
+    out[..., 2, 0], out[..., 2, 1] = -v[..., 1], v[..., 0]
+    return out
 
 
-def _facet_node_tuples(
-    mesh: CanonicalMesh3D, face_tags: Sequence[str]
-) -> tuple[list[tuple[int, ...]], bool]:
-    """Build ordered 3-node or 6-node surface facet connectivity for ``face_tags``."""
-    edge_map = _build_edge_midside_map(mesh)
-    is_p2 = mesh.cell_type is CellType3D.TET10 and bool(edge_map)
-    facets: list[tuple[int, ...]] = []
-    seen_tris: set[int] = set()
-    for tag in face_tags:
-        if tag not in mesh.semantic_face_tags:
-            raise ValueError(
-                f"FollowerPressureBC3D references missing face tag {tag!r}"
-            )
-        for tid in mesh.semantic_face_tags[tag]:
-            if tid in seen_tris:
-                continue
-            seen_tris.add(tid)
-            a, b, c = mesh.surface_triangles[tid]
-            if is_p2:
-                e01 = edge_map[(a, b) if a < b else (b, a)]
-                e12 = edge_map[(b, c) if b < c else (c, b)]
-                e20 = edge_map[(c, a) if c < a else (a, c)]
-                facets.append((a, b, c, e01, e12, e20))
-            else:
-                facets.append((a, b, c))
-    return facets, is_p2
-
-
-def compute_enclosed_surface_volume_3d(
-    nodes_ref: FloatArray,
-    u_nodal: FloatArray,
-    facets: Sequence[tuple[int, ...]],
-    *,
-    is_p2: bool,
-) -> tuple[float, FloatArray]:
-    """Compute signed enclosed volume ``V`` and exact nodal gradient ``dV/du``."""
-    n_nodes = int(nodes_ref.shape[0])
-    x_def = nodes_ref + u_nodal
-    pts_q, wts_q = _tri_quadrature(is_p2)
-    n_val, dn_dxi, dn_deta = _tri_shape_and_grads(is_p2, pts_q)
-    n_loc = int(n_val.shape[1])
-
-    vol = 0.0
-    dv_du = np.zeros((n_nodes, 3), dtype=np.float64)
-    for f_nodes in facets:
-        idx = list(f_nodes)
-        xf = x_def[idx]  # (n_loc, 3)
-        for q_i in range(len(wts_q)):
-            wq = float(wts_q[q_i])
-            n_q = n_val[q_i]
-            dxi_q = dn_dxi[q_i]
-            deta_q = dn_deta[q_i]
-            x_q = n_q @ xf
-            g1 = dxi_q @ xf
-            g2 = deta_q @ xf
-            g_cross = np.cross(g1, g2)
-            vol += (wq / 3.0) * float(np.dot(x_q, g_cross))
-            # Exact variation: delta V = int (delta x) . (g1 x g2) dxi deta
-            # (valid for closed surfaces via divergence theorem; we also add exact
-            # explicit boundary term so finite differences match even on open patches)
-            x_cross_g2 = np.cross(x_q, g2)
-            g1_cross_x = np.cross(g1, x_q)
-            for a in range(n_loc):
-                dv_du[idx[a]] += (wq / 3.0) * (
-                    n_q[a] * g_cross
-                    + dxi_q[a] * (-x_cross_g2)
-                    + deta_q[a] * (-g1_cross_x)
-                )
-    return float(vol), dv_du.reshape(-1)
+def follower_facets(
+    mesh: CanonicalMesh3D, follower_bcs: Sequence[FollowerPressureBC3D]
+) -> tuple[SurfaceFacets3D, ...]:
+    """The facets of each load, to be found once for all assemblies of a solve."""
+    return tuple(SurfaceFacets3D.on_faces(mesh, bc.face_tags) for bc in follower_bcs)
 
 
 def assemble_follower_pressure_3d(
     mesh: CanonicalMesh3D,
     follower_bcs: Sequence[FollowerPressureBC3D],
     u_vec: FloatArray,
+    *,
+    facets: Sequence[SurfaceFacets3D] | None = None,
 ) -> FollowerLoadAssembly3D:
-    """Assemble 3D configuration-dependent follower force and exact load stiffness."""
+    """Assemble 3D configuration-dependent follower force and exact load stiffness.
+
+    ``facets`` are those of :func:`follower_facets`, for a caller that assembles often.
+    """
     n_nodes = len(mesh.nodes)
     n_dofs = 3 * n_nodes
     nodes_ref = np.asarray(mesh.nodes, dtype=np.float64)
     u_nodal = u_vec.reshape(n_nodes, 3)
     x_def = nodes_ref + u_nodal
+    surfaces = follower_facets(mesh, follower_bcs) if facets is None else facets
 
     f_ext = np.zeros(n_dofs, dtype=np.float64)
-    rows: list[int] = []
-    cols: list[int] = []
-    vals: list[float] = []
+    k_load = csr_matrix((n_dofs, n_dofs), dtype=np.float64)
     cavity_vols: dict[str, float] = {}
     eff_pressures: dict[str, float] = {}
 
-    for fbc in follower_bcs:
-        facets, is_p2 = _facet_node_tuples(mesh, fbc.face_tags)
-        pts_q, wts_q = _tri_quadrature(is_p2)
-        n_val, dn_dxi, dn_deta = _tri_shape_and_grads(is_p2, pts_q)
-        n_loc = int(n_val.shape[1])
-
+    for fbc, surface in zip(follower_bcs, surfaces, strict=True):
         p_eff = float(fbc.pressure_mpa)
         dp_du: FloatArray | None = None
         if fbc.closed_cavity:
             v0, _ = compute_enclosed_surface_volume_3d(
-                nodes_ref, np.zeros_like(u_nodal), facets, is_p2=is_p2
+                nodes_ref, np.zeros_like(u_nodal), surface
             )
             v_cur, dv_du = compute_enclosed_surface_volume_3d(
-                nodes_ref, u_nodal, facets, is_p2=is_p2
+                nodes_ref, u_nodal, surface
             )
             # Cavity normals on internal cavity boundaries point INTO the cavity
             # (outward from the solid), so signed volume may be negative.
@@ -412,67 +286,33 @@ def assemble_follower_pressure_3d(
                 dp_du = (dp_dv * sign_v) * dv_du
         eff_pressures[fbc.name] = float(p_eff)
 
-        # Unit-pressure force vector (for rank-1 polytropic stiffness if active)
-        f_unit = np.zeros(n_dofs, dtype=np.float64)
-
-        for f_nodes in facets:
-            idx = list(f_nodes)
-            xf = x_def[idx]  # (n_loc, 3)
-            for q_i in range(len(wts_q)):
-                wq = float(wts_q[q_i])
-                n_q = n_val[q_i]
-                dxi_q = dn_dxi[q_i]
-                deta_q = dn_deta[q_i]
-                g1 = dxi_q @ xf
-                g2 = deta_q @ xf
-                g_cross = np.cross(g1, g2)
-                g1_skew = _skew(g1)
-                g2_skew = _skew(g2)
-
-                for a in range(n_loc):
-                    na = float(n_q[a])
-                    if abs(na) < 1.0e-15:
-                        continue
-                    f_a_unit = (-wq * na) * g_cross
-                    nid_a = idx[a]
-                    f_unit[3 * nid_a : 3 * nid_a + 3] += f_a_unit
-                    f_ext[3 * nid_a : 3 * nid_a + 3] += p_eff * f_a_unit
-
-                    # Exact K_L = -d(f_ext)/du
-                    # d(g1 x g2)/du_b = -[g2]_x * dN_b/dxi + [g1]_x * dN_b/deta
-                    # Since f_ext_a = -p * w * N_a * (g1 x g2),
-                    # -df_ext_a/du_b = +p * w * N_a * (-[g2]_x dN_b/dxi + [g1]_x dN_b/deta)
-                    scale = p_eff * wq * na
-                    for b in range(n_loc):
-                        k_ab = scale * (
-                            (-float(dxi_q[b])) * g2_skew + float(deta_q[b]) * g1_skew
-                        )
-                        nid_b = idx[b]
-                        for ci in range(3):
-                            for cj in range(3):
-                                val = float(k_ab[ci, cj])
-                                if abs(val) > 1.0e-18:
-                                    rows.append(3 * nid_a + ci)
-                                    cols.append(3 * nid_b + cj)
-                                    vals.append(val)
-
+        g1, g2 = surface.tangents(x_def)
+        # Force of a unit pressure (also the rank-1 polytropic stiffness needs it).
+        f_unit = surface.add_forces(
+            -np.einsum(
+                "q,qa,fqi->fai", surface.weights, surface.shape, np.cross(g1, g2)
+            )
+        )
+        f_ext += p_eff * f_unit
+        if p_eff != 0.0:
+            # Exact K_L = -d(f_ext)/du
+            # d(g1 x g2)/du_b = -[g2]_x * dN_b/dxi + [g1]_x * dN_b/deta
+            # Since f_ext_a = -p * w * N_a * (g1 x g2),
+            # -df_ext_a/du_b = +p * w * N_a * (-[g2]_x dN_b/dxi + [g1]_x dN_b/deta)
+            weighted = p_eff * surface.weights[:, None] * surface.shape
+            blocks = np.einsum(
+                "qa,qb,fqij->fabij", weighted, surface.d_eta, _skew(g1)
+            ) - np.einsum("qa,qb,fqij->fabij", weighted, surface.d_xi, _skew(g2))
+            k_load = k_load + surface.add_stiffness(
+                blocks, np.arange(len(surface.nodes), dtype=np.int64)
+            )
         if dp_du is not None:
             # f_ext = p(V(u)) * f_unit(u) => -d(f_ext)/du adds -(f_unit outer dp_du)
-            nz_f = np.nonzero(np.abs(f_unit) > 1.0e-15)[0]
-            nz_g = np.nonzero(np.abs(dp_du) > 1.0e-15)[0]
-            for r_i in nz_f:
-                fu_val = float(f_unit[r_i])
-                for c_j in nz_g:
-                    val = -fu_val * float(dp_du[c_j])
-                    if abs(val) > 1.0e-18:
-                        rows.append(int(r_i))
-                        cols.append(int(c_j))
-                        vals.append(val)
+            k_load = k_load - csr_matrix(f_unit[:, None]) @ csr_matrix(dp_du[None, :])
 
-    k_load = coo_matrix((vals, (rows, cols)), shape=(n_dofs, n_dofs)).tocsr()
     return FollowerLoadAssembly3D(
         external_force=f_ext,
-        load_stiffness=k_load,
+        load_stiffness=k_load.tocsr(),
         cavity_volumes_mm3=cavity_vols,
         effective_pressures_mpa=eff_pressures,
     )
@@ -536,6 +376,8 @@ def solve_3d_follower_pressure(
         constrained[dof] = True
     free_dofs = np.nonzero(~constrained)[0]
     unknowns = DisplacementUnknowns(np.asarray(mesh.nodes, dtype=np.float64), free_dofs)
+
+    facets = follower_facets(mesh, fbcs_eff)
 
     def _assemble_internal(
         u_vec: FloatArray,
@@ -636,7 +478,7 @@ def solve_3d_follower_pressure(
                     min_det_f=min_det,
                     residual_norm=float("inf"),
                 )
-            f_asm = assemble_follower_pressure_3d(mesh, step_fbcs, u)
+            f_asm = assemble_follower_pressure_3d(mesh, step_fbcs, u, facets=facets)
             f_ext = f_dead + f_asm.external_force
             k_tot = (k_int + f_asm.load_stiffness).tocsr()
 
@@ -680,7 +522,9 @@ def solve_3d_follower_pressure(
                 u_cand[free_dofs] += alpha * du_free
                 f_int_c, _, _, _, _, det_c = _assemble_internal(u_cand)
                 if det_c > 1.0e-5:
-                    f_asm_c = assemble_follower_pressure_3d(mesh, step_fbcs, u_cand)
+                    f_asm_c = assemble_follower_pressure_3d(
+                        mesh, step_fbcs, u_cand, facets=facets
+                    )
                     cand_res = float(
                         np.linalg.norm(
                             (f_int_c - (f_dead + f_asm_c.external_force))[free_dofs]
@@ -763,5 +607,6 @@ __all__ = (
     "FollowerPressureBC3D",
     "assemble_follower_pressure_3d",
     "compute_enclosed_surface_volume_3d",
+    "follower_facets",
     "solve_3d_follower_pressure",
 )

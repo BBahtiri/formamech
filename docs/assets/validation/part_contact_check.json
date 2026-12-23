@@ -1,0 +1,190 @@
+{
+  "ball_radius_mm": 20.0,
+  "dome_on_block": [
+    {
+      "area_ratio": 0.9898729573782473,
+      "depth_mm": 0.02,
+      "elements_across": 2,
+      "force_n": 15.731102358575185,
+      "force_ratio": 0.9801018063443824,
+      "hertz_force_n": 16.050477875609264,
+      "nodes": 5973,
+      "peak_pressure_ratio": 0.8661413319195926
+    },
+    {
+      "area_ratio": 1.0418614014785845,
+      "depth_mm": 0.02,
+      "elements_across": 4,
+      "force_n": 15.866727282015125,
+      "force_ratio": 0.9885517057486886,
+      "hertz_force_n": 16.050477875609264,
+      "nodes": 9513,
+      "peak_pressure_ratio": 0.9538135226715995
+    },
+    {
+      "area_ratio": 1.010125723438704,
+      "depth_mm": 0.02,
+      "elements_across": 6,
+      "force_n": 15.991696234317551,
+      "force_ratio": 0.9963377014848238,
+      "hertz_force_n": 16.050477875609264,
+      "nodes": 13491,
+      "peak_pressure_ratio": 0.9725071660429042
+    },
+    {
+      "area_ratio": 1.1052426603603807,
+      "depth_mm": 0.05,
+      "elements_across": 2,
+      "force_n": 62.07306831755339,
+      "force_ratio": 0.9783747437800374,
+      "hertz_force_n": 63.445084526332515,
+      "nodes": 5218,
+      "peak_pressure_ratio": 0.8323677473278682
+    },
+    {
+      "area_ratio": 1.0313195571417624,
+      "depth_mm": 0.05,
+      "elements_across": 4,
+      "force_n": 62.93246015694915,
+      "force_ratio": 0.9919201877779735,
+      "hertz_force_n": 63.445084526332515,
+      "nodes": 8740,
+      "peak_pressure_ratio": 0.9391529649747006
+    },
+    {
+      "area_ratio": 1.0223494608333525,
+      "depth_mm": 0.05,
+      "elements_across": 6,
+      "force_n": 63.154282968344845,
+      "force_ratio": 0.9954164840324711,
+      "hertz_force_n": 63.445084526332515,
+      "nodes": 11843,
+      "peak_pressure_ratio": 0.9693802171195508
+    },
+    {
+      "area_ratio": 1.0117936538406198,
+      "depth_mm": 0.1,
+      "elements_across": 2,
+      "force_n": 176.44751557390256,
+      "force_ratio": 0.9832695134486072,
+      "hertz_force_n": 179.44979800609366,
+      "nodes": 4257,
+      "peak_pressure_ratio": 0.8780834722885468
+    },
+    {
+      "area_ratio": 1.031319557141762,
+      "depth_mm": 0.1,
+      "elements_across": 4,
+      "force_n": 178.75216114417617,
+      "force_ratio": 0.9961123563822915,
+      "hertz_force_n": 179.44979800609366,
+      "nodes": 6762,
+      "peak_pressure_ratio": 0.9359726786430305
+    },
+    {
+      "area_ratio": 1.0360208385711014,
+      "depth_mm": 0.1,
+      "elements_across": 6,
+      "force_n": 179.35942075824647,
+      "force_ratio": 0.9994963647278995,
+      "hertz_force_n": 179.44979800609366,
+      "nodes": 9538,
+      "peak_pressure_ratio": 0.963862811174183
+    }
+  ],
+  "dome_radius_mm": 60.0,
+  "poisson_ratio": 0.3,
+  "rigid_ball_on_block": [
+    {
+      "area_ratio": 1.126110115758897,
+      "depth_mm": 0.05,
+      "elements_across": 2,
+      "force_n": 68.90191571333936,
+      "force_ratio": 0.9405111494870821,
+      "hertz_force_n": 73.26007326007327,
+      "nodes": 4688,
+      "peak_pressure_ratio": 0.8369607531679147
+    },
+    {
+      "area_ratio": 1.0829545937781648,
+      "depth_mm": 0.05,
+      "elements_across": 4,
+      "force_n": 71.24263441377886,
+      "force_ratio": 0.9724619597480813,
+      "hertz_force_n": 73.26007326007327,
+      "nodes": 7898,
+      "peak_pressure_ratio": 0.9128965179075778
+    },
+    {
+      "area_ratio": 1.0673040022292841,
+      "depth_mm": 0.05,
+      "elements_across": 6,
+      "force_n": 71.99325845964906,
+      "force_ratio": 0.9827079779742095,
+      "hertz_force_n": 73.26007326007327,
+      "nodes": 11403,
+      "peak_pressure_ratio": 0.9475727130181842
+    },
+    {
+      "area_ratio": 1.1049543493268696,
+      "depth_mm": 0.1,
+      "elements_across": 2,
+      "force_n": 195.92528457725595,
+      "force_ratio": 0.9455361642805379,
+      "hertz_force_n": 207.2107783696843,
+      "nodes": 4276,
+      "peak_pressure_ratio": 0.7992401551080928
+    },
+    {
+      "area_ratio": 1.0842851077638975,
+      "depth_mm": 0.1,
+      "elements_across": 4,
+      "force_n": 202.0393062335993,
+      "force_ratio": 0.9750424559148241,
+      "hertz_force_n": 207.2107783696843,
+      "nodes": 7280,
+      "peak_pressure_ratio": 0.9115415776108484
+    },
+    {
+      "area_ratio": 1.0697862980769326,
+      "depth_mm": 0.1,
+      "elements_across": 6,
+      "force_n": 204.22703413910145,
+      "force_ratio": 0.9856004390598854,
+      "hertz_force_n": 207.2107783696843,
+      "nodes": 12020,
+      "peak_pressure_ratio": 0.9410878689108219
+    },
+    {
+      "area_ratio": 1.13294580462777,
+      "depth_mm": 0.2,
+      "elements_across": 2,
+      "force_n": 555.6411856906195,
+      "force_ratio": 0.9480627730846194,
+      "hertz_force_n": 586.0805860805862,
+      "nodes": 4098,
+      "peak_pressure_ratio": 0.7883777743523719
+    },
+    {
+      "area_ratio": 1.0862102632562516,
+      "depth_mm": 0.2,
+      "elements_across": 4,
+      "force_n": 573.574587939825,
+      "force_ratio": 0.9786616406723264,
+      "hertz_force_n": 586.0805860805862,
+      "nodes": 7199,
+      "peak_pressure_ratio": 0.9236511852946633
+    },
+    {
+      "area_ratio": 1.0749941522067639,
+      "depth_mm": 0.2,
+      "elements_across": 6,
+      "force_n": 579.6752641916445,
+      "force_ratio": 0.9890709195269932,
+      "hertz_force_n": 586.0805860805862,
+      "nodes": 10882,
+      "peak_pressure_ratio": 0.9397889953794082
+    }
+  ],
+  "youngs_modulus_mpa": 1000.0
+}

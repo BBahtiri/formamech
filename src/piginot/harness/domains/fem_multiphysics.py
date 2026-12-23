@@ -11,8 +11,15 @@ from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClas
 from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT, RESUME_STATE_KEY
 from piginot.harness.domains.part_inputs import (
     PART_MATERIAL_PROPERTIES,
+    PartOrTestPiece,
     resolve_part_material,
     save_nodal_fields,
+)
+from piginot.harness.domains.part_load_histories import (
+    IMPACT_PROPERTIES,
+    PLASTICITY_PROPERTIES,
+    hit_part,
+    load_part_past_yield,
 )
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
@@ -154,33 +161,39 @@ def _register_fem_and_multiphysics_capabilities(reg: CapabilityRegistry) -> None
             "total_dissipation": summary.total_dissipation,
         }
 
+    stateful_j2_3d_arguments = PartOrTestPiece(
+        PLASTICITY_PROPERTIES,
+        {
+            "output_dir": {"type": "string", "default": "stateful_3d"},
+            "model_kind": {
+                "type": "string",
+                "enum": ["j2_combined", "finite_strain_j2"],
+                "default": "j2_combined",
+            },
+            "ux_sequence_mm": {"type": "array"},
+            "youngs_modulus_mpa": {"type": "number", "minimum": 10.0},
+            "yield_stress_mpa": {"type": "number", "minimum": 1.0},
+        },
+    )
     reg.register(
         CapabilitySpec(
             name="multiphysics.solve_stateful_j2_3d",
             domain=CapabilityDomain.MULTIPHYSICS,
-            summary="Run incremental 3D cyclic J2 combined kinematic or finite-strain plasticity.",
-            description="Verifies non-negative plastic dissipation and emits BLAKE2b state digests.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "output_dir": {"type": "string", "default": "stateful_3d"},
-                    "model_kind": {
-                        "type": "string",
-                        "enum": ["j2_combined", "finite_strain_j2"],
-                        "default": "j2_combined",
-                    },
-                    "ux_sequence_mm": {"type": "array"},
-                    "youngs_modulus_mpa": {"type": "number", "minimum": 10.0},
-                    "yield_stress_mpa": {"type": "number", "minimum": 1.0},
-                },
-                "additionalProperties": False,
-            },
+            summary="Load your metal part past yield, take the load off, and see what stays bent.",
+            description=(
+                "With workspace_dir: loads the part with the loads of its setup, unloads it, and gives the "
+                "load at first yield, the plastic strain and the bend that stays, as fields on the part. "
+                "Finite-strain J2 plasticity with isotropic hardening. Without workspace_dir: a cyclic "
+                "run on a test piece that verifies non-negative plastic dissipation and emits BLAKE2b "
+                "state digests."
+            ),
+            input_schema=stateful_j2_3d_arguments.schema,
             output_schema=NONLINEAR_SOLVE_OUTPUT,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=3,
             tags=("plasticity", "3d", "stateful"),
         ),
-        _solve_stateful_j2_3d,
+        stateful_j2_3d_arguments.handler(load_part_past_yield, _solve_stateful_j2_3d),
     )
 
     def _solve_cyclic_self_heating_3d(
@@ -938,49 +951,54 @@ def _register_v4_physics_capabilities(reg: CapabilityRegistry) -> None:
         )
         return res.document()
 
+    transient_dynamics_3d_arguments = PartOrTestPiece(
+        IMPACT_PROPERTIES,
+        {
+            "scheme": {
+                "type": "string",
+                "enum": ["newmark-beta", "hht-alpha", "explicit-central-diff"],
+            },
+            "dt_s": {"type": "number", "minimum": 1.0e-9},
+            "num_steps": {"type": "integer", "minimum": 1, "maximum": 500},
+            "density_t_per_mm3": {"type": "number", "minimum": 1.0e-12},
+            "rayleigh_alpha": {"type": "number", "minimum": 0.0},
+            "rayleigh_beta": {"type": "number", "minimum": 0.0},
+            "lx_mm": {"type": "number", "minimum": 1.0},
+            "ly_mm": {"type": "number", "minimum": 1.0},
+            "lz_mm": {"type": "number", "minimum": 1.0},
+            "nx": {"type": "integer", "minimum": 1, "maximum": 12},
+            "ny": {"type": "integer", "minimum": 1, "maximum": 6},
+            "nz": {"type": "integer", "minimum": 1, "maximum": 6},
+            "youngs_modulus_mpa": {
+                "type": "number",
+                "minimum": 1.0,
+                "maximum": 10000.0,
+            },
+            "poisson_ratio": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 0.49,
+            },
+            "traction_x_mpa": {"type": "number"},
+        },
+    )
     reg.register(
         CapabilitySpec(
             name="multiphysics.solve_transient_dynamics_3d",
             domain=CapabilityDomain.MULTIPHYSICS,
-            summary="Solve 3D transient elastodynamics (Newmark-beta, HHT-alpha, or Explicit CFL).",
-            description="Integrates M u'' + C u' + K u = f(t) with automatic CFL guard.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "scheme": {
-                        "type": "string",
-                        "enum": ["newmark-beta", "hht-alpha", "explicit-central-diff"],
-                    },
-                    "dt_s": {"type": "number", "minimum": 1.0e-9},
-                    "num_steps": {"type": "integer", "minimum": 1, "maximum": 500},
-                    "density_t_per_mm3": {"type": "number", "minimum": 1.0e-12},
-                    "rayleigh_alpha": {"type": "number", "minimum": 0.0},
-                    "rayleigh_beta": {"type": "number", "minimum": 0.0},
-                    "lx_mm": {"type": "number", "minimum": 1.0},
-                    "ly_mm": {"type": "number", "minimum": 1.0},
-                    "lz_mm": {"type": "number", "minimum": 1.0},
-                    "nx": {"type": "integer", "minimum": 1, "maximum": 12},
-                    "ny": {"type": "integer", "minimum": 1, "maximum": 6},
-                    "nz": {"type": "integer", "minimum": 1, "maximum": 6},
-                    "youngs_modulus_mpa": {
-                        "type": "number",
-                        "minimum": 1.0,
-                        "maximum": 10000.0,
-                    },
-                    "poisson_ratio": {
-                        "type": "number",
-                        "minimum": 0.0,
-                        "maximum": 0.49,
-                    },
-                    "traction_x_mpa": {"type": "number"},
-                },
-                "additionalProperties": False,
-            },
+            summary="See how far a sudden load moves your part, compared with the same load applied slowly.",
+            description=(
+                "With workspace_dir: applies the loads of the part's setup at once or as a half-sine pulse, "
+                "follows the motion with large deformations and damping, and gives the largest movement "
+                "and stress. Without workspace_dir: linear elastodynamics of a test piece "
+                "(Newmark-beta, HHT-alpha, or explicit with an automatic CFL guard)."
+            ),
+            input_schema=transient_dynamics_3d_arguments.schema,
             cost_class=CostClass.SOLVER_ORACLE,
             default_fem_solves=1,
             tags=("dynamics", "newmark", "hht", "explicit", "3d"),
         ),
-        _solve_transient_dynamics,
+        transient_dynamics_3d_arguments.handler(hit_part, _solve_transient_dynamics),
     )
 
     def _evaluate_fatigue(

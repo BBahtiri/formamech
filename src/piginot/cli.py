@@ -1284,6 +1284,7 @@ def _workbench(args: argparse.Namespace) -> int:
         budget=HarnessBudget(
             max_fem_solves=int(args.max_fem_solves), max_dofs=int(args.max_dofs)
         ),
+        max_job_seconds=float(args.max_call_seconds),
     )
     shown_host = "localhost" if loopback else host
     url = f"http://{shown_host}:{int(args.port)}/"
@@ -1940,6 +1941,8 @@ def _agent(args: argparse.Namespace) -> int:
                     ),
                     client=client,
                 )
+            if args.max_call_seconds is not None:
+                harness.limit_calls_to(args.max_call_seconds)
             with redirect_native_stdout_to_stderr():
                 env = harness.invoke(
                     str(args.capability), raw_args, dry_run=bool(args.dry_run)
@@ -2979,6 +2982,12 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     wb.add_argument("--static-dir", type=Path, default=None)
     wb.add_argument("--max-fem-solves", type=int, default=32)
     wb.add_argument("--max-dofs", type=int, default=150_000)
+    wb.add_argument(
+        "--max-call-seconds",
+        type=float,
+        default=600.0,
+        help="time one background job may take (default: %(default)s)",
+    )
     wb.set_defaults(handler=_workbench)
 
     mcp = subparsers.add_parser(
@@ -3099,6 +3108,13 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
         "on top of what it spent (recorded in the ledger)",
     )
     ag_inv.add_argument("--max-dofs", type=int, default=150_000)
+    ag_inv.add_argument(
+        "--max-call-seconds",
+        type=float,
+        default=None,
+        help="time this call may take (default: the session's limit, 120 s). A long "
+        "nonlinear solve that reaches it keeps the steps it solved",
+    )
     ag_inv.add_argument("--output", type=Path, default=None)
     ag_inv.add_argument(
         "--client",

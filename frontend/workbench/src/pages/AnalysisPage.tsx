@@ -12,15 +12,16 @@ import type { Envelope } from "../api/types";
 import { capabilityLabel } from "../lib/labels";
 import type { FormPatch } from "../lib/robotSelection";
 import { useCapabilities, useCapability, useProject } from "../lib/queries";
+import { TEST_PIECE, partFolders, runsOnEither, schemaFor } from "../lib/runTarget";
 
 const title = (name: string) => capabilityLabel(name);
 
-// Starting values that converge, shown in the form where the schema names no default.
+// Starting values for the test piece that converge, shown in the form where the schema names no default.
 const PRESETS: Record<string, Record<string, unknown>> = {
   "fem.solve_follower_pressure_3d": { pressure_mpa: 0.02, load_steps: 4 },
 };
 
-function Runner({ name, prefill }: { name: string; prefill?: Record<string, unknown> }) {
+function Runner({ name, prefill, onTestPiece }: { name: string; prefill?: Record<string, unknown>; onTestPiece: boolean }) {
   const { data: cap } = useCapability(name);
   const details = (e: Envelope) => <AnalysisResult env={e} />;
   const [jobId, setJobId] = useState<string | null>(null);
@@ -28,7 +29,17 @@ function Runner({ name, prefill }: { name: string; prefill?: Record<string, unkn
   // What a run started again from its result changed, so the form shows what is running.
   const [change, setChange] = useState<FormPatch | null>(null);
   const patches = useMemo(() => [change], [change]);
-  if (!cap) return <Spinner />;
+  const parts = partFolders(useProject().data);
+  const [picked, setPicked] = useState<string | null>(onTestPiece ? TEST_PIECE : null);
+  const target = picked ?? parts[0] ?? TEST_PIECE;
+  const either = cap !== undefined && runsOnEither(cap.input_schema);
+  const folders = parts.join("\n");
+  const shown = useMemo(
+    () => (cap ? { ...cap, input_schema: schemaFor(cap.input_schema, target, folders.split("\n").filter(Boolean)) } : cap),
+    [cap, target, folders],
+  );
+  if (!cap || !shown) return <Spinner />;
+  const start = { ...(either && target !== TEST_PIECE ? { workspace_dir: target } : PRESETS[cap.name]), ...prefill };
   return (
     <div className="stack">
       <div className="row">
@@ -36,10 +47,23 @@ function Runner({ name, prefill }: { name: string; prefill?: Record<string, unkn
         <CostChip cost={cap.cost_class} />
       </div>
       <p className="muted">{cap.summary}</p>
+      {either ? (
+        <label className="row">
+          <span className="muted">Run on</span>
+          <select aria-label="Run on" style={{ width: "auto" }} value={target} onChange={(e) => setPicked(e.target.value)}>
+            {parts.map((folder) => (
+              <option key={folder} value={folder}>
+                {parts.length === 1 ? "Your part" : `Your part in ${folder}`}
+              </option>
+            ))}
+            <option value={TEST_PIECE}>A built-in test piece</option>
+          </select>
+        </label>
+      ) : null}
       <CapabilityRunner
-        key={`${cap.name}:${JSON.stringify(prefill ?? {})}`}
-        cap={cap}
-        initial={{ ...PRESETS[cap.name], ...prefill }}
+        key={`${cap.name}:${JSON.stringify(start)}`}
+        cap={shown}
+        initial={start}
         patches={patches}
         onJob={(j) => {
           setEnv(null);
@@ -80,6 +104,8 @@ export function AnalysisPage() {
   useEffect(() => {
     if (requested && types.some((c) => c.name === requested)) setChosen(requested);
   }, [requested, types]);
+  // The soft-robot cards ask for the test piece, which a design brief for some other part would hide.
+  const onTestPiece = params.get("on") === "test-piece";
   // The modulus can arrive from the Validate page, where a calibrated material suggests one.
   const modulus = Number(params.get("youngs_modulus_mpa"));
   const prefill = Number.isFinite(modulus) && modulus > 0 ? { youngs_modulus_mpa: modulus } : undefined;
@@ -129,7 +155,12 @@ export function AnalysisPage() {
       </Card>
 
       {chosen ? (
-        <Runner name={chosen} prefill={prefill} />
+        <Runner
+          key={`${chosen}:${onTestPiece}`}
+          name={chosen}
+          prefill={prefill}
+          onTestPiece={onTestPiece && chosen === requested}
+        />
       ) : noPart ? (
         <EmptyState
           title="Add a part first"

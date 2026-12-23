@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -176,6 +176,122 @@ class GeneralizedMaxwellConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class MaxwellResponse:
+    """What the Maxwell branches add to the equilibrium response in one step."""
+
+    piola: torch.Tensor  # (..., 3, 3)
+    tangent: torch.Tensor  # (..., 3, 3, 3, 3), of ``piola``
+    free_energy: torch.Tensor  # (...,)
+    incremental_potential: torch.Tensor  # (...,)
+    dissipation_levels: torch.Tensor  # (..., M)
+    viscous_strain: torch.Tensor  # (..., M, 3, 3)
+
+
+def maxwell_response(
+    f_new: torch.Tensor,
+    ev_old: torch.Tensor,
+    branches: Sequence[MaxwellBranch],
+    dt: float,
+    *,
+    mu_mpa: float,
+    lambda_mpa: float,
+    time_shift: torch.Tensor | None = None,
+) -> MaxwellResponse:
+    """One backward-Euler step of the branches, on top of any equilibrium law.
+
+    ``mu_mpa`` and ``lambda_mpa`` are the small-strain constants of that law, which the
+    stiffness ratios refer to. ``time_shift`` is the factor on the relaxation times.
+    """
+    dtype = f_new.dtype
+    device = f_new.device
+    eye3 = torch.eye(3, dtype=dtype, device=device)
+
+    # Objective Green-Lagrange strain E = 0.5 * (F^T F - I).
+    c_tensor = torch.matmul(f_new.transpose(-2, -1), f_new)
+    strain_e = 0.5 * (c_tensor - eye3)  # (..., 3, 3)
+
+    gammas = torch.tensor(
+        [b.stiffness_ratio for b in branches], dtype=dtype, device=device
+    )
+    taus = torch.tensor(
+        [b.relaxation_time for b in branches], dtype=dtype, device=device
+    )
+    mu_m = gammas * mu_mpa  # (M,)
+    lam_m = gammas * lambda_mpa  # (M,)
+
+    # Expand branch parameters to match (..., M, 1, 1).
+    b_shape = (1,) * (f_new.ndim - 2) + (len(branches),)
+    mu_v = mu_m.reshape(*b_shape)
+    lam_v = lam_m.reshape(*b_shape)
+    # Relaxation times are per branch, and per Gauss point when the law is
+    # temperature dependent (the Arrhenius shift is a function of T only, so
+    # it adds no term to the tangent: dP/dF is taken at fixed temperature).
+    tau_v = (
+        taus.reshape(*b_shape)
+        if time_shift is None
+        else taus * time_shift.unsqueeze(-1)  # (..., M)
+    )
+    alphas_b = 1.0 / (1.0 + dt / tau_v)  # (M,) broadcast, or (..., M)
+    alpha_v = alphas_b.unsqueeze(-1).unsqueeze(-1)
+
+    # Implicit backward-Euler viscous internal strain update.
+    diff_old = strain_e.unsqueeze(-3) - ev_old  # (..., M, 3, 3)
+    ev_new = alpha_v * ev_old + (1.0 - alpha_v) * strain_e.unsqueeze(-3)
+    delta_ev = ev_new - ev_old  # = (1 - alpha) * diff_old
+    e_elastic = strain_e.unsqueeze(-3) - ev_new  # = alpha * diff_old
+
+    # Branch overstresses Q_m = lambda_m * tr(E_e^m) I + 2 mu_m E_e^m.
+    tr_el = torch.diagonal(e_elastic, dim1=-2, dim2=-1).sum(dim=-1)  # (..., M)
+    q_branches = (
+        lam_v[..., None, None] * tr_el[..., None, None] * eye3
+        + 2.0 * mu_v[..., None, None] * e_elastic
+    )
+    s_visc = q_branches.sum(dim=-3)  # (..., 3, 3)
+
+    # Stored Helmholtz free energy at t_{n+1}.
+    e_el_sq = (e_elastic * e_elastic).sum(dim=(-2, -1))
+    free_energy = (0.5 * lam_v * tr_el * tr_el + mu_v * e_el_sq).sum(dim=-1)
+
+    # Exact incremental variational energy-dissipation potential W_inc.
+    tr_diff = torch.diagonal(diff_old, dim1=-2, dim2=-1).sum(dim=-1)
+    diff_sq = (diff_old * diff_old).sum(dim=(-2, -1))
+    potential = (alphas_b * (0.5 * lam_v * tr_diff * tr_diff + mu_v * diff_sq)).sum(
+        dim=-1
+    )
+
+    # Exact discrete step dissipation D_step = sum_m (tau_m/dt + 0.5) dEv : C_m : dEv >= 0.
+    tr_dev = torch.diagonal(delta_ev, dim1=-2, dim2=-1).sum(dim=-1)
+    dev_sq = (delta_ev * delta_ev).sum(dim=(-2, -1))
+    quad_form = lam_v * tr_dev * tr_dev + 2.0 * mu_v * dev_sq
+    dissipation_levels = (tau_v / dt + 0.5) * quad_form  # (..., M), one per branch
+
+    # Exact closed-form major-symmetric algorithmic tangent A = dP/dF_new.
+    lam_eff: float | torch.Tensor
+    mu_eff: float | torch.Tensor
+    if time_shift is None:
+        lam_eff = float(torch.sum(alphas_b.reshape(-1) * lam_m).item())
+        mu_eff = float(torch.sum(alphas_b.reshape(-1) * mu_m).item())
+    else:
+        lam_eff = (alphas_b * lam_v).sum(dim=-1)[..., None, None, None, None]
+        mu_eff = (alphas_b * mu_v).sum(dim=-1)[..., None, None, None, None]
+    b_tensor = torch.matmul(f_new, f_new.transpose(-2, -1))  # F F^T
+    tangent = (
+        torch.einsum("ik,...lj->...ijkl", eye3, s_visc)
+        + lam_eff * torch.einsum("...ij,...kl->...ijkl", f_new, f_new)
+        + mu_eff * torch.einsum("...il,...kj->...ijkl", f_new, f_new)
+        + mu_eff * torch.einsum("...ik,jl->...ijkl", b_tensor, eye3)
+    )
+    return MaxwellResponse(
+        piola=torch.matmul(f_new, s_visc),
+        tangent=tangent,
+        free_energy=free_energy,
+        incremental_potential=potential,
+        dissipation_levels=dissipation_levels,
+        viscous_strain=ev_new,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class PlaneStressMaterialUpdate:
     """Closed 2D plane-stress incremental response with exact condensed tangent."""
 
@@ -277,7 +393,6 @@ class GeneralizedMaxwellViscoelastic:
 
         dtype = f_new.dtype
         device = f_new.device
-        eye3 = torch.eye(3, dtype=dtype, device=device)
 
         det_f = torch.linalg.det(f_new)
         det_ok = bool((det_f > 0.0).all().item())
@@ -308,93 +423,21 @@ class GeneralizedMaxwellViscoelastic:
         p_eq = nh_first_piola(f_new, self._eq_material)
         a_eq = nh_consistent_tangent(f_new, self._eq_material)
 
-        # Objective Green-Lagrange strain E = 0.5 * (F^T F - I).
-        c_tensor = torch.matmul(f_new.transpose(-2, -1), f_new)
-        strain_e = 0.5 * (c_tensor - eye3)  # (..., 3, 3)
-
-        mu_inf = self.config.mu_inf
-        lam_inf = self.config.lambda_inf
-
-        gammas = torch.tensor(
-            [b.stiffness_ratio for b in self.config.branches],
-            dtype=dtype,
-            device=device,
+        branches = maxwell_response(
+            f_new,
+            ev_old,
+            self.config.branches,
+            dt,
+            mu_mpa=self.config.mu_inf,
+            lambda_mpa=self.config.lambda_inf,
+            time_shift=shift,
         )
-        taus = torch.tensor(
-            [b.relaxation_time for b in self.config.branches],
-            dtype=dtype,
-            device=device,
-        )
-        mu_m = gammas * mu_inf  # (M,)
-        lam_m = gammas * lam_inf  # (M,)
-
-        # Expand branch parameters to match (..., M, 1, 1).
-        b_shape = (1,) * (f_new.ndim - 2) + (len(self.config.branches),)
-        mu_v = mu_m.reshape(*b_shape)
-        lam_v = lam_m.reshape(*b_shape)
-        # Relaxation times are per branch, and per Gauss point when the law is
-        # temperature dependent (the Arrhenius shift is a function of T only, so
-        # it adds no term to the tangent: dP/dF is taken at fixed temperature).
-        tau_v = (
-            taus.reshape(*b_shape)
-            if shift is None
-            else taus * shift.unsqueeze(-1)  # (..., M)
-        )
-        alphas_b = 1.0 / (1.0 + dt / tau_v)  # (M,) broadcast, or (..., M)
-        alpha_v = alphas_b.unsqueeze(-1).unsqueeze(-1)
-
-        # Implicit backward-Euler viscous internal strain update.
-        diff_old = strain_e.unsqueeze(-3) - ev_old  # (..., M, 3, 3)
-        ev_new = alpha_v * ev_old + (1.0 - alpha_v) * strain_e.unsqueeze(-3)
-        delta_ev = ev_new - ev_old  # = (1 - alpha) * diff_old
-        e_elastic = strain_e.unsqueeze(-3) - ev_new  # = alpha * diff_old
-
-        # Branch overstresses Q_m = lambda_m * tr(E_e^m) I + 2 mu_m E_e^m.
-        tr_el = torch.diagonal(e_elastic, dim1=-2, dim2=-1).sum(dim=-1)  # (..., M)
-        q_branches = (
-            lam_v[..., None, None] * tr_el[..., None, None] * eye3
-            + 2.0 * mu_v[..., None, None] * e_elastic
-        )
-        s_visc = q_branches.sum(dim=-3)  # (..., 3, 3)
-        p_total = p_eq + torch.matmul(f_new, s_visc)
-
-        # Stored Helmholtz free energy at t_{n+1}.
-        e_el_sq = (e_elastic * e_elastic).sum(dim=(-2, -1))
-        psi_visc = (0.5 * lam_v * tr_el * tr_el + mu_v * e_el_sq).sum(dim=-1)
-        free_energy = psi_eq + psi_visc
-
-        # Exact incremental variational energy-dissipation potential W_inc.
-        tr_diff = torch.diagonal(diff_old, dim1=-2, dim2=-1).sum(dim=-1)
-        diff_sq = (diff_old * diff_old).sum(dim=(-2, -1))
-        w_inc_visc = (
-            alphas_b * (0.5 * lam_v * tr_diff * tr_diff + mu_v * diff_sq)
-        ).sum(dim=-1)
-        incremental_potential = psi_eq + w_inc_visc
-
-        # Exact discrete step dissipation D_step = sum_m (tau_m/dt + 0.5) dEv : C_m : dEv >= 0.
-        tr_dev = torch.diagonal(delta_ev, dim1=-2, dim2=-1).sum(dim=-1)
-        dev_sq = (delta_ev * delta_ev).sum(dim=(-2, -1))
-        quad_form = lam_v * tr_dev * tr_dev + 2.0 * mu_v * dev_sq
-        dissipation_levels = (tau_v / dt + 0.5) * quad_form  # (..., M), one per branch
+        p_total = p_eq + branches.piola
+        a_total = a_eq + branches.tangent
+        free_energy = psi_eq + branches.free_energy
+        incremental_potential = psi_eq + branches.incremental_potential
+        dissipation_levels = branches.dissipation_levels
         dissipation = dissipation_levels.sum(dim=-1)
-
-        # Exact closed-form major-symmetric algorithmic tangent A = dP/dF_new.
-        lam_eff: float | torch.Tensor
-        mu_eff: float | torch.Tensor
-        if shift is None:
-            lam_eff = float(torch.sum(alphas_b.reshape(-1) * lam_m).item())
-            mu_eff = float(torch.sum(alphas_b.reshape(-1) * mu_m).item())
-        else:
-            lam_eff = (alphas_b * lam_v).sum(dim=-1)[..., None, None, None, None]
-            mu_eff = (alphas_b * mu_v).sum(dim=-1)[..., None, None, None, None]
-        b_tensor = torch.matmul(f_new, f_new.transpose(-2, -1))  # F F^T
-        a_visc = (
-            torch.einsum("ik,...lj->...ijkl", eye3, s_visc)
-            + lam_eff * torch.einsum("...ij,...kl->...ijkl", f_new, f_new)
-            + mu_eff * torch.einsum("...il,...kj->...ijkl", f_new, f_new)
-            + mu_eff * torch.einsum("...ik,jl->...ijkl", b_tensor, eye3)
-        )
-        a_total = a_eq + a_visc
 
         finite_ok = bool(
             torch.isfinite(p_total).all().item()
@@ -406,7 +449,7 @@ class GeneralizedMaxwellViscoelastic:
         admissible = det_ok and finite_ok and diss_ok
         return MaterialUpdate(
             stress=p_total,
-            state_new={"viscous_strain": ev_new},
+            state_new={"viscous_strain": branches.viscous_strain},
             algorithmic_tangent=a_total,
             free_energy=free_energy,
             incremental_potential=incremental_potential,
@@ -513,5 +556,7 @@ __all__ = (
     "GeneralizedMaxwellConfig",
     "GeneralizedMaxwellViscoelastic",
     "MaxwellBranch",
+    "MaxwellResponse",
     "PlaneStressMaterialUpdate",
+    "maxwell_response",
 )

@@ -68,7 +68,9 @@ describe("schema labels", () => {
         workspace_dir: { type: "string" },
         load_n: { type: "number", default: 100 },
         state: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+        aim_mm: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 },
       },
+      required: ["state"],
     });
     expect(ui.workspace_dir).toMatchObject({ "ui:widget": "hidden" });
     expect(ui.load_n).toMatchObject({ "ui:title": "Load (N)", "ui:placeholder": "Default: 100" });
@@ -76,6 +78,9 @@ describe("schema labels", () => {
       "ui:classNames": "array-inline",
       "ui:options": { addable: false, removable: false },
     });
+    // A vector that may be left out starts empty. Without a button there would be no way to give it.
+    expect(ui.aim_mm).toMatchObject({ "ui:classNames": "array-inline", "ui:options": { orderable: false } });
+    expect(ui.aim_mm["ui:options"]).not.toHaveProperty("addable");
   });
 
   it("labels with the harness's unit when the capability lists one", () => {

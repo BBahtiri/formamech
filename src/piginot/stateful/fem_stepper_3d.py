@@ -18,7 +18,6 @@ from typing import Any, Final
 import numpy as np
 import torch
 from numpy.typing import NDArray
-from scipy.sparse import coo_matrix  # type: ignore[import-untyped]
 
 from piginot.contracts.convergence import (
     ConvergenceRecorder,
@@ -27,7 +26,6 @@ from piginot.contracts.convergence import (
 )
 from piginot.fem.backend_3d import (
     DirichletBC3D,
-    TorchFemBackend3D,
     TractionBC3D,
     assemble_surface_tractions_3d,
     face_node_indices_3d,
@@ -37,13 +35,15 @@ from piginot.fem.linear_solvers import (
     LinearSolverConfig,
     solve_linear_system,
 )
+from piginot.fem.tangent_assembly_3d import deformation_gradient_3d
 from piginot.geometry.mesh3d import CanonicalMesh3D
-from piginot.stateful.constitutive import ConstitutiveModel
+from piginot.stateful.constitutive import ConstitutiveModel, MaterialUpdate
 from piginot.stateful.energy_audit import (
     EnergyAuditConfig,
     EnergyLedger,
     EnergyLedgerBuilder,
 )
+from piginot.stateful.law_assembly_3d import LawAssembly, LawMesh3D
 
 FloatArray = NDArray[np.float64]
 STATEFUL_3D_TRAJECTORY_SCHEMA: Final = "formamech.stateful-3d-trajectory-v1"
@@ -205,90 +205,65 @@ def solve_incremental_fem_3d_trajectory(
     t0 = time.perf_counter()
     n_nodes = len(mesh.nodes)
     n_dofs = 3 * n_nodes
-    helper = TorchFemBackend3D()
-    cells, d_phys, w_vol, _, rows, cols = helper._precompute_geometry(mesh)
-    n_elem, n_loc = cells.shape
-    n_q = d_phys.shape[1]
-    n_edof = 3 * n_loc
+    part = LawMesh3D(mesh, model)
+    w_vol = part.w_vol
+    n_elem, n_q = w_vol.shape
     lin_cfg = LinearSolverConfig() if linear_solver is None else linear_solver
     comp_idx = {"x": 0, "y": 1, "z": 2}
 
-    state_curr = model.initial_state((n_elem, n_q), dtype=torch.float64)
+    state_curr: Mapping[str, torch.Tensor] = part.initial_state()
     u_prev: FloatArray = np.zeros(n_dofs, dtype=np.float64)
-    f_old = torch.eye(3, dtype=torch.float64).expand((n_elem, n_q, 3, 3)).clone()
+    at_rest: FloatArray = np.tile(np.eye(3, dtype=np.float64), (n_elem, n_q, 1, 1))
+    f_old = at_rest
     records: list[StatefulStep3DRecord] = []
 
-    last_update: list[Any] = []
     want_energy = record_energy or step_observer is not None
     builder = EnergyLedgerBuilder(config=energy_config)
     f_int_prev: FloatArray = np.zeros(n_dofs, dtype=np.float64)
     boundary_returned = True
 
+    def _temperatures(temp_k: float | FloatArray | None) -> FloatArray | None:
+        if temp_k is None:
+            return None
+        return np.array(np.broadcast_to(temp_k, (n_elem, n_q)), dtype=np.float64)
+
     def _eval_step_state(
         u_vec: FloatArray,
         dt: float,
         temp_k: float | FloatArray | None,
-    ) -> tuple[FloatArray, Any, Mapping[str, torch.Tensor], float, float, bool]:
-        u_e = u_vec.reshape(n_nodes, 3)[cells]
-        f_np = (
-            np.einsum("eni,eqnj->eqij", u_e, d_phys)
-            + np.eye(3, dtype=np.float64)[None, None, :, :]
+    ) -> LawAssembly:
+        return part.assemble(
+            u_vec, f_old, state_curr, dt, temperature_k=_temperatures(temp_k)
         )
-        f_t = torch.from_numpy(np.ascontiguousarray(f_np))
-        temp_t: torch.Tensor | None
-        if temp_k is None:
-            temp_t = None
-        elif isinstance(temp_k, (int, float)):
-            temp_t = torch.full((n_elem, n_q), float(temp_k), dtype=torch.float64)
-        else:
-            temp_t = torch.from_numpy(
-                np.array(np.broadcast_to(temp_k, (n_elem, n_q)), dtype=np.float64)
-            )
-        upd = model.update(f_old, f_t, state_curr, dt, temperature=temp_t)
-        last_update[:] = [upd]
-        p_np = upd.stress.detach().numpy()
-        c_np = upd.algorithmic_tangent.detach().numpy()
-        f_elem = np.einsum("eq,eqij,eqnj->eni", w_vol, p_np, d_phys)
-        f_int = np.zeros((n_nodes, 3), dtype=np.float64)
-        np.add.at(f_int, cells, f_elem)
-        tmp = np.einsum("eq,eqijkl,eqnj->eqnikl", w_vol, c_np, d_phys)
-        k_elem = np.einsum("eqnikl,eqml->enimk", tmp, d_phys)
-        k_mat = coo_matrix(
-            (k_elem.reshape(n_elem, n_edof, n_edof).reshape(-1), (rows, cols)),
-            shape=(n_dofs, n_dofs),
-        ).tocsr()
-        diss_tot = float(np.sum(upd.dissipation.detach().numpy() * w_vol))
-        min_det = float(upd.det_f.detach().min().item())
-        return (
-            f_int.reshape(-1),
-            k_mat,
-            upd.state_new,
-            diss_tot,
-            min_det,
-            upd.admissible,
+
+    def _update_at(
+        f_new: FloatArray, dt: float, temp_q: FloatArray | None
+    ) -> MaterialUpdate:
+        """The material's own answer at every quadrature point, for the bookkeeping."""
+        return model.update(
+            torch.from_numpy(f_old),
+            torch.from_numpy(f_new),
+            state_curr,
+            dt,
+            temperature=None if temp_q is None else torch.from_numpy(temp_q),
         )
 
     def _virgin_free_energy(dt: float, temp_k: float | FloatArray | None) -> float:
-        eye_q = torch.eye(3, dtype=torch.float64).expand((n_elem, n_q, 3, 3)).clone()
-        temp0: torch.Tensor | None = None
-        if temp_k is not None:
-            temp0 = torch.from_numpy(
-                np.array(np.broadcast_to(temp_k, (n_elem, n_q)), dtype=np.float64)
-            )
-        upd0 = model.update(eye_q, eye_q, state_curr, dt, temperature=temp0)
+        upd0 = _update_at(at_rest, dt, _temperatures(temp_k))
         return float(np.sum(upd0.free_energy.detach().numpy() * w_vol))
 
     def _observe_step(
         step: LoadStep3D,
         u_sol: FloatArray,
         step_temp: float | FloatArray | None,
-        converged: bool,
+        solved: LawAssembly,
     ) -> None:
-        """Re-evaluate the converged state once and record its energy bookkeeping."""
+        """Record the energy bookkeeping of a converged step."""
         nonlocal f_int_prev
-        f_end, _, _, diss_end, _, _ = _eval_step_state(u_sol, step.dt_s, step_temp)
-        upd = last_update[0]
-        psi_total = float(np.sum(upd.free_energy.detach().numpy() * w_vol))
+        f_end = solved.internal_force
+        temp_q = _temperatures(step_temp)
+        upd = _update_at(solved.gradient, step.dt_s, temp_q)
+        psi_total = solved.free_energy
         du = u_sol - u_prev
         work_trap = 0.5 * float(np.dot(f_int_prev + f_end, du))
         work_end = float(np.dot(f_end, du))
@@ -308,27 +283,20 @@ def solve_incremental_fem_3d_trajectory(
             time_s=step.time_s,
             external_work=work_trap,
             free_energy=psi_total,
-            dissipation=diss_end,
+            dissipation=solved.dissipation,
             external_work_end_point=work_end,
             level_dissipation=level_totals,
         )
         f_int_prev = f_end
         if step_observer is not None:
-            temp_q = (
-                None
-                if step_temp is None
-                else np.array(
-                    np.broadcast_to(step_temp, (n_elem, n_q)), dtype=np.float64
-                )
-            )
             step_observer(
                 StepEnergySnapshot(
                     step_index=step.step_index,
                     time_s=step.time_s,
                     dt_s=step.dt_s,
-                    converged=converged,
+                    converged=True,
                     free_energy_total=psi_total,
-                    dissipation_total=diss_end,
+                    dissipation_total=solved.dissipation,
                     external_work=work_trap,
                     dissipation_q=np.array(
                         upd.dissipation.detach().numpy(), dtype=np.float64
@@ -391,25 +359,16 @@ def solve_incremental_fem_3d_trajectory(
             ).reshape(n_dofs)
             for dof, val in target_d.items():
                 u_cand[dof] = val
-            f_int_s, _, st_s, diss_s, det_s, adm_s = _eval_step_state(
-                u_cand, step.dt_s, step_temp
-            )
-            res_s = float(np.linalg.norm((f_int_s - f_ext)[free_dofs]))
-            if adm_s and res_s <= guard_residual_threshold:
+            guess = _eval_step_state(u_cand, step.dt_s, step_temp)
+            res_s = float(np.linalg.norm((guess.internal_force - f_ext)[free_dofs]))
+            if guess.admissible and res_s <= guard_residual_threshold:
                 used_fallback = False
                 trace.residual(res_s, guard_residual_threshold)
                 trace.accept()
                 u_sol = u_cand
                 if want_energy:
-                    _observe_step(step, u_sol, step_temp, True)
-                state_curr = {k: v.detach().clone() for k, v in st_s.items()}
-                u_e_new = u_sol.reshape(n_nodes, 3)[cells]
-                f_old = torch.from_numpy(
-                    np.ascontiguousarray(
-                        np.einsum("eni,eqnj->eqij", u_e_new, d_phys)
-                        + np.eye(3, dtype=np.float64)[None, None, :, :]
-                    )
-                )
+                    _observe_step(step, u_sol, step_temp, guess)
+                state_curr, f_old = guess.state, guess.gradient
                 u_prev = u_sol.copy()
                 records.append(
                     StatefulStep3DRecord(
@@ -419,8 +378,8 @@ def solve_incremental_fem_3d_trajectory(
                         converged=True,
                         residual_norm=res_s,
                         newton_iterations=0,
-                        dissipation_total=diss_s,
-                        min_det_f=det_s,
+                        dissipation_total=guess.dissipation,
+                        min_det_f=guess.min_det_f,
                         max_displacement_mm=float(
                             np.max(np.linalg.norm(u_sol.reshape(n_nodes, 3), axis=1))
                         ),
@@ -438,14 +397,15 @@ def solve_incremental_fem_3d_trajectory(
         if len(free_dofs) > 0 and (
             np.any(du_dirichlet != 0.0) or np.any(f_ext[free_dofs] != 0.0)
         ):
-            f_pred, k_pred, _, _, _, _ = _eval_step_state(u_prev, step.dt_s, step_temp)
+            before = _eval_step_state(u_prev, step.dt_s, step_temp)
+            k_rows = before.stiffness[free_dofs]
             rhs_pred = (
                 f_ext[free_dofs]
-                - f_pred[free_dofs]
-                - k_pred[free_dofs][:, constrained_dofs] @ du_dirichlet
+                - before.internal_force[free_dofs]
+                - k_rows[:, constrained_dofs] @ du_dirichlet
             )
             du_pred, pred_rep = solve_linear_system(
-                k_pred[free_dofs][:, free_dofs],
+                k_rows[:, free_dofs],
                 rhs_pred,
                 config=lin_cfg,
                 is_symmetric=None,
@@ -455,11 +415,7 @@ def solve_incremental_fem_3d_trajectory(
                 for alpha_p in (1.0, 0.5, 0.25):
                     u_try = u_sol.copy()
                     u_try[free_dofs] = u_prev[free_dofs] + alpha_p * du_pred
-                    u_e_try = u_try.reshape(n_nodes, 3)[cells]
-                    f_try = (
-                        np.einsum("eni,eqnj->eqij", u_e_try, d_phys)
-                        + np.eye(3, dtype=np.float64)[None, None, :, :]
-                    )
+                    f_try = deformation_gradient_3d(u_try, part.cells, part.d_phys)
                     if float(np.min(np.linalg.det(f_try))) > 1.0e-4:
                         u_sol = u_try
                         break
@@ -468,10 +424,8 @@ def solve_incremental_fem_3d_trajectory(
         # Set where the loop gives up; still None when the iterations ran out.
         failure: str | None = None
         n_iters = 0
-        f_int, k_mat, last_state, last_diss, last_det, admissible = _eval_step_state(
-            u_sol, step.dt_s, step_temp
-        )
-        res_free = (f_int - f_ext)[free_dofs]
+        now = _eval_step_state(u_sol, step.dt_s, step_temp)
+        res_free = (now.internal_force - f_ext)[free_dofs]
         last_res = float(np.linalg.norm(res_free))
         trace.residual(last_res, solver_tolerance)
         if last_res <= solver_tolerance:
@@ -480,7 +434,7 @@ def solve_incremental_fem_3d_trajectory(
             for it in range(1, max_newton_iterations + 1):
                 n_iters = it
                 du_free, lin_rep = solve_linear_system(
-                    k_mat[free_dofs][:, free_dofs],
+                    now.stiffness[free_dofs][:, free_dofs],
                     -res_free,
                     config=lin_cfg,
                     is_symmetric=None,
@@ -489,78 +443,38 @@ def solve_incremental_fem_3d_trajectory(
                 if not lin_rep.converged or not np.all(np.isfinite(du_free)):
                     failure = f"linear solve failed ({lin_rep.reason})"
                     break
-                accepted = False
-                best_cand: (
-                    tuple[
-                        FloatArray,
-                        FloatArray,
-                        Any,
-                        Mapping[str, torch.Tensor],
-                        float,
-                        float,
-                        float,
-                        bool,
-                    ]
-                    | None
-                ) = None
+                best: tuple[float, FloatArray, FloatArray, LawAssembly] | None = None
                 for alpha in (1.0, 0.5, 0.25, 0.125, 0.0625):
                     u_ls = u_sol.copy()
                     u_ls[free_dofs] += alpha * du_free
-                    f_c, k_c, st_c, diss_c, det_c, adm_c = _eval_step_state(
-                        u_ls, step.dt_s, step_temp
-                    )
-                    res_c_vec = (f_c - f_ext)[free_dofs]
+                    trial = _eval_step_state(u_ls, step.dt_s, step_temp)
+                    res_c_vec = (trial.internal_force - f_ext)[free_dofs]
                     res_c = float(np.linalg.norm(res_c_vec))
-                    if det_c > 1.0e-5 and np.isfinite(res_c):
-                        if best_cand is None or res_c < best_cand[6]:
-                            best_cand = (
-                                u_ls,
-                                res_c_vec,
-                                k_c,
-                                st_c,
-                                diss_c,
-                                det_c,
-                                res_c,
-                                adm_c,
-                            )
-                        if (
-                            res_c < (1.0 - 1.0e-4 * alpha) * last_res
-                            or res_c <= solver_tolerance
-                        ):
-                            accepted = True
-                            u_sol = u_ls
-                            res_free = res_c_vec
-                            k_mat = k_c
-                            last_state = st_c
-                            last_diss = diss_c
-                            last_det = det_c
-                            last_res = res_c
-                            admissible = adm_c
-                            break
-                if not accepted:
-                    if best_cand is None:
-                        failure = "line search found no step with det(F) > 0"
+                    if not trial.min_det_f > 1.0e-5 or not np.isfinite(res_c):
+                        continue
+                    accepted = (
+                        res_c < (1.0 - 1.0e-4 * alpha) * last_res
+                        or res_c <= solver_tolerance
+                    )
+                    if accepted or best is None or res_c < best[0]:
+                        best = (res_c, u_ls, res_c_vec, trial)
+                    if accepted:
                         break
-                    (
-                        u_sol,
-                        res_free,
-                        k_mat,
-                        last_state,
-                        last_diss,
-                        last_det,
-                        last_res,
-                        admissible,
-                    ) = best_cand
+                if best is None:
+                    failure = "line search found no step with det(F) > 0"
+                    break
+                last_res, u_sol, res_free, now = best
                 trace.residual(last_res, solver_tolerance)
                 trace.change(float(np.linalg.norm(du_free)))
                 if last_res <= solver_tolerance:
                     converged = True
                     break
 
-        if converged and not admissible:
-            broken = sorted(k for k, ok in last_update[0].guards.items() if not ok)
+        if converged and not now.admissible:
             converged = False
-            failure = "the material update is not admissible: " + ", ".join(broken)
+            failure = "the material update is not admissible: " + ", ".join(
+                now.broken_rules
+            )
         if not converged:
             trace.stop(
                 StopCause.MAX_ITER if failure is None else StopCause.DIVERGED,
@@ -576,8 +490,8 @@ def solve_incremental_fem_3d_trajectory(
                     converged=False,
                     residual_norm=last_res,
                     newton_iterations=n_iters,
-                    dissipation_total=last_diss,
-                    min_det_f=last_det,
+                    dissipation_total=now.dissipation,
+                    min_det_f=now.min_det_f,
                     max_displacement_mm=float(
                         np.max(np.linalg.norm(u_sol.reshape(n_nodes, 3), axis=1))
                     ),
@@ -589,26 +503,19 @@ def solve_incremental_fem_3d_trajectory(
         trace.accept()
 
         if want_energy:
-            _observe_step(step, u_sol, step_temp, converged)
-        state_curr = {k: v.detach().clone() for k, v in last_state.items()}
-        u_e_new = u_sol.reshape(n_nodes, 3)[cells]
-        f_old = torch.from_numpy(
-            np.ascontiguousarray(
-                np.einsum("eni,eqnj->eqij", u_e_new, d_phys)
-                + np.eye(3, dtype=np.float64)[None, None, :, :]
-            )
-        )
+            _observe_step(step, u_sol, step_temp, now)
+        state_curr, f_old = now.state, now.gradient
         u_prev = u_sol.copy()
         records.append(
             StatefulStep3DRecord(
                 step_index=step.step_index,
                 time_s=step.time_s,
                 used_fem_fallback=used_fallback,
-                converged=converged,
+                converged=True,
                 residual_norm=last_res,
                 newton_iterations=n_iters,
-                dissipation_total=last_diss,
-                min_det_f=last_det,
+                dissipation_total=now.dissipation,
+                min_det_f=now.min_det_f,
                 max_displacement_mm=float(
                     np.max(np.linalg.norm(u_sol.reshape(n_nodes, 3), axis=1))
                 ),

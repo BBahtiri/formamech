@@ -10,6 +10,8 @@ import { humanize } from "./run";
 // Longest suffix first, so `_n_s_per_m` wins over `_per_m` and `_m`.
 const UNIT_SUFFIXES: [string, string][] = [
   ["_n_s_per_m", "N·s/m"],
+  ["_t_per_mm3", "t/mm³"],
+  ["_g_per_cm3", "g/cm³"],
   ["_n_per_mm", "N/mm"],
   ["_n_per_m", "N/m"],
   ["_w_per_nm2", "W/(N·m)²"],
@@ -100,6 +102,18 @@ export function fieldLabel(name: string, title?: string, serverUnit?: string): s
   return label;
 }
 
+/** What the values of a choice are called, where their own names would not tell. */
+const CHOICES: Record<string, Record<string, string>> = {
+  tool_shape: {
+    ball: "Ball",
+    roller: "Roller",
+    round_punch: "Round punch",
+    block: "Block",
+    plate: "Plate, larger than the part",
+    part: "Another part of the project",
+  },
+};
+
 function formatDefault(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value === "number" || typeof value === "string" || typeof value === "boolean") return String(value);
@@ -121,7 +135,7 @@ type PropDef = {
 function itemLabels(name: string, def: PropDef): string[] | null {
   const n = def.maxItems;
   if (!n || def.minItems !== n) return null;
-  if (n === 3 && /xyz/.test(name)) return ["x", "y", "z"];
+  if (n === 3 && /xyz|aim|axis|direction/.test(name)) return ["x", "y", "z"];
   if (n === 2 && /range|bounds|interval/.test(name)) return ["low", "high"];
   if (n === 2 && /min_max|minmax/.test(name)) return ["min", "max"];
   return null;
@@ -138,6 +152,7 @@ export function labelledUiSchema(
   units: Record<string, { unit: string }> = {},
 ): UiSchema {
   const props = (schema["properties"] ?? {}) as Record<string, PropDef>;
+  const required = new Set((schema["required"] ?? []) as string[]);
   const ui: UiSchema = { ...base };
   for (const [name, def] of Object.entries(props)) {
     const own = (ui[name] ?? {}) as Record<string, unknown>;
@@ -150,6 +165,8 @@ export function labelledUiSchema(
     const shown = formatDefault(def.default);
     if (shown !== null && def.type !== "boolean" && !def.enum && own["ui:placeholder"] === undefined)
       entry["ui:placeholder"] = `Default: ${shown}`;
+    const called = CHOICES[name];
+    if (called && def.enum) entry["ui:enumNames"] = def.enum.map((v) => called[String(v)] ?? String(v));
     const types = Array.isArray(def.type) ? def.type : [def.type];
     if (types.includes("array")) {
       const labels = itemLabels(name, def);
@@ -161,8 +178,9 @@ export function labelledUiSchema(
       // A short fixed-length vector (a point, a range, a state) reads best on one row.
       const fixed = def.maxItems !== undefined && def.minItems === def.maxItems && def.maxItems <= 4;
       if (labels || fixed) entry["ui:classNames"] = "array-inline";
-      // A fixed-length vector has nothing to add or remove.
-      if (fixed) entry["ui:options"] = { orderable: false, addable: false, removable: false };
+      // A fixed-length vector that is always there has nothing to add or remove. One that may be left
+      // out starts empty, so its values can be added.
+      if (fixed && (required.has(name) || def.default !== undefined)) entry["ui:options"] = { orderable: false, addable: false, removable: false };
     }
     ui[name] = entry;
   }
@@ -176,6 +194,10 @@ const FIELD_NAMES: Record<string, [string, string | null]> = {
   von_mises: ["Von Mises stress", null],
   temperature_c: ["Temperature", "°C"],
   temperature: ["Temperature", null],
+  plastic_strain: ["Plastic strain", null],
+  softening: ["Softening", null],
+  contact_pressure_mpa: ["Contact pressure", "MPa"],
+  speed_mm_per_s: ["Speed", "mm/s"],
 };
 
 /** A result field for the viewer picker and legend: `nodal_von_mises_mpa` → "Von Mises stress", "MPa". */

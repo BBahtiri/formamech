@@ -3,6 +3,7 @@ import { Stat } from "../kit";
 import { useProject } from "../lib/queries";
 import { formatNumber } from "../lib/run";
 import { FractureResult } from "./FractureResult";
+import { LoadHistoryResult } from "./LoadHistoryResult";
 import { PostBucklingResult } from "./PostBucklingResult";
 import { SelfHeatingResult } from "./SelfHeatingResult";
 import { Utilisation } from "./Utilisation";
@@ -49,6 +50,7 @@ export function AnalysisResult({ env }: { env: Envelope }) {
       <SelfHeatingResult env={env} />
       <FractureResult env={env} />
       <PostBucklingResult env={env} />
+      <LoadHistoryResult env={env} />
     </>
   );
 }

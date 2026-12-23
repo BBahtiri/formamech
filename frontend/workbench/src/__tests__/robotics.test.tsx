@@ -172,6 +172,8 @@ describe("SoftRobotCards", () => {
     const links = screen.getAllByRole("link", { name: "Open in Analysis" });
     expect(links).toHaveLength(SOFT_ROBOT_PHYSICS.length);
     expect(links[0]).toHaveAttribute("href", `/p/analysis?physics=${encodeURIComponent(SOFT_ROBOT_PHYSICS[0].capability)}`);
+    // The others also run on the user's part. These cards describe the soft-robot test piece.
+    expect(links[1]).toHaveAttribute("href", `/p/analysis?physics=${encodeURIComponent(SOFT_ROBOT_PHYSICS[1].capability)}&on=test-piece`);
   });
 });
 

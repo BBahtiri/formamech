@@ -332,12 +332,30 @@ class J2CombinedHardeningPlasticity:
 
 @dataclass(frozen=True, slots=True)
 class FiniteStrainJ2Config:
-    """Parameters for multiplicative finite-strain Hencky J2 elastoplasticity."""
+    """Parameters for multiplicative finite-strain Hencky J2 elastoplasticity.
+
+    The yield stress (Cauchy, over logarithmic plastic strain ``p``) is
+    ``yield + linear * p + voce_saturation * (1 - exp(-voce_rate * p))``.
+    """
 
     youngs_modulus_mpa: float = 20_000.0
     poisson_ratio: float = 0.30
     yield_stress_mpa: float = 250.0
     linear_hardening_mpa: float = 800.0
+    voce_saturation_mpa: float = 0.0
+    voce_rate: float = 0.0
+
+    def __post_init__(self) -> None:
+        for name in ("youngs_modulus_mpa", "yield_stress_mpa"):
+            value = getattr(self, name)
+            if not (math.isfinite(value) and value > 0.0):
+                raise ValueError(f"{name} must be finite and positive")
+        if not (-1.0 < self.poisson_ratio < 0.5):
+            raise ValueError("poisson_ratio must lie in (-1, 0.5)")
+        for name in ("linear_hardening_mpa", "voce_saturation_mpa", "voce_rate"):
+            value = getattr(self, name)
+            if not (math.isfinite(value) and value >= 0.0):
+                raise ValueError(f"{name} must be finite and not negative")
 
     @property
     def shear_modulus_mpa(self) -> float:
@@ -346,6 +364,22 @@ class FiniteStrainJ2Config:
     @property
     def bulk_modulus_mpa(self) -> float:
         return self.youngs_modulus_mpa / (3.0 * (1.0 - 2.0 * self.poisson_ratio))
+
+
+@dataclass(frozen=True, slots=True)
+class _HenckyReturn:
+    """One return-mapping step in the principal axes of the trial strain."""
+
+    axes: torch.Tensor  # (N, 3, 3) principal directions, in columns
+    b_trial: torch.Tensor  # (N, 3) principal values of the trial b_e
+    tau: torch.Tensor  # (N, 3) principal Kirchhoff stress
+    tau_dev: torch.Tensor  # (N, 3)
+    log_strain: torch.Tensor  # (N, 3) elastic, after the return
+    q_trial: torch.Tensor  # (N,)
+    shrink: torch.Tensor  # (N,) deviatoric stress over its trial value
+    multiplier: torch.Tensor  # (N,) plastic strain of the step
+    hardening_slope: torch.Tensor  # (N,)
+    yields: torch.Tensor  # (N,) bool
 
 
 class FiniteStrainJ2Plasticity:
@@ -382,60 +416,148 @@ class FiniteStrainJ2Plasticity:
             "eq_plastic_strain": torch.zeros(batch_shape, dtype=dtype, device=device),
         }
 
-    def _stress_and_state_pointwise(
-        self,
-        f_mat: torch.Tensor,
-        cp_inv_old: torch.Tensor,
-        p_old: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Pointwise differentiable Hencky exponential-map return returning ``(P, cp_inv_new, p_new, psi, diss)``."""
+    def _yield_stress(self, p: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Yield stress at plastic strain ``p``, and its slope."""
+        c = self.config
+        decay = torch.exp(-c.voce_rate * p)
+        return (
+            c.yield_stress_mpa
+            + c.linear_hardening_mpa * p
+            + c.voce_saturation_mpa * (1.0 - decay),
+            c.linear_hardening_mpa + c.voce_saturation_mpa * c.voce_rate * decay,
+        )
+
+    def _plastic_work(self, p: torch.Tensor) -> torch.Tensor:
+        """Integral of the yield stress from no plastic strain to ``p``."""
+        c = self.config
+        work = c.yield_stress_mpa * p + 0.5 * c.linear_hardening_mpa * p.square()
+        if c.voce_saturation_mpa > 0.0 and c.voce_rate > 0.0:
+            decayed = -torch.expm1(-c.voce_rate * p) / c.voce_rate
+            work = work + c.voce_saturation_mpa * (p - decayed)
+        return work
+
+    def _return_to_yield(
+        self, f_mat: torch.Tensor, cp_inv_old: torch.Tensor, p_old: torch.Tensor
+    ) -> _HenckyReturn:
         mu = self.config.shear_modulus_mpa
         kappa = self.config.bulk_modulus_mpa
-        h = self.config.linear_hardening_mpa
-        sig_y0 = self.config.yield_stress_mpa
-        eye = torch.eye(3, dtype=f_mat.dtype, device=f_mat.device)
-
         b_tr = f_mat @ cp_inv_old @ f_mat.transpose(-1, -2)
-        b_tr = 0.5 * (b_tr + b_tr.transpose(-1, -2))
-        eigvals, eigvecs = torch.linalg.eigh(b_tr)
-        eigvals_safe = eigvals.clamp_min(1.0e-12)
-        e_tr = 0.5 * torch.log(eigvals_safe)  # principal log strains (..., 3)
-        tr_e = e_tr.sum(dim=-1, keepdim=True)
-        e_dev = e_tr - tr_e / 3.0
+        b_val, axes = torch.linalg.eigh(0.5 * (b_tr + b_tr.transpose(-1, -2)))
+        b_val = b_val.clamp_min(1.0e-12)
+        e_tr = 0.5 * torch.log(b_val)
+        volume = e_tr.sum(dim=-1, keepdim=True)
+        e_dev = e_tr - volume / 3.0
         tau_dev_tr = 2.0 * mu * e_dev
         q_tr = torch.sqrt(
             1.5 * torch.sum(tau_dev_tr.square(), dim=-1).clamp_min(1.0e-30)
         )
-        sig_y_old = sig_y0 + h * p_old
-        f_yield = q_tr - sig_y_old
-        dg = torch.relu(f_yield) / (3.0 * mu + h)
+        yield_old, _ = self._yield_stress(p_old)
+        # A state that already lies on the yield surface is elastic until it is loaded on.
+        # Rounding must not decide that, or taking the load off starts with a soft part.
+        yields = q_tr > yield_old * (1.0 + 1.0e-9)
+        multiplier = torch.zeros_like(q_tr)
+        # The residual is convex and falls with the multiplier, so Newton from zero runs
+        # up to the root from one side and never leaves it.
+        for _ in range(50):
+            sig_y, slope = self._yield_stress(p_old + multiplier)
+            excess = q_tr - 3.0 * mu * multiplier - sig_y
+            step = torch.where(
+                yields, excess / (3.0 * mu + slope), torch.zeros_like(q_tr)
+            )
+            multiplier = multiplier + step
+            if bool(torch.all(step.abs() <= 1.0e-14 + 1.0e-12 * multiplier)):
+                break
+        _, slope = self._yield_stress(p_old + multiplier)
+        shrink = 1.0 - 3.0 * mu * multiplier / q_tr
+        e_new = shrink[..., None] * e_dev + volume / 3.0
+        tau_dev = shrink[..., None] * tau_dev_tr
+        return _HenckyReturn(
+            axes=axes,
+            b_trial=b_val,
+            tau=kappa * volume + tau_dev,
+            tau_dev=tau_dev,
+            log_strain=e_new,
+            q_trial=q_tr,
+            shrink=shrink,
+            multiplier=multiplier,
+            hardening_slope=slope,
+            yields=yields,
+        )
 
-        scale_dev = torch.where(
-            f_yield > 0.0,
-            1.0 - (3.0 * mu * dg) / q_tr,
-            torch.ones_like(dg),
-        )
-        e_dev_new = scale_dev.unsqueeze(-1) * e_dev
-        e_new = e_dev_new + tr_e / 3.0
-        tau_prin = kappa * tr_e + 2.0 * mu * e_dev_new
+    def _tangent(
+        self, step: _HenckyReturn, f_inv: torch.Tensor, expected: torch.Tensor | None
+    ) -> torch.Tensor:
+        """``dP/dF`` of the return mapping, in closed form.
 
-        # Reconstruct Kirchhoff stress tau and updated b_e_new = sum exp(2 e_new) n n^T
-        tau = torch.einsum("...ia,...a,...ja->...ij", eigvecs, tau_prin, eigvecs)
-        b_e_new = torch.einsum(
-            "...ia,...a,...ja->...ij", eigvecs, torch.exp(2.0 * e_new), eigvecs
+        Along ``dF`` the trial ``b`` changes by ``l b + b l^T`` with ``l = dF F^-1``. In
+        its principal axes ``tau`` then changes on the diagonal through the principal
+        stresses, and off it by ``(tau_a - tau_b) / (b_a - b_b)``, because the axes turn.
+        ``dP = (dtau - tau l^T) F^-T``.
+
+        A flowing point is soft along the normal ``n`` to the yield surface, and Newton's
+        method overshoots there. ``expected`` is the Kirchhoff stress that the iteration
+        expects, ``s`` its deviator, scaled to lie within the yield surface. With
+        ``(s n + n s) / 2`` in place of ``n n`` a point is soft only as far as the two agree
+        (Chan, Golub and Mulet, SIAM J. Sci. Comput. 20, 1999, for a function of the same
+        shape). At the solution they do, and the tangent is the consistent one.
+        """
+        mu = self.config.shear_modulus_mpa
+        kappa = self.config.bulk_modulus_mpa
+        eye = torch.eye(3, dtype=f_inv.dtype, device=f_inv.device)
+        batch = f_inv.shape[:-2]
+        # Slopes of the principal stresses with the principal logarithmic strains.
+        direct = kappa + (2.0 * mu * step.shrink)[..., None, None] * (eye - 1.0 / 3.0)
+        softer = torch.where(
+            step.yields,
+            9.0
+            * mu**2
+            * (1.0 / (3.0 * mu + step.hardening_slope) - step.multiplier / step.q_trial)
+            / (step.shrink * step.q_trial).square().clamp_min(1.0e-30),
+            torch.zeros_like(step.q_trial),
         )
-        f_inv = torch.linalg.inv(f_mat)
-        p_stress = tau @ f_inv.transpose(-1, -2)
-        cp_inv_new = f_inv @ b_e_new @ f_inv.transpose(-1, -2)
-        cp_inv_new = 0.5 * (cp_inv_new + cp_inv_new.transpose(-1, -2))
-        p_new = p_old + dg
-        psi_el = 0.5 * kappa * tr_e.squeeze(-1).square() + mu * torch.sum(
-            e_dev_new.square(), dim=-1
+        # tau_a - tau_b = mu * shrink * log(b_a / b_b), divided by b_a - b_b.
+        b = step.b_trial
+        ratio = b[..., :, None] / b[..., None, :] - 1.0
+        near = ratio.abs() < 1.0e-5
+        safe = torch.where(near, torch.ones_like(ratio), ratio)
+        slope = torch.where(
+            near, 1.0 - ratio / 2.0 + ratio.square() / 3.0, torch.log1p(safe) / safe
         )
-        diss = (sig_y0 + h * p_new) * dg
-        # Ensure eye reference used cleanly
-        del eye
-        return p_stress, cp_inv_new, p_new, psi_el, diss
+        turning = (mu * step.shrink)[..., None, None] * slope / b[..., None, :]
+        turning = turning * (1.0 - eye)
+        along = turning * b[..., None, :]  # dtau_ab with l_ab
+        across = turning * b[..., :, None] - step.tau[..., :, None]  # with l_ba
+        # The same as one 9x9 matrix from l to dP F^T, both in principal axes.
+        pair = torch.arange(9, device=f_inv.device)
+        swapped = pair.reshape(3, 3).T.reshape(9)
+        in_axes = torch.zeros((*batch, 9, 9), dtype=f_inv.dtype, device=f_inv.device)
+        in_axes[..., pair, pair] = along.reshape(*batch, 9)
+        in_axes[..., pair, swapped] += across.reshape(*batch, 9)
+        in_axes[..., ::4, ::4] += direct
+        normal = torch.zeros((*batch, 9), dtype=f_inv.dtype, device=f_inv.device)
+        # The return keeps the direction of the deviator, the normal to the yield surface.
+        normal[..., ::4] = step.tau_dev
+        along_normal = normal
+        if expected is not None:
+            guess = step.axes.transpose(-1, -2) @ expected @ step.axes
+            guess = 0.5 * (guess + guess.transpose(-1, -2))
+            mean = guess.diagonal(dim1=-2, dim2=-1).mean(dim=-1)
+            guess = (guess - mean[..., None, None] * eye).reshape(*batch, 9)
+            longer = torch.linalg.vector_norm(guess, dim=-1) / torch.linalg.vector_norm(
+                normal, dim=-1
+            ).clamp_min(1.0e-30)
+            along_normal = guess / longer.clamp_min(1.0)[..., None]
+        soft = (0.5 * softer)[..., None, None] * (
+            along_normal[..., :, None] * normal[..., None, :]
+        )
+        in_axes -= soft + soft.transpose(-1, -2)
+        # Row ab holds n_ia (F^-1 n)_Jb, which takes dF to l_ab and brings dP back.
+        pulled = f_inv @ step.axes
+        basis = torch.einsum("...ia,...jb->...abij", step.axes, pulled).reshape(
+            *batch, 9, 9
+        )
+        c_alg = basis.transpose(-1, -2) @ in_axes @ basis
+        return c_alg.reshape(*batch, 3, 3, 3, 3)
 
     def update(
         self,
@@ -447,79 +569,55 @@ class FiniteStrainJ2Plasticity:
         temperature: torch.Tensor | None = None,
     ) -> MaterialUpdate:
         del f_old, dt, temperature
-        batch = f_new.shape[:-2]
-        flat_n = int(math.prod(batch)) if batch else 1
-        f_flat = f_new.reshape(flat_n, 3, 3)
-        cp_flat = state_old["cp_inv"].reshape(flat_n, 3, 3)
-        p_flat = state_old["eq_plastic_strain"].reshape(flat_n)
+        return self._updated(f_new, state_old, None)
 
-        p_out, cp_new, p_new, psi_el, diss = self._stress_and_state_pointwise(
-            f_flat, cp_flat, p_flat
+    def guided_update(
+        self,
+        f_old: torch.Tensor,
+        f_new: torch.Tensor,
+        state_old: Mapping[str, torch.Tensor],
+        dt: float,
+        expected_stress: torch.Tensor,
+        *,
+        temperature: torch.Tensor | None = None,
+    ) -> MaterialUpdate:
+        """:meth:`update` with the tangent for a Newton iteration, see :meth:`_tangent`."""
+        del f_old, dt, temperature
+        return self._updated(f_new, state_old, expected_stress)
+
+    def _updated(
+        self,
+        f_new: torch.Tensor,
+        state_old: Mapping[str, torch.Tensor],
+        expected_stress: torch.Tensor | None,
+    ) -> MaterialUpdate:
+        mu = self.config.shear_modulus_mpa
+        kappa = self.config.bulk_modulus_mpa
+        p_old = state_old["eq_plastic_strain"]
+        step = self._return_to_yield(f_new, state_old["cp_inv"], p_old)
+        n = step.axes
+        tau = torch.einsum("...ia,...a,...ja->...ij", n, step.tau, n)
+        b_e = torch.einsum(
+            "...ia,...a,...ja->...ij", n, torch.exp(2.0 * step.log_strain), n
         )
-
-        # Exact consistent tangent dP/dF:
-        # Use autograd on non-degenerate spectra and exact vectorized central FD on
-        # repeated-eigenvalue rows (e.g., F=I, uniaxial lambda_2=lambda_3, equibiaxial)
-        # where eigh backward has 0/0 eigenvalue-gap denominators.
-        b_tr_chk = f_flat @ cp_flat @ f_flat.transpose(-1, -2)
-        b_tr_chk = 0.5 * (b_tr_chk + b_tr_chk.transpose(-1, -2))
-        ev_chk = torch.linalg.eigvalsh(b_tr_chk)
-        min_gap = torch.minimum(
-            ev_chk[:, 1] - ev_chk[:, 0], ev_chk[:, 2] - ev_chk[:, 1]
-        )
-        nondeg_mask = min_gap > 1.0e-6
-
-        c_flat = torch.zeros(
-            (flat_n, 3, 3, 3, 3), dtype=f_new.dtype, device=f_new.device
-        )
-        if bool(nondeg_mask.any()):
-            idx_nd = torch.nonzero(nondeg_mask, as_tuple=False).squeeze(-1)
-            with torch.enable_grad():
-                f_req = f_flat[idx_nd].detach().clone().requires_grad_(True)
-                p_req, _, _, _, _ = self._stress_and_state_pointwise(
-                    f_req, cp_flat[idx_nd].detach(), p_flat[idx_nd].detach()
-                )
-                for i in range(3):
-                    for j in range(3):
-                        g = torch.autograd.grad(
-                            p_req[:, i, j].sum(),
-                            f_req,
-                            retain_graph=(i < 2 or j < 2),
-                        )[0]
-                        c_flat[idx_nd, i, j, :, :] = g.detach()
-
-        deg_mask = (~nondeg_mask) | (
-            ~torch.isfinite(c_flat.reshape(flat_n, -1)).all(dim=-1)
-        )
-        if bool(deg_mask.any()):
-            idx_d = torch.nonzero(deg_mask, as_tuple=False).squeeze(-1)
-            f_d = f_flat[idx_d].detach()
-            cp_d = cp_flat[idx_d].detach()
-            p_d = p_flat[idx_d].detach()
-            eps_fd = 1.0e-6
-            with torch.no_grad():
-                for k in range(3):
-                    for l_idx in range(3):
-                        df = torch.zeros_like(f_d)
-                        df[:, k, l_idx] = eps_fd
-                        p_plus, _, _, _, _ = self._stress_and_state_pointwise(
-                            f_d + df, cp_d, p_d
-                        )
-                        p_minus, _, _, _, _ = self._stress_and_state_pointwise(
-                            f_d - df, cp_d, p_d
-                        )
-                        c_flat[idx_d, :, :, k, l_idx] = (p_plus - p_minus) / (
-                            2.0 * eps_fd
-                        )
-
-        p_stress = p_out.reshape((*batch, 3, 3))
-        c_alg = c_flat.reshape((*batch, 3, 3, 3, 3))
         det_f = torch.linalg.det(f_new)
-        det_cp_inv = torch.linalg.det(cp_new)
+        f_inv = torch.linalg.inv(f_new)
+        p_stress = tau @ f_inv.transpose(-1, -2)
+        cp_new = f_inv @ b_e @ f_inv.transpose(-1, -2)
+        cp_new = 0.5 * (cp_new + cp_new.transpose(-1, -2))
+        # Not where nothing yields: the product above would only add rounding.
+        cp_new = torch.where(step.yields[..., None, None], cp_new, state_old["cp_inv"])
+        p_new = p_old + step.multiplier
+        volume = step.log_strain.sum(dim=-1)
+        e_dev = step.log_strain - volume[..., None] / 3.0
+        psi_el = 0.5 * kappa * volume.square() + mu * torch.sum(e_dev.square(), dim=-1)
+        diss = self._yield_stress(p_new)[0] * step.multiplier
+        c_alg = self._tangent(step, f_inv, expected_stress)
+
         guards = {
             "det_f_positive": bool(torch.all(det_f > 0.0).item()),
             "plastic_incompressibility": bool(
-                torch.all(torch.abs(det_cp_inv - 1.0) <= 1.0e-5).item()
+                torch.all(torch.abs(torch.linalg.det(cp_new) - 1.0) <= 1.0e-5).item()
             ),
             "nonnegative_dissipation": bool(torch.all(diss >= -1.0e-9).item()),
             "finite_response": bool(
@@ -529,14 +627,14 @@ class FiniteStrainJ2Plasticity:
         }
         return MaterialUpdate(
             stress=p_stress,
-            state_new={
-                "cp_inv": cp_new.reshape((*batch, 3, 3)),
-                "eq_plastic_strain": p_new.reshape(batch),
-            },
+            state_new={"cp_inv": cp_new, "eq_plastic_strain": p_new},
             algorithmic_tangent=c_alg,
-            free_energy=psi_el.reshape(batch),
-            incremental_potential=(psi_el + diss).reshape(batch),
-            dissipation=diss.reshape(batch),
+            free_energy=psi_el,
+            # The stress is the derivative of this one, not of ``psi_el + diss``.
+            incremental_potential=psi_el
+            + self._plastic_work(p_new)
+            - self._plastic_work(p_old),
+            dissipation=diss,
             det_f=det_f,
             admissible=all(guards.values()),
             guards=guards,

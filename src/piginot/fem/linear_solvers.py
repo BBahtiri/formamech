@@ -806,6 +806,31 @@ def _resolve_effective_method(
     return method
 
 
+def _solve_direct(matrix: csr_matrix, rhs: FloatArray) -> FloatArray:
+    """Solve by factorising. Not finite where the matrix is singular.
+
+    A finite-element matrix has entries on both sides of its diagonal in the same places.
+    An order made for that leaves less than half of the fill-in, and without a search for
+    pivots the factorisation takes a third of the time or less. It is checked, and a matrix
+    that does need pivots is solved again with them.
+    """
+    columns = matrix.tocsc()
+    try:
+        factors = splu(
+            columns,
+            permc_spec="MMD_AT_PLUS_A",
+            diag_pivot_thresh=0.0,
+            options={"SymmetricMode": True},
+        )
+        quick = np.asarray(factors.solve(rhs), dtype=np.float64)
+        left_over = float(np.linalg.norm(matrix @ quick - rhs))
+        if left_over <= 1.0e-10 * float(np.linalg.norm(rhs)):
+            return quick
+    except RuntimeError:  # a zero pivot
+        pass
+    return np.asarray(spsolve(columns, rhs), dtype=np.float64)
+
+
 def solve_linear_system(
     matrix: csr_matrix | csc_matrix,
     rhs: FloatArray,
@@ -922,7 +947,7 @@ def solve_linear_system(
     def _run_direct(
         curr_state: LinearSolverState, *, used_fb: bool
     ) -> tuple[FloatArray, LinearSolveReport]:
-        sol = np.asarray(spsolve(mat_csr.tocsc(), rhs_arr), dtype=np.float64)
+        sol = _solve_direct(mat_csr, rhs_arr)
         finite = bool(np.all(np.isfinite(sol)))
         rel_res = (
             float(np.linalg.norm(mat_csr @ sol - rhs_arr)) / rhs_norm
@@ -1327,6 +1352,80 @@ class FactoredTangent:
         return x
 
 
+class TangentSequence:
+    """Solver for the tangents of one load history, which differ little from each other.
+
+    A multigrid that was built for one tangent serves the later ones too, for a few more
+    iterations. It is built anew once those cost more than building it.
+    """
+
+    #: Unknowns up to which every tangent is factorised.
+    DIRECT_UP_TO = 7_000
+    #: Building a multigrid takes about as long as this many iterations with it.
+    ITERATIONS_TO_BUILD = 10
+
+    __slots__ = ("_multigrid", "_per_digit", "_unknowns", "builds")
+
+    def __init__(self, unknowns: DisplacementUnknowns) -> None:
+        self._unknowns = unknowns
+        self._multigrid: LinearOperator | None = None
+        self._per_digit = 0.0  # iterations of a new multigrid for a digit of accuracy
+        self.builds = 0
+
+    def solve(
+        self, matrix: csr_matrix, rhs: FloatArray, *, rtol: float, is_symmetric: bool
+    ) -> tuple[FloatArray, LinearSolveReport]:
+        """Solve ``matrix @ x = rhs`` to ``rtol``, or exactly where the part is small."""
+        config = LinearSolverConfig(rtol=rtol, direct_dof_threshold=self.DIRECT_UP_TO)
+        n = int(matrix.shape[0])
+        if n <= self.DIRECT_UP_TO or not is_pyamg_available():
+            return solve_linear_system(
+                matrix,
+                rhs,
+                config=config,
+                is_symmetric=is_symmetric,
+                unknowns=self._unknowns,
+            )
+        digits = max(-math.log10(rtol), 1.0)
+        if self._multigrid is not None:
+            most = math.ceil(self._per_digit * digits) + self.ITERATIONS_TO_BUILD
+            x, report = solve_linear_system(
+                matrix,
+                rhs,
+                # Past that a new one is the better way, not a direct solve.
+                config=dataclasses.replace(
+                    config, max_iterations=2 * most, allow_fallback_to_direct=False
+                ),
+                is_symmetric=is_symmetric,
+                unknowns=self._unknowns,
+                multigrid=self._multigrid,
+            )
+            if report.iterations > most or not report.converged:
+                self._multigrid = None
+            if report.converged:
+                return x, report
+        try:
+            self._multigrid = _build_amg_preconditioner(
+                matrix if is_symmetric else (0.5 * (matrix + matrix.T)).tocsr(),
+                self._unknowns,
+            )
+            self.builds += 1
+        except Exception:  # noqa: BLE001 - the solve below builds its own and reports it
+            self._multigrid = None
+        x, report = solve_linear_system(
+            matrix,
+            rhs,
+            config=config,
+            is_symmetric=is_symmetric,
+            unknowns=self._unknowns,
+            multigrid=self._multigrid,
+        )
+        if report.used_fallback or not report.converged:
+            self._multigrid = None
+        self._per_digit = report.iterations / digits
+        return x, report
+
+
 class SparseLinearSolver3D:
     """Concrete :class:`LinearSolver3D` wrapping :func:`solve_linear_system`."""
 
@@ -1366,6 +1465,7 @@ __all__ = (
     "NeuralCoarsePreconditioner",
     "SingularTangentError",
     "SparseLinearSolver3D",
+    "TangentSequence",
     "is_pyamg_available",
     "solve_linear_system",
 )

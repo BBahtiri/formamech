@@ -47,7 +47,7 @@ the arm's backbone), `ok` is false with the same codes.
 | Field | Meaning |
 |---|---|
 | `status` | `converged`, `converged_with_cutbacks`, `stalled_max_iter`, `diverged`, `partial_load_path` or `refused` |
-| `stopped_by`, `reason` | What ended the solve (`max_iter`, `diverged`, `load_limited`, `refused`), and the same in a sentence |
+| `stopped_by`, `reason` | What ended the solve (`max_iter`, `diverged`, `load_limited`, `time_limit`, `refused`), and the same in a sentence |
 | `last_converged_load_factor` | The part of the load, or of the simulated time, up to which every step was solved |
 | `increments` | One entry per load step: load factor, solved or not, iterations, last residual, cutbacks |
 | `residual_history` | The residual at every iteration, divided by the tolerance of its own check, so 1 or less is solved in every solver; `null` is a residual that is not a number. For long runs the last 400 values |
@@ -57,8 +57,9 @@ the arm's backbone), `ok` is false with the same codes.
 These capabilities report it: `fem.solve_3d_solid`, `fem.solve_snap_3d`,
 `fem.solve_follower_pressure_3d`, `fem.solve_tendon_continuum_3d`, `fem.solve_visco_hysteresis_3d`,
 `fem.solve_sdf_contact_3d`, `fem.solve_post_buckling_3d`, `multiphysics.solve_stateful_j2_3d`,
-`multiphysics.solve_thermo_mechanical_3d`, `multiphysics.solve_electro_thermal_3d`,
-`multiphysics.solve_cyclic_self_heating_3d` and `multiphysics.solve_phase_field_fracture_3d`. In
+`multiphysics.solve_transient_dynamics_3d`, `multiphysics.solve_thermo_mechanical_3d`,
+`multiphysics.solve_electro_thermal_3d`, `multiphysics.solve_cyclic_self_heating_3d` and
+`multiphysics.solve_phase_field_fracture_3d`. In
 Python, each 3D solver's result has the same report as `result.convergence`.
 
 ## What the static solver does on its own
@@ -75,6 +76,10 @@ and goes past it ([Buckling and snap-through](buckling-and-snap-through.md)).
 than their sum, so double precision leaves a residual that a fixed tolerance may never reach. Where the
 residual no longer falls and has reached that rounding level, the solve counts as converged. The level is
 estimated from the stiffness and the displacement of the part, and `residual_history` is divided by it.
+
+**Running out of time.** The [analyses on your part](analyses-on-your-part.md) stop shortly before the time
+limit of the call and keep the steps they solved, with `time_limit` in `stopped_by`. The hint then names a
+coarser mesh, fewer steps or a longer limit.
 
 **Large meshes.** Beyond 15,000 unknowns the equations are solved with conjugate gradients and algebraic
 multigrid, or with GMRES where the system is unsymmetric or the part has passed its buckling load. This
