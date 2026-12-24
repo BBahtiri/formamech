@@ -409,9 +409,13 @@ def _mounted_part(
     if not parts:
         return "to_do", None
     part = parts[-1]
-    mesh = f"{part['workspace_dir']}/{KIND_INFO[ArtifactKind.PART_MESH].workspace_file}"
+    info = KIND_INFO[ArtifactKind.PART_MESH]
+    # Mounting keeps the hash of the mesh itself, not of the preview that marks a meshed part.
+    mesh = Path(part["workspace_dir"], str(info.workspace_file)).with_name(
+        info.with_files[0]
+    )
     text = f"{_num(part['mass_kg'], 3)} kg on {part['parent_link']}"
-    rows = hash_project_paths(view.root, [(mesh, None)])
+    rows = hash_project_paths(view.root, [(mesh.as_posix(), None)])
     if part.get("mesh_sha256") and (
         not rows or rows[0].get("sha256") != part["mesh_sha256"]
     ):
