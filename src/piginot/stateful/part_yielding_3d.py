@@ -220,6 +220,7 @@ def tear_metal_part(
     dirichlet_bcs: Sequence[DirichletBC3D],
     traction_bcs: Sequence[TractionBC3D],
     intact_faces: Sequence[str] = (),
+    intact_within_mm: float | None = None,
     length_scale_mm: float | None = None,
     max_nodes: int = 1_500,
     config: CrackGrowthConfig = YIELD_CONFIG,
@@ -244,6 +245,7 @@ def tear_metal_part(
             intact_faces,
             max_nodes,
             metal,
+            intact_within_mm=intact_within_mm,
         )
 
     # The length over which a tear is smeared on elements that are as long as these.

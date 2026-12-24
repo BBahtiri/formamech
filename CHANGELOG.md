@@ -33,6 +33,12 @@ All notable changes to this project are recorded here. The format follows
 
 - **A part you just mounted counts as done.** The robot card and `robotics.robot_status` said "the part was meshed again since" right after mounting, because the mesh was compared with its preview file. The step now goes out of date only when the part is meshed again, and mounting is no longer offered as the next step for a part that is already on the robot.
 
+### Changed (breaking load)
+
+- **The way to the break takes fewer steps.** The first step goes to where a place has begun to take damage, as the part moves as if it were whole until then. A jet engine bracket took 5 steps instead of 9, and the L bracket of the guide 5 instead of 11. Their breaking loads stayed within 1 %.
+- **`intact_within_mm`**, the width that stays whole around `intact_faces`, such as under the head of a bolt, for the breaking load and for load cycles. Without it the width follows the length scale of the crack, so that it changed with the mesh. The result warns where that keeps more than a third of the part whole ([When to look twice](docs/breaking-load.md#when-to-look-twice)).
+- **A part that stays whole nearly everywhere is refused.** On a very coarse mesh the kept faces used to cover all of a bracket, and it "held" 44,821 times its load.
+
 ### Added (parts that are only a skin)
 
 - **STL files, and STEP files that hold faces but no solid, open like any other part.** Shapes from topology optimisation, scans and shape databases used to be refused with "requires exactly 1 solid volume, found 0". With `formamech[cad-skin]` they are filled, on the Geometry page, in `cad.import_3d`, over MCP and with `formamech cad import-3d` ([Parts that are only a skin](docs/workflow_3d.md#parts-that-are-only-a-skin)).
