@@ -45,8 +45,8 @@ def test_workbench_3d_import_face_bc_concurrency_and_fem_preview(
     # Invalid extension / missing file fail closed
     with pytest.raises(FileNotFoundError):
         ws.import_step_path(tmp_path / "missing.step")
-    bad_file = tmp_path / "bad.stl"
-    bad_file.write_text("solid", encoding="utf-8")
+    bad_file = tmp_path / "bad.obj"
+    bad_file.write_text("v 0 0 0", encoding="utf-8")
     with pytest.raises(ValueError, match="unsupported 3D CAD extension"):
         ws.import_step_path(bad_file)
 

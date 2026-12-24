@@ -31,7 +31,7 @@ import hashlib
 import math
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
@@ -455,19 +455,33 @@ def classify_verdict(
     least ``held_out_margin`` times the target. ``peak`` says whether the stress behind
     the safety factor holds on finer meshes, and ``corners`` which radius the sharp inner
     corners need. A part that passes but for these is UNPROVEN: it may carry the load, and
-    the model cannot tell.
+    the model cannot tell. So is one whose peak could not be followed onto a single finer
+    mesh, unless the caller did not want that.
     """
     verdict, reasons = _verdict_of_numbers(requirement, nominal_sf, held_out, refused)
     weak = [c for c in corners if c.radius_mm > requirement.corner_radius_mm]
     if verdict == "REFUSED" or peak is None or nominal_sf is None:
         return verdict, reasons
+    missed = peak.status == "NOT_CHECKED" and not peak.not_wanted
     if verdict != "PASS":
+        if verdict == "NEAR_MISS" and missed:
+            reasons = (
+                *reasons,
+                "the peak stress could not be followed onto finer meshes, where it may be "
+                f"higher ({peak.stopped})",
+            )
         return verdict, (*reasons, *(_corner_text(c, requirement) for c in weak))
     if weak:
         return "UNPROVEN", (
             *(_corner_text(c, requirement) for c in weak),
             f"away from {'these corners' if len(weak) > 1 else 'this corner'}, the "
             f"{reasons[0]}",
+        )
+    if missed:
+        return "UNPROVEN", (
+            reasons[0],
+            "but the peak stress behind it is that of one mesh. It could not be followed "
+            f"onto finer ones, where it may be higher: {peak.stopped}",
         )
     if peak.status == "NOT_CHECKED":
         return verdict, (
@@ -899,6 +913,7 @@ def run_part_check(
     from piginot.certify.peak_stress_3d import follow_peak, not_checked
     from piginot.certify.receipt import VerificationTier
     from piginot.harness.circuit_breaker import audit_mesh_3d_pathology
+    from piginot.harness.contracts import HarnessBudget
     from piginot.mcp.brep_sensitivity import (
         _face_normals_and_nodes,
         _locate_hotspot_face,
@@ -920,7 +935,12 @@ def run_part_check(
     solves = 0
 
     # ---- Tier 0, before any solve -------------------------------------------
-    audit = audit_mesh_3d_pathology(mesh.nodes, mesh.cells, raise_on_failure=False)
+    default = HarnessBudget()
+    # A session that allows larger meshes allows them here as well.
+    allowed = replace(default, max_dofs=max(default.max_dofs, 3 * max_nodes))
+    audit = audit_mesh_3d_pathology(
+        mesh.nodes, mesh.cells, budget=allowed, raise_on_failure=False
+    )
     locking_ok = True
     locking_reason = "no locking risk"
     if mesh.cell_type is CellType3D.TET4 and float(poisson_ratio) >= 0.45:
@@ -1030,13 +1050,13 @@ def run_part_check(
 
         def unhealthy(other: CanonicalMesh3D) -> str | None:
             found = audit_mesh_3d_pathology(
-                other.nodes, other.cells, raise_on_failure=False
+                other.nodes, other.cells, budget=allowed, raise_on_failure=False
             )
             return None if found.passed else str(found.reason)
 
         loaded_tags = {t for bc in traction_bcs for t in bc.face_tags}
         if peak_check == "never":
-            peak = not_checked("the call asked for that")
+            peak = not_checked("the call asked for that", not_wanted=True)
         else:
             peak = follow_peak(
                 mesh,

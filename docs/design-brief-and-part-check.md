@@ -123,6 +123,10 @@ Only the surroundings of the peak get smaller elements, so the finer meshes stay
 above, where the whole part with such elements would need millions. A part without a CAD file is refined by cutting
 its elements in two.
 
+When not even one finer mesh can be solved, because it has more nodes than the session allows or the solves are used
+up, the part does not pass. The verdict is `UNPROVEN` and says what was in the way. Give the part a coarser mesh to
+start from, or start the session with a higher `--max-dofs`, and check again.
+
 There are two places where the stress of a model never settles, because it has no highest value:
 
 - **The edge of a clamp or a load.** An ideal clamp ends at once, a real one does not. Stress closer to such an edge
@@ -182,7 +186,7 @@ the brief. A brief without `load_cycles` is checked as before.
 | --- | --- |
 | **PASS** | The safety factor under your load meets the target **and** both held-out solves keep at least 95% of it. |
 | **NEAR_MISS** | The nominal safety factor is within 15% below the target, **or** it meets the target but a held-out load, or what the peak stress may still gain on finer meshes, does not keep the margin. |
-| **UNPROVEN** | The part meets the target, but the model cannot tell for all of it: a sharp inner corner needs a larger radius than is assumed, or the peak stress was still changing when the time or the solves ran out. |
+| **UNPROVEN** | The part meets the target, but the model cannot tell for all of it: a sharp inner corner needs a larger radius than is assumed, the peak stress was still changing when the time or the solves ran out, or it could not be followed onto a finer mesh at all. |
 | **FAIL** | The nominal safety factor is more than 15% below the target. |
 | **REFUSED** | A Tier 0 check failed, so no safety factor is claimed. |
 
@@ -288,7 +292,8 @@ Every matched candidate is solved like a single part, with the material, the all
 target **of the brief** (1 exact solve, or 3 with the held-out loads; the face sensitivities are not run), first on the
 mesh it came with. The part that leads then gets the full check: its peak stress is followed onto finer meshes and its
 energy gets the Tier 1.25 certificate. When that costs it the lead, so does the next one, for up to three parts. So the
-part on top has a safety factor that holds, and `peak_status` says for each row whether it was followed. With
+part on top has a safety factor that holds, and `peak_status` says for each row whether it was followed. When the peak
+of the leader cannot be followed, it keeps its place, and a warning says why. With
 `peak_check: "never"` nothing is followed, and every row has the certificate of its own mesh. A row reports the verdict,
 the safety factor, the lowest held-out safety factor, the peak stress, the mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
 cones, as against B-splines and other freeform faces), whether the stress peaks on a clamped or loaded face, and the

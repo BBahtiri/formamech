@@ -111,6 +111,13 @@ def test_a_bar_breaks_at_its_strength_and_takes_the_energy_of_a_crack(
     assert np.max(path.damage) > 0.9
 
 
+def test_a_long_first_step_notices_when_it_went_past_the_highest_load() -> None:
+    path = CrackPath3D(_bar(by_force=False), long_first_step=True)
+    assert path.advance() and not path.began_past_peak
+    assert path.points[0].load_n < 11.9  # and the bar holds 12
+    assert path.advance() and path.began_past_peak
+
+
 def test_a_path_goes_back_where_the_part_snaps() -> None:
     path = _follow(CrackPath3D(_plate(), CrackGrowthConfig(), cracked=_slit()))
     assert path.report().converged

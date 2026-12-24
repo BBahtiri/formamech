@@ -99,7 +99,7 @@ export function facesFromPreview(preview: PreviewMesh): FaceInfo[] {
   }
   return preview.face_groups.map((g) => ({
     face_tag: g.face_tag,
-    kind: kindLabel(g.kind),
+    kind: g.label ?? kindLabel(g.kind),
     area_mm2: g.area_mm2,
     centroid_mm: g.centroid_mm ?? null,
     normal_mm: g.normal_mm ?? null,

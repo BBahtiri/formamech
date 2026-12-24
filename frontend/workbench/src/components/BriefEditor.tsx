@@ -199,7 +199,7 @@ export function BriefEditor({ project }: { project: Project }) {
     return (
       <EmptyState
         title="No part to describe yet"
-        detail="Generate a sample part or import a STEP file below, then state how it is held and loaded."
+        detail="Generate a sample part or import a STEP or STL file below, then state how it is held and loaded."
       />
     );
   }
@@ -248,6 +248,11 @@ export function BriefEditor({ project }: { project: Project }) {
               <span><span style={{ color: "rgb(140,145,166)" }}>■</span> free</span>
               <span>Yellow arrows show the direction of each load.</span>
             </div>
+            {preview.data.notes?.map((note) => (
+              <p key={note} className="muted" style={{ margin: 0 }}>
+                {note}
+              </p>
+            ))}
           </div>
           <div className="stack" style={{ gap: 8 }}>
             <div className="row" aria-live="polite">
