@@ -366,6 +366,8 @@ class PeakStudy:
     finest: _Solved | None = field(repr=False, default=None)
     #: Stress this close to an edge counts as that of the edge.
     reach_mm: float = 0.0
+    #: The caller did not want the peak followed. Otherwise it was tried.
+    not_wanted: bool = False
 
     @property
     def change(self) -> float | None:
@@ -471,9 +473,9 @@ def _xyz(place: _Place) -> tuple[float, float, float]:
     return (float(place.xyz[0]), float(place.xyz[1]), float(place.xyz[2]))
 
 
-def not_checked(why: str) -> PeakStudy:
+def not_checked(why: str, *, not_wanted: bool = False) -> PeakStudy:
     """For a check that kept to the mesh of the part."""
-    return PeakStudy("NOT_CHECKED", why, (), (), 0, "none")
+    return PeakStudy("NOT_CHECKED", why, (), (), 0, "none", not_wanted=not_wanted)
 
 
 def _depth_mm(mesh: CanonicalMesh3D) -> float:

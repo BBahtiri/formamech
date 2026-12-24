@@ -337,7 +337,10 @@ HELD_PEAK = _peak("HOLDS", 88.0, 90.0, 91.0)
         (1.0, HELD_PEAK, (_corner(0.9),), "FAIL", "needs about 0.9 mm"),
         (2.2, _peak("STILL_CHANGES", 70.0, 91.0), (), "UNPROVEN", "not hold yet"),
         (9.0, _peak("STILL_CHANGES", 18.0, 20.0, 22.0), (), "PASS", "still rises"),
-        (2.2, not_checked("the call asked for that"), (), "PASS", "this mesh only"),
+        (2.2, not_checked("asked", not_wanted=True), (), "PASS", "this mesh only"),
+        (2.2, not_checked("60066 nodes"), (), "UNPROVEN", "be higher: 60066 nodes"),
+        (1.8, not_checked("60066 nodes"), (), "NEAR_MISS", "be higher (60066 nodes)"),
+        (2.2, not_checked("why"), (_corner(0.9),), "UNPROVEN", "needs about 0.9 mm"),
         (0.5, _peak("HOLDS", 390.0, 398.0, 400.0), (), "FAIL", "below"),
     ],
 )
@@ -381,6 +384,34 @@ def test_a_corner_needs_the_radius_of_the_load_that_is_worst_for_it() -> None:
 
 
 # ---- the part check, with real solves ----------------------------------------------------
+
+
+def test_a_part_too_large_to_mesh_finer_does_not_pass(ell: CanonicalMesh3D) -> None:
+    def check(**kw: Any) -> dict[str, Any]:
+        return run_part_check(
+            ell,
+            dirichlet_bcs=HELD,
+            traction_bcs=PULLED,
+            youngs_modulus_mpa=210_000.0,
+            poisson_ratio=0.3,
+            requirement=PartRequirement(
+                allowable_von_mises_mpa=600.0, corner_radius_mm=5.0
+            ),
+            held_out=False,
+            energy_bound=False,
+            max_nodes=len(ell.nodes) + 1,
+            **kw,
+        ).document
+
+    doc = check()
+    assert doc["peak_stress"]["status"] == "NOT_CHECKED"
+    assert doc["scenarios"][0]["safety_factor"] > 2.0
+    assert doc["verdict"] == "UNPROVEN"
+    assert f"{len(ell.nodes) + 1} are allowed" in doc["reasons"][-1]
+    # Who does not want the peak followed gets the margin of this mesh, and reads so.
+    asked = check(peak_check="never")
+    assert asked["verdict"] == "PASS"
+    assert "this mesh only" in asked["reasons"][-1]
 
 
 def test_the_check_says_which_radius_a_sharp_corner_needs(ell: CanonicalMesh3D) -> None:
