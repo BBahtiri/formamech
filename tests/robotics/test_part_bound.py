@@ -222,6 +222,21 @@ def test_a_walk_keeps_the_part_below_what_was_asked() -> None:
     assert _keys(json.loads(fixture.read_text("utf-8"))) == _keys(health)
 
 
+def test_a_walk_that_is_pushed_is_compared_with_the_same_pushed_walk() -> None:
+    part = _part(7.3)
+    walk = dict(
+        gait=GaitSpec(steps=2),
+        payload=LOAD,
+        part_health=part,
+        push=Push("pelvis", (0.0, 40.0, 0.0), 1.5, 0.1),
+    )
+    alone = walk_run(_robot(), **walk)["part_health"]  # type: ignore[arg-type]
+    kept = walk_run(_robot(), part_bound=_bound(part), **walk)["part_health"]  # type: ignore[arg-type]
+    assert kept["gate"]["controller"]["without"]["peak_utilisation"] == pytest.approx(
+        alone["gate"]["peak_utilisation"], abs=1e-6
+    )
+
+
 def test_a_walk_slows_down_until_the_part_survives_it() -> None:
     part = _part(7.1)
     walk = dict(

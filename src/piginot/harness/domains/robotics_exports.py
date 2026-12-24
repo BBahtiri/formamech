@@ -773,6 +773,7 @@ def _tested_motion(
     from piginot.harness.domains.robotics_humanoid import (
         controller_file_for,
         hold_joints,
+        push_of,
         saved_sole,
         sole_file_for,
         stand_setup,
@@ -838,7 +839,11 @@ def _tested_motion(
     if record["motion"] == "walk":
         setup, gate_m = walk_setup(model, feet, sole, args)
         motion = TestedMotion(
-            set_up_walk(model, **setup), dt_s=setup["dt_s"], gate_m=gate_m, part=part
+            set_up_walk(model, **setup),
+            dt_s=setup["dt_s"],
+            push=push_of(model, args),
+            gate_m=gate_m,
+            part=part,
         )
     else:
         setup, push = stand_setup(model, feet, sole, args)

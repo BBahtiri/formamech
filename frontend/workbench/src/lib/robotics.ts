@@ -836,6 +836,16 @@ export interface HumanoidStandRun {
   };
 }
 
+/** A short horizontal push on a link of a standing or walking robot. */
+export interface PushDoc {
+  link: string;
+  force_n: number[];
+  point_mm: number[];
+  start_s: number;
+  duration_s: number;
+  impulse_n_s: number;
+}
+
 /** control.humanoid_stand: the humanoid on its own feet, balanced by the whole-body QP. */
 export interface HumanoidStand {
   schema: "formamech.humanoid-stand-v1";
@@ -856,7 +866,7 @@ export interface HumanoidStand {
   payload: { link: string; mass_kg: number; offset_mm: number[] } | null;
   duration_s: number;
   dt_s: number;
-  push: { link: string; force_n: number[]; point_mm: number[]; start_s: number; duration_s: number; impulse_n_s: number } | null;
+  push: PushDoc | null;
   floor: {
     stiffness_n_per_m: number;
     damping_n_s_per_m: number;
@@ -979,6 +989,8 @@ export interface HumanoidWalk {
     zmp_plan_max_error_mm: number;
   };
   payload: { link: string; mass_kg: number; offset_mm: number[] } | null;
+  /** The push on the way, or null; not in reports from before a walk could be pushed. */
+  push?: PushDoc | null;
   dt_s: number;
   floor: { friction_mu: number; native: Record<string, string | number> };
   /** The soft soles the walk stood on (soft_soles), or null on bare feet. */
@@ -1329,7 +1341,7 @@ export interface FingertipPad {
   scope: string;
 }
 
-const hasSchema = (r: unknown, schema: string): boolean =>
+export const hasSchema = (r: unknown, schema: string): boolean =>
   typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === schema;
 
 export const isRobotImport = (r: unknown): r is RobotImport => hasSchema(r, "formamech.robot-import-v1");

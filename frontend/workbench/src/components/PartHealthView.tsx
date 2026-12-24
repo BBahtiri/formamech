@@ -2,6 +2,7 @@ import { Bar, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge, type Tone }
 import type { ArmPartGate, HumanoidPartGate, PartHealth, PartPace } from "../lib/robotics";
 import { formatNumber } from "../lib/run";
 import { MultiLineChart } from "./MultiLineChart";
+import { RobotStepLink } from "./RobotStepLink";
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const xyz = (p: number[] | undefined) => (p ? `(${p.map((v) => formatNumber(v)).join(", ")}) mm` : "");
@@ -245,6 +246,12 @@ export function PartHealthView({ health, jointsAlone }: { health: PartHealth; /*
           ...(kept != null ? [{ y: kept, label: arm ? "filter keeps" : "controller keeps", color: "var(--success)" }] : []),
         ]}
       />
+      {fatigue.skipped ? null : (
+        <p className="muted" style={{ margin: 0 }}>
+          This life repeats one and the same walk.{" "}
+          <RobotStepLink capability="robotics.part_life">See how long the part lasts when every walk differs</RobotStepLink>.
+        </p>
+      )}
       {health.warnings.length > 0 ? (
         <ul className="muted stack" style={{ margin: 0, paddingLeft: 18 }} aria-label="Warnings about the part check">
           {health.warnings.map((w) => (

@@ -244,7 +244,8 @@ It reads forces (N, kN, MN, lbf, kip), pressures and stresses (Pa to GPa, bar, p
 into their weight), explicit vectors `(100, -200, -400) N` and components `Fx = 100 N`; sides (left/right,
 front/back, bottom/top, `x_min`, `-x face`), ends ("both ends", "the free end", "the tip"), holes ("the left hole")
 and face tags (`face-0003`); directions (down, upward, to the right, `+y`, `in -z`, tension, compression, axial);
-material presets and E, Poisson's ratio, allowable or yield stress; and the safety factor.
+material presets and E, Poisson's ratio, allowable or yield stress; the safety factor; and how often the load comes
+("2 million load cycles", "10^7 cycles", "fully reversed", "R = 0.1").
 
 Directions follow the part's frame: left and right are -x and +x, front and back -y and +y, bottom and top -z and +z.
 The ends of a part are the two sides of its longest dimension.

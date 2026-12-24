@@ -137,6 +137,7 @@ class InertialStressBasis:
     load_frequencies_hz: (
         FloatArray  # (12,) at which the part rings after each unit load
     )
+    load_work_n_mm: FloatArray  # (12,) of each unit load over the deflection it causes
     n_dofs: int
     cell_type: str
 
@@ -355,8 +356,9 @@ def _solve(part: _HeldPart, loads: FloatArray) -> FloatArray:
 
 def _load_frequencies_hz(
     part: _HeldPart, loads: FloatArray, u: FloatArray
-) -> FloatArray:
-    """Rayleigh's frequency (Hz) of the held part in the shape that each load gives it."""
+) -> tuple[FloatArray, FloatArray]:
+    """Rayleigh's frequency (Hz) of the held part in the shape that each load gives it, and the
+    work (N mm) that load does."""
     flat = u.reshape(len(u), -1)
     work = np.einsum("kn,kn->k", loads, flat)
     moving = np.array([float(row @ (part.mass @ row)) for row in flat])
@@ -370,8 +372,8 @@ def _load_frequencies_hz(
         )
         moved = np.einsum("jna,kna->kj", unit, u[:, part.tool])
         moving += part.payload_t * np.sum(moved**2, axis=1)
-    out: FloatArray = np.sqrt(np.maximum(work, 0.0) / moving) / (2.0 * math.pi)
-    return out
+    work = np.maximum(work, 0.0)
+    return np.sqrt(work / moving) / (2.0 * math.pi), work
 
 
 def _first_frequency_hz(part: _HeldPart) -> float:
@@ -487,6 +489,7 @@ def _basis(
     interface[part.mount] = True
     interface[part.tool] = True
     total_mass = float(part.mass.sum() / 3.0)
+    frequencies, work = _load_frequencies_hz(part, loads, u)
     return InertialStressBasis(
         corner_nodes=ids,
         positions_mm=part.nodes_mm[ids],
@@ -505,7 +508,8 @@ def _basis(
             float(part.payload_point_mm[2]),
         ),
         first_frequency_hz=_first_frequency_hz(part) if modal else None,
-        load_frequencies_hz=_load_frequencies_hz(part, loads, u),
+        load_frequencies_hz=frequencies,
+        load_work_n_mm=work,
         n_dofs=3 * len(part.nodes_mm),
         cell_type=mesh.cell_type.value,
     )

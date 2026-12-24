@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
+from piginot.certify.load_cycles import SN_CURVE_KEYS, after_cycles, in_cycles
 from piginot.certify.material_presets import (
     CRACK_GROWTH_EXPONENT,
     CRACK_GROWTH_THRESHOLDS,
@@ -66,14 +67,18 @@ FATIGUE_LIFE_PROPERTIES: Final[Mapping[str, Any]] = {
         "title": "Lowest load of a cycle, over the highest",
         "minimum": -1.0,
         "exclusiveMaximum": 1.0,
-        "default": 0.0,
-        "description": "0: the load goes away and comes back. -1: it turns around.",
+        "description": (
+            "0: the load goes away and comes back. -1: it turns around. Default: that of "
+            "the brief, or 0."
+        ),
     },
     "planned_cycles": {
         "type": "number",
         "title": "Load cycles that it has to take",
         "exclusiveMinimum": 0.0,
-        "description": "The answer then says whether the part takes them.",
+        "description": (
+            "The answer then says whether the part takes them. Default: those of the brief."
+        ),
     },
     **{
         name: BREAKING_PROPERTIES[name]
@@ -178,13 +183,36 @@ FATIGUE_LIFE_PROPERTIES: Final[Mapping[str, Any]] = {
     },
 }
 
-_SN_NAMES: Final = (
-    "ultimate_tensile_mpa",
-    "alloy_family",
-    "fatigue_strength_coeff_mpa",
-    "fatigue_strength_exp",
-    "endurance_limit_mpa",
-)
+
+def _as_in_the_brief(
+    ctx: HarnessContext, part: OpenPart, args: Mapping[str, Any]
+) -> tuple[dict[str, Any], str | None]:
+    """The arguments, with the load cycles of the brief where the call says nothing.
+
+    Also where the S-N curve of the brief comes from, when that is the one that counts.
+    """
+    full = dict(args)
+    planned = None if part.brief is None else part.brief.load_cycles
+    if planned is None:
+        return full, None
+    curve, source = planned.curve, None
+    of_the_brief = {
+        "planned_cycles": planned.planned,
+        "load_ratio": planned.load_ratio,
+    }
+    if not any(args.get(name) is not None for name in SN_CURVE_KEYS):
+        of_the_brief |= {
+            "ultimate_tensile_mpa": curve.ultimate_tensile_mpa,
+            "fatigue_strength_coeff_mpa": curve.fatigue_strength_coeff_mpa,
+            "fatigue_strength_exp": curve.fatigue_strength_exp,
+            "endurance_limit_mpa": curve.endurance_limit_mpa,
+        }
+        source = curve.source
+    for name, value in of_the_brief.items():
+        if args.get(name) is None:
+            full[name] = value
+            ctx.record_resolved_argument(name, value)
+    return full, source
 
 
 def _family(part: OpenPart, args: Mapping[str, Any]) -> str | None:
@@ -200,7 +228,7 @@ def _sn_curve(
     from piginot.robotics.part_health import fatigue_spec_for
     from piginot.stateful.fatigue_fracture import FatigueMaterialSpec
 
-    given = {n: args[n] for n in _SN_NAMES if args.get(n) is not None}
+    given = {n: args[n] for n in SN_CURVE_KEYS if args.get(n) is not None}
     preset = preset_of(part.brief) or ""
     known = FRACTURE_PRESETS.get(preset, {})
     if "ultimate_tensile_mpa" not in given and "tensile_strength_mpa" in known:
@@ -313,21 +341,10 @@ def _material(
     )
 
 
-def in_cycles(count: float) -> str:
-    """A number of load cycles as people say it."""
-    if count < 1.0:
-        return "less than one"
-    for size, name in ((1.0e9, " billion"), (1.0e6, " million"), (1.0, "")):
-        if count >= size:
-            rounded = float(f"{count / size:.2g}")
-            return f"{rounded:,.0f}{name}" if rounded >= 10.0 else f"{rounded:g}{name}"
-    raise AssertionError(count)
-
-
 def _after(count: float) -> str:
     if count < 1.0:
         return "in the first load cycle"
-    return f"after about {in_cycles(count)} load cycles"
+    return after_cycles(count)
 
 
 def _in_words(
@@ -453,6 +470,7 @@ def wear_out_the_part(
 
     refuse_idle_arguments(FATIGUE_LIFE_PROPERTIES, args)
     part = with_round_faces_of(open_part(ctx, args))
+    args, source_in_brief = _as_in_the_brief(ctx, part, args)
     crack = crack_that_is_there(args)
     growth, growth_source = _growth_law(part, args)
     curve, curve_source = _sn_curve(part, args)
@@ -525,7 +543,7 @@ def wear_out_the_part(
             "fatigue_strength_coeff_mpa": curve.fatigue_strength_coeff_mpa,
             "fatigue_strength_exp": curve.fatigue_strength_exp,
             "endurance_limit_mpa": curve.endurance_limit_mpa,
-            "sn_curve_source": curve_source,
+            "sn_curve_source": source_in_brief or curve_source,
         }
     if growth is not None:
         settings |= {

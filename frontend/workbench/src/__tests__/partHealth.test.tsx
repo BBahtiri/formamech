@@ -1,4 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { render as renderAlone, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { PartHealthView, lifeLine, partHealthVerdict } from "../components/PartHealthView";
 import type { ArmPartGate, HumanoidPartGate, PartHealth, PartInController } from "../lib/robotics";
@@ -12,6 +14,7 @@ const held = armFixture as unknown as PartHealth;
 const heldGate = held.gate as ArmPartGate;
 const walkGate = passed.gate as HumanoidPartGate;
 const inController = walkGate.controller as PartInController;
+const render = (ui: ReactElement) => renderAlone(<MemoryRouter>{ui}</MemoryRouter>);
 
 describe("part health on a robot run", () => {
   it("shows a part within its limits with its stress, life, evidence and scope", () => {

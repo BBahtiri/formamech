@@ -9,7 +9,8 @@ an agent may only close the task once the receipts in the workspace prove every 
 Whether a contract is satisfied is a pure function of the contract, the current
 design brief and the saved part-check report (``certify.check_part_3d``). Nothing here
 solves anything. The report's receipt is recomputed, so an edited report proves
-nothing.
+nothing. The life and the breaking load of the part come from their own solves
+(:mod:`piginot.certify.part_histories`), under the same rules.
 
 Evidence levels (all numerical; a contract cannot ask for experimental validation,
 which is a separate axis that ``validate.experimental_vv10`` earns):
@@ -24,9 +25,10 @@ which is a separate axis that ``validate.experimental_vv10`` earns):
     derived from the strain energy (stiffness along the load) have one. When the
     interval crosses a limit, the requirement is unproven, not met.
 
-A contract is bound to the load case it was written for (supports, loads, material
-and safety factor target, without face tags), so a design can change shape and still
-be held to the same contract, but changing the load to make a window pass reopens it.
+A contract is bound to the load case it was written for (supports, loads and how often
+they come, material and safety factor target, without face tags), so a design can change
+shape and still be held to the same contract, but changing the load to make a window pass
+reopens it.
 """
 
 from __future__ import annotations
@@ -35,10 +37,12 @@ import hashlib
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final
 
+from piginot.certify.load_cycles import MOST_COUNTED, LoadCycles, in_cycles
+from piginot.certify.part_histories import SOLVED_IN, NoAnswer, solved_value
 from piginot.certify.sharp_corners import SMALLEST_REAL_RADIUS_MM, radius_needed_mm
 from piginot.contracts.canonical import canonical_json_bytes
 
@@ -56,6 +60,17 @@ CONTRACT_SCOPE: Final = (
     "check and, where asked, the Tier 1.25 strain-energy interval of that model. "
     "Closing it is not an experimental validation, not a regulatory certificate and "
     "not a fatigue or buckling assessment."
+)
+
+#: The same, where a window is on the life or the breaking load of the part.
+_SCOPE_OF_HISTORIES: Final = (
+    "A requirement contract closes on numerical evidence only: exact FEM of the "
+    "discrete model of the part under the stated brief, the held-out loads of the "
+    "check and, where asked, the Tier 1.25 strain-energy interval of that model. Load "
+    "cycles are counted by the S-N curve of smooth test bars and an upper bound of crack "
+    "growth in tests. Tests of the same part differ by a factor of two and more, and a "
+    "rough, welded or corroded surface lasts much less. Closing it is not an experimental "
+    "validation, not a regulatory certificate and not a buckling assessment."
 )
 
 # The solve's own strain energy may sit this far (relative) outside the certified
@@ -165,6 +180,9 @@ class QoiSpec:
         }
 
 
+_CYCLES: Final = "load cycles"
+_TIMES: Final = "times the load"
+
 QOIS: Final[dict[str, QoiSpec]] = {
     q.key: q
     for q in (
@@ -214,6 +232,33 @@ QOIS: Final[dict[str, QoiSpec]] = {
             "Mass of the checked mesh from its volume and the brief's density.",
             "mass",
         ),
+        QoiSpec(
+            "cycles_until_crack",
+            "Load cycles until a crack starts",
+            _CYCLES,
+            (Evidence.FEM, Evidence.FEM_HELD_OUT),
+            "How often the load may come before the S-N curve of the material says that a "
+            "crack starts at the peak stress of the check.",
+            "life-to-crack",
+        ),
+        QoiSpec(
+            "cycles_to_break",
+            "Load cycles until the part breaks",
+            _CYCLES,
+            (Evidence.FEM,),
+            "Load cycles until a crack starts and then grows until the part breaks, from "
+            "the solve of its fatigue life.",
+            "life",
+        ),
+        QoiSpec(
+            "breaking_load_factor",
+            "Breaking load",
+            _TIMES,
+            (Evidence.FEM,),
+            "The most the part carries before it breaks, over the load of the brief. All "
+            "loads grow together, slowly, and a crack is followed through the part.",
+            "breaking-load",
+        ),
     )
 }
 
@@ -234,6 +279,22 @@ def _sha256_doc(doc: object) -> str:
 def _fmt(value: float) -> str:
     """Four significant digits, without an exponent between 1e-4 and 1e6 (25000, not 2.5e+04)."""
     return f"{float(f'{value:.4g}'):g}"
+
+
+def _cycles_fmt(count: float) -> str:
+    return in_cycles(count, digits=4)
+
+
+def _said(value: float, unit: str) -> str:
+    """A value with its unit, and load cycles as people say them."""
+    if unit == _CYCLES:
+        return f"{_cycles_fmt(value)} {unit}"
+    return f"{_fmt(value)} {unit}" if unit else _fmt(value)
+
+
+def _known(value: float) -> float | None:
+    """A value for a JSON document. None: there is no end to it."""
+    return value if math.isfinite(value) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,6 +322,10 @@ class Requirement:
             raise ContractError(f"requirement {self.id!r} needs a min, a max or both")
         if lo is not None and hi is not None and not lo < hi:
             raise ContractError(f"requirement {self.id!r}: min must be below max")
+        if spec.unit == _CYCLES and max(lo or 0.0, hi or 0.0) > MOST_COUNTED:
+            raise ContractError(
+                f"requirement {self.id!r}: load cycles are counted up to 1,000 billion"
+            )
         object.__setattr__(self, "min", lo)
         object.__setattr__(self, "max", hi)
         if self.evidence not in spec.evidence:
@@ -278,12 +343,13 @@ class Requirement:
         return QOIS[self.qoi]
 
     def window_text(self) -> str:
-        unit = f" {self.spec.unit}" if self.spec.unit else ""
+        unit = self.spec.unit
         if self.min is not None and self.max is not None:
-            return f"{_fmt(self.min)} to {_fmt(self.max)}{unit}"
+            least = _cycles_fmt(self.min) if unit == _CYCLES else _fmt(self.min)
+            return f"{least} to {_said(self.max, unit)}"
         if self.min is not None:
-            return f"at least {_fmt(self.min)}{unit}"
-        return f"at most {_fmt(self.max or 0.0)}{unit}"
+            return f"at least {_said(self.min, unit)}"
+        return f"at most {_said(self.max or 0.0, unit)}"
 
     def document(self) -> dict[str, Any]:
         return {
@@ -362,8 +428,9 @@ def load_case_digest(brief_doc: Mapping[str, Any]) -> str:
     """SHA-256 of what a brief asks of the part, without face tags or geometry.
 
     Supports (clamped, or the directions a support holds), the loads (forces and
-    pressures), the material and the safety factor target. A new shape under the same
-    load case keeps the digest; a lighter load or a softer material changes it.
+    pressures) and how often they come, the material and the safety factor target. A new
+    shape under the same load case keeps the digest; a lighter load or a softer material
+    changes it.
     """
     supports: list[list[Any]] = []
     loads: list[list[Any]] = []
@@ -383,12 +450,14 @@ def load_case_digest(brief_doc: Mapping[str, Any]) -> str:
             )
     supports.sort(key=lambda s: (s[0], s[1]))
     loads.sort(key=lambda s: (s[0], str(s[1])))
+    cycles = brief_doc.get("load_cycles")
     return _sha256_doc(
         {
             "supports": supports,
             "loads": loads,
             "material": dict(brief_doc.get("material") or {}),
             "safety_factor_target": float(brief_doc.get("safety_factor_target", 1.5)),
+            **({} if cycles is None else {"load_cycles": dict(cycles)}),
         }
     )
 
@@ -494,8 +563,12 @@ class _Values:
     problem_status: str = "MISSING"
     next_step: str = ""
     next_capabilities: tuple[str, ...] = ()
-    #: By how much a peak stress may still rise on finer meshes, relative to its value.
+    #: By how much a peak stress may still rise on finer meshes, relative to its value,
+    #: and what the points are then.
     may_rise: float = 0.0
+    after_rise: tuple[tuple[str, float], ...] = ()
+    #: The solve ended before the part did, so the value is the least that it can be.
+    at_least: bool = False
     #: Why values inside the window prove nothing yet, and what to do about it.
     unproven: tuple[str, str, tuple[str, ...]] | None = None
 
@@ -521,12 +594,42 @@ def _scenario_value(qoi: str, s: Mapping[str, Any], f_net: float) -> float | Non
             return None
         force = f_net * float(s.get("load_factor", 1.0))
         return force * force / (2.0 * float(energy))
+    if qoi == "cycles_until_crack" and s.get("never_cracks"):
+        return math.inf
     raw = s.get(qoi)
     return float(raw) if isinstance(raw, (int, float)) and math.isfinite(raw) else None
 
 
 _RECHECK: Final = ("certify.check_part_3d",)
 _REMESH: Final = ("cad.import_3d", "cad.generate_sample_3d", "certify.check_part_3d")
+
+
+def _solved_values(
+    req: Requirement,
+    results: Mapping[str, Mapping[str, Any]],
+    brief_doc: Mapping[str, Any] | None,
+) -> _Values:
+    """The value of a quantity that has a solve of its own."""
+    solved_in = SOLVED_IN[req.qoi]
+    try:
+        solved = solved_value(req.qoi, results.get(solved_in.result), brief_doc or {})
+    except NoAnswer as exc:
+        again = exc.solved_again_helps
+        return _Values(
+            problem=str(exc),
+            problem_status="MISSING" if again else "UNPROVEN",
+            next_step=(
+                f"Run {solved_in.capability} on the current part and brief."
+                if again
+                else "Put the window on the safety factor or the peak stress instead."
+            ),
+            next_capabilities=(
+                (solved_in.capability,)
+                if again
+                else ("cad.set_requirement_contract_3d",)
+            ),
+        )
+    return _Values(points=(("nominal", solved.value),), at_least=solved.at_least)
 
 
 def _values(req: Requirement, report: Mapping[str, Any]) -> _Values:
@@ -566,6 +669,16 @@ def _values(req: Requirement, report: Mapping[str, Any]) -> _Values:
             next_step="Run certify.check_part_3d with held_out true.",
             next_capabilities=_RECHECK,
         )
+    cycles = _load_cycles(report)
+    if req.qoi == "cycles_until_crack" and cycles is None:
+        return _Values(
+            problem="the brief does not say how often the load comes",
+            next_step=(
+                "State load_cycles in the brief: how many, and how low the load goes "
+                "between them. Then run certify.check_part_3d."
+            ),
+            next_capabilities=("cad.set_design_brief_3d", "certify.check_part_3d"),
+        )
     points: list[tuple[str, float]] = []
     for n in names:
         s = scen[n]
@@ -586,15 +699,46 @@ def _values(req: Requirement, report: Mapping[str, Any]) -> _Values:
         return _Values(points=tuple(points))
     study = report.get("peak_stress")
     study = study if isinstance(study, Mapping) else {}
+    may_rise = float(study.get("may_still_rise_by") or 0.0)
     return _Values(
         points=tuple(points),
-        may_rise=float(study.get("may_still_rise_by") or 0.0),
+        may_rise=may_rise,
+        after_rise=tuple(
+            (n, _after_rise(req.qoi, v, 1.0 + may_rise, scen[n], cycles))
+            for n, v in points
+        ),
         unproven=_no_peak(req, report, study),
     )
 
 
 #: Quantities that rest on the highest stress of the part.
-_FROM_PEAK_STRESS: Final = ("safety_factor", "peak_von_mises_mpa")
+_FROM_PEAK_STRESS: Final = (
+    "safety_factor",
+    "peak_von_mises_mpa",
+    "cycles_until_crack",
+)
+
+
+def _load_cycles(report: Mapping[str, Any]) -> LoadCycles | None:
+    """The load cycles a part check was made for."""
+    stated = (report.get("requirement") or {}).get("load_cycles")
+    return LoadCycles.of(stated, "") if isinstance(stated, Mapping) else None
+
+
+def _after_rise(
+    qoi: str,
+    value: float,
+    more: float,
+    scenario: Mapping[str, Any],
+    cycles: LoadCycles | None,
+) -> float:
+    """What a value becomes when the peak stress it rests on gets ``more`` times as high."""
+    if qoi == "safety_factor":
+        return value / more
+    peak = scenario.get("stress_for_sf_mpa")
+    if qoi == "cycles_until_crack" and cycles is not None and peak is not None:
+        return cycles.until_a_crack(float(peak) * more)
+    return value * more
 
 
 def _no_peak(
@@ -611,7 +755,13 @@ def _no_peak(
         )
     limits = report.get("requirement") or {}
     if req.qoi == "safety_factor":
-        most = float(limits.get("allowable_von_mises_mpa", 0.0)) / (req.min or math.inf)
+        limit = limits.get("limit_mpa", limits.get("allowable_von_mises_mpa", 0.0))
+        most = float(limit) / (req.min or math.inf)
+    elif req.qoi == "cycles_until_crack":
+        cycles = _load_cycles(report)
+        if cycles is None or req.min is None:
+            return None
+        most = replace(cycles, planned=max(req.min, 1.0)).bearable_mpa
     else:
         most = req.max if req.max is not None else math.inf
     if not 0.0 < most < math.inf:
@@ -796,15 +946,31 @@ def _judge(req: Requirement, vals: _Values) -> dict[str, Any]:
             )
             row["next_capabilities"] = list(_REMESH)
         if row["status"] == "VIOLATED":
-            row["next_step"] = _violated_step()
-            row["next_capabilities"] = list(_REDESIGN)
+            _redesign(row, req.qoi)
         return row
 
     row["scenarios"] = [
-        {"name": n, "value": v, "inside": inside(v)} for n, v in vals.points
+        {"name": n, "value": _known(v), "inside": inside(v)} for n, v in vals.points
     ]
     first = vals.points[0][1]
-    row["value"] = first
+    row["value"] = _known(first)
+    if vals.at_least and not (req.max is None and inside(first)):
+        above = req.max is not None and first > req.max
+        row["status"] = "VIOLATED" if above else "UNPROVEN"
+        row["reason"] = (
+            f"the solve ended at {_said(first, spec.unit)}, before the part did"
+            + (f", which is outside {req.window_text()}" if above else "")
+        )
+        if above:
+            _redesign(row, req.qoi)
+            return row
+        solved_in = SOLVED_IN[req.qoi]
+        row["next_step"] = (
+            f"Run {solved_in.capability} again with a higher limit on nodes and time. "
+            f"{req.window_text().capitalize()} is asked for."
+        )
+        row["next_capabilities"] = [solved_in.capability]
+        return row
     outside = [(n, v) for n, v in vals.points if not inside(v)]
     if not outside and vals.unproven is not None:
         row["status"] = "UNPROVEN"
@@ -812,16 +978,15 @@ def _judge(req: Requirement, vals: _Values) -> dict[str, Any]:
         row["next_capabilities"] = list(capabilities)
         return row
     if not outside and vals.may_rise > 0.0:
-        more = 1.0 + vals.may_rise
-        for name, v in vals.points:
-            risen = v / more if req.qoi == "safety_factor" else v * more
+        for (name, v), (_, risen) in zip(vals.points, vals.after_rise, strict=True):
             if inside(risen):
                 continue
             row["status"] = "UNPROVEN"
             row["reason"] = (
-                f"{_fmt(v)}{unit} under {_SCENARIO_LABEL[name]} lies inside "
+                f"{_said(v, spec.unit)} under {_SCENARIO_LABEL[name]} lies inside "
                 f"{req.window_text()}, but the peak stress may still rise by "
-                f"{_fmt(100.0 * vals.may_rise)}% on finer meshes, to {_fmt(risen)}{unit}"
+                f"{_fmt(100.0 * vals.may_rise)}% on finer meshes, "
+                f"to {_said(risen, spec.unit)}"
             )
             row["next_step"] = (
                 "Change the design so that it keeps more margin, or let the check go on "
@@ -834,35 +999,60 @@ def _judge(req: Requirement, vals: _Values) -> dict[str, Any]:
         if len(vals.points) > 1:
             lo = min(v for _, v in vals.points)
             hi = max(v for _, v in vals.points)
+            least = _cycles_fmt(lo) if spec.unit == _CYCLES else _fmt(lo)
             row["reason"] = (
                 f"every scenario lies inside {req.window_text()} "
-                f"({_fmt(lo)} to {_fmt(hi)}{unit})"
+                f"({least} to {_said(hi, spec.unit)})"
             )
         else:
-            row["reason"] = f"{_fmt(first)}{unit} lies inside {req.window_text()}"
+            row["reason"] = (
+                ("at least " if vals.at_least else "")
+                + f"{_said(first, spec.unit)}, where {req.window_text()} is asked for"
+                if req.qoi in SOLVED_IN
+                else f"{_said(first, spec.unit)} lies inside {req.window_text()}"
+            )
         return row
     row["status"] = "VIOLATED"
     worst_name, worst = outside[0]
     where = _SCENARIO_LABEL.get(worst_name, "the checked mesh")
-    row["reason"] = f"{_fmt(worst)}{unit} under {where} is outside {req.window_text()}"
-    row["next_step"] = _violated_step()
-    row["next_capabilities"] = list(_REDESIGN)
+    row["reason"] = (
+        f"{_said(worst, spec.unit)} under {where} is outside {req.window_text()}"
+    )
+    _redesign(row, req.qoi)
     return row
 
 
 _REDESIGN: Final = (
-    "optimize.ffd_shape_3d",
+    "design.reshape_part_3d",
     "design.rank_candidates_3d",
     "certify.check_part_3d",
 )
+_LIGHTER: Final = ("design.lighten_part_3d", *_REDESIGN)
+#: What changes the part so that a quantity fits its window.
+_REMEDY: Final = {
+    "mass_g": (
+        "design.lighten_part_3d takes material out where the loads need the least, and "
+        "design.reshape_part_3d makes walls thinner that are stronger than they have to be"
+    ),
+    "max_displacement_mm": (
+        "design.reshape_part_3d with higher aims makes the part stronger and stiffer"
+    ),
+    "stiffness_n_per_mm": (
+        "design.reshape_part_3d with higher aims makes the part stronger and stiffer"
+    ),
+}
 
 
-def _violated_step() -> str:
-    return (
-        "Change the design: the check's sensitivities name the faces that move the peak "
-        "stress most, and optimize.ffd_shape_3d or design.rank_candidates_3d search for a "
-        "part that meets the window. Only the person may change the window."
+def _redesign(row: dict[str, Any], qoi: str) -> None:
+    """The next step for a part that cannot meet a window as it is."""
+    remedy = _REMEDY.get(
+        qoi, "design.reshape_part_3d moves its faces until it is strong enough"
     )
+    row["next_step"] = (
+        f"Change the design: {remedy}. design.rank_candidates_3d compares it with other "
+        "parts. Only the person may change the window."
+    )
+    row["next_capabilities"] = list(_LIGHTER if qoi == "mass_g" else _REDESIGN)
 
 
 def verify_part_check_receipt(report: Mapping[str, Any]) -> bool:
@@ -879,12 +1069,15 @@ def evaluate_contract(
     brief_doc: Mapping[str, Any] | None,
     report: Mapping[str, Any] | None,
     report_path: str | None = None,
+    results: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Judge every requirement against the current brief and the saved part check.
 
-    ``brief_doc`` is the workspace's current ``design_brief_3d.json`` and ``report``
-    its ``part_check.json``. The result is a plain document with a status per
-    requirement (MET, VIOLATED, UNPROVEN or MISSING), the reason, and the next step.
+    ``brief_doc`` is the workspace's current ``design_brief_3d.json``, ``report`` its
+    ``part_check.json`` and ``results`` the solved histories that the contract asks for,
+    by the names of :data:`piginot.certify.part_histories.SOLVED_IN`. The result is a
+    plain document with a status per requirement (MET, VIOLATED, UNPROVEN or MISSING), the
+    reason, and the next step.
     """
     blocking: str | None = None
     brief_sha = None if brief_doc is None else str(brief_doc.get("brief_sha256", ""))
@@ -896,7 +1089,8 @@ def evaluate_contract(
         )
     elif load_case_digest(brief_doc) != contract.load_case_sha256:
         blocking = (
-            "The supports, loads, material or safety factor target of the brief changed "
+            "The supports, loads, load cycles, material or safety factor target of the "
+            "brief changed "
             "after the contract was written. The person has to confirm the contract "
             "against the new load case (cad.set_requirement_contract_3d with replace and "
             "a reason)."
@@ -927,8 +1121,11 @@ def evaluate_contract(
             )
 
     rows: list[dict[str, Any]] = []
+    results = results or {}
     for req in contract.requirements:
-        if report_problem is not None:
+        if req.qoi in SOLVED_IN:
+            vals = _solved_values(req, results, brief_doc)
+        elif report_problem is not None:
             vals = _Values(
                 problem=report_problem,
                 next_step="Run certify.check_part_3d on the current part and brief.",
@@ -949,6 +1146,13 @@ def evaluate_contract(
         status = "VIOLATED"
     else:
         status = "OPEN"
+    asked = {r.qoi for r in contract.requirements}
+    used = {SOLVED_IN[qoi].result for qoi in asked & set(SOLVED_IN)}
+    # Only a contract that asks for them names them, so other receipts stay as they are.
+    receipts = {
+        name: str(results[name].get("receipt_sha256"))
+        for name in sorted(used & set(results))
+    }
     doc: dict[str, Any] = {
         "schema": CONTRACT_EVALUATION_SCHEMA,
         "status": status,
@@ -967,11 +1171,16 @@ def evaluate_contract(
             else (report.get("claim") or {}).get("verification_tier"),
             "brief_sha256": brief_sha,
             "geometry_id": geometry_id,
+            **({"result_receipts": receipts} if used else {}),
         },
         "claim": {
             "numerical_only": True,
             "experimental_validation_tier": "UNVALIDATED",
-            "scope": CONTRACT_SCOPE,
+            "scope": (
+                _SCOPE_OF_HISTORIES
+                if asked & {"cycles_until_crack", *SOLVED_IN}
+                else CONTRACT_SCOPE
+            ),
         },
     }
     doc["evaluation_sha256"] = _sha256_doc(doc)
@@ -1001,6 +1210,11 @@ def closure_document(
         "brief_sha256": evidence.get("brief_sha256"),
         "geometry_id": evidence.get("geometry_id"),
         "verification_tier": evidence.get("verification_tier"),
+        **(
+            {"result_receipts": evidence["result_receipts"]}
+            if "result_receipts" in evidence
+            else {}
+        ),
         "requirements": [
             {
                 k: r[k]

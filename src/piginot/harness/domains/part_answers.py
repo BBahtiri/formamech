@@ -371,7 +371,8 @@ def _requirement(ws: Workbench3DWorkspace) -> dict[str, float] | None:
         return None
     brief = loaded[0]
     return {
-        "allowable_von_mises_mpa": float(brief.material.allowable_von_mises_mpa),
+        # For all load cycles of the brief, as in the part check.
+        "allowable_von_mises_mpa": brief.requirement({}).limit_mpa,
         "safety_factor": float(brief.safety_factor_target),
     }
 

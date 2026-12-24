@@ -41,7 +41,7 @@ from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
-    from piginot.robotics.humanoid_balance import JointTrace
+    from piginot.robotics.humanoid_balance import JointTrace, Push
     from piginot.robotics.state_estimation import SensorSpec
 
 _FEET = {
@@ -56,7 +56,7 @@ _FEET = {
 }
 
 
-_PAYLOAD = {
+_PAYLOAD: dict[str, Any] = {
     "type": "object",
     "title": "Payload",
     "properties": {
@@ -74,6 +74,35 @@ _PAYLOAD = {
         "offset_mm": {**_VEC3, "title": "Where on the link (mm)"},
     },
     "required": ["mass_kg"],
+    "additionalProperties": False,
+}
+
+_PUSH_ARG: dict[str, Any] = {
+    "type": "object",
+    "title": "Push",
+    "properties": {
+        "link": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Link pushed (default: the base)",
+        },
+        "force_n": {**_VEC3, "title": "Force (N, world x y z)"},
+        "point_mm": {**_VEC3, "title": "Point on the link (mm)"},
+        "start_s": {
+            "type": "number",
+            "minimum": 0.0,
+            "default": 0.5,
+            "title": "Starts at (s)",
+        },
+        "duration_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "maximum": 2.0,
+            "default": 0.1,
+            "title": "Lasts (s)",
+        },
+    },
+    "required": ["force_n"],
     "additionalProperties": False,
 }
 
@@ -159,21 +188,26 @@ def stand_setup(
     model: Any, feet: list[str], sole: Mapping[str, Any] | None, args: Mapping[str, Any]
 ) -> tuple[dict[str, Any], Any]:
     """The set-up of ``control.humanoid_stand`` with these arguments, and its push."""
+    duration = float(args.get("duration_s", 2.0))
+    setup = {**_start(model, feet, sole, args), "duration_s": duration}
+    return setup, push_of(model, args)
+
+
+def push_of(model: Any, args: Mapping[str, Any]) -> Push | None:
+    """The push that a stand or a walk is asked to take, if any."""
     from piginot.robotics.humanoid_balance import Push
 
-    push_args = args.get("push")
-    push = None
-    if push_args:
-        force = [float(v) for v in push_args["force_n"]]
-        push = Push(
-            link=str(push_args.get("link") or model.base_link),
-            force_n=(force[0], force[1], force[2]),
-            start_s=float(push_args.get("start_s", 0.5)),
-            duration_s=float(push_args.get("duration_s", 0.1)),
-            point_m=_mm_to_m(push_args.get("point_mm")),
-        )
-    duration = float(args.get("duration_s", 2.0))
-    return {**_start(model, feet, sole, args), "duration_s": duration}, push
+    push = args.get("push")
+    if not push:
+        return None
+    force = [float(v) for v in push["force_n"]]
+    return Push(
+        link=str(push.get("link") or model.base_link),
+        force_n=(force[0], force[1], force[2]),
+        start_s=float(push.get("start_s", 0.5)),
+        duration_s=float(push.get("duration_s", 0.1)),
+        point_m=_mm_to_m(push.get("point_mm")),
+    )
 
 
 def walk_setup(
@@ -291,34 +325,7 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                         "default": 0.8,
                         "title": "Floor friction coefficient",
                     },
-                    "push": {
-                        "type": "object",
-                        "title": "Push",
-                        "properties": {
-                            "link": {
-                                "type": "string",
-                                "maxLength": 128,
-                                "title": "Link pushed (default: the base)",
-                            },
-                            "force_n": {**_VEC3, "title": "Force (N, world x y z)"},
-                            "point_mm": {**_VEC3, "title": "Point on the link (mm)"},
-                            "start_s": {
-                                "type": "number",
-                                "minimum": 0.0,
-                                "default": 0.5,
-                                "title": "Starts at (s)",
-                            },
-                            "duration_s": {
-                                "type": "number",
-                                "exclusiveMinimum": 0.0,
-                                "maximum": 2.0,
-                                "default": 0.1,
-                                "title": "Lasts (s)",
-                            },
-                        },
-                        "required": ["force_n"],
-                        "additionalProperties": False,
-                    },
+                    "push": _PUSH_ARG,
                     "payload": _PAYLOAD,
                     "part_health": {
                         "type": "boolean",
@@ -411,6 +418,7 @@ def _register_walk(reg: CapabilityRegistry) -> None:
             slow_down=bound is not None
             and bool((args.get("part_health_settings") or {}).get("slow_down", True)),
             joint_trace=trace,
+            push=push_of(model, args),
         )
         pace = None if part is None else doc["part_health"]["gate"]["pace"]
         if pace is not None and pace["times_longer"] is not None:
@@ -452,7 +460,8 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 "error, the CoM, ZMP and capture point over time, foot forces, slip and torque "
                 "use, and the pose at each landing. The native floor solves contact impulses "
                 "each step; mujoco_check walks it again with MuJoCo as the plant (optional "
-                "extra sim-mujoco). payload adds a carried mass. With part_health, the part "
+                "extra sim-mujoco). payload adds a carried mass, and push shoves a link on the "
+                "way. With part_health, the part "
                 "mounted with robotics.mount_part_on_robot is checked at every step: its stress "
                 "from its link's motion (FEM of the part held at its mount, one factorisation of "
                 "twelve unit load cases, superposed). The controller moves the joints so that they "
@@ -544,6 +553,7 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                         "title": "Floor friction coefficient",
                     },
                     "payload": _PAYLOAD,
+                    "push": _PUSH_ARG,
                     "soft_soles": {
                         "type": "boolean",
                         "default": False,
@@ -632,6 +642,7 @@ def _mm_to_m(values: Any) -> tuple[float, float, float]:
 __all__ = (
     "controller_file_for",
     "hold_joints",
+    "push_of",
     "register_humanoid_capabilities",
     "saved_sole",
     "stand_setup",

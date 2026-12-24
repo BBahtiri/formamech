@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ApiError, api } from "../api/client";
-import type { Job } from "../api/types";
+import type { ImportedBrief, Job } from "../api/types";
 import { BushingLink } from "../components/BushingLink";
 import { BriefEditor } from "../components/BriefEditor";
 import { JobCard } from "../components/JobCard";
+import { KeptBrief } from "../components/KeptBrief";
 import { MeshPanel } from "../components/MeshPanel";
 import { Link } from "react-router-dom";
 import { Button, Card, EmptyState, EpistemicBanner, Spinner } from "../kit";
@@ -186,7 +187,9 @@ export function GeometryPage() {
             {error}
           </div>
         ) : null}
-        {jobId ? <JobCard jobId={jobId} /> : null}
+        {jobId ? (
+          <JobCard jobId={jobId} renderResult={(e) => <KeptBrief brief={(e.result as { brief?: ImportedBrief } | null)?.brief} />} />
+        ) : null}
       </section>
 
       <EmptyState

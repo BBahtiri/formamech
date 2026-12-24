@@ -843,6 +843,11 @@ def _register(reg: CapabilityRegistry) -> None:
                 "safety_factor_target": (
                     1.5 if brief is None else float(brief.safety_factor_target)
                 ),
+                **(
+                    {}
+                    if brief is None or brief.load_cycles is None
+                    else {"load_cycles": brief.load_cycles.as_stated()}
+                ),
             }
         ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
         ctx.set_receipt(str(report["receipt_sha256"]))
@@ -1774,6 +1779,21 @@ def _register(reg: CapabilityRegistry) -> None:
     )
 
 
+def _unknown_wear(proposed: Mapping[str, Any]) -> str | None:
+    """What to ask when the load comes again and the material's S-N curve is not known."""
+    from piginot.ui.workbench_3d.brief_3d import BriefError, MaterialBrief, cycles_from
+
+    if "load_cycles" not in proposed or "material" not in proposed:
+        return None
+    try:
+        cycles_from(
+            proposed["load_cycles"], MaterialBrief.from_document(proposed["material"])
+        )
+    except BriefError as exc:
+        return f"The load cycles were left out. {exc}"
+    return None
+
+
 def _register_statement(reg: CapabilityRegistry) -> None:
     def _propose(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.identify.requirement_text import blank, read_requirements
@@ -1828,6 +1848,9 @@ def _register_statement(reg: CapabilityRegistry) -> None:
                 )
             if "safety_factor_target" not in proposed:
                 proposed["safety_factor_target"] = float(brief.safety_factor_target)
+            if "load_cycles" not in proposed and brief.load_cycles is not None:
+                proposed["load_cycles"] = brief.load_cycles.as_stated()
+                kept.append("the load cycles were kept from the current brief")
         if kept:
             covered = {"clamped faces", "loads", "material"}
             doc["missing"] = [m for m in doc["missing"] if m not in covered]
@@ -1845,6 +1868,11 @@ def _register_statement(reg: CapabilityRegistry) -> None:
             ]
             if not doc["missing"]:
                 doc["status"] = "NEEDS_CONFIRMATION"
+        if (unknown := _unknown_wear(proposed)) is not None:
+            del proposed["load_cycles"]
+            doc["questions"] = [*doc["questions"], unknown]
+            if doc["status"] == "COMPLETE":
+                doc["status"] = "NEEDS_CONFIRMATION"
         ready = doc["status"] != "INSUFFICIENT"
         ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
         contract_reqs = list(wanted["requirements"])
@@ -1861,6 +1889,21 @@ def _register_statement(reg: CapabilityRegistry) -> None:
                     "id": "safety-factor",
                     "qoi": "safety_factor",
                     "min": float(sf),
+                    "max": None,
+                    "evidence": "FEM_HELD_OUT",
+                }
+            )
+        planned = (proposed.get("load_cycles") or {}).get("planned_cycles")
+        if (
+            contract_reqs
+            and planned is not None
+            and not any(r["qoi"] == "cycles_until_crack" for r in contract_reqs)
+        ):
+            contract_reqs.append(
+                {
+                    "id": "life-to-crack",
+                    "qoi": "cycles_until_crack",
+                    "min": float(planned),
                     "max": None,
                     "evidence": "FEM_HELD_OUT",
                 }

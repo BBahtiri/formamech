@@ -240,11 +240,33 @@ def test_the_study_ends_with_what_it_has_when_it_may_not_go_on(
     late, _ = _study(ell, deadline=10.0, clock=lambda: 9.9)
     assert late.solves == 0
     assert "time" in str(late.stopped)
-    # The same time is enough for one more solve, and not for three.
-    enough, _ = _study(ell, deadline=10.0, clock=lambda: 9.8)
+    # A solve on the mesh of the part takes 0.1 s, one on the next mesh longer for each of
+    # its nodes. The same time is enough for one more solve, and not for three.
+    just = _study(ell)[1][0]
+    one_more = 0.1 * len(just.nodes) / len(ell.nodes)
+    enough, _ = _study(ell, deadline=1.5 * one_more, clock=lambda: 0.0)
     assert enough.solves >= 2
-    reserved, _ = _study(ell, deadline=10.0, solves_after=2, clock=lambda: 9.8)
+    reserved, _ = _study(
+        ell, deadline=1.5 * one_more, solves_after=2, clock=lambda: 0.0
+    )
     assert reserved.solves == 0
+    too_large, _ = _study(ell, deadline=0.9 * one_more, clock=lambda: 0.0)
+    assert too_large.solves == 0
+    assert f"too short for a mesh of {len(just.nodes)} nodes" in str(too_large.stopped)
+
+    # A solve that took far longer than expected leaves no time for those of the caller on
+    # its mesh, so they get the mesh before it.
+    now = [0.0]
+
+    def slow(other: CanonicalMesh3D, _start: np.ndarray) -> FemResult3D:
+        now[0] += 10.0 * one_more
+        return _result(other, _stress(other, corner=1.0, error=0.02))
+
+    left, _ = _study(
+        ell, deadline=20.0 * one_more, solves_after=2, solve=slow, clock=lambda: now[0]
+    )
+    assert (left.status, left.solves, len(left.on_meshes)) == ("STILL_CHANGES", 1, 1)
+    assert "changed loads on a mesh of" in str(left.stopped)
 
     refused, _ = _study(ell, refuse=lambda _m: "a sliver")
     assert refused.solves == 0

@@ -544,10 +544,11 @@ def _stress_jump(
     return jump, int(touch.size)
 
 
-def _fatigue_at(
-    history: FloatArray, spec: FatigueSpec, blocks: float
-) -> tuple[float, int, float, int]:
-    """Worst plane at one node: ``(damage over the service, plane, largest range, cycles)``."""
+def plane_damage(
+    history: FloatArray, spec: FatigueSpec, blocks: float = 1.0
+) -> list[tuple[float, float, int]]:
+    """``(damage, largest range, cycles)`` on every plane at one node, for a stress history
+    ``(T, 6)`` that comes ``blocks`` times."""
     from piginot.stateful.fatigue_fracture import (
         FatigueMaterialSpec,
         FatigueModel,
@@ -568,7 +569,7 @@ def _fatigue_at(
         tensor[:, i, j] = history[:, k]
         tensor[:, j, i] = history[:, k]
     normal = np.einsum("pi,tij,pj->pt", PLANE_NORMALS, tensor, PLANE_NORMALS)
-    best = (0.0, 0, 0.0, 0)
+    planes: list[tuple[float, float, int]] = []
     for p in range(PLANE_NORMALS.shape[0]):
         res = evaluate_fatigue_life(
             normal[p].tolist(),
@@ -579,9 +580,17 @@ def _fatigue_at(
             repeating_block=True,
         )
         rng = max((c.range_mpa for c in res.cycles), default=0.0)
-        if res.miner_damage > best[0] or p == 0:
-            best = (float(res.miner_damage), p, float(rng), len(res.cycles))
-    return best
+        planes.append((float(res.miner_damage), float(rng), len(res.cycles)))
+    return planes
+
+
+def _fatigue_at(
+    history: FloatArray, spec: FatigueSpec, blocks: float
+) -> tuple[float, int, float, int]:
+    """Worst plane at one node: ``(damage over the service, plane, largest range, cycles)``."""
+    planes = plane_damage(history, spec, blocks)
+    p = max(range(len(planes)), key=lambda k: planes[k][0])
+    return planes[p][0], p, planes[p][1], planes[p][2]
 
 
 def _envelope(values: FloatArray, times: FloatArray) -> tuple[list[float], list[float]]:
@@ -988,4 +997,5 @@ __all__ = (
     "fatigue_spec_for",
     "felt_loads",
     "part_health_report",
+    "plane_damage",
 )

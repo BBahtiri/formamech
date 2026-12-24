@@ -172,6 +172,22 @@ describe("CandidatesResult", () => {
     expect(within(rows[4] as HTMLElement).getByText("not run")).toBeInTheDocument();
   });
 
+  it("shows how many load cycles each part takes when the brief asks for them", () => {
+    const { unmount } = wrap(<CandidatesResult doc={DOC} />);
+    expect(screen.queryByRole("columnheader", { name: "Load cycles" })).toBeNull();
+    unmount();
+    const load_cycles = { planned_cycles: 1e6, load_ratio: 0, bearable_mpa: 280, sn_curve: { ultimate_tensile_mpa: 470, source: "estimate" }, given: {} };
+    const lives = [{ cycles_until_crack: null, never_cracks: true }, { cycles_until_crack: 3.4e6, never_cracks: false }];
+    wrap(
+      <CandidatesResult
+        doc={{ ...DOC, requirement: { ...DOC.requirement, limit_mpa: 280, load_cycles }, candidates: DOC.candidates.map((c, i) => ({ ...c, ...lives[i] })) }}
+      />,
+    );
+    expect(screen.getByRole("columnheader", { name: "Load cycles" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "No limit found" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "3.4 million" })).toBeInTheDocument();
+  });
+
   it("says what the run found and what it cost", () => {
     wrap(<CandidatesResult doc={DOC} />);
     expect(screen.getByText("2 of 3")).toBeInTheDocument();
