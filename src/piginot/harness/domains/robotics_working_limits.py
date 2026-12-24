@@ -618,7 +618,8 @@ def register_working_limits_capability(reg: CapabilityRegistry) -> None:
                         "title": "What it does",
                         "description": (
                             "A move of the joints from one pose to another, or a walk. Default: a "
-                            "walk if the robot has two feet, else a move."
+                            "walk if the robot has two feet, else the last move. Choose one to "
+                            "set more."
                         ),
                     },
                     "target_joint_positions": {

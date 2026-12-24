@@ -39,6 +39,8 @@ import { PartLifeView } from "../components/PartLifeView";
 import { isPartLife, lookAtWorst } from "../lib/partLife";
 import { PartLifeUsedView } from "../components/PartLifeUsedView";
 import { countAgain, isPartLifeUsed } from "../lib/partLifeUsed";
+import { WorkingLimitsView } from "../components/WorkingLimitsView";
+import { isWorkingLimits, lookAtEdge } from "../lib/workingLimits";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { ContactCheckView, EffectiveMassView, PadDesignView } from "../components/ContactSafetyResults";
 import { isContactCheck, isEffectiveMass, isPadDesign } from "../lib/contactSafety";
@@ -252,6 +254,7 @@ function YourRobotSteps() {
   const [counted, setCounted] = useState<FormPatch | null>(null);
   const [tip, setTip] = useState<FormPatch | null>(null);
   const [walk, setWalk] = useState<FormPatch | null>(null);
+  const [drive, setDrive] = useState<FormPatch | null>(null);
   // Links from a result or another page name the group of steps they mean (#motor-heat).
   useEffect(() => scrollToGroup(hash.slice(1)), [hash, key]);
   return (
@@ -407,7 +410,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="control.robot_mpc_track"
-        patches={[holds]}
+        patches={[holds, drive]}
         title="10. Drive it with MPC behind the safety filter"
         intro={
           <>
@@ -795,6 +798,32 @@ function YourRobotSteps() {
         view={(r) =>
           isPartLifeUsed(r) ? (
             <PartLifeUsedView key={r.receipt_sha256} result={r} onCountAgain={(entry) => setCounted((last) => countAgain(entry, last))} />
+          ) : null
+        }
+      />
+      <CapabilityTool
+        capability="robotics.working_limits"
+        patches={[holds]}
+        title="27. Find how heavy and how fast it can work"
+        intro={
+          <>
+            The steps above check one move or one walk with one payload. This looks for the edge. For an arm it takes the
+            move you drove last, or the target you give, and finds the shortest time it can take with each payload: until a
+            joint is at its top speed or out of torque, a motor gets too hot when the move repeats for ever, the part you
+            mounted reaches its stress limit, or the payload slips in the grip you checked last. Three points of the edge
+            are then driven in a simulation. A humanoid walks in longer and longer steps until it falls or meets a limit.
+            What your project does not know yet, such as the motors&apos; heat values, is listed with the step that gives
+            it. Seconds for a move, a minute or so for a humanoid, and one FEM solve if a part is on the robot.
+          </>
+        }
+        initial={{}}
+        runLabel="Find the limits"
+        view={(r) =>
+          isWorkingLimits(r) ? (
+            <WorkingLimitsView
+              result={r}
+              onLookAt={() => (r.task === "walk" ? setWalk : setDrive)((last) => lookAtEdge(r, last))}
+            />
           ) : null
         }
       />

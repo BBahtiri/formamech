@@ -753,7 +753,11 @@ def move_limits(
     holds_back = next(
         (n for n, v in tops.items() if v is not None and v <= top + 1.0e-3), None
     )
-    payloads = [0.0] if top <= 0.0 else np.linspace(0.0, top, points).tolist()
+    steps = np.linspace(0.0, 1.0, points)
+    if holds_back is not None:
+        # The edge falls off just below the heaviest payload, so more of them are looked at there.
+        steps = np.sin(0.5 * math.pi * steps)
+    payloads = [0.0] if top <= 0.0 else (top * steps).tolist()
 
     c = 1000.0 * move.tool_speed()
     rows: list[dict[str, Any]] = []

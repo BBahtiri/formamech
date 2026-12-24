@@ -833,8 +833,8 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             "robot_file": ctx.relative_path(path),
             "start": dict(zip(names, run["joint_positions"][0], strict=True)),
             "target": dict(zip(names, args["target_joint_positions"], strict=True)),
-            "payload_link": doc["tool_link"],
-            "payload_offset_mm": [float(v) for v in offset or (0.0, 0.0, 0.0)],
+            "payload_link": tool,
+            "payload_offset_mm": None if offset is None else [float(v) for v in offset],
         }
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
