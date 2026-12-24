@@ -17,12 +17,12 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal, TypeVar
 
 from piginot._job_evidence import EVIDENCE_ENV, OUTPUT_ENV, OWNER_ENV
 from piginot.contracts.state_machine import (
@@ -139,6 +139,26 @@ def _state_from_exit_code(code: int) -> JobState:
     return "FAILED"
 
 
+_BUSY_ATTEMPTS: Final = 20
+T = TypeVar("T")
+
+
+def _when_free(action: Callable[[], T]) -> T:
+    """Do it, and wait a little when another process has the file.
+
+    On Windows a file cannot be opened at the moment in which it is replaced, nor be
+    replaced while it is open.
+    """
+    for attempt in range(_BUSY_ATTEMPTS):
+        try:
+            return action()
+        except PermissionError:
+            if attempt == _BUSY_ATTEMPTS - 1:
+                raise
+            time.sleep(0.01 * (attempt + 1))
+    raise AssertionError("unreachable")
+
+
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
@@ -152,7 +172,7 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
             handle.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_path, path)
+        _when_free(lambda: os.replace(tmp_path, path))
     except BaseException:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
@@ -385,7 +405,11 @@ class WorkbenchJobRunner:
         path = self._record_path(job_id)
         if not path.is_file():
             raise FileNotFoundError(f"unknown workbench job {job_id!r}")
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        return self._read(path)
+
+    @staticmethod
+    def _read(path: Path) -> JobRecord:
+        raw = json.loads(_when_free(lambda: path.read_text(encoding="utf-8")))
         return JobRecord.from_document(raw)
 
     def _evidence_dir(self, record: JobRecord) -> Path | None:
@@ -475,8 +499,7 @@ class WorkbenchJobRunner:
         records: list[JobRecord] = []
         for path in sorted(self.jobs_dir.glob("*.json")):
             try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
-                records.append(JobRecord.from_document(raw))
+                records.append(self._read(path))
             except (OSError, json.JSONDecodeError, KeyError, ValueError):
                 continue
         records.sort(key=lambda r: r.started_utc, reverse=True)

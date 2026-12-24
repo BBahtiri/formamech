@@ -102,3 +102,32 @@ def test_poll_reads_exit_published_during_pid_probe(tmp_path, monkeypatch):
 
     monkeypatch.setattr(job_runner, "_pid_alive", finish)
     assert runner.poll(record.job_id).state == "SUCCEEDED"
+
+
+def test_a_record_that_is_being_replaced_is_read_a_moment_later(tmp_path, monkeypatch):
+    """Windows refuses to open a file at the moment in which it is replaced."""
+    runner = WorkbenchJobRunner(tmp_path / "jobs", cwd=tmp_path)
+    job = JobRecord(
+        job_id="busy",
+        kind="compile",
+        command=(),
+        pid=None,
+        state="SUCCEEDED",
+        exit_code=0,
+        started_utc="2026-12-24T00:00:00Z",
+        finished_utc=None,
+        log_path=str(tmp_path / "busy.log"),
+        output_dir=str(tmp_path / "run"),
+    )
+    runner._save(job)
+    read, refused = Path.read_text, []
+
+    def busy_twice(path, *args, **kwargs):
+        if path.name == "busy.json" and len(refused) < 2:
+            refused.append(path)
+            raise PermissionError(13, "Permission denied")
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", busy_twice)
+    assert runner.load("busy") == job
+    assert len(refused) == 2
