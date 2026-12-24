@@ -83,6 +83,7 @@ FATIGUE_LIFE_PROPERTIES: Final[Mapping[str, Any]] = {
             "crack_normal",
             "crack_radius_mm",
             "intact_faces",
+            "intact_within_mm",
         )
     },
     "starting_crack_mm": {
@@ -469,7 +470,7 @@ def wear_out_the_part(
         None if curve is None else curve.ultimate_tensile_mpa,
         grows=growth is not None,
     )
-    intact = faces_to_keep(part, args)
+    intact, within = faces_to_keep(part, args)
     length = args.get("length_scale_lc_mm")
     max_nodes = nodes_to_start_within(
         ctx, part, int(args.get("max_nodes", 12_000)), grows=MESH_GROWS
@@ -488,6 +489,7 @@ def wear_out_the_part(
         crack=crack,
         starting_crack_mm=float(args.get("starting_crack_mm", 1.0)),
         intact_faces=intact,
+        intact_within_mm=within,
         length_scale_mm=None if length is None else float(length),
         max_nodes=max_nodes,
         stop_at=ctx.stop_at,
@@ -514,6 +516,7 @@ def wear_out_the_part(
         "load_ratio": float(args.get("load_ratio", 0.0)),
         "planned_cycles": planned,
         "intact_faces": intact,
+        "intact_within_mm": within,
         "with_crack": crack is not None,
         "starting_crack_mm": (
             None if crack is not None else float(args.get("starting_crack_mm", 1.0))
