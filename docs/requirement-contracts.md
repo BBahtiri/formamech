@@ -130,8 +130,11 @@ hint is then to ask for FEM evidence on that window).
   recovered stress is not in equilibrium with the loads, the interval is an estimate, not a bound, and a finer mesh
   does not change that; the window is then reported unproven, with the measured traction mismatch, and the next step
   is to ask for FEM evidence on that window instead.
-- **Peak stress depends on the mesh** where it sits on a clamp or loaded-face edge. A window on it is judged on the
-  value of this mesh.
+- **A window on the peak stress or the safety factor needs a peak that holds.** The part check follows it onto finer
+  meshes ([a peak stress that holds](design-brief-and-part-check.md#a-peak-stress-that-holds)). What it may still gain
+  there counts against the window. An inner corner without a radius is judged by the radius it needs for this window.
+  The window is unproven when that is more than the real part is assumed to have, and also when the peak was not
+  followed, as in reports of earlier versions.
 - **Stiffness is a linear-elastic secant value** for a large-deformation solve, and undefined when the loads cancel
   (the window is then unproven).
 - The first source of evidence is the 3D part check. Windows on dynamic stiffness and loss factor for the elastomer

@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { CandidateRow, CandidateVerdict, RankingDoc } from "../api/types";
 import { Button, Card, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
-import { CANDIDATE_VERDICT_LABEL, analyticPercent, isChecked, parameterText, yieldText } from "../lib/candidates";
+import { CANDIDATE_VERDICT_LABEL, analyticPercent, isChecked, parameterText, peakText, yieldText } from "../lib/candidates";
 import { refreshProjectViews } from "../lib/queries";
 import { formatNumber } from "../lib/run";
 import { downloadJson } from "./ReceiptVerify";
@@ -17,6 +17,8 @@ function verdictTone(c: CandidateRow): Tone {
       return c.verification_tier === "HYPERCIRCLE_CERTIFIED" ? "certified" : "ok";
     case "NEAR_MISS":
       return "fallback";
+    case "UNPROVEN":
+      return "unverified";
     case "FAIL":
     case "REFUSED":
       return "refused";
@@ -136,7 +138,16 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                       <td>
                         <StatusBadge tone={verdictTone(c)}>{CANDIDATE_VERDICT_LABEL[c.verdict]}</StatusBadge>
                       </td>
-                      <td className="mono">{num(c.safety_factor)}</td>
+                      <td>
+                        <div className="stack" style={{ gap: 0 }}>
+                          <span className="mono">{num(c.safety_factor)}</span>
+                          {isChecked(c) ? (
+                            <span className="muted" style={{ fontSize: "0.85em" }}>
+                              {peakText(c.peak_status)}
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
                       <td className="mono">{num(c.held_out_min_sf)}</td>
                       <td className="mono">{num(c.mass_g)}</td>
                       <td className="mono">{num(c.sf_per_cm3)}</td>
@@ -179,7 +190,9 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                             {c.hotspot_face ? (
                               <span className="muted">
                                 Stress peaks on <span className="mono">{c.hotspot_face}</span>
-                                {c.hotspot_on_support ? ", a clamped or loaded face, so the number depends on the mesh" : ""}.
+                                {c.hotspot_on_support && (c.peak_status ?? "NOT_CHECKED") === "NOT_CHECKED"
+                                  ? ", a clamped or loaded face, so the number depends on the mesh"
+                                  : ""}.
                               </span>
                             ) : null}
                             {isChecked(c) ? (

@@ -7,11 +7,13 @@ import { Bar, Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge, typ
 import { traceHref } from "../lib/lineage";
 import { formatNumber } from "../lib/run";
 import { PartFields } from "./PartFields";
+import { PeakStress, SharpCorners } from "./PeakStress";
 import { downloadJson } from "./ReceiptVerify";
 
 export const VERDICT_LABEL: Record<PartVerdict, string> = {
   PASS: "passes",
   NEAR_MISS: "near miss",
+  UNPROVEN: "unproven",
   FAIL: "fails",
   REFUSED: "refused",
 };
@@ -20,6 +22,7 @@ export const VERDICT_LABEL: Record<PartVerdict, string> = {
 export function verdictTone(verdict: PartVerdict, tier: string): Tone {
   if (verdict === "PASS") return tier === "HYPERCIRCLE_CERTIFIED" ? "certified" : "ok";
   if (verdict === "NEAR_MISS") return "fallback";
+  if (verdict === "UNPROVEN") return "unverified";
   return "refused";
 }
 
@@ -250,6 +253,9 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
             ) : null}
           </div>
         ) : null}
+
+        <PeakStress doc={doc.peak_stress} limit={limit} />
+        <SharpCorners corners={doc.sharp_corners} assumed={req.corner_radius_mm} />
 
         <div className="stack" style={{ gap: 6 }}>
           <h4 style={{ margin: 0 }}>Checks that ran</h4>

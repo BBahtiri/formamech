@@ -339,6 +339,8 @@ class Workbench3DWorkspace:
             "schema": VIEWER_3D_PREVIEW_SCHEMA,
             "geometry_id": mesh.mesh_id,
             "step_file": target_step.name,
+            # A check meshes the part again from the file, with smaller elements in places.
+            "mesh_size_mm": float(mesh_size_mm),
             "cell_type": mesh.cell_type.value,
             "node_count": len(mesh.nodes),
             "cell_count": len(mesh.cells),
@@ -489,6 +491,17 @@ class Workbench3DWorkspace:
         )
         return self.import_step_path(
             step_path, mesh_size_mm=mesh_size_mm, element_type=element_type
+        )
+
+    def step_file(self) -> Path | None:
+        """The CAD file the mesh was made from, if it came from one."""
+        name = (self.load_preview() or {}).get("step_file")
+        # Only the name: a part built here states where it came from instead of a file.
+        path = self.geometry_dir / Path(str(name or "")).name
+        return (
+            path
+            if path.suffix.lower() in {".step", ".stp"} and path.is_file()
+            else None
         )
 
     def load_preview(self) -> dict[str, Any] | None:
