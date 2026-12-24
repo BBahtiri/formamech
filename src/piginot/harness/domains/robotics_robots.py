@@ -827,6 +827,15 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 (0.0, 0.0, 0.0) if offset is None else offset,
             ),
         )
+        # robotics.working_limits looks for the fastest this move can go.
+        names = [j.name for j in model.moving_joints]
+        ctx.state_kv["last_arm_move"] = {
+            "robot_file": ctx.relative_path(path),
+            "start": dict(zip(names, run["joint_positions"][0], strict=True)),
+            "target": dict(zip(names, args["target_joint_positions"], strict=True)),
+            "payload_link": doc["tool_link"],
+            "payload_offset_mm": [float(v) for v in offset or (0.0, 0.0, 0.0)],
+        }
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
@@ -1062,6 +1071,18 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             joint_values=to_display(model, q),
             fingertip=own,
         )
+        # robotics.working_limits swings this grasp around.
+        ctx.state_kv["last_grasp"] = {
+            "robot_file": ctx.relative_path(path),
+            "joints": dict(
+                zip([j.name for j in model.moving_joints], q.tolist(), strict=True)
+            ),
+            "object_center_mm": doc["object"]["center_mm"],
+            "contacts": [
+                {k: c[k] for k in ("link", "point_mm")} for c in doc["contacts"]
+            ],
+            **{k: doc[k] for k in ("grasp_force_n", "friction_mu", "safety_factor")},
+        }
         if tactile:
             ctx.consume_fem_solves(int(doc["tactile"]["fem_solves"]))
             doc.pop("receipt_sha256", None)

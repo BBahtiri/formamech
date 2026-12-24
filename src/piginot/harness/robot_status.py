@@ -213,6 +213,28 @@ def _life_used(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     return life["state"] == "fine", text
 
 
+def _limits(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    """The heaviest payload, and the edge with about half of it."""
+    walk = r["task"] == "walk"
+    edges = [
+        row
+        for row in r["limits"]
+        if row["speed_mm_s" if walk else "move_time_s"] is not None
+    ]
+    if not edges:
+        return False, f"cannot do it: {r['limits'][0]['stopped_by']['text']}"
+    middle = edges[len(edges) // 2]
+    text = f"up to {_num(r['heaviest']['payload_kg'])} kg"
+    if walk:
+        text += f", {_num(middle['speed_mm_s'], 0)} mm/s with "
+    else:
+        text += f", {_num(middle['move_time_s'], 2)} s a move with "
+    text += f"{_num(middle['payload_kg'])} kg"
+    if middle["stopped_by"] is not None:
+        text += f", then {middle['stopped_by']['text']}"
+    return None, text
+
+
 def _heat(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     if r["verdict"] == "PASS":
         return True, "no motor reaches its limit"
@@ -377,6 +399,13 @@ FLOW: Final[tuple[FlowStep, ...]] = (
         "Motor heat",
         "How long can it repeat the run before a motor overheats?",
         _heat,
+    ),
+    FlowStep(
+        "robotics.working_limits",
+        "Payload and speed limits",
+        "How heavy and how fast can it work, and what stops it?",
+        _limits,
+        optional=True,
     ),
     FlowStep(
         "robotics.contact_pressure_check",

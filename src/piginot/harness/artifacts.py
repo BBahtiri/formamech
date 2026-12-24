@@ -1006,6 +1006,26 @@ ROBOT_ARTIFACT_IO: Final[
         ),
         produces(),
     ),
+    "robotics.working_limits": (
+        needs(
+            _ROBOT,
+            ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles")),
+            *(
+                ArtifactNeed(k, if_present=True)
+                for k in (K.JOINT_DRIVES, K.MOTOR_VALUES)
+            ),
+            *(
+                ArtifactNeed(
+                    k,
+                    when=lambda a: a.get("check_part", True) is not False,
+                    if_present=True,
+                    find=_mounted_part(k),
+                )
+                for k in (K.PART_MESH, K.DESIGN_BRIEF)
+            ),
+        ),
+        produces(),
+    ),
     "robotics.part_life_used": (
         needs(
             ArtifactNeed(K.ROBOT_RUN, path_arg="log_path", when=_adds_a_log),
