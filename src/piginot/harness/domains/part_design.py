@@ -688,7 +688,7 @@ def _register(reg: CapabilityRegistry) -> None:
                 "additionalProperties": False,
             },
             cost_class=CostClass.ZERO_SOLVE,
-            tags=("design", "cad", "3d", "corner", "radius", "fillet", "step"),
+            tags=("design", "cad", "3d", "corner", "radius", "round", "step"),
             epistemic_scope=(
                 "Changes the shape and solves nothing. The radius is an estimate until "
                 "certify.check_part_3d has solved the part with it."
