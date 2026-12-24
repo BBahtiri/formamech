@@ -128,6 +128,40 @@ def test_stress_values_go_to_the_material_unless_called_a_pressure() -> None:
     assert doc["proposed_brief"]["material"]["allowable_von_mises_mpa"] == 355.0
 
 
+@pytest.mark.parametrize(
+    ("words", "planned", "ratio"),
+    [
+        ("has to take 1 million load cycles", 1.0e6, None),
+        ("2e6 cycles", 2.0e6, None),
+        ("10^7 stress cycles, fully reversed", 1.0e7, -1.0),
+        ("500,000 repetitions at a load ratio of 0.1", 5.0e5, 0.1),
+        ("1.5 million cycles, R = -0.5", 1.5e6, -0.5),
+        ("2 million cycles, with an inner radius R = 0.5 mm", 2.0e6, None),
+        ("300k load cycles back and forth", 3.0e5, -1.0),
+    ],
+)
+def test_how_often_the_load_comes_is_read(
+    words: str, planned: float, ratio: float | None
+) -> None:
+    text = f"S355, left end fixed, 2 kN down at the right end, {words}."
+    doc = read_statement(text, BAR)
+    cycles = doc["proposed_brief"]["load_cycles"]
+    assert cycles["planned_cycles"] == pytest.approx(planned)
+    assert cycles.get("load_ratio") == ratio
+    # Nothing said about the way back is an assumption, not a fact.
+    assert ("between zero" in " ".join(doc["assumptions"])) == (ratio is None)
+    for f in doc["findings"]:
+        assert text[slice(*f["span"])] == f["text"]
+    # The load itself is read as before.
+    loads = [f for f in doc["proposed_brief"]["faces"] if f["role"] == "loaded"]
+    assert [f["force_n"] for f in loads] == [[0.0, 0.0, -2000.0]]
+
+
+def test_a_load_that_comes_once_states_no_cycles() -> None:
+    doc = read_statement("S355, left end fixed, 3 times 500 N down at the right.", BAR)
+    assert "load_cycles" not in doc["proposed_brief"]
+
+
 def test_explicit_material_numbers() -> None:
     doc = read_statement(
         "Left end clamped, right end 500 N downward, E = 200 GPa, nu 0.29, yield 250 MPa, safety factor 1.8.",

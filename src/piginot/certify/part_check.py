@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 import numpy as np
 from numpy.typing import NDArray
 
+from piginot.certify.load_cycles import LoadCycles, after_cycles, in_cycles
 from piginot.certify.sharp_corners import (
     SMALLEST_REAL_RADIUS_MM,
     corner_exponent,
@@ -86,6 +87,20 @@ SCOPE_STATEMENT: Final = (
     "it has none, and the radius given for it is an estimate. It is not an experimental validation, "
     "not a regulatory certificate and not a fatigue or buckling assessment."
 )
+#: What takes the place of the last sentence when the brief says how often the load comes.
+_SCOPE_OF_CYCLES: Final = (
+    "It is not an experimental validation, not a regulatory certificate and not a "
+    "buckling assessment. Load cycles are counted until a crack starts, by the S-N curve "
+    "of smooth test bars at the peak stress. Tests of the same part differ by a factor of two "
+    "and more, and a rough, welded or corroded surface lasts much less."
+)
+
+
+def _scope_of(requirement: PartRequirement) -> str:
+    if requirement.cycles is None:
+        return SCOPE_STATEMENT
+    kept = SCOPE_STATEMENT[: SCOPE_STATEMENT.index("It is not an experimental")]
+    return kept + _SCOPE_OF_CYCLES
 
 
 def _sha256_doc(doc: object) -> str:
@@ -187,6 +202,8 @@ class PartRequirement:
     near_miss_floor: float = 0.85
     #: Smallest radius that the real part has in inner corners the model draws sharp.
     corner_radius_mm: float = SMALLEST_REAL_RADIUS_MM
+    #: How often the load comes, when it comes again and again.
+    cycles: LoadCycles | None = None
 
     def __post_init__(self) -> None:
         for label, value in (
@@ -210,7 +227,19 @@ class PartRequirement:
             if not math.isfinite(float(value)) or not (0.0 < float(value) <= 1.0):
                 raise ValueError(f"{label} must be in (0, 1]")
 
+    @property
+    def limit_mpa(self) -> float:
+        """The peak stress at which the safety factor is 1: once, and for all load cycles."""
+        once = float(self.allowable_von_mises_mpa)
+        return once if self.cycles is None else min(once, self.cycles.bearable_mpa)
+
     def document(self) -> dict[str, Any]:
+        # Only a load that comes again adds the last two, so other receipts stay as they are.
+        again = (
+            {}
+            if self.cycles is None
+            else {"limit_mpa": self.limit_mpa, "load_cycles": self.cycles.document()}
+        )
         return {
             "allowable_von_mises_mpa": float(self.allowable_von_mises_mpa),
             "safety_factor_target": float(self.safety_factor_target),
@@ -219,6 +248,7 @@ class PartRequirement:
             "held_out_margin": float(self.held_out_margin),
             "near_miss_floor": float(self.near_miss_floor),
             "corner_radius_mm": float(self.corner_radius_mm),
+            **again,
         }
 
 
@@ -243,6 +273,8 @@ class ScenarioOutcome:
     newton_iterations: int
     #: Where the solver started, when it had been taught the part.
     start: Mapping[str, Any] | None = None
+    #: Load cycles until a crack starts at the peak stress, when the load comes again.
+    cycles_until_crack: float | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -266,6 +298,14 @@ class ScenarioOutcome:
             "result_hash": self.result_hash,
             "newton_iterations": int(self.newton_iterations),
             **({"start": dict(self.start)} if self.start is not None else {}),
+            **(
+                {
+                    "cycles_until_crack": _finite(self.cycles_until_crack),
+                    "never_cracks": math.isinf(self.cycles_until_crack),
+                }
+                if self.cycles_until_crack is not None
+                else {}
+            ),
         }
 
 
@@ -537,7 +577,7 @@ def corner_needs(
                     angle_deg=one.angle_deg,
                     stress_mpa=one.stress_mpa,
                     element_size_mm=one.element_size_mm,
-                    allowed_mpa=requirement.allowable_von_mises_mpa / (margin * target),
+                    allowed_mpa=requirement.limit_mpa / (margin * target),
                 ),
             )
             # Its highest stress may lie at another place, with elements of another size.
@@ -674,11 +714,9 @@ def _outcome(
         used = max(nodal, gauss) if math.isfinite(nodal) else gauss
     else:
         used = nodal
-    sf = (
-        float(requirement.allowable_von_mises_mpa) / max(used, 1.0e-12)
-        if res.converged and math.isfinite(used)
-        else 0.0
-    )
+    known = res.converged and math.isfinite(used)
+    sf = requirement.limit_mpa / max(used, 1.0e-12) if known else 0.0
+    cycles = requirement.cycles
     axis_t = (
         None
         if shift_axis is None
@@ -701,7 +739,28 @@ def _outcome(
         result_hash=res.result_hash,
         newton_iterations=int(res.total_newton_iterations),
         start=res.start,
+        cycles_until_crack=(
+            None if cycles is None or not known else cycles.until_a_crack(used)
+        ),
     )
+
+
+def _cycles_text(requirement: PartRequirement, nominal: ScenarioOutcome) -> str | None:
+    """What the load cycles do to the limit, and how many the part takes."""
+    cycles, count = requirement.cycles, nominal.cycles_until_crack
+    if cycles is None or count is None:
+        return None
+    wanted = in_cycles(cycles.planned)
+    once = requirement.allowable_von_mises_mpa
+    limit = (
+        f"the limit is the {requirement.limit_mpa:.3g} MPa that the material takes for "
+        f"{wanted} load cycles, where it takes {once:.3g} MPa once"
+        if requirement.limit_mpa < once
+        else f"{wanted} load cycles do not lower the limit of {once:.3g} MPa"
+    )
+    if math.isinf(count):
+        return f"{limit}; at the peak stress no crack starts at all"
+    return f"{limit}; at the peak stress a crack starts {after_cycles(count)}"
 
 
 def _clamp_error_mm(
@@ -811,6 +870,7 @@ def run_part_check(
     charge: Callable[[int], None] | None = None,
     backend: Solver3D | None = None,
     peak_check: PeakCheckMode = "auto",
+    energy_bound: bool = True,
     finer: FinerMesh | None = None,
     max_nodes: int = 50_000,
     deadline: float | None = None,
@@ -821,6 +881,9 @@ def run_part_check(
     ``charge(n)`` is called before ``n`` further exact solves are spent. For the
     nominal and held-out solves a refusal from it stops the check. For the finer meshes
     and the optional sensitivities it only ends or skips them, and the report says so.
+
+    ``energy_bound``: whether to certify the energy of the nominal solve (Tier 1.25), which
+    takes longer than the solves on a large mesh. Without it the claim is that of a solve.
 
     ``peak_check``: ``auto`` follows the peak stress onto finer meshes, ``never`` keeps to
     the mesh of the part. ``finer``, ``max_nodes``, ``deadline`` and ``clock`` are
@@ -932,20 +995,23 @@ def run_part_check(
 
     if nominal is not None and not refused_reasons:
         # ---- Tier 1.25 on the nominal field ---------------------------------
-        cre = certify_3d_elasticity_cre(
-            mesh,
-            nominal.nodal_displacement,
-            youngs_modulus_mpa=float(youngs_modulus_mpa),
-            poisson_ratio=float(poisson_ratio),
-            traction_bcs=traction_bcs,
-            dirichlet_bcs=dirichlet_bcs,
-            qoi_name="total_strain_energy",
-            qoi_unit="mJ",
-        )
-        cre_passed = bool(cre.bound.passed_tolerance)
-        cre_doc = cre.bound.document()
-        cre_evidence = cre.to_cre_evidence()
-        cre_admissibility = cre.static_admissibility.document()
+        cre = None
+        if energy_bound:
+            cre = certify_3d_elasticity_cre(
+                mesh,
+                nominal.nodal_displacement,
+                youngs_modulus_mpa=float(youngs_modulus_mpa),
+                poisson_ratio=float(poisson_ratio),
+                traction_bcs=traction_bcs,
+                dirichlet_bcs=dirichlet_bcs,
+                qoi_name="total_strain_energy",
+                qoi_unit="mJ",
+            )
+            cre_passed = bool(cre.bound.passed_tolerance)
+            cre_doc = cre.bound.document()
+            cre_evidence = cre.to_cre_evidence()
+            cre_admissibility = cre.static_admissibility.document()
+            cre_dual = cre.dual_stress_document()
 
         # ---- the peak stress on finer meshes ---------------------------------
         def solve_on(other: CanonicalMesh3D, start: FloatArray) -> FemResult3D:
@@ -1020,8 +1086,9 @@ def run_part_check(
             "on_loaded_face": hot_tag in loaded_tags,
         }
         warnings.extend(_peak_warnings(peak, hotspot))
-        cre_dual = cre.dual_stress_document()
-        if not cre_passed and cre.dual_stress_method == "recovered":
+        if cre is None:
+            pass
+        elif not cre_passed and cre.dual_stress_method == "recovered":
             why = cre.dual_stress_note or "no balanced stress was built"
             warnings.append(
                 "The Tier 1.25 energy interval is an estimate, not a bound: a stress "
@@ -1068,7 +1135,7 @@ def run_part_check(
                 traction_bcs=over,
                 load_steps=load_steps,
                 e_mpa=float(youngs_modulus_mpa),
-                initial=solution.nodal_displacement,
+                initial=requirement.overload_factor * solution.nodal_displacement,
             )
             solves += 1
             counted_o = peak_under(res_o, "with the load turned up")
@@ -1132,6 +1199,8 @@ def run_part_check(
     )
     if refused_reasons:
         reasons = tuple(refused_reasons)
+    elif nom_out is not None and (said := _cycles_text(requirement, nom_out)):
+        reasons = (*reasons, said)
 
     # ---- sensitivities: only when asked for, or when the part does not pass ---
     want_sens = sensitivities == "always" or (
@@ -1193,6 +1262,7 @@ def run_part_check(
     consequence = (
         DecisionConsequence.HIGH if risk_tier == "HIGH" else DecisionConsequence.MEDIUM
     )
+    scope = _scope_of(requirement)
     passport_doc: dict[str, Any] | None = None
     passport_sha = ""
     if nominal is not None and cre_evidence is not None:
@@ -1203,7 +1273,7 @@ def run_part_check(
             context_of_use=ContextOfUseSpec(
                 intended_use="Check one 3D part against a stated brief.",
                 question_of_interest=(
-                    f"Does peak von Mises stay <= {requirement.allowable_von_mises_mpa:g} MPa "
+                    f"Does peak von Mises stay <= {requirement.limit_mpa:g} MPa "
                     f"with safety factor >= {requirement.safety_factor_target:g}, "
                     "including the held-out loads?"
                 ),
@@ -1217,7 +1287,7 @@ def run_part_check(
             numerical_claim_level="NOT_VERIFIED",
             verification_tier=tier,
             experimental_validation_tier=ExperimentalValidationTier.UNVALIDATED,
-            limitations=(SCOPE_STATEMENT, *reasons),
+            limitations=(scope, *reasons),
             provenance_digests={
                 "mesh_id": mesh.mesh_id,
                 "fem_result_hash": nominal.result_hash,
@@ -1273,7 +1343,7 @@ def run_part_check(
         "claim": {
             "verification_tier": tier.value if hasattr(tier, "value") else str(tier),
             "experimental_validation_tier": "UNVALIDATED",
-            "scope": SCOPE_STATEMENT,
+            "scope": scope,
         },
         "provenance": {str(k): str(v) for k, v in (provenance or {}).items()},
         "fem_solves_executed": solves,

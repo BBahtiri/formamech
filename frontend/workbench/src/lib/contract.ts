@@ -1,4 +1,5 @@
 import type { Tone } from "../kit";
+import { cyclesText } from "./loadCycles";
 
 /** One quantity a requirement contract can hold, as `cad.set_requirement_contract_3d` describes it. */
 export interface QoiSpec {
@@ -45,9 +46,10 @@ export interface ContractRequirementResult {
   evidence: Evidence;
   evidence_label: string;
   note: string;
+  /** Null in a load cycle window that was judged: no limit was found. */
   value: number | null;
   interval: [number, number] | null;
-  scenarios: { name: string; value: number; inside: boolean }[];
+  scenarios: { name: string; value: number | null; inside: boolean }[];
   status: RequirementStatus;
   reason: string;
   next_step: string;
@@ -69,6 +71,8 @@ export interface ContractEvaluation {
     verification_tier: string | null;
     brief_sha256: string | null;
     geometry_id: string | null;
+    /** Solved life and breaking load, only when a window asks for them. */
+    result_receipts?: Record<string, string>;
   };
   claim: { numerical_only: boolean; experimental_validation_tier: string; scope: string };
   evaluation_sha256: string;
@@ -214,7 +218,7 @@ export function windowDomain(r: Pick<ContractRequirementResult, "min" | "max" | 
   if (r.min !== null) xs.push(r.min);
   if (r.max !== null) xs.push(r.max);
   if (r.interval) xs.push(...r.interval);
-  for (const s of r.scenarios) xs.push(s.value);
+  for (const s of r.scenarios) if (s.value !== null) xs.push(s.value);
   if (r.value !== null) xs.push(r.value);
   let lo = Math.min(...xs);
   let hi = Math.max(...xs);
@@ -225,6 +229,15 @@ export function windowDomain(r: Pick<ContractRequirementResult, "min" | "max" | 
   }
   const pad = (hi - lo) * 0.15;
   return [r.min === null && r.max !== null && lo === 0 ? 0 : lo - pad, hi + pad];
+}
+
+/** The unit in which a contract counts how often the load comes. */
+export const LOAD_CYCLES = "load cycles";
+
+/** A value of a window. Without a value there is no limit, which only load cycles have. */
+export function valueText(v: number | null, unit: string): string {
+  if (unit === LOAD_CYCLES) return v === null ? "No limit found" : `${cyclesText(v, 3)} ${unit}`;
+  return v === null ? "no value" : `${formatValue(v)}${unit ? ` ${unit}` : ""}`;
 }
 
 export function formatValue(v: number): string {

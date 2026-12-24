@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from piginot.certify.material_presets import MATERIAL_PRESETS
+from piginot.certify.load_cycles import MOST_COUNTED
+from piginot.certify.material_presets import FATIGUE_PRESETS, MATERIAL_PRESETS
 from piginot.certify.sharp_corners import SMALLEST_REAL_RADIUS_MM
 from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
@@ -23,8 +24,10 @@ from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
+    from piginot.certify.part_check import PartRequirement
     from piginot.certify.peak_stress_3d import FinerMesh
     from piginot.geometry.mesh3d import CanonicalMesh3D
+    from piginot.ui.workbench_3d.brief_3d import DesignBrief3D
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
 _FACE_ITEM: dict[str, Any] = {
@@ -87,6 +90,57 @@ CORNER_RADIUS: dict[str, Any] = {
 }
 
 
+LOAD_CYCLES: dict[str, Any] = {
+    "type": "object",
+    "description": (
+        "How often the load comes, when it comes again and again. Leave it out for a load "
+        "that comes a few times. The preset metals bring an estimate of their S-N curve; "
+        "any other material needs its numbers."
+    ),
+    # The Workbench offers the typical curve for these.
+    "x-presets-with-curve": sorted(FATIGUE_PRESETS),
+    "required": ["planned_cycles"],
+    "properties": {
+        "planned_cycles": {
+            "type": "number",
+            "title": "Load cycles that it has to take",
+            "minimum": 1.0,
+            "maximum": MOST_COUNTED,
+        },
+        "load_ratio": {
+            "type": "number",
+            "title": "Lowest load of a cycle, over the highest",
+            "minimum": -1.0,
+            "exclusiveMaximum": 1.0,
+            "default": 0.0,
+            "description": "0: the load goes away and comes back. -1: it turns around.",
+        },
+        "alloy_family": {
+            "type": "string",
+            "enum": ["aluminium", "steel", "titanium"],
+            "description": "With ultimate_tensile_mpa, for an estimate of the S-N curve.",
+        },
+        "ultimate_tensile_mpa": {"type": "number", "exclusiveMinimum": 0.0},
+        "fatigue_strength_coeff_mpa": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "description": "Stress amplitude = coefficient (2 N)^exponent, turned around.",
+        },
+        "fatigue_strength_exp": {
+            "type": "number",
+            "exclusiveMinimum": -1.0,
+            "exclusiveMaximum": 0.0,
+        },
+        "endurance_limit_mpa": {
+            "type": "number",
+            "minimum": 0.0,
+            "description": "Stress amplitude below which no crack starts. Default: none.",
+        },
+    },
+    "additionalProperties": False,
+}
+
+
 def _workspace(ctx: HarnessContext, args: Mapping[str, Any]) -> Any:
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
@@ -112,6 +166,17 @@ def finer_mesh_of(
     return finer_from_step(
         step, mesh, mesh_size_mm=None if size is None else float(size)
     )
+
+
+def requirement_in(
+    ctx: HarnessContext, args: Mapping[str, Any], brief: DesignBrief3D
+) -> PartRequirement:
+    """What the brief asks of the part, unless the call says otherwise."""
+    wanted = brief.requirement(args)
+    for name in ("safety_factor_target", "allowable_von_mises_mpa"):
+        if name not in args:
+            ctx.record_resolved_argument(name, getattr(wanted, name))
+    return wanted
 
 
 def _register(reg: CapabilityRegistry) -> None:
@@ -167,6 +232,7 @@ def _register(reg: CapabilityRegistry) -> None:
             FaceRole,
             MaterialBrief,
             apply_design_brief,
+            cycles_from,
         )
 
         ws = _workspace(ctx, args)
@@ -182,11 +248,13 @@ def _register(reg: CapabilityRegistry) -> None:
             raise BriefError("faces must list at least one clamped and one loaded face")
         if not isinstance(raw_material, Mapping):
             raise BriefError("material is required (a preset name or the numbers)")
+        material = MaterialBrief.from_document(raw_material)
         brief = DesignBrief3D(
             geometry_id=str(preview["geometry_id"]),
             faces=tuple(FaceRole.from_document(f) for f in raw_faces),
-            material=MaterialBrief.from_document(raw_material),
+            material=material,
             safety_factor_target=float(args.get("safety_factor_target", 1.5)),
+            load_cycles=cycles_from(args.get("load_cycles"), material),
         )
         doc = apply_design_brief(ws, brief)
         ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
@@ -218,7 +286,10 @@ def _register(reg: CapabilityRegistry) -> None:
                 "assignments from it. Clamped faces are held fixed. A loaded face carries "
                 "either a force in N spread evenly over it or a pressure in MPa pushing "
                 "into it. Every other face is free. The material is a preset (for example "
-                "'steel-s355') or explicit numbers, with the allowable von Mises stress."
+                "'steel-s355') or explicit numbers, with the allowable von Mises stress. "
+                "When the load comes again and again, load_cycles says how often. Every "
+                "check, ranking and design step then holds the peak stress below what the "
+                "S-N curve of the material allows for that many cycles."
             ),
             input_schema={
                 "type": "object",
@@ -233,11 +304,12 @@ def _register(reg: CapabilityRegistry) -> None:
                         "maximum": 20.0,
                         "default": 1.5,
                     },
+                    "load_cycles": LOAD_CYCLES,
                 },
                 "additionalProperties": False,
             },
             cost_class=CostClass.ZERO_SOLVE,
-            tags=("cad", "3d", "brief", "loads", "supports"),
+            tags=("cad", "3d", "brief", "loads", "supports", "fatigue", "cycles"),
             epistemic_scope=(
                 "A statement of the problem, not a result. Nothing is solved or claimed "
                 "until a check or analysis runs against it."
@@ -247,7 +319,7 @@ def _register(reg: CapabilityRegistry) -> None:
     )
 
     def _check_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-        from piginot.certify.part_check import PartRequirement, run_part_check
+        from piginot.certify.part_check import run_part_check
         from piginot.contracts import canonical_json_bytes
         from piginot.ui.workbench_3d.brief_3d import (
             BriefError,
@@ -276,24 +348,8 @@ def _register(reg: CapabilityRegistry) -> None:
             )
         dirichlet_bcs, traction_bcs = ws.boundary_conditions()
 
-        target = float(args.get("safety_factor_target", brief.safety_factor_target))
-        allowable = float(
-            args.get("allowable_von_mises_mpa", brief.material.allowable_von_mises_mpa)
-        )
-        if "safety_factor_target" not in args:
-            ctx.record_resolved_argument("safety_factor_target", target)
-        if "allowable_von_mises_mpa" not in args:
-            ctx.record_resolved_argument("allowable_von_mises_mpa", allowable)
+        requirement = requirement_in(ctx, args, brief)
         ctx.record_resolved_argument("brief_sha256", str(brief_doc["brief_sha256"]))
-        requirement = PartRequirement(
-            allowable_von_mises_mpa=allowable,
-            safety_factor_target=target,
-            overload_factor=float(args.get("overload_factor", 1.10)),
-            direction_shift_deg=float(args.get("direction_shift_deg", 10.0)),
-            corner_radius_mm=float(
-                args.get("corner_radius_mm", SMALLEST_REAL_RADIUS_MM)
-            ),
-        )
 
         ctx.check_dofs(len(mesh.nodes) * 3)
         ctx.check_mesh_3d(mesh)

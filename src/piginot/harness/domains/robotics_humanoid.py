@@ -787,13 +787,16 @@ def part_health_model(
             "by its motion, and by a payload the walk carries on the part."
         )
     material = brief.material
+    stated = {k: opts[k] for k in _FATIGUE_KEYS if k in opts}
     spec = PartHealthSpec(
         allowable_von_mises_mpa=float(
             opts.get("allowable_von_mises_mpa", material.allowable_von_mises_mpa)
         ),
         safety_factor=float(opts.get("safety_factor", brief.safety_factor_target)),
-        fatigue=fatigue_spec_for(
-            material.name, {k: opts[k] for k in _FATIGUE_KEYS if k in opts}
+        fatigue=(
+            fatigue_spec_for(material.name, stated)
+            if stated or brief.load_cycles is None
+            else brief.load_cycles.curve
         ),
         service_steps=float(opts.get("service_steps", 1.0e7)),
         max_damage=float(opts.get("max_damage", 0.5)),
