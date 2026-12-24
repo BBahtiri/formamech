@@ -31,6 +31,11 @@ All notable changes to this project are recorded here. The format follows
 
 - **A ranking takes about a third of the time.** Only the parts that lead get the certificate of their energy, together with the peak stress on finer meshes. The safety factors are the same as before.
 
+### Fixed (the fracture study)
+
+- **Study 4 no longer claims a speed-up that does not hold.** It said that an operator's first guess makes a 3D fracture solve 1.33 times faster with the same end state. With the present solver the guess saves nothing on one mesh and 59 % of the solves on another, and once the crack has run through, the two starts end in different cracks. The page now says so, with new numbers and a new figure ([Study 4](docs/open-source-3d-studies.md#study-4-3d-phase-field-fracture-with-a-predicted-start-carpiuc)).
+- **The study's script runs to the end again.** It allowed fewer passes for each load step than the step in which the crack runs through can need. It also reports up to which step both starts give the same crack.
+
 ### Added (a peak stress that holds)
 
 - **The part check follows the peak stress onto finer meshes until it holds.** `certify.check_part_3d` meshes your CAD file again with smaller elements where the stress is high, and takes the safety factor from the finest mesh ([A peak stress that holds](docs/design-brief-and-part-check.md#a-peak-stress-that-holds)). A plate with a hole settles at 34.1 MPa, where its 5 mm mesh shows 31.3 MPa and the handbook has 34.6 MPa.
