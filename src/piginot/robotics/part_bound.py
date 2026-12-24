@@ -129,7 +129,7 @@ def pick_nodes(
     return kept, share
 
 
-def _any_motion(seed: int) -> FloatArray:
+def any_motion(seed: int) -> FloatArray:
     """Loads on a part that is thrown about in any pose, from hardly to 3 g."""
     from piginot.fem.inertial_loads_3d import load_coefficients
 
@@ -315,7 +315,7 @@ def build_part_bound(
     if not 0.0 <= margin_share < 0.9:
         raise ValueError("the part's margin must be in [0, 0.9)")
     every = scaled_deviator(part.basis.stress[:, part.evaluated])
-    kept, share = pick_nodes(every, _any_motion)
+    kept, share = pick_nodes(every, any_motion)
     limit = part.spec.stress_limit_mpa
     return PartBound(
         link=link,
@@ -404,6 +404,7 @@ __all__ = (
     "PartNow",
     "PartRows",
     "build_part_bound",
+    "any_motion",
     "pick_nodes",
     "scaled_deviator",
 )

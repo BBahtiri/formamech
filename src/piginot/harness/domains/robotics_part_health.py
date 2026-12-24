@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, Literal
 
 from piginot.harness.session import HarnessContext
 
-_SHARED_SETTINGS: dict[str, Any] = {
+SHARED_SETTINGS: dict[str, Any] = {
     "max_damage": {
         "type": "number",
         "exclusiveMinimum": 0.0,
@@ -64,6 +64,16 @@ _SHARED_SETTINGS: dict[str, Any] = {
         "type": "number",
         "minimum": 0.0,
         "title": "Endurance limit (MPa; default: none)",
+    },
+    "surface_roughness_rz_um": {
+        "type": "number",
+        "exclusiveMinimum": 0.0,
+        "maximum": 1000.0,
+        "title": "Surface roughness Rz (µm; default: polished)",
+        "description": (
+            "A rough surface cracks earlier: about 25 for a machined part, 100 and more for a "
+            "sand-cast or printed one. Known for steel and aluminium alloys."
+        ),
     },
     "workspace_dir": {
         "type": "string",
@@ -190,7 +200,7 @@ def part_health_settings_arg(counted: Counted) -> dict[str, Any]:
             "Limits and fatigue data for the part check when part_health is on; leave a field out "
             "for the design brief's value or the default."
         ),
-        "properties": {**own, **_SHARED_SETTINGS},
+        "properties": {**own, **SHARED_SETTINGS},
         "additionalProperties": False,
     }
 
@@ -213,6 +223,17 @@ class MountedPartFiles:
     def carries(self) -> bool:
         """Whether the brief says where a load sits on the part."""
         return bool(self.faces("loaded"))
+
+    def middle_of_loaded_faces(self) -> tuple[float, float, float]:
+        """Where a payload sits by default (mm)."""
+        import numpy as np
+
+        from piginot.fem.backend_3d import face_node_indices_3d
+
+        held = np.asarray(face_node_indices_3d(self.mesh, self.faces("loaded")))
+        nodes = np.asarray(self.mesh.nodes, dtype=np.float64)
+        x, y, z = nodes[held].mean(axis=0)
+        return round(float(x), 4), round(float(y), 4), round(float(z), 4)
 
 
 def mounted_part(ctx: HarnessContext, model: Any, settings: Any) -> MountedPartFiles:
@@ -312,16 +333,21 @@ def part_health_models(
         )
     material = brief.material
     stated = {k: opts[k] for k in _FATIGUE_KEYS if k in opts}
+    law = (
+        fatigue_spec_for(material.name, stated)
+        if stated or brief.load_cycles is None
+        else brief.load_cycles.curve
+    )
+    if opts.get("surface_roughness_rz_um") is not None:
+        law = replace(
+            law, surface_roughness_rz_um=float(opts["surface_roughness_rz_um"])
+        )
     spec = PartHealthSpec(
         allowable_von_mises_mpa=float(
             opts.get("allowable_von_mises_mpa", material.allowable_von_mises_mpa)
         ),
         safety_factor=float(opts.get("safety_factor", brief.safety_factor_target)),
-        fatigue=(
-            fatigue_spec_for(material.name, stated)
-            if stated or brief.load_cycles is None
-            else brief.load_cycles.curve
-        ),
+        fatigue=law,
         service_steps=float(opts.get(f"service_{counted}s", _DEFAULT_SERVICE[counted])),
         max_damage=float(opts.get("max_damage", 0.5)),
         stop_when_overstressed=bool(opts.get("stop_when_overstressed", True)),
@@ -387,6 +413,7 @@ def humanoid_part(
 
 
 __all__ = (
+    "SHARED_SETTINGS",
     "Counted",
     "MountedPartFiles",
     "humanoid_part",

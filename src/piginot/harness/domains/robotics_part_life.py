@@ -18,7 +18,6 @@ from piginot.harness.domains.robotics_humanoid import (
     walk_setup,
 )
 from piginot.harness.domains.robotics_part_health import (
-    MountedPartFiles,
     mounted_part,
     part_health_models,
 )
@@ -100,7 +99,7 @@ def _part_life(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
             "none: mark the face on the Geometry page, or name another link that carries it"
         )
     if most > 0.0 and at is None:
-        at = _middle_of(part)
+        at = part.middle_of_loaded_faces()
     at = [float(v) for v in at or (0.0, 0.0, 0.0)]
     solved = part_health_models(
         ctx,
@@ -165,17 +164,6 @@ def _part_life(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
     doc["look_at_worst"] = {"capability": _WALK, "arguments": again}
     doc["payload_offset_mm"] = at
     return _finish(ctx, _sealed(doc), path, model, saved.model_sha256, locked)
-
-
-def _middle_of(part: MountedPartFiles) -> tuple[float, float, float]:
-    """The middle of the part's loaded faces (mm), where a payload sits by default."""
-    import numpy as np
-
-    from piginot.fem.backend_3d import face_node_indices_3d
-
-    held = np.asarray(face_node_indices_3d(part.mesh, part.faces("loaded")))
-    x, y, z = np.asarray(part.mesh.nodes, dtype=np.float64)[held].mean(axis=0)
-    return round(float(x), 4), round(float(y), 4), round(float(z), 4)
 
 
 def _sealed(doc: dict[str, Any]) -> dict[str, Any]:

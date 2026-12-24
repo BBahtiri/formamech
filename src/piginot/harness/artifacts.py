@@ -81,6 +81,7 @@ class ArtifactKind(StrEnum):
     FINGERTIP_PAD = "fingertip_pad"
     SOLE_PAD = "sole_pad"
     ROBOT_RUN = "robot_run"
+    PART_LIFE_RECORD = "part_life_record"
     ROBOT_GUARD = "robot_guard"
     HUMANOID_CONTROLLER = "humanoid_controller"
     WARM_UP_LOG = "warm_up_log"
@@ -334,6 +335,9 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         session_key="last_joint_run",
         beside_robot=".run.csv",
         follows_robot=True,
+    ),
+    ArtifactKind.PART_LIFE_RECORD: KindInfo(
+        "record of the part's used life", "part_life_used.json", follows_geometry=True
     ),
     ArtifactKind.ROBOT_GUARD: KindInfo(
         "tested safety filter", None, beside_robot=".guard.json", follows_robot=True
@@ -848,6 +852,10 @@ def _motor_heat_inputs(session_key: str) -> tuple[ArtifactNeed, ...]:
     )
 
 
+def _adds_a_log(args: Mapping[str, Any]) -> bool:
+    return str(args.get("action", "add")) == "add"
+
+
 #: The mounted part's mesh and brief, for a run that checks the part.
 _PART_CHECK: Final = tuple(
     ArtifactNeed(kind, when=_given("part_health"), find=_mounted_part(kind))
@@ -997,6 +1005,24 @@ ROBOT_ARTIFACT_IO: Final[
             ArtifactNeed(K.DESIGN_BRIEF, find=_mounted_part(K.DESIGN_BRIEF)),
         ),
         produces(),
+    ),
+    "robotics.part_life_used": (
+        needs(
+            ArtifactNeed(K.ROBOT_RUN, path_arg="log_path", when=_adds_a_log),
+            ArtifactNeed(
+                K.ROBOT, path_arg="robot", find=_robot_in_log("last_joint_run")
+            ),
+            ArtifactNeed(K.PART_MESH, find=_mounted_part(K.PART_MESH)),
+            ArtifactNeed(K.DESIGN_BRIEF, find=_mounted_part(K.DESIGN_BRIEF)),
+            ArtifactNeed(
+                K.PART_LIFE_RECORD,
+                find=_mounted_part(K.PART_LIFE_RECORD),
+                side_input=True,
+            ),
+        ),
+        produces(
+            ArtifactOutput(K.PART_LIFE_RECORD, when=lambda a: a.get("action") != "show")
+        ),
     ),
     "control.humanoid_walk": (
         needs(

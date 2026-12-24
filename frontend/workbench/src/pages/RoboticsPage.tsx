@@ -37,6 +37,8 @@ import { MotorHeatView, MotorThermalFitView, WarmUpLogView } from "../components
 import { isMotorHeat, isMotorThermalFit, isWarmUpLog } from "../lib/motorHeat";
 import { PartLifeView } from "../components/PartLifeView";
 import { isPartLife, lookAtWorst } from "../lib/partLife";
+import { PartLifeUsedView } from "../components/PartLifeUsedView";
+import { countAgain, isPartLifeUsed } from "../lib/partLifeUsed";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { ContactCheckView, EffectiveMassView, PadDesignView } from "../components/ContactSafetyResults";
 import { isContactCheck, isEffectiveMass, isPadDesign } from "../lib/contactSafety";
@@ -247,6 +249,7 @@ function YourRobotSteps() {
   const grip = sel?.patchFor(true);
   const { hash, key } = useLocation();
   const [rest, setRest] = useState<FormPatch | null>(null);
+  const [counted, setCounted] = useState<FormPatch | null>(null);
   const [tip, setTip] = useState<FormPatch | null>(null);
   const [walk, setWalk] = useState<FormPatch | null>(null);
   // Links from a result or another page name the group of steps they mean (#motor-heat).
@@ -772,6 +775,27 @@ function YourRobotSteps() {
         runLabel="Walk many times"
         view={(r) =>
           isPartLife(r) ? <PartLifeView result={r} onLookAtWorst={() => setWalk((last) => lookAtWorst(r, last))} /> : null
+        }
+      />
+      <CapabilityTool
+        capability="robotics.part_life_used"
+        patches={[counted]}
+        title="26. Keep count while the robot works"
+        intro={
+          <>
+            Step 25 says how long the part should last. This counts what it has been through. Add a joint log of the real
+            robot (a CSV with time_s and q_ columns, and the IMU of its base if it stands on legs; no torques needed), or
+            keep the last simulated run, and say how often the robot did it. The part on the robot then has a record: how
+            much of its life is used, how many hours are left at this work, and how sure that is. Log at a few hundred
+            samples a second, or shocks fall between two of them. It spends one FEM solve per log.
+          </>
+        }
+        initial={{ action: "add" }}
+        runLabel="Update the record"
+        view={(r) =>
+          isPartLifeUsed(r) ? (
+            <PartLifeUsedView key={r.receipt_sha256} result={r} onCountAgain={(entry) => setCounted((last) => countAgain(entry, last))} />
+          ) : null
         }
       />
     </div>

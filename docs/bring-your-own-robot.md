@@ -22,6 +22,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.fingertip_pad` | Measures the part on your Geometry page as the robot's soft fingertip with the contact FEM, and saves the result beside the robot for the grip check (`own_fingertip`). See [Your own fingertip](#your-own-fingertip). |
 | `robotics.contact_log_check` | Reads a contact-force log from a test of the robot and says where the contact slipped and where the tool jammed. See [Did the contact slip or jam?](contact-log-check.md). |
 | `robotics.part_life` | Walks the humanoid many times, each time with its own payload, steps, pace and push, and says how many steps the part mounted on it lasts, what wears it most and which walk was the hardest. See [Many walks instead of one](#many-walks-instead-of-one). |
+| `robotics.part_life_used` | Counts what the real robot, or a simulated run, did to the part: adds a joint log to the part's record and says how much of its life is used, how many hours are left and what to do. See [What the part has been through](#what-the-part-has-been-through). |
 | `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
 | `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. With `part_health` it also keeps the part you mounted below its stress limit. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
 | `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. With `part_health`, the walk slows down until the part mounted on the robot stays below its stress limit, the controller keeps its motion from overloading it, and the result says how long the part lasts. See [Walking a humanoid](#walking-a-humanoid), [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it) and [The part on a walking robot](#the-part-on-a-walking-robot). |
@@ -429,7 +430,7 @@ On the G1 (35 kg, four points per foot, an 85 x 30 mm patch each), a 6 mm rubber
 sinks 0.035 mm with the whole weight on one foot, at 2489 N/mm per point, 1.9 times stiffer than
 `E A / h`. An 8 mm foam pad at 0.5 MPa sinks 0.30 mm at 302 N/mm, 1.7 times `E A / h`; the four FEM
 solves take about 11 s. On the foam pad the G1 walks the same four 60 mm steps, 179.6 mm, as well as
-on the bare floor: every landing is within 0.2 mm of its foothold, the stance feet slide 0.25 mm and
+on the bare floor: every landing is within 0.2 mm of its foothold, the stance feet slide 0.27 mm and
 the most loaded joint reaches 63% of its effort limit. The floor presses at most 0.57 mm into the
 pad.
 
@@ -834,6 +835,94 @@ curve of that detail, in the design brief or in `part_health_settings`.
 In the Workbench this is *Walk many times, never twice the same* on the Robotics page. It draws the
 highest stress of every walk against what differed between them, lists the hardest walks, and puts
 the hardest one into *Walk a humanoid* with one click. The robot card shows the last life.
+
+### What the part has been through
+
+`robotics.part_life` says before the robot works how long the part should last.
+`robotics.part_life_used` keeps count while it works. Give it a joint log of the real robot, or take
+the last simulated run, and say how often the robot did that:
+
+```bash
+formamech agent invoke robotics.part_life_used --workspace ./study --args-json \
+  '{"log_path": "uploads/shift_monday.csv", "times": 40, "payload": {"mass_kg": 3}}'
+```
+
+The part then has a record beside its mesh (`part_life_used.json`), and every log adds to it. The
+answer is
+
+- **how much of its life the part has used**, where 100% is the start of a crack, and **how many
+  hours are left** if the robot goes on like this. Both come with the range that eight of ten such
+  parts lie in;
+- **what to do**: `fine`; `plan`, replace it at the next service; `replace`, before the robot works
+  on; `inspect`, because a run took it over its allowable stress; or `unsure`, when only a better log
+  can tell;
+- **what makes the range wide, and what would narrow it**, with the numbers of your log;
+- **each log's share**, so you see which work wears the part.
+
+#### What to log
+
+A CSV with one row per sample and even time steps:
+
+| Columns | When |
+|---|---|
+| `time_s`, `q_<joint>_rad` (or `_deg`, `_m`, `_mm`) | Always. Torques and speeds are not needed. |
+| `imu_gyro_x_rad_s`, `_y_`, `_z_`, `imu_accel_x_m_s2`, `_y_`, `_z_` | For a robot on legs: nothing else says how its base moved. The accelerometer reads 9.81 upwards at rest. |
+
+By default the IMU is that of the base. If you can, screw one onto the part, or onto the link that
+carries it, and name that link (`"imu_link": "formamech_part"`). It feels what the part feels, so the
+joint angles, their noise and the play of the gearboxes do not matter.
+
+A log spreads a shock over one sample. A part that swings at *f* Hz then feels up to 2*π f* times the
+sample time more than the log shows, and damage rises with a high power of the stress. The result
+says how many samples a second are enough (`enough_hz`), and until then the range includes the shocks
+that may be missing, unless the log is so smooth that there are none. Cut a long shift into logs of
+an hour or so and add each of them.
+
+#### How sure the count is
+
+`scripts/verify_part_life_used.py` lets the demo biped walk with random gaits, with 0.5 kg on a
+bracket on its pelvis or its shin, and the demo arm make random moves with one on its tool, 20 runs
+each. It writes the logs a real robot would write, with 16-bit encoders and the noise of a small IMU,
+and compares the damage they tell with the damage in the simulation. In all 240 logs the true damage
+lay within the range that comes from the reading of the log. How wide that range is depends on the
+log; this is the most over the least damage, in the middle of the 20 runs:
+
+| Log | Walk, pelvis | Walk, shin | Arm |
+|---|---|---|---|
+| 500 Hz | 15 | 10 million | 60,000 |
+| 250 Hz | 1,500 | 1 billion | 16 million |
+| 100 Hz | 10 million | 700 million | 20 billion |
+| 500 Hz, IMU on the part | 12 | 10 | 320 |
+
+These numbers look large because the damage of this alloy goes with the 10th to 11th power of the
+stress: a factor of 15 in damage is 30% in stress. A part far below its limit is `fine` all the same.
+For one that works near its limit, the IMU on the part is what makes the answer useful.
+
+This was a simulation, so it tests the reading of the log and not the strength of the part. For that the
+range has the scatter of published fatigue tests: 2.3 between the lives that one and nine of ten
+parts reach for a measured S-N curve of aluminium, 14.5 for one that is estimated from the tensile
+strength ([Wächter and Esderts 2018](https://doi.org/10.3139/120.111236)), and a scatter
+of the damage sum of 0.3. As long as nobody says how rough the surface is, the short end takes that of
+an ordinary machined part; `surface_roughness_rz_um` in `part_health_settings` replaces it, and the
+part checks above take it too.
+
+#### Keeping the record
+
+- The same log again only changes how often it counts, and what the part carried.
+- `{"action": "show"}` reads the record, `{"action": "forget", "entry": 2}` takes a log out.
+- When the design brief or the S-N curve changes, all logs are counted again, so keep them in the
+  project. Simulated runs are copied beside the part, because the next run writes over them.
+- When you move the part to another link or robot, what it did before still counts.
+- When you replaced the part, `{"action": "new_part"}` starts at zero and keeps what the old one did.
+  A part with another mesh is refused until you say so.
+- The record carries a hash over all that is in it, and a changed one is refused.
+
+It counts the damage that starts a crack in a part without a flaw. It does not find a crack: knocks,
+corrosion, loose screws and whatever the robot did without a log are not in it, so it goes with an
+inspection and does not replace one.
+
+In the Workbench this is *Keep count while the robot works* on the Robotics page, and the robot card
+shows the state and the hours left.
 
 ## How it is computed
 

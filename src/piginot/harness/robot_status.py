@@ -187,6 +187,32 @@ def _part_life(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     return r["verdict"] == "PASS", text
 
 
+def _hours(hours: float) -> str:
+    """Hours as people say them, in years from two years of work around the clock."""
+    if hours >= 17_520.0:
+        return f"{_count(hours / 8_760.0)} years"
+    return f"{_num(hours, 0 if hours >= 10.0 else 1)} h"
+
+
+def _life_used(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    life = r["life"]
+    if not r["entries"]:
+        return None, "a new part, nothing counted yet"
+    used = 100.0 * life["used_range"][1]
+    text = {
+        "fine": f"{f'at most {_num(used)}' if used >= 0.1 else 'under 0.1'}% of its life used",
+        "unsure": "the logs do not tell how much of its life is used",
+        "plan": "replace it at the next service",
+        "replace": "replace it before the robot works on",
+        "inspect": "was over its allowable stress, inspect it",
+    }[life["state"]]
+    if life["state"] in ("fine", "plan"):
+        least = life["hours_left_range"][0]
+        more = "more than " if least >= life["most_hours"] else "at least "
+        text += f", {more}{_hours(least)} left at this work"
+    return life["state"] == "fine", text
+
+
 def _heat(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     if r["verdict"] == "PASS":
         return True, "no motor reaches its limit"
@@ -338,6 +364,13 @@ FLOW: Final[tuple[FlowStep, ...]] = (
         _part_life,
         optional=True,
         robots="stand",
+    ),
+    FlowStep(
+        "robotics.part_life_used",
+        "Life your part has used",
+        "How much of its life did your part use up in the runs so far?",
+        _life_used,
+        optional=True,
     ),
     FlowStep(
         "robotics.motor_heat",

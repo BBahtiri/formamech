@@ -47,8 +47,8 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal
 
 import numpy as np
@@ -108,6 +108,7 @@ PLANE_NORMALS: Final = _PLANES / np.linalg.norm(_PLANES, axis=1)[:, None]
 
 Verdict = Literal["PASS", "FAIL", "REFUSED"]
 AlloyFamily = Literal["steel", "aluminium", "titanium"]
+_FAMILIES: Final[tuple[AlloyFamily, ...]] = ("steel", "aluminium", "titanium")
 
 # Uniform material law (Baeumel and Seeger, Materials Data for Cyclic Loading, Supplement 1,
 # Elsevier 1990): sigma_f' and b from the ultimate tensile strength alone.
@@ -118,17 +119,56 @@ _UNIFORM_MATERIAL_LAW: Final[dict[str, tuple[float, float]]] = {
 }
 
 
+# What a rough surface takes off the fatigue strength: K = (1 - a log10(Rz) log10(2 R_m / R_0))^b with
+# Rz in um (FKM guideline "nonlinear", 2019, eq. 2.5-37; constants as in Bosch's pyLife,
+# Apache-2.0): a, R_0 (MPa), b. It has none for titanium.
+_ROUGHNESS: Final[dict[str, tuple[float, float, float]]] = {
+    "steel": (0.27, 400.0, 0.43),
+    "aluminium": (0.27, 133.0, 0.43),
+}
+
+
+def surface_factor(
+    roughness_rz_um: float, ultimate_tensile_mpa: float, family: AlloyFamily | None
+) -> float:
+    """The share of a polished specimen's fatigue strength that a surface of this roughness has."""
+    if family not in _ROUGHNESS:
+        raise ValueError(
+            "the surface's effect on the fatigue strength is known for steel and aluminium "
+            f"alloys, not for {family or 'an alloy without a family (alloy_family)'}: give an "
+            "S-N law measured on such a surface instead"
+        )
+    if not (math.isfinite(roughness_rz_um) and 0.0 < roughness_rz_um <= 1000.0):
+        raise ValueError("surface_roughness_rz_um must be above 0 and at most 1000")
+    if roughness_rz_um <= 1.0:
+        return 1.0
+    a, r0, b = _ROUGHNESS[family]
+    strength = max(math.log10(2.0 * ultimate_tensile_mpa / r0), 0.0)
+    left = 1.0 - a * math.log10(roughness_rz_um) * strength
+    return float(max(left, 0.05) ** b)
+
+
 @dataclass(frozen=True, slots=True)
 class FatigueSpec:
-    """Basquin S-N law ``sigma_a = sigma_f' (2 N)^b`` with a Goodman correction at ``R_m``."""
+    """Basquin S-N law ``sigma_a = k sigma_f' (2 N)^b`` with a Goodman correction at ``R_m``.
+
+    ``k`` is the surface's factor (:func:`surface_factor`), 1 for the surface the law was made on.
+    """
 
     ultimate_tensile_mpa: float
     fatigue_strength_coeff_mpa: float
     fatigue_strength_exp: float
     endurance_limit_mpa: float = 0.0
     source: str = "given"
+    family: AlloyFamily | None = None
+    estimated: bool = False  # from the tensile strength alone, not measured
+    surface_roughness_rz_um: float | None = None
 
     def __post_init__(self) -> None:
+        if self.surface_roughness_rz_um is not None:
+            surface_factor(
+                self.surface_roughness_rz_um, self.ultimate_tensile_mpa, self.family
+            )
         for name in (
             "ultimate_tensile_mpa",
             "fatigue_strength_coeff_mpa",
@@ -144,6 +184,15 @@ class FatigueSpec:
             math.isfinite(self.endurance_limit_mpa) and self.endurance_limit_mpa >= 0.0
         ):
             raise ValueError("endurance_limit_mpa must be zero or positive")
+
+    @property
+    def surface_factor(self) -> float:
+        rz = self.surface_roughness_rz_um
+        return (
+            1.0
+            if rz is None
+            else surface_factor(rz, self.ultimate_tensile_mpa, self.family)
+        )
 
     @staticmethod
     def uniform_material_law(
@@ -162,6 +211,8 @@ class FatigueSpec:
                 f"{float(ultimate_tensile_mpa):g} MPa (Baeumel and Seeger 1990), median "
                 "behaviour of polished specimens, no endurance limit"
             ),
+            family=family,
+            estimated=True,
         )
 
     def document(self) -> dict[str, Any]:
@@ -173,6 +224,14 @@ class FatigueSpec:
             "fatigue_strength_exp": float(self.fatigue_strength_exp),
             "endurance_limit_mpa": float(self.endurance_limit_mpa),
             "source": self.source,
+            **(
+                {}
+                if self.surface_roughness_rz_um is None
+                else {
+                    "surface_roughness_rz_um": self.surface_roughness_rz_um,
+                    "surface_factor": round(self.surface_factor, 6),
+                }
+            ),
         }
 
 
@@ -503,14 +562,65 @@ def felt_loads(
     damping: float = VIBRATION_DAMPING,
 ) -> tuple[FloatArray, NDArray[np.int64]]:
     """:class:`FeltLoads` over a whole run: the loads ``(N, 12)`` and the step each belongs to."""
-    felt = FeltLoads(frequencies_hz, damping=damping)
-    steps = [felt.step(c, dt_s) for c in coefficients]
-    return np.concatenate(steps), np.repeat(
-        np.arange(len(steps)), [len(s) for s in steps]
+    c = np.asarray(coefficients, dtype=np.float64)
+    pieces = [f for _, f in felt_pieces(c, dt_s, frequencies_hz, damping=damping)]
+    felt = np.concatenate(pieces)
+    per_step = (len(felt) - 1) // max(len(c) - 1, 1)
+    steps = np.repeat(np.arange(1, len(c)), per_step)
+    return felt, np.concatenate([np.zeros(1, dtype=np.int64), steps])
+
+
+def felt_pieces(
+    coefficients: FloatArray,
+    dt_s: float,
+    frequencies_hz: FloatArray,
+    *,
+    damping: float = VIBRATION_DAMPING,
+    piece: int = 50_000,
+) -> Iterator[tuple[int, FloatArray]]:
+    """:func:`felt_loads` in pieces of ``piece`` steps, each with the first step it belongs to.
+
+    Seen from outside, each oscillator of :class:`FeltLoads` is a second-order digital filter of the
+    load, so a long log takes seconds.
+    """
+    from scipy.signal import lfilter  # type: ignore[import-untyped]
+
+    c = np.asarray(coefficients, dtype=np.float64)
+    first = c[0].copy()
+    yield 0, first[None, :].copy()
+    if len(c) < 2:
+        return
+    one = FeltLoads(frequencies_hz, damping=damping)
+    one._set_step(dt_s)
+    n, sub = c.shape[1], one.substeps
+    a_map, now, then = one._from_state, one._from_change, one._from_load
+    trace, det = a_map[:, 0, 0] + a_map[:, 1, 1], np.linalg.det(a_map)
+    # (I - A z)^-1 = (I - (tr(A) I - A) z) / (1 - tr(A) z + det(A) z^2), with z one sample back.
+    turned = trace[:, None] * np.eye(2)[0] - a_map[:, 0, :]
+    late = then - now
+    numerator = np.stack(
+        [
+            now[:, 0],
+            late[:, 0] - np.einsum("ki,ki->k", turned, now),
+            -np.einsum("ki,ki->k", turned, late),
+        ],
+        axis=1,
     )
+    memory = np.zeros((n, 2))
+    share = np.arange(1, sub + 1)[None, :, None] / sub
+    for start in range(1, len(c), piece):
+        stop = min(start + piece, len(c))
+        low, high = c[start - 1 : stop - 1, None, :], c[start:stop, None, :]
+        fine = (low + share * (high - low)).reshape(-1, n) - first
+        out = np.empty_like(fine)
+        for k in range(n):
+            out[:, k], memory[k] = lfilter(
+                numerator[k], [1.0, -trace[k], det[k]], fine[:, k], zi=memory[k]
+            )
+        yield start, out + first
 
 
-def _stress_jump(
+def stress_jump(
     model: PartHealthModel, node: int, coefficients: FloatArray
 ) -> tuple[float, int]:
     """Largest relative difference between the cells' own stresses and the average at ``node``."""
@@ -559,9 +669,10 @@ def plane_damage(
     mat = FatigueMaterialSpec(
         name="part",
         ultimate_tensile_mpa=spec.ultimate_tensile_mpa,
-        fatigue_strength_coeff_mpa=spec.fatigue_strength_coeff_mpa,
+        fatigue_strength_coeff_mpa=spec.surface_factor
+        * spec.fatigue_strength_coeff_mpa,
         fatigue_strength_exp=spec.fatigue_strength_exp,
-        endurance_limit_mpa=spec.endurance_limit_mpa,
+        endurance_limit_mpa=spec.surface_factor * spec.endurance_limit_mpa,
     )
     tensor = np.zeros((history.shape[0], 3, 3), dtype=np.float64)
     pairs = ((0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1))
@@ -718,7 +829,7 @@ def part_health_report(
         )
 
     # ---- evidence: stress continuity at the hotspot and superposition -------------------
-    jump, n_cells = _stress_jump(model, hot_node, felt[t_star])
+    jump, n_cells = stress_jump(model, hot_node, felt[t_star])
     if jump > STRESS_JUMP_TOLERANCE:
         refused.append(
             f"the stress at the hotspot is not resolved: the {n_cells} cells meeting there "
@@ -927,13 +1038,24 @@ def part_health_report(
     return doc
 
 
+def _fatigue_preset(material_name: str) -> Mapping[str, float | str]:
+    from piginot.certify.material_presets import FATIGUE_PRESETS, MATERIAL_PRESETS
+
+    names = (k for k, v in MATERIAL_PRESETS.items() if v.get("name") == material_name)
+    return FATIGUE_PRESETS.get(next(names, ""), {})
+
+
+def alloy_family_of(material_name: str) -> AlloyFamily | None:
+    """The alloy family of a preset material of the design brief, none for any other."""
+    family = _fatigue_preset(material_name).get("family")
+    return next((f for f in _FAMILIES if f == family), None)
+
+
 def fatigue_spec_for(
     material_name: str,
     overrides: Mapping[str, Any] | None = None,
 ) -> FatigueSpec:
     """Fatigue law: the values given, or an estimate for a preset material of the design brief."""
-    from piginot.certify.material_presets import FATIGUE_PRESETS, MATERIAL_PRESETS
-
     given = dict(overrides or {})
     if "fatigue_strength_coeff_mpa" in given or "fatigue_strength_exp" in given:
         missing = {
@@ -949,16 +1071,12 @@ def fatigue_spec_for(
             fatigue_strength_exp=float(given["fatigue_strength_exp"]),
             endurance_limit_mpa=float(given.get("endurance_limit_mpa", 0.0)),
             source="given",
+            family=given.get("alloy_family") or alloy_family_of(material_name),
         )
-    family = given.get("alloy_family")
+    family = given.get("alloy_family") or alloy_family_of(material_name)
     uts = given.get("ultimate_tensile_mpa")
-    preset = next(
-        (k for k, v in MATERIAL_PRESETS.items() if v.get("name") == material_name), None
-    )
-    if preset is not None and preset in FATIGUE_PRESETS:
-        known = FATIGUE_PRESETS[preset]
-        uts = float(known["ultimate_tensile_mpa"]) if uts is None else uts
-        family = str(known["family"]) if family is None else family
+    if uts is None:
+        uts = _fatigue_preset(material_name).get("ultimate_tensile_mpa")
     if uts is None or family is None:
         raise ValueError(
             f"no fatigue data for the material {material_name!r}: give its "
@@ -967,10 +1085,8 @@ def fatigue_spec_for(
         )
     spec = FatigueSpec.uniform_material_law(float(uts), family)
     if "endurance_limit_mpa" in given:
-        spec = FatigueSpec(
-            ultimate_tensile_mpa=spec.ultimate_tensile_mpa,
-            fatigue_strength_coeff_mpa=spec.fatigue_strength_coeff_mpa,
-            fatigue_strength_exp=spec.fatigue_strength_exp,
+        spec = replace(
+            spec,
             endurance_limit_mpa=float(given["endurance_limit_mpa"]),
             source=spec.source.replace(
                 ", no endurance limit", ", endurance limit given"
@@ -992,10 +1108,14 @@ __all__ = (
     "PartHealthSpec",
     "PartMaterial",
     "PartStressGate",
+    "alloy_family_of",
     "build_part_health_model",
     "build_part_health_models",
     "fatigue_spec_for",
     "felt_loads",
+    "felt_pieces",
     "part_health_report",
     "plane_damage",
+    "stress_jump",
+    "surface_factor",
 )

@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (how much of its life the part on your robot has used)
+
+- **A record of what the part has been through.** `robotics.part_life_used` takes a joint log of the real robot, or a simulated run, and adds the damage it did to the part you mounted. You get how much of its life is used, how many hours are left at this work, whether to go on, plan a replacement, replace or inspect it, and what would make the answer surer ([What the part has been through](docs/bring-your-own-robot.md#what-the-part-has-been-through)).
+- **It says how good your log is.** Slow samples hide shocks, and encoder steps look like them. In 240 noisy logs of simulated runs the true damage always lay in the range that the log's own report gives. An IMU on the part makes that range thousands of times narrower.
+- **A rough surface lasts less long.** `surface_roughness_rz_um` in `part_health_settings` counts it in every part check on a robot (FKM guideline).
+- **Joint logs of runs carry the base's IMU, the locked joints and the payload**, and the log reader takes such columns from your robot.
+- **Workbench.** *Keep count while the robot works* on Robotics, with the record, the logs and their shares, and the state of the part on the robot card.
+- **A check that anyone can repeat** (`scripts/verify_part_life_used.py`).
+
 ### Added (a humanoid keeps your part below its limit)
 
 - **The pace that your part survives.** With `part_health`, `control.humanoid_walk` takes the steps you ask for more slowly when they would take the part you mounted over the limit from its design brief, until the part survives them, and says how fast that is ([The part on a walking robot](docs/bring-your-own-robot.md#the-part-on-a-walking-robot)). In 20 random walks of the demo biped with a loaded bracket on its pelvis, all 20 took the bracket over its limit before and none does now; the steps took 1.25 times as long in the middle case, twice at most.

@@ -263,6 +263,8 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                 saved.model_sha256,
                 "control.humanoid_stand",
                 trace,
+                locked,
+                setup["payload"],
             )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
@@ -436,6 +438,8 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 saved.model_sha256,
                 "control.humanoid_walk",
                 trace,
+                locked,
+                setup["payload"],
                 cycle=steady_stride(doc["plan"]["footsteps"]),
             )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
@@ -716,8 +720,21 @@ def _record_trace(
     base_sha: str,
     source: str,
     trace: JointTrace,
+    locked: list[dict[str, Any]],
+    payload: Any,
     cycle: Mapping[str, Any] | None = None,
 ) -> None:
+    import numpy as np
+
+    from piginot.robotics.state_estimation import base_imu
+
+    times, q, qd, tau = (np.array(column) for column in zip(*trace, strict=True))
+    # The trace has the end of every step. The robot stood still before the first one, and the
+    # jolt with which it starts loads a part on it.
+    times = np.concatenate([[0.0], times])
+    q = np.vstack([q[0] - times[1] * qd[0], q])
+    qd = np.vstack([np.zeros_like(qd[0]), qd])
+    tau = np.vstack([tau[0], tau])
     record_joint_run(
         ctx,
         doc,
@@ -725,10 +742,19 @@ def _record_trace(
         model,
         base_sha=base_sha,
         source=source,
-        time_s=[t for t, _, _ in trace],
-        q=[q for _, q, _ in trace],
-        tau=[tau for _, _, tau in trace],
+        time_s=times,
+        q=q[:, 6:],
+        tau=tau[:, 6:],
         cycle=cycle,
+        locked=locked,
+        carried=None
+        if payload is None
+        else (
+            payload.link,
+            payload.mass_kg,
+            [1000.0 * v for v in payload.offset_m],
+        ),
+        imu=base_imu(times, q, qd),
     )
 
 

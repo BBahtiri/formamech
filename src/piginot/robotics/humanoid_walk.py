@@ -1430,7 +1430,7 @@ def walk_run(
         "walk": _walk_report(run, free, tree),
     }
     if joint_trace is not None and samples is not None:
-        joint_trace.extend((t, q[6:], tau[6:]) for t, q, _, tau, _ in samples)
+        joint_trace.extend((t, q, qd, tau) for t, q, qd, tau, _ in samples)
     if senses and samples is not None:
         doc["state_estimate"] = sense_and_estimate(
             tree,

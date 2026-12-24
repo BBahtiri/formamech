@@ -183,6 +183,7 @@ export function PartLifeView({ result, onLookAtWorst }: { result: PartLife; onLo
           <Button variant="tertiary" onClick={() => downloadText("part_life_walks.csv", walksCsv(result))}>
             Download every walk as CSV
           </Button>
+          <RobotStepLink capability="robotics.part_life_used">Keep count while the robot works</RobotStepLink>
         </div>
         <Notes items={result.warnings} label="Warnings about the life of the part" />
         <p className="muted" style={{ margin: 0 }}>

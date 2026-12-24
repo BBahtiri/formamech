@@ -248,8 +248,13 @@ export function PartHealthView({ health, jointsAlone }: { health: PartHealth; /*
       />
       {fatigue.skipped ? null : (
         <p className="muted" style={{ margin: 0 }}>
-          This life repeats one and the same walk.{" "}
-          <RobotStepLink capability="robotics.part_life">See how long the part lasts when every walk differs</RobotStepLink>.
+          This life repeats one and the same {arm ? "move" : humanoid?.kind === "stand" ? "stand" : "walk"}.{" "}
+          {arm ? null : (
+            <>
+              <RobotStepLink capability="robotics.part_life">See how long the part lasts when every walk differs</RobotStepLink>, or{" "}
+            </>
+          )}
+          <RobotStepLink capability="robotics.part_life_used">{arm ? "Add this run to what the part has been through" : "add this run to what the part has been through"}</RobotStepLink>.
         </p>
       )}
       {health.warnings.length > 0 ? (

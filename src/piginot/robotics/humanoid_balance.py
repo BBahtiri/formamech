@@ -87,8 +87,9 @@ if TYPE_CHECKING:
     from piginot.robotics.part_health import PartHealthModel, PartStressGate
 
 FloatArray = NDArray[np.float64]
-JointTrace = list[tuple[float, FloatArray, FloatArray]]
-"""Time (s), joint positions and drive torques (SI) of every step of a run, joints only."""
+JointTrace = list[tuple[float, FloatArray, FloatArray, FloatArray]]
+"""Time (s), coordinates, rates and drive torques (SI) of every step of a run, the free base's six
+first in each."""
 
 CONTACT_GAP_M: Final = 2.0e-3
 """A point higher than this above the floor is off the floor: no planned force, not in the polygon."""
@@ -1010,7 +1011,7 @@ def simulate_stand(
         if drive_velocity is not None:
             applied = applied + kd * drive_velocity
         if joint_trace is not None:
-            joint_trace.append((t + dt_s, q[6:].copy(), applied[6:].copy()))
+            joint_trace.append((t + dt_s, q.copy(), qd.copy(), applied.copy()))
         if part_gate is not None and t >= part_from:
             if not part_gate.times_s:
                 part_gate.observe(t, state, np.zeros_like(qd))

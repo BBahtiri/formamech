@@ -22,8 +22,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -198,16 +199,23 @@ def record_joint_run(
     q: Any,
     tau: Any,
     cycle: Mapping[str, Any] | None = None,
+    locked: Sequence[Mapping[str, Any]] = (),
+    carried: tuple[str, float, Sequence[float]] | None = None,
+    imu: tuple[Any, Any] | None = None,
 ) -> None:
     """Keep a run's joint positions and torques as a joint log and name it in the report.
 
-    ``robotics.motor_heat`` repeats the log to see whether the motors can keep it up. ``cycle``
-    is the part of the run worth repeating (a stride of a walk); ``base_sha`` is the saved
-    robot's hash. The report's receipt is sealed again over the added block.
+    ``robotics.motor_heat`` repeats the log to see whether the motors can keep it up, and
+    ``robotics.part_life_used`` counts what it did to the mounted part. ``cycle`` is the part of the run
+    worth repeating (a stride of a walk); ``base_sha`` is the saved robot's hash; ``locked`` are the
+    joints held still; ``carried`` is the link, the mass (kg) and the place (mm) of a payload;
+    ``imu`` is what the base's gyro and accelerometer read. The report's receipt is sealed again over
+    the added block.
     """
     from piginot.contracts.canonical import canonical_json_bytes
     from piginot.identify.joint_drives import joint_log_csv
     from piginot.robotics.actuator_thermal import FRICTION_IN_SIMULATED_TORQUE
+    from piginot.robotics.part_life_used import STEPPED
 
     moving = model.moving_joints
     rel = run_file_for(ctx.relative_path(path))
@@ -216,7 +224,20 @@ def record_joint_run(
         "robot_file": ctx.relative_path(path),
         "model_sha256": base_sha,
         "friction_in_torque": FRICTION_IN_SIMULATED_TORQUE,
+        "steps": STEPPED,
         "cycle": None if cycle is None else dict(cycle),
+        "held_joints": {
+            str(j["joint"]): float(j["position"])
+            * (1.0e-3 if j["unit"] == "mm" else math.pi / 180.0)
+            for j in locked
+        },
+        "payload": None
+        if carried is None or carried[1] <= 0.0
+        else {
+            "link": carried[0],
+            "mass_kg": carried[1],
+            "offset_mm": [float(v) for v in carried[2]],
+        },
     }
     text = joint_log_csv(
         [j.name for j in moving],
@@ -225,6 +246,7 @@ def record_joint_run(
         tau,
         kinds=[j.kind for j in moving],
         note=note,
+        imu=imu,
     )
     out = ctx.resolve_path(rel)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -798,6 +820,12 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             time_s=[float(doc["dt_s"]) * k for k in range(len(run["torque_applied"]))],
             q=[to_internal(model, row) for row in run["joint_positions"]],
             tau=run["torque_applied"],
+            locked=locked,
+            carried=(
+                doc["tool_link"],
+                true_kg,
+                (0.0, 0.0, 0.0) if offset is None else offset,
+            ),
         )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
