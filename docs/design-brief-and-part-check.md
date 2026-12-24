@@ -249,8 +249,9 @@ receipt; `piginot.certify.candidate_ranking.ranking_receipt(doc)` recomputes it 
 `design.adopt_candidate_3d` imports one ranked candidate into a workspace of its own (`study_3d_<id>` by default)
 and applies the brief of the ranking to it, by the same selectors. It refuses a ranking file whose receipt no longer
 matches, a candidate that was not checked and the current part. The new workspace reads like any other: Analysis,
-Certify and export work on it, and `certify.check_part_3d` there reproduces the ranked safety factor, because the
-mesh and the boundary conditions are the same. On the Design page this is the button **Use this part**.
+Certify and export work on it. `certify.check_part_3d` there gives the ranked safety factor again when the peak of
+that part was followed in the ranking (`peak_status`). For the others it follows the peak now, so the number is often
+lower than the ranked one. On the Design page this is the button **Use this part**.
 
 ```bash
 formamech agent invoke design.rank_candidates_3d --workspace ./study --args-json '{
