@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,43 @@ def test_harness_budget_circuit_breaker_roundtrip_and_validation() -> None:
         HarnessBudget(min_dihedral_angle_deg=70.0)
     with pytest.raises(ValueError, match="max_estimated_condition_number"):
         HarnessBudget(max_estimated_condition_number=0.1)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="there it was never the peak")
+@pytest.mark.parametrize("without_proc", [False, True])
+def test_memory_that_was_given_back_does_not_refuse_the_next_call(
+    without_proc: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if without_proc:  # as on macOS, which has no /proc
+        read_text = Path.read_text
+
+        def no_proc(self: Path, *args: Any, **kwargs: Any) -> str:
+            if self.as_posix().startswith("/proc/"):
+                raise FileNotFoundError(self)
+            return read_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", no_proc)
+
+    def needs_400_mb() -> float:
+        block = np.ones(50_000_000)
+        return get_process_rss_mb() + 0.0 * float(block[-1])
+
+    before = get_process_rss_mb()
+    breaker = AgentResourceCircuitBreaker(
+        HarnessBudget(max_call_rss_mb=int(before) + 200)
+    )
+    assert breaker.execute_guarded("fem.solve_3d_solid", needs_400_mb) > before + 300
+    breaker.check_arguments("fem.solve_3d_solid", {})
+    assert breaker.execute_guarded("cad.generate_sample_3d", lambda: 1) == 1
+
+    # Memory that a call keeps still counts.
+    kept: list[Any] = []
+    with pytest.raises(CallResourceExhaustedError, match="exceeded RSS ceiling"):
+        breaker.execute_guarded(
+            "fem.solve_3d_solid", lambda: kept.append(np.ones(50_000_000))
+        )
+    with pytest.raises(CallResourceExhaustedError, match="refused: process RSS"):
+        breaker.check_arguments("fem.solve_3d_solid", {})
 
 
 def test_cloakfem_sliver_and_inverted_3d_meshes_refused_under_2s() -> None:
