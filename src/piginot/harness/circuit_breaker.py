@@ -22,10 +22,8 @@ adversarial or accidental failure in FEM/CAE toolchains:
 from __future__ import annotations
 
 import concurrent.futures
-import ctypes
 import math
 import os
-import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -34,6 +32,7 @@ from typing import Any, Final, TypeVar
 import numpy as np
 from numpy.typing import NDArray
 
+from piginot._process_memory import PeakMemory, get_process_rss_mb
 from piginot.harness.contracts import HarnessBudget
 from piginot.mcp_server import ResourceLimitError
 
@@ -172,49 +171,6 @@ class MatrixConditioningAudit:
             "passed": self.passed,
             "reason": self.reason,
         }
-
-
-def get_process_rss_mb() -> float:
-    """Return current process resident set size (RSS) in MiB cross-platform."""
-    if sys.platform == "win32":
-        try:
-
-            class _ProcessMemoryCounters(ctypes.Structure):
-                _fields_ = [
-                    ("cb", ctypes.c_ulong),
-                    ("PageFaultCount", ctypes.c_ulong),
-                    ("PeakWorkingSetSize", ctypes.c_size_t),
-                    ("WorkingSetSize", ctypes.c_size_t),
-                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-                    ("PagefileUsage", ctypes.c_size_t),
-                    ("PeakPagefileUsage", ctypes.c_size_t),
-                ]
-
-            counters = _ProcessMemoryCounters()
-            counters.cb = ctypes.sizeof(_ProcessMemoryCounters)
-            handle = ctypes.windll.kernel32.GetCurrentProcess()
-            if ctypes.windll.psapi.GetProcessMemoryInfo(
-                handle, ctypes.byref(counters), counters.cb
-            ):
-                return float(counters.WorkingSetSize) / (1024.0 * 1024.0)
-        except Exception:  # noqa: BLE001
-            return 0.0
-        return 0.0
-
-    # POSIX (Linux / macOS)
-    try:
-        import resource
-
-        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        # macOS reports bytes, Linux reports KiB
-        if sys.platform == "darwin":
-            return float(usage) / (1024.0 * 1024.0)
-        return float(usage) / 1024.0
-    except Exception:  # noqa: BLE001
-        return 0.0
 
 
 def reject_epistemic_override_args(
@@ -570,25 +526,25 @@ def run_with_resource_guard(
 
     t0 = time.perf_counter()
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    future = pool.submit(fn)
-    try:
-        result = future.result(timeout=timeout_s)
-    except concurrent.futures.TimeoutError as exc:
-        pool.shutdown(wait=False, cancel_futures=True)
-        elapsed = time.perf_counter() - t0
-        raise CallResourceExhaustedError(
-            f"{label!r} exceeded per-call wall-time ceiling ({elapsed:.2f}s > {timeout_s:.2f}s)"
-        ) from exc
-    except Exception:
-        pool.shutdown(wait=False, cancel_futures=True)
-        raise
-    else:
-        pool.shutdown(wait=True)
+    with PeakMemory() as memory:
+        future = pool.submit(fn)
+        try:
+            result = future.result(timeout=timeout_s)
+        except concurrent.futures.TimeoutError as exc:
+            pool.shutdown(wait=False, cancel_futures=True)
+            elapsed = time.perf_counter() - t0
+            raise CallResourceExhaustedError(
+                f"{label!r} exceeded per-call wall-time ceiling ({elapsed:.2f}s > {timeout_s:.2f}s)"
+            ) from exc
+        except Exception:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            pool.shutdown(wait=True)
 
-    rss_after = get_process_rss_mb()
-    if rss_after > max_rss_mb:
+    if memory.peak_mb > max_rss_mb:
         raise CallResourceExhaustedError(
-            f"{label!r} exceeded RSS ceiling ({rss_after:.1f} MiB > {max_rss_mb:.1f} MiB)"
+            f"{label!r} exceeded RSS ceiling ({memory.peak_mb:.1f} MiB > {max_rss_mb:.1f} MiB)"
         )
     return result
 
@@ -692,18 +648,18 @@ class AgentResourceCircuitBreaker:
                     f"max_call_rss_mb={self.budget.max_call_rss_mb:.1f} MiB"
                 )
             t0 = time.perf_counter()
-            out = fn()
+            with PeakMemory() as memory:
+                out = fn()
             elapsed = time.perf_counter() - t0
             if elapsed > self.budget.max_call_wall_time_s:
                 raise CallResourceExhaustedError(
                     f"{capability!r} exceeded per-call wall-time ceiling "
                     f"({elapsed:.2f}s > {self.budget.max_call_wall_time_s:.2f}s)"
                 )
-            rss_after = get_process_rss_mb()
-            if rss_after > self.budget.max_call_rss_mb:
+            if memory.peak_mb > self.budget.max_call_rss_mb:
                 raise CallResourceExhaustedError(
                     f"{capability!r} exceeded RSS ceiling "
-                    f"({rss_after:.1f} MiB > {self.budget.max_call_rss_mb:.1f} MiB)"
+                    f"({memory.peak_mb:.1f} MiB > {self.budget.max_call_rss_mb:.1f} MiB)"
                 )
             return out
         return run_with_resource_guard(
