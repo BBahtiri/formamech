@@ -31,7 +31,7 @@ import hashlib
 import math
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
@@ -913,6 +913,7 @@ def run_part_check(
     from piginot.certify.peak_stress_3d import follow_peak, not_checked
     from piginot.certify.receipt import VerificationTier
     from piginot.harness.circuit_breaker import audit_mesh_3d_pathology
+    from piginot.harness.contracts import HarnessBudget
     from piginot.mcp.brep_sensitivity import (
         _face_normals_and_nodes,
         _locate_hotspot_face,
@@ -934,7 +935,12 @@ def run_part_check(
     solves = 0
 
     # ---- Tier 0, before any solve -------------------------------------------
-    audit = audit_mesh_3d_pathology(mesh.nodes, mesh.cells, raise_on_failure=False)
+    default = HarnessBudget()
+    # A session that allows larger meshes allows them here as well.
+    allowed = replace(default, max_dofs=max(default.max_dofs, 3 * max_nodes))
+    audit = audit_mesh_3d_pathology(
+        mesh.nodes, mesh.cells, budget=allowed, raise_on_failure=False
+    )
     locking_ok = True
     locking_reason = "no locking risk"
     if mesh.cell_type is CellType3D.TET4 and float(poisson_ratio) >= 0.45:
@@ -1044,7 +1050,7 @@ def run_part_check(
 
         def unhealthy(other: CanonicalMesh3D) -> str | None:
             found = audit_mesh_3d_pathology(
-                other.nodes, other.cells, raise_on_failure=False
+                other.nodes, other.cells, budget=allowed, raise_on_failure=False
             )
             return None if found.passed else str(found.reason)
 

@@ -42,6 +42,7 @@ from piginot.geometry.mesh3d import (
     make_brick_tet4_mesh,
 )
 from piginot.geometry.refinement_3d import longest_edges
+from piginot.harness import HarnessBudget, circuit_breaker
 
 # An L of two plates, 6 mm thick, with a sharp inner edge along y at (6, 6).
 ARM = 24.0
@@ -412,6 +413,39 @@ def test_a_part_too_large_to_mesh_finer_does_not_pass(ell: CanonicalMesh3D) -> N
     asked = check(peak_check="never")
     assert asked["verdict"] == "PASS"
     assert "this mesh only" in asked["reasons"][-1]
+
+
+def test_a_higher_limit_for_the_mesh_reaches_every_gate(
+    ell: CanonicalMesh3D, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allowed: list[int] = []
+    audit = circuit_breaker.audit_mesh_3d_pathology
+
+    def noted(*args: Any, budget: HarnessBudget, **kw: Any) -> Any:
+        allowed.append(budget.max_dofs)
+        return audit(*args, budget=budget, **kw)
+
+    def one_solve(count: int) -> None:
+        if len(allowed) > 1:
+            raise ValueError("no more solves")
+
+    monkeypatch.setattr(circuit_breaker, "audit_mesh_3d_pathology", noted)
+    for max_nodes, dofs in ((60_000, 180_000), (40_000, 150_000)):
+        allowed.clear()
+        report = run_part_check(
+            ell,
+            dirichlet_bcs=HELD,
+            traction_bcs=PULLED,
+            youngs_modulus_mpa=210_000.0,
+            poisson_ratio=0.3,
+            requirement=PartRequirement(allowable_von_mises_mpa=600.0),
+            held_out=False,
+            energy_bound=False,
+            max_nodes=max_nodes,
+            charge=one_solve,
+        )
+        assert report.document["peak_stress"]["stopped"] == "no more solves"
+        assert allowed == [dofs, dofs]
 
 
 def test_the_check_says_which_radius_a_sharp_corner_needs(ell: CanonicalMesh3D) -> None:
