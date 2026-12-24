@@ -164,6 +164,23 @@ def test_a_run_is_done_with_its_answer_until_the_robot_changes(
     assert "out of date" in offered[0]["why"]
 
 
+def test_a_mounted_part_is_done_until_it_is_meshed_again(
+    arm: FormaMechAgentHarness,
+) -> None:
+    mount = "robotics.mount_part_on_robot"
+    _ok(arm, "cad.generate_sample_3d", {"template": "box", "mesh_size_mm": 9.0})
+    _ok(arm, mount, {"density_kg_m3": 2700.0})
+    row = _steps(arm)[mount]
+    assert row["state"] == "done"
+    assert row["detail"].endswith("kg on tool_tip")
+    assert mount not in [n["capability"] for n in arm.robot_status()["next_steps"]]
+
+    _ok(arm, "cad.generate_sample_3d", {"template": "box", "mesh_size_mm": 7.0})
+    row = _steps(arm)[mount]
+    assert row["state"] == "out_of_date"
+    assert row["detail"].endswith("the part was meshed again since")
+
+
 def test_a_changed_part_is_named_once_with_its_mesh(
     arm: FormaMechAgentHarness, tmp_path: Path
 ) -> None:
