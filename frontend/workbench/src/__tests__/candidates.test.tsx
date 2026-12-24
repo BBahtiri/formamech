@@ -93,9 +93,22 @@ function wrap(node: React.ReactNode) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("candidate helpers", () => {
+  it("says which safety factors were followed onto finer meshes", () => {
+    const rows = [
+      row({ peak_status: "HOLDS" }),
+      row({ rank: 2, candidate_id: "b", label: "other", peak_status: "NOT_CHECKED" }),
+      row({ rank: 3, candidate_id: "c", label: "sharp", verdict: "UNPROVEN", peak_status: "STILL_CHANGES" }),
+    ];
+    wrap(<CandidatesResult doc={{ ...DOC, candidates: rows }} />);
+    expect(screen.getByText("holds on finer meshes")).toBeInTheDocument();
+    expect(screen.getByText("on its own mesh")).toBeInTheDocument();
+    expect(screen.getByText("still changes on finer meshes")).toBeInTheDocument();
+    expect(screen.getByText("unproven")).toBeInTheDocument();
+  });
+
   it("counts the candidates and the exact solves they cost", () => {
-    expect(planCandidates({ includeCurrent: true, familyCounts: { a: 2, b: 0, c: 1 }, steps: 2, heldOut: true })).toEqual({ candidates: 6, solves: 18 });
-    expect(planCandidates({ includeCurrent: false, familyCounts: { a: 2 }, steps: 0, heldOut: false })).toEqual({ candidates: 2, solves: 2 });
+    expect(planCandidates({ includeCurrent: true, familyCounts: { a: 2, b: 0, c: 1 }, steps: 2, heldOut: true })).toEqual({ candidates: 6, solves: 18, leaderSolves: 5 });
+    expect(planCandidates({ includeCurrent: false, familyCounts: { a: 2 }, steps: 0, heldOut: false })).toEqual({ candidates: 2, solves: 2, leaderSolves: 3 });
     expect(planCandidates({ includeCurrent: true, familyCounts: { a: -3 }, steps: 0, heldOut: true }).candidates).toBe(1);
   });
 
@@ -281,7 +294,7 @@ describe("CandidatesSection", () => {
     vi.stubGlobal("fetch", fetchMock);
     wrap(<CandidatesSection />);
     await screen.findByRole("button", { name: /Compare 5 candidates/ });
-    expect(await screen.findByText(/about 15 exact solves, 10 left in this session/)).toBeInTheDocument();
+    expect(await screen.findByText(/about 20 exact solves, 10 left in this session/)).toBeInTheDocument();
     expect(screen.getByText(/more exact solves than this session has left/)).toBeInTheDocument();
     // the variants this feature wrote are not offered as STEP candidates
     expect(screen.getByRole("button", { name: "part.step" })).toBeInTheDocument();

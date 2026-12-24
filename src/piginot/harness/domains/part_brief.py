@@ -8,16 +8,24 @@ steps are available to the Workbench, the command line and an MCP agent.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from piginot.certify.material_presets import MATERIAL_PRESETS
+from piginot.certify.sharp_corners import SMALLEST_REAL_RADIUS_MM
+from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.part_learning import TRAINED_START, taught_solver
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
+
+if TYPE_CHECKING:
+    from piginot.certify.peak_stress_3d import FinerMesh
+    from piginot.geometry.mesh3d import CanonicalMesh3D
+    from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
 _FACE_ITEM: dict[str, Any] = {
     "type": "object",
@@ -55,6 +63,30 @@ _MATERIAL: dict[str, Any] = {
 }
 
 
+#: Shared with the ranking of candidates.
+PEAK_CHECK: dict[str, Any] = {
+    "type": "string",
+    "enum": ["auto", "never"],
+    "default": "auto",
+    "description": (
+        "auto follows the peak stress onto finer meshes until it holds; never keeps to "
+        "the mesh of the part."
+    ),
+}
+
+
+CORNER_RADIUS: dict[str, Any] = {
+    "type": "number",
+    "minimum": 0.001,
+    "maximum": 100.0,
+    "default": SMALLEST_REAL_RADIUS_MM,
+    "description": (
+        "Smallest radius (mm) that the real part has in inner corners the CAD file draws "
+        "sharp. A corner that needs a larger one to carry the load is UNPROVEN."
+    ),
+}
+
+
 def _workspace(ctx: HarnessContext, args: Mapping[str, Any]) -> Any:
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
@@ -64,6 +96,22 @@ def _workspace(ctx: HarnessContext, args: Mapping[str, Any]) -> Any:
         )
     )
     return Workbench3DWorkspace(ws_path)
+
+
+def finer_mesh_of(
+    ctx: HarnessContext, ws: Workbench3DWorkspace, mesh: CanonicalMesh3D
+) -> FinerMesh | None:
+    """Meshes the part of a workspace again from its CAD file, if it came from one."""
+    from piginot.certify.peak_stress_3d import finer_from_step
+
+    step = ws.step_file()
+    if step is None:
+        return None
+    ctx.record_input(step, ArtifactKind.CAD_FILE)
+    size = (ws.load_preview() or {}).get("mesh_size_mm")
+    return finer_from_step(
+        step, mesh, mesh_size_mm=None if size is None else float(size)
+    )
 
 
 def _register(reg: CapabilityRegistry) -> None:
@@ -242,10 +290,14 @@ def _register(reg: CapabilityRegistry) -> None:
             safety_factor_target=target,
             overload_factor=float(args.get("overload_factor", 1.10)),
             direction_shift_deg=float(args.get("direction_shift_deg", 10.0)),
+            corner_radius_mm=float(
+                args.get("corner_radius_mm", SMALLEST_REAL_RADIUS_MM)
+            ),
         )
 
         ctx.check_dofs(len(mesh.nodes) * 3)
         ctx.check_mesh_3d(mesh)
+        peak_check = str(args.get("peak_check", "auto"))
         report = run_part_check(
             mesh,
             dirichlet_bcs=dirichlet_bcs,
@@ -266,6 +318,11 @@ def _register(reg: CapabilityRegistry) -> None:
             },
             charge=ctx.consume_fem_solves,
             backend=taught_solver(ctx, ws, args),
+            peak_check=peak_check,  # type: ignore[arg-type]
+            finer=finer_mesh_of(ctx, ws, mesh) if peak_check == "auto" else None,
+            max_nodes=ctx.max_dofs // 3,
+            deadline=ctx.stop_at,
+            clock=time.perf_counter,
         )
         out_raw = args.get("output_dir")
         out_dir = (
@@ -332,13 +389,18 @@ def _register(reg: CapabilityRegistry) -> None:
             summary="Check the 3D part against its design brief: Tier 0, Tier 1.25, exact FEM, held-out loads.",
             description=(
                 "Solves the part under the briefed loads with exact 3D FEM, runs the Tier 0 "
-                "admissibility checks and the Tier 1.25 Prager-Synge certificate, then "
-                "solves again with the load scaled up (default +10%) and with the load "
-                "directions turned (default 10 degrees about one fixed axis). Returns "
-                "PASS, NEAR_MISS, FAIL or REFUSED with the safety factor of each solve, "
-                "the hotspot face and, when the part does not pass, the free faces whose "
-                "movement changes the peak stress most. Costs 3 exact solves, plus one "
-                "per face when sensitivities run."
+                "admissibility checks and the Tier 1.25 Prager-Synge certificate. Then it "
+                "meshes the part again with smaller elements around its most stressed "
+                "places, until the peak stress holds, and solves the finest mesh with the "
+                "load scaled up (default +10%) and with the load directions turned "
+                "(default 10 degrees about one fixed axis). Returns PASS, NEAR_MISS, "
+                "UNPROVEN, FAIL or REFUSED with the safety factor of each solve, the "
+                "hotspot face and, when the part does not pass, the free faces whose "
+                "movement changes the peak stress most. UNPROVEN: the model cannot tell. "
+                "Most often an inner corner that is drawn without a radius is the reason. "
+                "The report says which radius it needs to carry the load. Draw that of the "
+                "real part, or state the smallest one it has (corner_radius_mm). Costs 3 exact solves, 2 to 6 on finer meshes, and one per face "
+                "when sensitivities run."
             ),
             input_schema={
                 "type": "object",
@@ -368,6 +430,8 @@ def _register(reg: CapabilityRegistry) -> None:
                         "enum": ["auto", "always", "never"],
                         "default": "auto",
                     },
+                    "peak_check": PEAK_CHECK,
+                    "corner_radius_mm": CORNER_RADIUS,
                     "max_sensitivity_faces": {
                         "type": "integer",
                         "minimum": 0,
@@ -385,14 +449,20 @@ def _register(reg: CapabilityRegistry) -> None:
                 "additionalProperties": False,
             },
             cost_class=CostClass.SOLVER_ORACLE,
-            default_fem_solves=3,
+            default_fem_solves=6,
+            fem_solve_estimate=lambda _ctx, args: (
+                1
+                + 2 * bool(args.get("held_out", True))
+                + 3 * (str(args.get("peak_check", "auto")) == "auto")
+            ),
             tags=("certify", "3d", "hypercircle", "safety-factor", "brief"),
             epistemic_scope=(
                 "Numerical agreement with the discrete FEM model of the part under the "
                 "stated brief. The Tier 1.25 certificate encloses the strain energy, not "
                 "the peak stress the safety factor uses. Not an experimental validation, "
                 "not a regulatory certificate and not a fatigue or buckling assessment. "
-                "Peak stress at a clamp edge or a loaded-face edge depends on the mesh."
+                "Stress at the edge of a support or a load has no highest value in the "
+                "model. Where that shows, it is set aside and named."
             ),
         ),
         _check_part,

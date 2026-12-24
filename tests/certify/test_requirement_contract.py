@@ -60,6 +60,9 @@ def _scenario(
     }
 
 
+HOLDS: dict[str, Any] = {"status": "HOLDS", "may_still_rise_by": 0.01}
+
+
 def _report(
     *,
     held_out: bool = True,
@@ -69,6 +72,8 @@ def _report(
     cell_type: str = "tet4",
     admissible: bool = True,
     static: dict[str, Any] | None = None,
+    peak: dict[str, Any] | None = HOLDS,
+    corners: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
     scen = [_scenario("nominal", 3.0, 0.02, energy)]
     if held_out:
@@ -86,7 +91,10 @@ def _report(
             "net_force_n": [0.0, 0.0, -500.0],
             "cell_type": cell_type,
         },
+        "requirement": {"allowable_von_mises_mpa": 355.0, "corner_radius_mm": 0.05},
         "scenarios": scen,
+        **({} if peak is None else {"peak_stress": peak}),
+        "sharp_corners": list(corners),
         "tier1_25": None
         if bound is None
         else {
@@ -215,6 +223,62 @@ def test_fem_window_met_and_violated() -> None:
     assert mass["status"] == "VIOLATED"
     assert "optimize.ffd_shape_3d" in mass["next_capabilities"]
     assert ev["status"] == "VIOLATED"
+
+
+def _safety_factor(
+    least: float, report: dict[str, Any], evidence: Evidence = Evidence.FEM
+) -> dict[str, Any]:
+    c = _contract(Requirement("sf", "safety_factor", min=least, evidence=evidence))
+    return _row(evaluate_contract(c, brief_doc=BRIEF, report=report), "sf")
+
+
+def test_a_peak_stress_proves_a_window_only_when_it_holds() -> None:
+    # The safety factor of the report is 3.
+    assert _safety_factor(2.9, _report())["status"] == "MET"
+    # The peak may rise by another percent, which takes it to 2.97.
+    close = _safety_factor(2.98, _report())
+    assert close["status"] == "UNPROVEN"
+    assert "may still rise by 1%" in close["reason"]
+    changing = {"status": "STILL_CHANGES", "may_still_rise_by": 0.2}
+    assert _safety_factor(2.0, _report(peak=changing))["status"] == "MET"
+    assert _safety_factor(2.9, _report(peak=changing))["status"] == "UNPROVEN"
+    never = {"status": "NOT_CHECKED", "stopped": "the call asked for that"}
+    for peak in (never, None):  # None: a report from before the peak was followed
+        row = _safety_factor(2.0, _report(peak=peak))
+        assert row["status"] == "UNPROVEN"
+        assert row["next_capabilities"] == ["certify.check_part_3d"]
+    # What is violated on one mesh is no better on a finer one.
+    assert _safety_factor(3.1, _report(peak=never))["status"] == "VIOLATED"
+    # A stress window is held to the same.
+    c = _contract(Requirement("stress", "peak_von_mises_mpa", max=119.0))
+    ev = evaluate_contract(c, brief_doc=BRIEF, report=_report())
+    assert _row(ev, "stress")["status"] == "UNPROVEN"
+    # Other quantities do not rest on the peak stress.
+    c = _contract(Requirement("disp", "max_displacement_mm", max=0.05))
+    ev = evaluate_contract(c, brief_doc=BRIEF, report=_report(peak=never))
+    assert _row(ev, "disp")["status"] == "MET"
+
+
+def test_a_sharp_corner_is_judged_by_the_radius_it_needs_for_the_window() -> None:
+    corner = {
+        "faces": ["face-0008", "face-0009"],
+        "angle_deg": 270.0,
+        "element_size_mm": 0.5,
+        "stress_mpa": {"nominal": 50.0, "overload": 70.0},
+        "radius_mm": 0.04,
+    }
+    report = _report(corners=(corner,))
+    assert _safety_factor(1.5, report)["status"] == "MET"
+    # A window that asks for more than the brief needs a larger radius.
+    row = _safety_factor(2.9, report)
+    assert row["status"] == "UNPROVEN"
+    assert "face-0008 and face-0009" in row["reason"]
+    assert "0.05 mm is assumed" in row["reason"]
+    assert "corner_radius_mm" in row["next_step"]
+    # Under the held-out loads the stress in the corner is higher.
+    assert _safety_factor(2.0, report)["status"] == "MET"
+    held_out = _safety_factor(2.0, report, Evidence.FEM_HELD_OUT)
+    assert held_out["status"] == "UNPROVEN"
 
 
 def test_held_out_window_fails_on_the_held_out_scenario() -> None:
