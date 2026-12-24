@@ -173,6 +173,12 @@ def test_its_files_fit_the_part_and_hold_the_crack(
         ("arm", {"with_crack": True, "crack_radius_mm": 2.0}, "crack_center_mm, crack"),
         ("arm", {"crack_radius_mm": 2.0}, "only with with_crack true"),
         ("arm", {"intact_faces": ["front"]}, "no face front"),
+        ("arm", {"intact_within_mm": 8.0}, "name them too"),
+        (
+            "arm",
+            {"intact_faces": ["x_min"], "intact_within_mm": 38.0},
+            "Too little is left that could break",
+        ),
         ("arm", {"load_steps": 4}, "only for the built-in test piece"),
         (
             "arm",
@@ -394,7 +400,7 @@ def test_a_run_out_of_time_says_what_the_part_held_and_what_to_change(
     # The clock jumps past the limit of the call once a few steps are solved.
     looks = itertools.count()
     clock = SimpleNamespace(
-        perf_counter=lambda: math.inf if next(looks) > 25 else time.perf_counter()
+        perf_counter=lambda: math.inf if next(looks) > 8 else time.perf_counter()
     )
     monkeypatch.setattr("piginot.stateful.crack_path_3d.time", clock)
     env = project.invoke(BREAK, {"workspace_dir": "arm", **QUICK})

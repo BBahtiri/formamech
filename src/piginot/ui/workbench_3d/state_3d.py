@@ -16,6 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from piginot.cad.importing_3d import (
+    CAD_3D_SUFFIXES,
     classify_faces_by_bbox,
     generate_3d_box_step,
     import_cad_3d,
@@ -298,14 +299,18 @@ class Workbench3DWorkspace:
         *,
         mesh_size_mm: float = 4.0,
         element_type: CellType3D = CellType3D.TET10,
+        unit: Unit = Unit.MM,
     ) -> dict[str, Any]:
-        """Import a 3D STEP solid, persist canonical mesh & preview, and initialize BCs."""
+        """Import a STEP or STL part, persist canonical mesh & preview, and initialize BCs.
+
+        ``unit``: of an STL file, which does not say it.
+        """
         src = Path(step_path)
         if not src.is_file():
-            raise FileNotFoundError(f"3D STEP file not found: {src}")
-        if src.suffix.lower() not in {".step", ".stp"}:
+            raise FileNotFoundError(f"3D CAD file not found: {src}")
+        if src.suffix.lower() not in CAD_3D_SUFFIXES:
             raise ValueError(
-                f"unsupported 3D CAD extension {src.suffix!r}; use .step or .stp"
+                f"unsupported 3D CAD extension {src.suffix!r}; use .step, .stp or .stl"
             )
         self._ensure_dirs()
         target_step = self.geometry_dir / src.name
@@ -314,11 +319,17 @@ class Workbench3DWorkspace:
 
         imp = import_cad_3d(
             target_step,
+            unit=unit,
             mesh_size_mm=mesh_size_mm,
             element_type=element_type,
         )
         mesh = imp.mesh
         face_groups = surface_face_groups(mesh, {f.name: f.kind for f in imp.faces})
+        if imp.notes:  # filled from a skin: its faces were found, with what they are
+            labels = {f.name: f.source_label for f in imp.faces if f.source_label}
+            for group in face_groups:
+                if label := labels.get(str(group["face_tag"])):
+                    group["label"] = label
         bbox_faces = classify_faces_by_bbox(imp)
 
         # Persist mesh + preview
@@ -350,6 +361,7 @@ class Workbench3DWorkspace:
             ],
             "face_groups": face_groups,
             "bbox_classification": {k: list(v) for k, v in bbox_faces.items()},
+            **({"notes": list(imp.notes)} if imp.notes else {}),
         }
         self.preview_path.write_bytes(canonical_json_bytes(preview))
 
@@ -494,8 +506,11 @@ class Workbench3DWorkspace:
         )
 
     def step_file(self) -> Path | None:
-        """The CAD file the mesh was made from, if it came from one."""
-        name = (self.load_preview() or {}).get("step_file")
+        """The CAD file with the solid that the mesh was made from, if there is one."""
+        preview = self.load_preview() or {}
+        if preview.get("notes"):  # filled from a skin, which has no solid to change
+            return None
+        name = preview.get("step_file")
         # Only the name: a part built here states where it came from instead of a file.
         path = self.geometry_dir / Path(str(name or "")).name
         return (

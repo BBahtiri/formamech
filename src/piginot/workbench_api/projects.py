@@ -426,7 +426,7 @@ def _next_action(
         return {
             "page": "geometry",
             "title": "Add geometry",
-            "detail": "Generate a sample part or import a STEP file.",
+            "detail": "Generate a sample part or import a STEP or STL file.",
         }
     if has_open_brief:
         return {
