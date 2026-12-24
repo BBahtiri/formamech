@@ -4,8 +4,12 @@ import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { FaceSensitivityRow, PartCheckDoc, PartCheckScenario, PartVerdict } from "../api/types";
 import { Bar, Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
+import { designLinks } from "../lib/designLinks";
 import { traceHref } from "../lib/lineage";
+import { cyclesText, forCycles, untilCrackText } from "../lib/loadCycles";
+import { capabilityHref } from "../lib/labels";
 import { formatNumber } from "../lib/run";
+import { CredibilityTable } from "./CredibilityTable";
 import { PartFields } from "./PartFields";
 import { PeakStress, SharpCorners } from "./PeakStress";
 import { downloadJson } from "./ReceiptVerify";
@@ -167,14 +171,45 @@ function Sensitivities({ doc }: { doc: PartCheckDoc }) {
   );
 }
 
+/** Strength beyond what the brief asks for from which on a lighter part is worth a look. */
+const TO_SPARE = 1.3;
+
+/** The step that changes the part when the check says it is too weak, or far stronger than it has to be. */
+function ChangeThePart({ doc }: { doc: PartCheckDoc }) {
+  const { safety_factor_target: target, held_out_margin: margin } = doc.requirement;
+  const reached = doc.scenarios.flatMap((s) =>
+    s.safety_factor === null ? [] : [s.safety_factor / (target * (s.name === "nominal" ? 1 : margin))],
+  );
+  if (reached.length === 0 || !doc.workspace_dir) return null;
+  const least = Math.min(...reached);
+  const weak = least < 1 && (doc.verdict === "FAIL" || doc.verdict === "NEAR_MISS");
+  if (!weak && !(doc.verdict === "PASS" && least >= TO_SPARE)) return null;
+  const links = designLinks(weak ? ["design.reshape_part_3d"] : ["design.lighten_part_3d", "design.reshape_part_3d"], doc.workspace_dir);
+  return (
+    <div role="note" aria-label="Change the part">
+      {weak
+        ? `It carries ${Math.round(100 * least)}% of what your brief asks for. Its faces can move until it is strong enough: `
+        : `It is ${Math.round(100 * (least - 1))}% stronger than your brief asks for. A lighter version may do: `}
+      {links.map((l, k) => (
+        <span key={l.to}>
+          {k > 0 ? " or " : ""}
+          <Link to={l.to}>{l.label}</Link>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 /** The verdict of a part check with the numbers behind it, the checks that ran, and what to do next. */
-export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
+export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCheckAgain?: () => void }) {
   const tone = verdictTone(doc.verdict, doc.claim.verification_tier);
   const req = doc.requirement;
   const nominal = doc.scenarios.find((s) => s.name === "nominal");
-  const limit = req.allowable_von_mises_mpa / req.safety_factor_target;
+  const allowed = req.limit_mpa ?? req.allowable_von_mises_mpa;
+  const limit = allowed / req.safety_factor_target;
   const stresses = doc.scenarios.map((s) => s.stress_for_sf_mpa ?? 0);
-  const max = Math.max(req.allowable_von_mises_mpa, ...stresses) * 1.1;
+  const max = Math.max(allowed, ...stresses) * 1.1;
+  const untilCrack = nominal ? untilCrackText(nominal) : null;
   const tier0 = Object.entries(doc.tier0);
   const taught = doc.scenarios.filter((s) => s.start && s.start.from !== "undeformed_part").length;
   return (
@@ -201,7 +236,7 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
         ))}
 
         {nominal ? (
-          <div className="grid grid-3">
+          <div className={untilCrack === null ? "grid grid-3" : "grid grid-4"}>
             <Card>
               <Stat
                 label="Safety factor (target)"
@@ -213,14 +248,32 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
               <Stat
                 label="Peak von Mises (MPa)"
                 value={nominal.stress_for_sf_mpa !== null ? formatNumber(nominal.stress_for_sf_mpa) : "none"}
-                hint={`allowable ${formatNumber(req.allowable_von_mises_mpa)}`}
+                hint={`allowable ${formatNumber(allowed)}${forCycles(req.load_cycles)}`}
               />
             </Card>
+            {untilCrack !== null ? (
+              <Card>
+                <Stat
+                  label="Load cycles until a crack starts"
+                  value={untilCrack}
+                  hint={req.load_cycles ? `${cyclesText(req.load_cycles.planned_cycles, 4)} planned` : undefined}
+                />
+              </Card>
+            ) : null}
             <Card>
               <Stat label="Mass (g)" value={formatNumber(doc.part.mass_g)} hint={`${formatNumber(doc.part.volume_mm3)} mm³`} />
             </Card>
           </div>
         ) : null}
+
+        {untilCrack !== null ? (
+          <p className="muted" style={{ margin: 0 }}>
+            A part often lasts longer than that, while the crack grows.{" "}
+            <Link to={capabilityHref("multiphysics.solve_fatigue_life_3d")}>Follow the crack until the part breaks</Link>
+          </p>
+        ) : null}
+
+        <ChangeThePart doc={doc} />
 
         {doc.scenarios.length > 0 ? (
           <div className="stack" style={{ gap: 6 }}>
@@ -228,7 +281,7 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
             {doc.scenarios.map((s) => {
               const stress = s.stress_for_sf_mpa;
               const sf = s.safety_factor;
-              const barTone = stress === null || !s.converged ? "bad" : stress <= limit ? "ok" : stress <= req.allowable_von_mises_mpa ? "warn" : "bad";
+              const barTone = stress === null || !s.converged ? "bad" : stress <= limit ? "ok" : stress <= allowed ? "warn" : "bad";
               return (
                 <Bar
                   key={s.name}
@@ -255,7 +308,12 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
         ) : null}
 
         <PeakStress doc={doc.peak_stress} limit={limit} />
-        <SharpCorners corners={doc.sharp_corners} assumed={req.corner_radius_mm} />
+        <SharpCorners
+          corners={doc.sharp_corners}
+          assumed={req.corner_radius_mm}
+          workspace={doc.workspace_dir}
+          onCheckAgain={onCheckAgain}
+        />
 
         <div className="stack" style={{ gap: 6 }}>
           <h4 style={{ margin: 0 }}>Checks that ran</h4>
@@ -282,19 +340,13 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
         <PartFields workspace={doc.workspace_dir} file={doc.fields_npz} />
       ) : null}
 
+        <CredibilityTable check={doc} />
+
         <div className="row">
           {doc.passport_path ? <PassportVerify path={doc.passport_path} /> : null}
           <Button variant="tertiary" onClick={() => downloadJson(`part-check-${doc.receipt_sha256.slice(0, 12)}.json`, doc)}>
             Download report
           </Button>
-          {doc.credibility_passport ? (
-            <Button
-              variant="tertiary"
-              onClick={() => downloadJson(`credibility-passport-${doc.passport_sha256.slice(0, 12)}.json`, doc.credibility_passport)}
-            >
-              Download passport
-            </Button>
-          ) : null}
           {doc.report_path ? <Link to={traceHref(doc.report_path)}>See what it was made from</Link> : null}
         </div>
         <EpistemicBanner>{doc.claim.scope}</EpistemicBanner>

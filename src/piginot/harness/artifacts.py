@@ -57,8 +57,10 @@ class ArtifactKind(StrEnum):
     SUDDEN_LOAD = "sudden_load"
     TAUGHT_SOLVER = "taught_solver"
     PART_ANSWERS = "part_answers"
+    ANSWER_CHECKS = "answer_checks"
     ANSWERED_LOADS = "answered_loads"
     HEATING_MAP = "heating_map"
+    HEATING_CHECKS = "heating_checks"
     ANSWERED_HEATING = "answered_heating"
     SENSOR_READINGS = "sensor_readings"
     SENSOR_LAYOUT = "sensor_layout"
@@ -81,6 +83,7 @@ class ArtifactKind(StrEnum):
     FINGERTIP_PAD = "fingertip_pad"
     SOLE_PAD = "sole_pad"
     ROBOT_RUN = "robot_run"
+    PART_LIFE_RECORD = "part_life_record"
     ROBOT_GUARD = "robot_guard"
     HUMANOID_CONTROLLER = "humanoid_controller"
     WARM_UP_LOG = "warm_up_log"
@@ -231,6 +234,11 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         follows_geometry=True,
         with_files=("model.npz", "report.json"),
     ),
+    ArtifactKind.ANSWER_CHECKS: KindInfo(
+        "later checks of the error bands of quick answers",
+        "part_answers_3d/band_checks.json",
+        follows_geometry=True,
+    ),
     ArtifactKind.ANSWERED_LOADS: KindInfo(
         "what other loads do to the part",
         "results_3d/answered_loads.json",
@@ -242,6 +250,11 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         "heating_map_3d/heating_map.json",
         follows_geometry=True,
         with_files=("heating_map.npz",),
+    ),
+    ArtifactKind.HEATING_CHECKS: KindInfo(
+        "later checks of the error bands of the heating map",
+        "heating_map_3d/band_checks.json",
+        follows_geometry=True,
     ),
     ArtifactKind.ANSWERED_HEATING: KindInfo(
         "how warm other repeated loads make the part",
@@ -335,6 +348,9 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         beside_robot=".run.csv",
         follows_robot=True,
     ),
+    ArtifactKind.PART_LIFE_RECORD: KindInfo(
+        "record of the part's used life", "part_life_used.json", follows_geometry=True
+    ),
     ArtifactKind.ROBOT_GUARD: KindInfo(
         "tested safety filter", None, beside_robot=".guard.json", follows_robot=True
     ),
@@ -400,7 +416,12 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         "sign-off ledger", None, project_file="hitl-audit-ledger.jsonl"
     ),
     ArtifactKind.TRUST_RECEIPT: KindInfo("trust receipt", None),
-    ArtifactKind.CREDIBILITY_PASSPORT: KindInfo("credibility passport", None),
+    ArtifactKind.CREDIBILITY_PASSPORT: KindInfo(
+        "credibility passport",
+        "certification_3d/credibility_passport.json",
+        follows_geometry=True,
+        with_files=("credibility_passport.html",),
+    ),
     ArtifactKind.COUPON_TESTS: KindInfo("coupon test file", None),
     ArtifactKind.COMPONENT_TESTS: KindInfo("component test file", None),
     ArtifactKind.SPECIMEN_OBSERVATIONS: KindInfo("specimen observation file", None),
@@ -568,6 +589,15 @@ def _given(name: str) -> Callable[[Mapping[str, Any]], bool]:
 def _lacks(*names: str) -> Callable[[Mapping[str, Any]], bool]:
     """The call leaves at least one of these to the design brief."""
     return lambda a: any(a.get(n) is None for n in names)
+
+
+def _of_other_loads(args: Mapping[str, Any]) -> bool:
+    """The quick answers that a call is about when it does not say."""
+    return str(args.get("bands_of", "other_loads")) == "other_loads"
+
+
+def _of_self_heating(args: Mapping[str, Any]) -> bool:
+    return not _of_other_loads(args)
 
 
 def _inside(project: ProjectAt, rel: str) -> Path:
@@ -804,6 +834,12 @@ _SAVED_ROBOT = ArtifactOutput(K.ROBOT, path_arg="robot")
 _LOADS = ArtifactNeed(K.LOADS_AND_SUPPORTS, side_input=True)
 _ANY_BRIEF = ArtifactNeed(K.DESIGN_BRIEF, side_input=True)
 _ANY_PART = ArtifactNeed(K.PART_MESH, side_input=True)
+_ANY_CHECK = ArtifactNeed(K.PART_CHECK, side_input=True)
+#: What a credibility table cites beside the part check.
+_EVIDENCE = tuple(
+    ArtifactNeed(k, side_input=True)
+    for k in (K.PART_ANSWERS, K.ANSWER_CHECKS, K.SENSOR_TWIN)
+)
 _ANY_CONTRACT = ArtifactNeed(K.REQUIREMENT_CONTRACT, side_input=True)
 _TAUGHT_SOLVER = ArtifactNeed(
     K.TAUGHT_SOLVER,
@@ -846,6 +882,16 @@ def _motor_heat_inputs(session_key: str) -> tuple[ArtifactNeed, ...]:
         ),
     )
 
+
+def _adds_a_log(args: Mapping[str, Any]) -> bool:
+    return str(args.get("action", "add")) == "add"
+
+
+#: The mounted part's mesh and brief, for a run that checks the part.
+_PART_CHECK: Final = tuple(
+    ArtifactNeed(kind, when=_given("part_health"), find=_mounted_part(kind))
+    for kind in (K.PART_MESH, K.DESIGN_BRIEF)
+)
 
 #: What the robotics capabilities read and write. The saved robot is the hub: a part mounted on
 #: it or a drive fitted to it changes that one file, and every later step reads it.
@@ -926,7 +972,7 @@ ROBOT_ARTIFACT_IO: Final[
     ),
     # Runs of the robot
     "control.robot_mpc_track": (
-        needs(_ROBOT),
+        needs(_ROBOT, *_PART_CHECK),
         produces(
             K.ROBOT_RUN,
             ArtifactOutput(
@@ -975,23 +1021,45 @@ ROBOT_ARTIFACT_IO: Final[
         produces(K.SOLE_PAD),
     ),
     "control.humanoid_stand": (
-        needs(_ROBOT, ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles"))),
+        needs(
+            _ROBOT,
+            ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles")),
+            *_PART_CHECK,
+        ),
         produces(K.ROBOT_RUN, K.HUMANOID_CONTROLLER),
+    ),
+    "robotics.part_life": (
+        needs(
+            _ROBOT,
+            ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles")),
+            ArtifactNeed(K.PART_MESH, find=_mounted_part(K.PART_MESH)),
+            ArtifactNeed(K.DESIGN_BRIEF, find=_mounted_part(K.DESIGN_BRIEF)),
+        ),
+        produces(),
+    ),
+    "robotics.part_life_used": (
+        needs(
+            ArtifactNeed(K.ROBOT_RUN, path_arg="log_path", when=_adds_a_log),
+            ArtifactNeed(
+                K.ROBOT, path_arg="robot", find=_robot_in_log("last_joint_run")
+            ),
+            ArtifactNeed(K.PART_MESH, find=_mounted_part(K.PART_MESH)),
+            ArtifactNeed(K.DESIGN_BRIEF, find=_mounted_part(K.DESIGN_BRIEF)),
+            ArtifactNeed(
+                K.PART_LIFE_RECORD,
+                find=_mounted_part(K.PART_LIFE_RECORD),
+                side_input=True,
+            ),
+        ),
+        produces(
+            ArtifactOutput(K.PART_LIFE_RECORD, when=lambda a: a.get("action") != "show")
+        ),
     ),
     "control.humanoid_walk": (
         needs(
             _ROBOT,
             ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles")),
-            ArtifactNeed(
-                K.PART_MESH,
-                when=_given("part_health"),
-                find=_mounted_part(K.PART_MESH),
-            ),
-            ArtifactNeed(
-                K.DESIGN_BRIEF,
-                when=_given("part_health"),
-                find=_mounted_part(K.DESIGN_BRIEF),
-            ),
+            *_PART_CHECK,
         ),
         produces(K.ROBOT_RUN, K.HUMANOID_CONTROLLER),
     ),
@@ -1146,7 +1214,13 @@ BUILTIN_ARTIFACT_IO: Final[
     "cad.generate_sample_2d": (needs(), produces()),
     "cad.generate_sample_3d": (needs(), produces(K.PART_MESH, K.LOADS_AND_SUPPORTS)),
     "cad.import_3d": (
-        needs(ArtifactNeed(K.CAD_FILE, path_arg="step_path")),
+        # The part it replaces, whose brief is kept when it fits the new one.
+        needs(
+            ArtifactNeed(K.CAD_FILE, path_arg="step_path"),
+            _ANY_PART,
+            _ANY_BRIEF,
+            _LOADS,
+        ),
         produces(K.PART_MESH, K.LOADS_AND_SUPPORTS),
     ),
     "cad.generate_bushing_3d": (needs(), produces(K.PART_MESH, K.LOADS_AND_SUPPORTS)),
@@ -1170,8 +1244,15 @@ BUILTIN_ARTIFACT_IO: Final[
         produces(K.REQUIREMENT_CONTRACT),
     ),
     "certify.check_part_3d": (
-        needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _ANY_CONTRACT, _TAUGHT_SOLVER),
-        produces(K.PART_CHECK),
+        needs(
+            K.PART_MESH,
+            K.DESIGN_BRIEF,
+            _LOADS,
+            _ANY_CONTRACT,
+            _TAUGHT_SOLVER,
+            *_EVIDENCE,
+        ),
+        produces(K.PART_CHECK, K.CREDIBILITY_PASSPORT),
     ),
     "certify.evaluate_contract_3d": (
         needs(
@@ -1196,8 +1277,34 @@ BUILTIN_ARTIFACT_IO: Final[
         needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _TAUGHT_SOLVER),
         produces(K.CANDIDATE_RANKING),
     ),
+    "design.lighten_part_3d": (
+        needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _TAUGHT_SOLVER),
+        produces(K.CANDIDATE_RANKING),
+    ),
+    "design.reshape_part_3d": (
+        needs(K.PART_MESH, K.DESIGN_BRIEF, _ANY_CHECK, _LOADS, _TAUGHT_SOLVER),
+        produces(K.CANDIDATE_RANKING),
+    ),
+    "design.round_corners_3d": (
+        needs(
+            K.PART_MESH,
+            ArtifactNeed(K.PART_CHECK, when=lambda a: not a.get("corners")),
+            _ANY_BRIEF,
+            _LOADS,
+        ),
+        produces(
+            K.PART_MESH,
+            K.LOADS_AND_SUPPORTS,
+            ArtifactOutput(K.DESIGN_BRIEF, when=lambda a: not a.get("corners")),
+        ),
+    ),
     "design.adopt_candidate_3d": (
-        needs(ArtifactNeed(K.CANDIDATE_RANKING, path_arg="ranking_path")),
+        # The part of the ranking says where its supports and loads are.
+        needs(
+            ArtifactNeed(K.CANDIDATE_RANKING, path_arg="ranking_path"),
+            _ANY_PART,
+            _ANY_BRIEF,
+        ),
         produces(
             *(
                 ArtifactOutput(k, find=_adopted(k))
@@ -1224,7 +1331,11 @@ BUILTIN_ARTIFACT_IO: Final[
         produces(K.TAUGHT_SOLVER),
     ),
     "surrogate.calibrate_part_3d": (
-        needs(*_LOADED_PART, K.TAUGHT_SOLVER),
+        needs(
+            *_LOADED_PART,
+            K.TAUGHT_SOLVER,
+            ArtifactNeed(K.ANSWER_CHECKS, side_input=True),
+        ),
         produces(K.PART_ANSWERS),
     ),
     "surrogate.predict_part_3d": (
@@ -1232,15 +1343,36 @@ BUILTIN_ARTIFACT_IO: Final[
             *_LOADED_PART,
             _TAUGHT_SOLVER,
             ArtifactNeed(K.PART_ANSWERS, side_input=True),
+            ArtifactNeed(K.ANSWER_CHECKS, side_input=True),
             # The allowed stress and the safety factor.
             _ANY_BRIEF,
         ),
         produces(K.ANSWERED_LOADS),
     ),
-    "surrogate.map_self_heating_3d": (needs(K.PART_MESH), produces(K.HEATING_MAP)),
+    "surrogate.map_self_heating_3d": (
+        needs(K.PART_MESH, ArtifactNeed(K.HEATING_CHECKS, side_input=True)),
+        produces(K.HEATING_MAP),
+    ),
     "surrogate.predict_self_heating_3d": (
-        needs(K.PART_MESH, K.HEATING_MAP),
+        needs(
+            K.PART_MESH,
+            K.HEATING_MAP,
+            ArtifactNeed(K.HEATING_CHECKS, side_input=True),
+        ),
         produces(K.ANSWERED_HEATING),
+    ),
+    "surrogate.recheck_bands_3d": (
+        needs(
+            *_LOADED_PART,
+            ArtifactNeed(K.PART_ANSWERS, when=_of_other_loads),
+            ArtifactNeed(K.ANSWER_CHECKS, when=_of_other_loads, side_input=True),
+            ArtifactNeed(K.HEATING_MAP, when=_of_self_heating),
+            ArtifactNeed(K.HEATING_CHECKS, when=_of_self_heating, side_input=True),
+        ),
+        produces(
+            ArtifactOutput(K.ANSWER_CHECKS, when=_of_other_loads),
+            ArtifactOutput(K.HEATING_CHECKS, when=_of_self_heating),
+        ),
     ),
     "fem.solve_post_buckling_3d": (needs(*_LOADED_PART), produces(K.POST_BUCKLING)),
     "fem.solve_follower_pressure_3d": (
@@ -1556,6 +1688,16 @@ BUILTIN_ARTIFACT_IO: Final[
     "governance.verify_credibility_passport": (
         needs(ArtifactNeed(K.CREDIBILITY_PASSPORT, path_arg="target_path")),
         produces(),
+    ),
+    "governance.credibility_table_3d": (
+        needs(
+            *_LOADED_PART,
+            K.DESIGN_BRIEF,
+            ArtifactNeed(K.PART_CHECK, path_arg="report_path"),
+            *_EVIDENCE,
+            ArtifactNeed(K.SIGNOFF_LEDGER, side_input=True),
+        ),
+        produces(K.CREDIBILITY_PASSPORT),
     ),
     "governance.verify_fmb_v2": (
         needs(ArtifactNeed(K.SURROGATE_BUNDLE, path_arg="bundle_path")),

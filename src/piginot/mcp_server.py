@@ -2096,6 +2096,7 @@ class FormaMechMcpServer:
                 + (f" ('{args['text']}')" if args.get("text") else "")
                 + "; 2) show every finding with the words it came from, the assumptions and the questions; "
                 "3) if the status is INSUFFICIENT, ask the questions and read again; never invent a support, load or material; "
+                "when the load comes again and again, ask how many load cycles the part has to take (load_cycles); "
                 "4) once the person confirms, pass proposed_brief to cad.set_design_brief_3d; 5) run certify.check_part_3d.",
             ),
             "requirements-to-closed-task": (
@@ -2105,11 +2106,14 @@ class FormaMechMcpServer:
                 + "; show the brief findings and the proposed_contract windows with the words they came from; "
                 "2) once the person confirms, cad.set_design_brief_3d with proposed_brief and "
                 "cad.set_requirement_contract_3d with proposed_contract (or windows the person states directly); "
-                "3) certify.check_part_3d, then certify.evaluate_contract_3d; "
+                "3) certify.check_part_3d, then certify.evaluate_contract_3d; a window on cycles_to_break also needs "
+                "multiphysics.solve_fatigue_life_3d, one on breaking_load_factor multiphysics.solve_phase_field_fracture_3d; "
                 "4) for each requirement that is not MET, do its next_step: MISSING means run the evidence it names, "
                 "UNPROVEN means a certified interval straddles a limit or the asked evidence does not exist on this mesh "
-                "(remesh finer, with element_type tet4 for a certified stiffness bound), VIOLATED means the design must change "
-                "(optimize.ffd_shape_3d or design.rank_candidates_3d, then check again); "
+                "(remesh finer, with element_type tet4 for a certified stiffness bound) or a sharp inner corner needs a radius "
+                "(design.round_corners_3d, when the real part may have one), VIOLATED means the design must change "
+                "(design.reshape_part_3d when the part is too weak, design.lighten_part_3d when it is too heavy, or "
+                "design.rank_candidates_3d to compare parts; take one over with design.adopt_candidate_3d, then check again); "
                 "5) certify.close_contract_3d; it refuses with CONTRACT_NOT_SATISFIED while any window is unproven. "
                 "Never loosen a window, change the loads or swap the material to make it pass: only the person may change "
                 "the contract, and a replacement is recorded with the contract it supersedes. Report the closure sha256 and "

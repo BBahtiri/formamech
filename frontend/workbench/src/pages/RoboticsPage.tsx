@@ -35,6 +35,10 @@ import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "
 import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
 import { MotorHeatView, MotorThermalFitView, WarmUpLogView } from "../components/MotorHeatResults";
 import { isMotorHeat, isMotorThermalFit, isWarmUpLog } from "../lib/motorHeat";
+import { PartLifeView } from "../components/PartLifeView";
+import { isPartLife, lookAtWorst } from "../lib/partLife";
+import { PartLifeUsedView } from "../components/PartLifeUsedView";
+import { countAgain, isPartLifeUsed } from "../lib/partLifeUsed";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { ContactCheckView, EffectiveMassView, PadDesignView } from "../components/ContactSafetyResults";
 import { isContactCheck, isEffectiveMass, isPadDesign } from "../lib/contactSafety";
@@ -245,7 +249,9 @@ function YourRobotSteps() {
   const grip = sel?.patchFor(true);
   const { hash, key } = useLocation();
   const [rest, setRest] = useState<FormPatch | null>(null);
+  const [counted, setCounted] = useState<FormPatch | null>(null);
   const [tip, setTip] = useState<FormPatch | null>(null);
+  const [walk, setWalk] = useState<FormPatch | null>(null);
   // Links from a result or another page name the group of steps they mean (#motor-heat).
   useEffect(() => scrollToGroup(hash.slice(1)), [hash, key]);
   return (
@@ -412,7 +418,11 @@ function YourRobotSteps() {
             controller pushes against it unless you switch the compensation off. The fast filter
             needs about 2 ms a step: it is the one you can put on the robot, and the run saves it for the ROS 2 node.
             The rollout filter simulates the robot ahead for every candidate torque, payload and friction: more careful,
-            but far too slow for a real controller. Runs as a background job of 10 to 60 seconds.
+            but far too slow for a real controller. Switch on the part check to keep the part you mounted in step 8 within
+            its own stress limit, whatever payload of the range it carries: the robot takes the fastest move that the part
+            survives, the fast filter holds back anything harder and brakes only as hard as the part takes, and you get the
+            part&apos;s peak stress and its life over the moves you give. That uses the part&apos;s design brief and one FEM
+            solve. Runs as a background job of 10 to 60 seconds.
           </>
         }
         initial={{
@@ -427,6 +437,7 @@ function YourRobotSteps() {
           safety_filter: true,
           filter_type: "fast",
           safety_margin_mm: 5,
+          part_health: false,
         }}
         runLabel="Run the controller"
         view={(r) => (isRobotMpc(r) ? <RobotMpcView run={r} /> : null)}
@@ -527,8 +538,9 @@ function YourRobotSteps() {
             boxes. A whole-body balance controller keeps the centre of mass over the feet within the joints&apos; effort
             limits while a push of 100 N for 0.1 s hits the pelvis; the same robot with every joint held stiff runs
             alongside, so you see what the controller buys. Only the legs move unless you hold or free joints. Switch on
-            the MuJoCo check to run the controller on MuJoCo&apos;s floor too. It runs faster than real time, as a
-            background job of a few seconds.
+            the MuJoCo check to run the controller on MuJoCo&apos;s floor too. Switch on the part check to see what the push
+            does to the part you mounted in step 8, and to give the controller the part&apos;s stress limit. It runs faster
+            than real time, as a background job of a few seconds.
           </>
         }
         initial={{
@@ -537,13 +549,14 @@ function YourRobotSteps() {
           friction_mu: 0.8,
           compare_stiff_hold: true,
           mujoco_check: false,
+          part_health: false,
         }}
         runLabel="Stand it up"
         view={(r) => (isHumanoidStand(r) ? <HumanoidStandView stand={r} /> : null)}
       />
       <CapabilityTool
         capability="control.humanoid_walk"
-        patches={[holds]}
+        patches={[holds, walk]}
         title="15. Walk a humanoid"
         intro={
           <>
@@ -554,10 +567,11 @@ function YourRobotSteps() {
             falling. Add a payload to walk with a load in the hand. Switch on the MuJoCo check to walk on MuJoCo&apos;s floor
             too and compare. Switch on sensors to see what the robot&apos;s own IMU, encoders and ankle force sensors tell it
             about where it is, and to save them as a ROS 2 bag. Switch on the part check to follow the part you mounted in
-            step 8 through the walk: its stress at every control step from its own motion, its fatigue life over the
-            service steps you give, and a gate that makes the robot stand before the part goes over its limit. It takes the
-            faces that hold the part and its material from the part&apos;s design brief and spends one FEM solve. The walk
-            runs faster than real time, as a background job of a few seconds, plus the time of that solve.
+            step 8 through the walk: its stress at every control step from its own motion and its fatigue life over the
+            service steps you give (this walk repeated; step 25 takes walks that differ). When landings would take the part over its stress limit, the robot takes the same steps
+            more slowly until the part survives them. The check takes the faces that hold the part and its material from the
+            part&apos;s design brief and spends one FEM solve. The walk runs faster than real time, as a background job of a
+            few seconds, plus the time of that solve.
           </>
         }
         initial={{
@@ -596,7 +610,8 @@ function YourRobotSteps() {
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver. It runs the fast filter you tested
-            in step 10, from the same file: joint limits, floor, keep-out sphere and the robot&apos;s own links. Without
+            in step 10, from the same file: joint limits, floor, keep-out sphere, the robot&apos;s own links and, if the
+            run had the part check on, your part&apos;s stress limit. Without
             such a run it knows the joint limits and the links only. It brakes when commands or joint states stop. It is
             not a certified safety function.
           </>
@@ -613,8 +628,9 @@ function YourRobotSteps() {
             Takes the last stand or walk of step 14 or 15 that got there and writes its controller as C code for the
             robot&apos;s computer: joint positions, speeds and the base&apos;s motion in, a torque for every motor out. The C
             code is compared with the tested controller at every control step, then drives the simulated robot through the
-            same run by itself. The folder builds with CMake or in a ROS 2 workspace. Your robot has to supply the
-            base&apos;s position, tilt and speed from its own estimator.
+            same run by itself. If the run had the part check on, the C code keeps your part below its stress limit too.
+            The folder builds with CMake or in a ROS 2 workspace. Your robot has to supply the base&apos;s position, tilt
+            and speed from its own estimator.
           </>
         }
         initial={{ mujoco_check: false }}
@@ -733,6 +749,54 @@ function YourRobotSteps() {
         initial={{}}
         runLabel="Fit the motors"
         view={(r) => (isMotorThermalFit(r) ? <MotorThermalFitView result={r} /> : null)}
+      />
+      <h3 id="part-life">Life of your part: how many steps does it last?</h3>
+      <CapabilityTool
+        capability="robotics.part_life"
+        patches={[holds]}
+        title="25. Walk many times, never twice the same"
+        intro={
+          <>
+            Step 15 counts what one walk does to the part you mounted in step 8 and repeats it. A real robot carries more
+            one time and less the next, takes longer and shorter steps, and gets pushed. Give the ranges it will see, and
+            it walks as many times as you ask, each time with its own payload, steps, pace and push. You get the steps
+            until a crack starts with a likely range, what wears the part most, and the hardest walk ready to look at in
+            step 15. The faces that hold the part, its material and its S-N curve come from the part&apos;s design brief. It
+            spends one or two FEM solves and a few seconds per walk, as a background job.
+          </>
+        }
+        initial={{
+          walks: 24,
+          payload_kg: [0, 1],
+          step_length_mm: [40, 80],
+          single_support_s: [0.5, 0.7],
+          push: { force_n: 50, duration_s: 0.1 },
+        }}
+        runLabel="Walk many times"
+        view={(r) =>
+          isPartLife(r) ? <PartLifeView result={r} onLookAtWorst={() => setWalk((last) => lookAtWorst(r, last))} /> : null
+        }
+      />
+      <CapabilityTool
+        capability="robotics.part_life_used"
+        patches={[counted]}
+        title="26. Keep count while the robot works"
+        intro={
+          <>
+            Step 25 says how long the part should last. This counts what it has been through. Add a joint log of the real
+            robot (a CSV with time_s and q_ columns, and the IMU of its base if it stands on legs; no torques needed), or
+            keep the last simulated run, and say how often the robot did it. The part on the robot then has a record: how
+            much of its life is used, how many hours are left at this work, and how sure that is. Log at a few hundred
+            samples a second, or shocks fall between two of them. It spends one FEM solve per log.
+          </>
+        }
+        initial={{ action: "add" }}
+        runLabel="Update the record"
+        view={(r) =>
+          isPartLifeUsed(r) ? (
+            <PartLifeUsedView key={r.receipt_sha256} result={r} onCountAgain={(entry) => setCounted((last) => countAgain(entry, last))} />
+          ) : null
+        }
       />
     </div>
   );

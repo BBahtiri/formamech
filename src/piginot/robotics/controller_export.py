@@ -54,6 +54,7 @@ from piginot.robotics.humanoid_balance import (
     simulate_stand,
 )
 from piginot.robotics.humanoid_walk import WalkSetup, simulate_walk
+from piginot.robotics.part_bound import PartBound
 from piginot.robotics.robot_runs import to_display
 
 FloatArray = NDArray[np.float64]
@@ -80,9 +81,10 @@ class TestedMotion:
     setup: StandSetup | WalkSetup
     dt_s: float
     duration_s: float = 2.0  # of a stand; a walk's plan knows its own
-    push: Push | None = None  # in a stand
+    push: Push | None = None
     gate_m: float = 0.02  # in a walk
     fall: FallLimits = _DEFAULT_FALL
+    part: PartBound | None = None  # the mounted part that the controller looked after
 
     @property
     def motion(self) -> Literal["stand", "walk"]:
@@ -103,6 +105,7 @@ class TestedMotion:
             plan=s.plan if isinstance(s, WalkSetup) else None,
             gate_m=self.gate_m,
             fall=self.fall,
+            part=self.part,
         )
 
     def native_plant(self) -> StandPlant:
@@ -138,6 +141,8 @@ class TestedMotion:
                 dt_s=self.dt_s,
                 gate_m=self.gate_m,
                 fall=self.fall,
+                part_bound=self.part,
+                push=self.push,
             )
         return simulate_stand(
             plant,
@@ -149,6 +154,7 @@ class TestedMotion:
             push=self.push,
             fall=self.fall,
             feet=s.robot.feet,
+            part_bound=self.part,
         )
 
 
@@ -294,7 +300,7 @@ on the floor. The robot may stand anywhere and face any way.
 | j | joint | start | effort limit |
 |---|---|---|---|
 {joints}
-{held}
+{held}{part}
 Look at `command.mode` after every step:
 
 {modes}
@@ -327,6 +333,26 @@ def _held_text(held: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
+def _part_text(part: PartBound | None) -> str:
+    if part is None:
+        return ""
+    held = 100.0 * part.held_mpa / part.limit_mpa
+    load = f", carrying {part.carried_kg:g} kg" if part.carried_kg > 0.0 else ""
+    return (
+        f"\n## Your part on the robot\n\n"
+        f"The controller keeps the part mounted on the robot ({part.material}{load}) below "
+        f"{part.held_mpa:.4g} MPa, {held:.0f}% of its limit of {part.limit_mpa:.4g} MPa (von "
+        "Mises): it moves the joints so that their accelerations do not load the part more. "
+        "`command.part_stress` is the stress that each step's motion puts in the part and "
+        "`command.part_allowed` what the controller keeps it below, both as shares of the limit. "
+        "`part_stress` is above `part_allowed` only when the robot could not keep its balance "
+        "otherwise. A foot that lands and a push from outside load the part more than that; the "
+        "rest of the limit is for them.\n\n"
+        "This holds for the part and the load it was computed for. Mount another part or change "
+        "the load, and the controller has to be exported again.\n"
+    )
+
+
 def _readme(
     motion: TestedMotion,
     package: str,
@@ -350,6 +376,7 @@ def _readme(
         count=len(rows),
         joints="\n".join(rows),
         held=_held_text(held),
+        part=_part_text(motion.part),
         modes=(
             "- `FMC_STANDING` and `FMC_STEPPING`: the walk. After its last step the robot goes on\n"
             "  standing.\n"
@@ -429,6 +456,13 @@ def _drive(
         "max_torque_difference_nm": float(f"{driven.max_torque_difference:.3g}"),
         "most_solver_steps": max(c.solver_steps for c in driven.commands),
         "not_converged_steps": sum(not c.converged for c in driven.commands),
+        **(
+            {}
+            if motion.part is None
+            else {
+                "peak_part_share": round(max(c.part_stress for c in driven.commands), 6)
+            }
+        ),
     }
 
 
@@ -576,6 +610,14 @@ def export_controller(
         "joints": _joint_table(motion),
         "held_joints": [dict(j) for j in held_joints],
         "feet": list(robot.feet),
+        "part": None
+        if motion.part is None
+        else {
+            k: v
+            for k, v in motion.part.document().items()
+            if k not in ("schema", "stress", "nodes_mm")
+        }
+        | {"nodes": len(motion.part.nodes_mm)},
         "files": files,
         "not_tested": limits,
     }
@@ -616,6 +658,11 @@ def _tested_text(
     ]
     if checks["mujoco"] is not None:
         lines.append(f"With this C code in MuJoCo: {checks['mujoco']['text']}.")
+    if motion.part is not None:
+        peak = float(checks["native"]["peak_part_share"])
+        lines.append(
+            f"It planned for at most {100.0 * peak:.0f}% of the mounted part's stress limit."
+        )
     return "\n".join(lines)
 
 

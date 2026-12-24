@@ -526,6 +526,12 @@ export interface RobotLoop {
   /** Fast filter: how far each joint was behind the target it was sent, at most (deg, mm for sliders). */
   following_error?: number[];
   filter_modified_fraction: number;
+  /** How far each joint went past its target on the way (deg, mm for sliders). */
+  overshoot?: number[];
+  /** With part_health: the mounted part's peak stress over its limit, and whether the robot got to its target. */
+  part_utilisation?: number[];
+  part_peak_utilisation?: number;
+  arrived?: boolean;
   max_joint_speed: number[];
   /** Energy each joint's friction turned into heat over the run (J). */
   friction_loss_j?: number[];
@@ -572,6 +578,10 @@ export interface RobotGuard {
   acted: boolean;
   clear: boolean;
   closest_mm: number | null;
+  /** Largest stress in the carried part over its limit, when the filter holds that part. */
+  part_peak_utilisation?: number | null;
+  /** The same from the weight alone, standing still at the start or the target. */
+  part_rest_utilisation?: number | null;
 }
 
 /** The same move with another payload of the range, behind the same filter. */
@@ -583,6 +593,8 @@ export interface RobotPayloadCheck {
   self_collided: boolean;
   max_joint_error_final: number;
   following_error: number[];
+  part_peak_utilisation?: number;
+  arrived?: boolean;
 }
 
 export interface RobotMpc {
@@ -614,6 +626,8 @@ export interface RobotMpc {
   guard?: RobotGuard;
   move_time_s?: number;
   payload_checks?: RobotPayloadCheck[];
+  /** The stress and fatigue of the mounted part over the move (part_health), if asked. */
+  part_health?: PartHealth;
   joint_friction?: RobotJointFriction & { compensated: boolean; filter_range: number[] | null };
   initial_drawing: RobotDrawing;
   closed_loop: RobotLoop;
@@ -822,6 +836,16 @@ export interface HumanoidStandRun {
   };
 }
 
+/** A short horizontal push on a link of a standing or walking robot. */
+export interface PushDoc {
+  link: string;
+  force_n: number[];
+  point_mm: number[];
+  start_s: number;
+  duration_s: number;
+  impulse_n_s: number;
+}
+
 /** control.humanoid_stand: the humanoid on its own feet, balanced by the whole-body QP. */
 export interface HumanoidStand {
   schema: "formamech.humanoid-stand-v1";
@@ -839,9 +863,10 @@ export interface HumanoidStand {
   joint_units: string[];
   effort_limits: number[];
   start_joint_positions: number[];
+  payload: { link: string; mass_kg: number; offset_mm: number[] } | null;
   duration_s: number;
   dt_s: number;
-  push: { link: string; force_n: number[]; point_mm: number[]; start_s: number; duration_s: number; impulse_n_s: number } | null;
+  push: PushDoc | null;
   floor: {
     stiffness_n_per_m: number;
     damping_n_s_per_m: number;
@@ -864,6 +889,8 @@ export interface HumanoidStand {
   stiff_hold?: HumanoidStandRun;
   stiff_hold_gains?: { kp_n_m_per_rad: number; kd_n_m_s_per_rad: number };
   mujoco?: HumanoidStandRun;
+  /** The stress and fatigue of the mounted part over the run (part_health), if asked. */
+  part_health?: PartHealth;
   locked_joints?: { joint: string; position: number; unit: string }[];
   wall_time_s: number;
   scope: string;
@@ -962,6 +989,8 @@ export interface HumanoidWalk {
     zmp_plan_max_error_mm: number;
   };
   payload: { link: string; mass_kg: number; offset_mm: number[] } | null;
+  /** The push on the way, or null; not in reports from before a walk could be pushed. */
+  push?: PushDoc | null;
   dt_s: number;
   floor: { friction_mu: number; native: Record<string, string | number> };
   /** The soft soles the walk stood on (soft_soles), or null on bare feet. */
@@ -985,6 +1014,70 @@ export interface HumanoidWalk {
   locked_joints?: { joint: string; position: number; unit: string }[];
   wall_time_s: number;
   scope: string;
+}
+
+/** What the balance controller of a stand or a walk did for the part; utilisations are shares of its limit. */
+export interface PartInController {
+  limit_mpa: number;
+  held_mpa: number;
+  held_utilisation: number;
+  margin_share: number;
+  nodes_in_controller: number;
+  planned_peak_utilisation: number;
+  largest_allowed_utilisation: number;
+  /** Share of the control steps in which the limit changed the motion, or had to give way to the balance. */
+  held_back_share: number;
+  gave_way_share: number;
+  largest_excess: number;
+  /** The same run by a controller that does not know the part, made when the limit acted. */
+  without: { peak_utilisation: number; completed: boolean; steps_completed?: number } | null;
+}
+
+/** The part on a humanoid: in a walk it also stops the robot before the next lift-off when it went over its limit. */
+/** Walks with steps that take longer, until the part survives one: `times_longer` is that one's, or null. */
+export interface PartPace {
+  times_longer: number | null;
+  tried: {
+    times_longer: number;
+    single_support_s: number;
+    double_support_s: number;
+    /** Of the walk as planned, from the first lift-off to the last landing. */
+    speed_mm_s: number;
+    peak_utilisation: number;
+    completed: boolean;
+  }[];
+}
+
+export interface HumanoidPartGate {
+  kind: "stand" | "walk";
+  /** Null when the controller does not know the part and it was only checked. */
+  controller: PartInController | null;
+  stop_when_overstressed: boolean;
+  stopped_the_walk: boolean;
+  stopped_at: { time_s: number; utilisation: number; reason: string } | null;
+  peak_utilisation: number;
+  /** What shook the robot when the part saw its peak: "the landing of step 3", "the push". */
+  peak_during: string | null;
+  /** The slower walks that were tried because the part went over its limit in the one asked for. */
+  pace: PartPace | null;
+  nodes_watched: number;
+  steps_observed: number;
+}
+
+/** What the filter in front of an arm did for the part: held it below its limit, or only watched it. */
+export interface ArmPartGate {
+  kind: "filter" | "none";
+  peak_utilisation: number;
+  unfiltered_peak_utilisation: number | null;
+  held_mpa: number | null;
+  eased_share: number;
+  /**
+   * With the filter: how long the fastest straight move takes that the part survives. Null when the part is over
+   * the held stress somewhere on the way even at rest.
+   */
+  move_time_for_part_s?: number | null;
+  nodes_watched: number;
+  steps_observed: number;
 }
 
 /** The stress and fatigue of the user's part mounted on the robot over a run (part_health). */
@@ -1024,8 +1117,12 @@ export interface PartHealth {
     stress_jump_rel: number;
     stress_jump_tolerance: number;
     cells_at_hotspot: number;
-    quasi_static_ratio: number | null;
-    quasi_static_required: number;
+    /** Assumed damping ratio of the part's own vibration, which the stress counts. */
+    vibration_damping: number;
+    /** The peak on a mount that gives a little, with half that damping, and how much it changes. */
+    on_a_softer_mount_mpa: number;
+    softer_mount_changes: number;
+    softer_mount_tolerance: number;
     load_energy_fraction: number;
     certificate: string;
   };
@@ -1037,11 +1134,19 @@ export interface PartHealth {
       endurance_limit_mpa: number;
       source: string;
     };
+    /** On an arm: what one cycle is (the run there and back). A walk counts its steps, a stand runs like it. */
+    cycle?: string;
     service_steps?: number;
+    service_cycles?: number;
+    service_runs?: number;
     max_damage?: number;
     damage?: number | null;
     damage_per_step?: number | null;
+    damage_per_cycle?: number | null;
+    damage_per_run?: number | null;
     steps_to_crack?: number | null;
+    cycles_to_crack?: number | null;
+    runs_to_crack?: number | null;
     below_endurance?: boolean;
     largest_range_mpa?: number;
     cycles_in_run?: number;
@@ -1055,14 +1160,11 @@ export interface PartHealth {
     load_band_hz: number;
     frames: number;
   };
-  gate: {
-    stop_when_overstressed: boolean;
-    stopped_the_walk: boolean;
-    stopped_at: { time_s: number; utilisation: number; reason: string } | null;
-    peak_utilisation: number;
-    nodes_watched: number;
-    steps_observed: number;
-  } | null;
+  gate: HumanoidPartGate | ArmPartGate | null;
+  /** The part's peak in runs that differ as their names say, as a share of its limit. */
+  other_runs?: Record<string, number>;
+  /** The part's stress at rest at the start and, on an arm, at the target, as a share of its limit. */
+  standing?: Record<string, number>;
   provenance: { mesh_sha256?: string; brief_sha256?: string; workspace_dir?: string; mounted_on?: string };
   claim_level: string;
   scope: string;
@@ -1239,7 +1341,7 @@ export interface FingertipPad {
   scope: string;
 }
 
-const hasSchema = (r: unknown, schema: string): boolean =>
+export const hasSchema = (r: unknown, schema: string): boolean =>
   typeof r === "object" && r !== null && (r as { schema?: unknown }).schema === schema;
 
 export const isRobotImport = (r: unknown): r is RobotImport => hasSchema(r, "formamech.robot-import-v1");

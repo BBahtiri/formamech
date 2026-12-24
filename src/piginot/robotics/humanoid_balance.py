@@ -7,7 +7,9 @@ accelerations ``qdd`` and the floor forces ``f`` at the foot contact points:
   no motor, so only the floor can move it);
 * the motor torques ``tau = M_a qdd + h_a - J_a^T f`` stay inside each joint's effort limit;
 * each contact force stays inside a friction pyramid ``|f_x|, |f_y| <= mu / sqrt(2) f_z`` (the
-  inner pyramid, so the true cone holds) with ``f_z >= 0``; points off the floor carry nothing.
+  inner pyramid, so the true cone holds) with ``f_z >= 0``; points off the floor carry nothing;
+* the stress in a part mounted on the robot stays below its limit, if the controller is given one
+  (:mod:`piginot.robotics.part_bound`). Only this may give way, at a high price.
 
 The objective is a weighted sum of tasks: the centre of mass follows a PD toward a point over the
 middle of the feet, the base keeps upright, the feet stay still, the joints keep a posture, and
@@ -35,7 +37,7 @@ import time
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Final, Literal, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol
 
 import numpy as np
 import torch
@@ -63,6 +65,15 @@ from piginot.robotics.joint_friction import (
     friction_scope,
     friction_summary,
 )
+from piginot.robotics.part_bound import (
+    PLANES,
+    ROWS,
+    SECOND_SOLVE,
+    SLACK_CURVATURE,
+    SLACK_PRICE,
+    PartBound,
+    PartRows,
+)
 from piginot.robotics.rigid_body import (
     DTYPE,
     STANDARD_GRAVITY_M_S2,
@@ -72,9 +83,13 @@ from piginot.robotics.rigid_body import (
 from piginot.robotics.robot_model import RobotModel
 from piginot.robotics.tree_state import TreeState, TreeStateEvaluator
 
+if TYPE_CHECKING:
+    from piginot.robotics.part_health import PartHealthModel, PartStressGate
+
 FloatArray = NDArray[np.float64]
-JointTrace = list[tuple[float, FloatArray, FloatArray]]
-"""Time (s), joint positions and drive torques (SI) of every step of a run, joints only."""
+JointTrace = list[tuple[float, FloatArray, FloatArray, FloatArray]]
+"""Time (s), coordinates, rates and drive torques (SI) of every step of a run, the free base's six
+first in each."""
 
 CONTACT_GAP_M: Final = 2.0e-3
 """A point higher than this above the floor is off the floor: no planned force, not in the polygon."""
@@ -130,6 +145,40 @@ class BalanceStep:
     converged: bool
     iterations: int
     solve_ms: float
+    part: PartPlan | None = (
+        None  # what it means for the part the controller looks after
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PartPlan:
+    """The stress that a step's motion puts in the mounted part, as shares of its limit."""
+
+    share: float  # in the most loaded node
+    allowed: float  # what the controller keeps it below
+    over: float  # by how much that had to give way
+    held_back: bool  # whether the limit changed the motion
+
+
+def part_limit_summary(bound: PartBound, plans: Sequence[PartPlan]) -> dict[str, Any]:
+    """What the part's limit did in a run whose steps planned ``plans``, shares of steps last."""
+    steps = max(len(plans), 1)
+    return {
+        "limit_mpa": round(bound.limit_mpa, 6),
+        "held_mpa": round(bound.held_mpa, 6),
+        "held_utilisation": round(bound.held_mpa / bound.limit_mpa, 6),
+        "margin_share": bound.margin_share,
+        "nodes_in_controller": len(bound.nodes_mm),
+        "planned_peak_utilisation": round(
+            max((p.share for p in plans), default=0.0), 6
+        ),
+        "largest_allowed_utilisation": round(
+            max((p.allowed for p in plans), default=0.0), 6
+        ),
+        "held_back_share": round(sum(p.held_back for p in plans) / steps, 6),
+        "gave_way_share": round(sum(p.over > SECOND_SOLVE for p in plans) / steps, 6),
+        "largest_excess": round(max((p.over for p in plans), default=0.0), 6),
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,6 +361,7 @@ class BalanceController:
         q_posture: FloatArray,
         com_target_m: FloatArray,
         gains: BalanceGains = BalanceGains(),
+        part: PartBound | None = None,
     ) -> None:
         self.tree = tree
         self.points = tuple(points)
@@ -334,10 +384,13 @@ class BalanceController:
         self._damping = tree.damping.numpy()
         self._force_scale = self.weight_n / self.p
         self._set_up()
+        # The mounted part's rows, on a robot that is to keep it below its stress limit.
+        self.part = None if part is None else PartRows(part, tree)
+        extra = (0, 0) if part is None else (1, ROWS)
         # The last step's solution, which the next one starts from.
         self._last: tuple[FloatArray, FloatArray] = (
-            np.zeros(self.n + 3 * self.p),
-            np.zeros(self._lo.size),
+            np.zeros(self.n + 3 * self.p + extra[0]),
+            np.zeros(self._lo.size + extra[1]),
         )
 
     def _set_up(self) -> None:
@@ -476,19 +529,17 @@ class BalanceController:
             self.effort,
             self._force_scale,
         )
-        x, y, converged, iterations, _, _ = solve_qp(
-            hess,
-            lin,
-            self._rows,
-            self._lo,
-            self._hi,
-            *self._last,
-            1.0e-6,
-            1.0e-9,
-            g.qp_max_iter,
-        )
-        self._last = (x, y)
-        qdd, forces = x[:n].copy(), self._force_scale * x[n:]
+        part = None
+        if self.part is None:
+            converged, iterations = self._solve(
+                hess, lin, self._rows, self._lo, self._hi
+            )
+        else:
+            converged, iterations, part = self._solve_with_part(
+                self.part, state, hess, lin
+            )
+        x = self._last[0]
+        qdd, forces = x[:n].copy(), self._force_scale * x[n : n + 3 * pc]
         tau = state.mass_matrix @ qdd + h - state.points_jacobian.T @ forces
         tau[:6] = 0.0
         tau[6:] = np.minimum(np.maximum(tau[6:], -self.effort[6:]), self.effort[6:])
@@ -501,6 +552,76 @@ class BalanceController:
             converged=converged,
             iterations=iterations,
             solve_ms=1000.0 * (time.perf_counter() - t0),
+            part=part,
+        )
+
+    def _solve(
+        self,
+        hess: FloatArray,
+        lin: FloatArray,
+        rows: FloatArray,
+        lo: FloatArray,
+        hi: FloatArray,
+        spent: int = 0,
+    ) -> tuple[bool, int]:
+        """Solve the QP from the last solution, into it; ``spent`` Newton steps are gone already."""
+        x, y, converged, iterations, _, _ = solve_qp(
+            hess,
+            lin,
+            rows,
+            lo,
+            hi,
+            *self._last,
+            1.0e-6,
+            1.0e-9,
+            self.gains.qp_max_iter - spent,
+        )
+        self._last = (x, y)
+        return converged, iterations
+
+    def _solve_with_part(
+        self, part: PartRows, state: TreeState, hess: FloatArray, lin: FloatArray
+    ) -> tuple[bool, int, PartPlan]:
+        """The same QP with the mounted part's stress below what it may take.
+
+        One more unknown, the slack, is how far over that it goes, as a share of the part's limit.
+        """
+        n, size, first = self.n, lin.size, self._lo.size
+        full = np.zeros((size + 1, size + 1))
+        full[:size, :size] = hess
+        full[size, size] = SLACK_CURVATURE
+        rows = np.zeros((first + ROWS, size + 1))
+        rows[:first, :size] = self._rows
+        rows[first + ROWS - 1, size] = 1.0
+        lo = np.concatenate((self._lo, np.full(ROWS - 1, -np.inf), np.zeros(1)))
+        hi = np.concatenate((self._hi, np.full(ROWS, np.inf)))
+        pull = np.concatenate((lin, np.array([SLACK_PRICE])))
+        now = part.now(state)
+        converged, spent = False, 0
+        stress = part.stress(now, self._last[0][:n])
+        for planes in (first, first + PLANES):
+            # Where the last solution would load the part most, and in which direction.
+            rows[planes : planes + PLANES, :n], hi[planes : planes + PLANES] = (
+                part.planes(now, stress)
+            )
+            rows[planes : planes + PLANES, size] = -1.0
+            converged, iterations = self._solve(full, pull, rows, lo, hi, spent)
+            spent += iterations
+            x, y = self._last
+            stress = part.stress(now, x[:n])
+            share, over = part.largest(stress), max(float(x[size]), 0.0)
+            if share <= now.allowed + over + SECOND_SOLVE or not converged:
+                break
+        pushed = float(y[first : first + ROWS - 1].max())
+        return (
+            converged,
+            spent,
+            PartPlan(
+                share=share,
+                allowed=now.allowed,
+                over=over,
+                held_back=pushed > 1.0e-6 * SLACK_PRICE,
+            ),
         )
 
     def warm_up(self, state: TreeState) -> None:
@@ -542,6 +663,24 @@ class Push:
 
     def active(self, t: float) -> bool:
         return self.start_s <= t < self.start_s + self.duration_s
+
+
+SETTLE_S: Final = 0.2
+"""Until the simulated robot stands still on the springs of its floor."""
+
+
+def push_doc(push: Push | None) -> dict[str, Any] | None:
+    """A push as the reports of a stand and a walk say it."""
+    if push is None:
+        return None
+    return {
+        "link": push.link,
+        "force_n": list(push.force_n),
+        "point_mm": [MM_PER_M * v for v in push.point_m],
+        "start_s": push.start_s,
+        "duration_s": push.duration_s,
+        "impulse_n_s": round(float(np.linalg.norm(push.force_n)) * push.duration_s, 6),
+    }
 
 
 HOLD_KP: Final = 300.0
@@ -781,11 +920,14 @@ def simulate_stand(
     drive_kd: float = DRIVE_KD,
     gains: BalanceGains = BalanceGains(),
     joint_trace: JointTrace | None = None,
+    part_gate: PartStressGate | None = None,
+    part_bound: PartBound | None = None,
 ) -> dict[str, Any]:
     """Run one controller on ``plant`` from ``q0`` and return its time series and verdict.
 
     With ``joint_trace`` (a list), every step appends the time, the joints' positions and the
-    torques their drives applied.
+    torques their drives applied. ``part_gate`` measures the mounted part's stress at every step,
+    and with ``part_bound`` the balance controller keeps it below its limit.
     """
     began = time.perf_counter()
     tree, points, ground = plant.tree, plant.points, plant.ground
@@ -803,6 +945,7 @@ def simulate_stand(
         q_posture=np.asarray(q0, dtype=np.float64),
         com_target_m=target,
         gains=gains,
+        part=part_bound,
     )
     kp, kd = drive_gains(
         n, controller, hold_kp=hold_kp, hold_kd=hold_kd, drive_kd=drive_kd
@@ -810,6 +953,11 @@ def simulate_stand(
     drive = (kp, kd, q.copy())
     base_height0 = float(q[2])
     steps = max(1, int(round(duration_s / dt_s)))
+    # The simulated robot rocks a little until the springs of its floor carry it. No robot that
+    # stands does, so the part is watched from there on, or from the push if that comes first.
+    part_from = min(SETTLE_S, duration_s / 2.0)
+    if push is not None:
+        part_from = min(part_from, push.start_s)
     pushed = (
         TreeStateEvaluator(tree, ((push.link, push.point_m),))
         if push is not None
@@ -819,6 +967,7 @@ def simulate_stand(
         tree, points, tuple(dict.fromkeys(feet or [c.link for c in points])), state
     )
     log: list[_StandStep] = []
+    part_plans: list[PartPlan] = []
     solve_ms: list[float] = []
     not_converged = 0
     fell: dict[str, Any] | None = None
@@ -837,6 +986,8 @@ def simulate_stand(
             drive_velocity = state.qd + dt_s * out.qdd
             solve_ms.append(out.solve_ms)
             not_converged += 0 if out.converged else 1
+            if out.part is not None:
+                part_plans.append(out.part)
         else:
             tau = np.zeros(n)
         external = None
@@ -860,7 +1011,12 @@ def simulate_stand(
         if drive_velocity is not None:
             applied = applied + kd * drive_velocity
         if joint_trace is not None:
-            joint_trace.append((t + dt_s, q[6:].copy(), applied[6:].copy()))
+            joint_trace.append((t + dt_s, q.copy(), qd.copy(), applied.copy()))
+        if part_gate is not None and t >= part_from:
+            if not part_gate.times_s:
+                part_gate.observe(t, state, np.zeros_like(qd))
+            # The acceleration over the step, as the plant integrated it.
+            part_gate.observe(t + dt_s, state, (qd - state.qd) / dt_s)
         state = plant.evaluate(q, qd)
         moved = contact.positions_m[:, :2] - start_xy
         slip = math.sqrt(float((moved * moved).sum(axis=1).max()))
@@ -943,6 +1099,11 @@ def simulate_stand(
             }
             if solve_ms
             else None
+        ),
+        **(
+            {}
+            if part_bound is None
+            else {"part_limit": part_limit_summary(part_bound, part_plans)}
         ),
         "real_time": clock.summary(),
         "wall_time_s": round(clock.wall_s, 3),
@@ -1130,10 +1291,37 @@ def _sole_ground(
 
 
 @dataclass(frozen=True, slots=True)
+class Payload:
+    """A point mass the robot carries, fixed to ``link`` at ``offset_m`` in the link's frame."""
+
+    link: str
+    mass_kg: float
+    offset_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
+    def on(self, model: RobotModel) -> RobotModel:
+        """``model`` with the payload on it."""
+        from piginot.robotics.mujoco_replay import with_payload
+
+        model.link(self.link)
+        if not (0.0 < self.mass_kg <= 100.0):
+            raise ValueError("payload mass_kg must be in (0, 100] kg")
+        return with_payload(
+            model, self.link, self.mass_kg, [MM_PER_M * v for v in self.offset_m]
+        )
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "link": self.link,
+            "mass_kg": self.mass_kg,
+            "offset_mm": [MM_PER_M * v for v in self.offset_m],
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class StandSetup:
     """What a stand starts from: the robot on its feet and the floor under them."""
 
-    model: RobotModel  # its base pinned
+    model: RobotModel  # its base pinned, with the payload
     robot: FreeRobot
     ground: GroundContact
     sole: dict[str, Any] | None  # what the report says about the sole pad, if any
@@ -1148,6 +1336,7 @@ def set_up_stand(
     dt_s: float = 0.002,
     ground: GroundContact = _DEFAULT_GROUND,
     effort_limits: Sequence[float] | None = None,
+    payload: Payload | None = None,
     sole: Mapping[str, Any] | None = None,
 ) -> StandSetup:
     """Check the inputs of :func:`stand_run` and stand the robot on its floor."""
@@ -1157,6 +1346,8 @@ def set_up_stand(
         )
     if not (0.0 < duration_s <= 10.0):
         raise ValueError("duration_s must be in (0, 10] s")
+    if payload is not None:
+        model = payload.on(model)
 
     def standing(floor: GroundContact) -> FreeRobot:
         return free_robot(
@@ -1184,24 +1375,38 @@ def stand_run(
     push: Push | None = None,
     ground: GroundContact = _DEFAULT_GROUND,
     effort_limits: Sequence[float] | None = None,
+    payload: Payload | None = None,
     compare_stiff_hold: bool = True,
     mujoco_check: bool = False,
     fall: FallLimits = _DEFAULT_FALL,
     sole: Mapping[str, Any] | None = None,
+    part_health: PartHealthModel | None = None,
+    part_bound: PartBound | None = None,
     joint_trace: JointTrace | None = None,
 ) -> dict[str, Any]:
     """Stand ``model`` (its base pinned, as imported) on the floor with the balance controller.
 
     ``start_joint_positions`` are internal units (rad, m) for ``model``'s moving joints; the base
-    starts upright with the lowest contact point on the floor. ``push`` is optional. With
+    starts upright with the lowest contact point on the floor. ``payload`` is carried the whole
+    time. ``push`` is optional. With
     ``compare_stiff_hold`` the stiff-hold baseline runs from the same start; with
     ``mujoco_check`` the balance controller also runs with MuJoCo as the plant. ``sole`` (a
     :func:`~piginot.robotics.soft_sole.sole_pad_law` report) makes each point's floor spring the
-    sole pad's, linearised at the standing load. ``joint_trace`` (a list) receives the balance
-    run's joint positions and torques at every step.
+    sole pad's, linearised at the standing load. With ``part_health`` (the part mounted with
+    ``robotics.mount_part_on_robot``) the report gains the part's peak stress, fatigue and verdict,
+    and with ``part_bound`` (:func:`~piginot.robotics.part_bound.build_part_bound`) the balance
+    controller keeps the part's stress below its limit. ``joint_trace`` (a list) receives the
+    balance run's joint positions and torques at every step.
     """
+    from piginot.robotics.humanoid_part import (
+        PartOnRobot,
+        humanoid_part_report,
+        limit_acted,
+        part_on_robot,
+    )
     from piginot.robotics.robot_runs import to_display
 
+    pinned = model
     setup = set_up_stand(
         model,
         feet=feet,
@@ -1210,8 +1415,10 @@ def stand_run(
         dt_s=dt_s,
         ground=ground,
         effort_limits=effort_limits,
+        payload=payload,
         sole=sole,
     )
+    model = setup.model
     robot, ground, sole_floor = setup.robot, setup.ground, setup.sole
     free, tree, points, q0 = robot.free, robot.tree, robot.points, robot.q0
     feet, effort, limits, q_joints = (
@@ -1231,10 +1438,22 @@ def stand_run(
         "fall": fall,
         "feet": feet,
     }
+    part: PartOnRobot | None = None
+    if part_health is not None:
+        part = part_on_robot(pinned, tree, part_health, payload, bound=part_bound)
+    elif part_bound is not None:
+        raise ValueError("part_bound needs part_health, the model of the same part")
     t0 = time.perf_counter()
     native = NativeContactPlant(tree, points, ground)
+    part_gate = None if part is None else part.gate()
     balance = simulate_stand(
-        native, q0, controller="balance", joint_trace=joint_trace, **common
+        native,
+        q0,
+        controller="balance",
+        joint_trace=joint_trace,
+        part_gate=part_gate,
+        part_bound=part_bound,
+        **common,
     )
     doc: dict[str, Any] = {
         "schema": STAND_SCHEMA,
@@ -1252,20 +1471,10 @@ def stand_run(
         "start_joint_positions": [
             round(float(v), 6) for v in to_display(model, q_joints)
         ],
+        "payload": None if payload is None else payload.document(),
         "duration_s": duration_s,
         "dt_s": dt_s,
-        "push": None
-        if push is None
-        else {
-            "link": push.link,
-            "force_n": list(push.force_n),
-            "point_mm": [MM_PER_M * v for v in push.point_m],
-            "start_s": push.start_s,
-            "duration_s": push.duration_s,
-            "impulse_n_s": round(
-                float(np.linalg.norm(push.force_n)) * push.duration_s, 6
-            ),
-        },
+        "push": push_doc(push),
         "floor": {
             "stiffness_n_per_m": ground.stiffness_n_per_m,
             "damping_n_s_per_m": ground.damping_n_s_per_m,
@@ -1289,12 +1498,47 @@ def stand_run(
             "kp_n_m_per_rad": HOLD_KP,
             "kd_n_m_s_per_rad": HOLD_KD,
         }
+    mujoco_gate = None if part is None else part.gate()
     if mujoco_check:
-        doc["mujoco"] = _mujoco_check(model, tree, points, ground, q0, balance, common)
+        doc["mujoco"] = _mujoco_check(
+            model,
+            tree,
+            points,
+            ground,
+            q0,
+            balance,
+            {**common, "part_gate": mujoco_gate, "part_bound": part_bound},
+        )
         if sole_floor is not None:
             doc["mujoco"]["plant_info"]["sole"] = (
                 "not modelled: MuJoCo's own soft contact"
             )
+    if part is not None and part_gate is not None and mujoco_gate is not None:
+        without = None
+        if limit_acted(balance):
+            bare_gate = part.gate()
+            bare = simulate_stand(
+                native, q0, controller="balance", part_gate=bare_gate, **common
+            )
+            without = {
+                "peak_utilisation": round(bare_gate.peak_utilisation, 6),
+                "completed": bare["stood"],
+            }
+        doc["part_health"] = humanoid_part_report(
+            part,
+            part_gate,
+            balance,
+            q0=q0,
+            dt_s=dt_s,
+            what="stand",
+            events=()
+            if push is None
+            else (("the push", push.start_s, push.start_s + push.duration_s + 0.1),),
+            without=without,
+            other_runs={"on MuJoCo's floor": round(mujoco_gate.peak_utilisation, 6)}
+            if mujoco_check
+            else None,
+        )
     doc["wall_time_s"] = round(time.perf_counter() - t0, 3)
     doc["scope"] = (
         "Rigid-body simulation of the robot with a free-floating base on a flat floor. The "
@@ -1370,8 +1614,11 @@ __all__ = (
     "JointTrace",
     "free_robot",
     "MotionReference",
+    "PartPlan",
+    "Payload",
     "Push",
     "com_and_jacobian",
+    "part_limit_summary",
     "simulate_stand",
     "support_margin_m",
 )

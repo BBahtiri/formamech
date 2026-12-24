@@ -17,6 +17,7 @@ import { useRuns } from "../lib/queries";
 import { formatNumber } from "../lib/run";
 import { SELF_HEATING_CAPABILITY } from "../lib/selfHeating";
 import { ResultView } from "../pages/ResultView";
+import { BandChecks } from "./BandChecks";
 import { CapabilityTool } from "./CapabilityTool";
 import { HeatingAnswersResult, HeatingMapResult } from "./HeatingMap";
 import { JobCard } from "./JobCard";
@@ -99,6 +100,7 @@ function TryHeating({ part, map }: { part: string; map: HeatingMapDoc }) {
           {percent(map.coverage)} of loads with {percent(map.confidence)} confidence. Measured on {map.test_runs} runs of{" "}
           {String(map.setup.cycles)} load {map.setup.cycles === 1 ? "cycle" : "cycles"} along {String(map.setup.axis)}.
         </p>
+        <BandChecks part={part} of="self_heating" bandsSha={map.map_sha256} />
         <div className="grid grid-3">
           <LogSlider
             label="Peak strain"

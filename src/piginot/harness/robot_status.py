@@ -86,7 +86,29 @@ def _mpc(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     elif too_fast:
         text = f"too fast to stop within the filter's look-ahead, {text}"
     hit = any(one["violated"] or one.get("self_collided") for one in runs)
-    return not (hit or unfiltered or too_fast or short), text
+    part_ok, part = _part(r)
+    good = not (hit or unfiltered or too_fast or short) and part_ok
+    return good, text + part
+
+
+def _part(r: Mapping[str, Any]) -> tuple[bool, str]:
+    """What a run with ``part_health`` says of the mounted part, to put after its headline."""
+    health = r.get("part_health")
+    if not health:
+        return True, ""
+    peak = 100.0 * max(
+        [health["peak"]["utilisation"], *(health.get("other_runs") or {}).values()]
+    )
+    if health["verdict"] == "REFUSED":
+        return (
+            False,
+            f", your part at {_num(peak, 0)}% of its stress limit (not judged)",
+        )
+    if health["verdict"] == "FAIL" and peak <= 100.0:
+        return False, ", your part does not last its service life"
+    return health[
+        "verdict"
+    ] == "PASS", f", your part at {_num(peak, 0)}% of its stress limit"
 
 
 def _fingertip(r: Mapping[str, Any]) -> tuple[bool | None, str]:
@@ -125,18 +147,70 @@ def _sole(r: Mapping[str, Any]) -> tuple[bool | None, str]:
 def _stand(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     run = r["balance"]
     seconds = _num(r["duration_s"], 2)
-    return (
-        (True, f"stood for {seconds} s")
-        if run["stood"]
-        else (False, f"fell within {seconds} s")
-    )
+    part_ok, part = _part(r)
+    text = f"stood for {seconds} s" if run["stood"] else f"fell within {seconds} s"
+    return bool(run["stood"]) and part_ok, text + part
 
 
 def _walk(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     run = r["walk"]
     count = f"{run['steps_completed']} of {run['steps_planned']} steps"
     good = bool(run["walked"]) and run["steps_completed"] == run["steps_planned"]
-    return good, f"{count}, {_num(1000.0 * float(run['distance_m']), 0)} mm"
+    part_ok, part = _part(r)
+    distance = _num(1000.0 * float(run["distance_m"]), 0)
+    return good and part_ok, f"{count}, {distance} mm{part}"
+
+
+def _count(steps: float) -> str:
+    """A number of steps to about two digits: 3.4 million."""
+    for size, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
+        if steps >= size:
+            return f"{float(f'{steps / size:.2g}'):g} {word}"
+    return f"{float(f'{steps:.2g}'):,.0f}"
+
+
+def _part_life(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    life, peak = r["life"], r["peak"]
+    if peak["utilisation"] > 1.0:
+        text = f"over its stress limit in the hardest of {r['walks_counted']} walks"
+    elif life["steps_to_crack"] is None:
+        text = "cracks in its first load cycle"
+    elif life["steps_to_crack"] >= life["most_counted"]:
+        text = f"no crack in {_count(life['most_counted'])} steps"
+    else:
+        text = (
+            f"cracks after about {_count(life['steps_to_crack'])} steps, likely "
+            f"{_count(life['likely_from'])} to {_count(life['likely_to'])}"
+        )
+    if r["verdict"] == "REFUSED":
+        text += ", not proven yet"
+    return r["verdict"] == "PASS", text
+
+
+def _hours(hours: float) -> str:
+    """Hours as people say them, in years from two years of work around the clock."""
+    if hours >= 17_520.0:
+        return f"{_count(hours / 8_760.0)} years"
+    return f"{_num(hours, 0 if hours >= 10.0 else 1)} h"
+
+
+def _life_used(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    life = r["life"]
+    if not r["entries"]:
+        return None, "a new part, nothing counted yet"
+    used = 100.0 * life["used_range"][1]
+    text = {
+        "fine": f"{f'at most {_num(used)}' if used >= 0.1 else 'under 0.1'}% of its life used",
+        "unsure": "the logs do not tell how much of its life is used",
+        "plan": "replace it at the next service",
+        "replace": "replace it before the robot works on",
+        "inspect": "was over its allowable stress, inspect it",
+    }[life["state"]]
+    if life["state"] in ("fine", "plan"):
+        least = life["hours_left_range"][0]
+        more = "more than " if least >= life["most_hours"] else "at least "
+        text += f", {more}{_hours(least)} left at this work"
+    return life["state"] == "fine", text
 
 
 def _heat(r: Mapping[str, Any]) -> tuple[bool | None, str]:
@@ -192,8 +266,10 @@ def _controller(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     if other is not None and not other["passed"]:
         return False, f"the C code does not get there in MuJoCo: {other['text']}"
     took = checks["step_time_ms"]
+    part = r.get("part")
+    keeps = f", keeps your part below {_num(part['held_mpa'], 2)} MPa" if part else ""
     return True, (
-        f"C code {where}: {checks['native']['text']}, {_num(took['mean'], 2)} ms per step"
+        f"C code {where}: {checks['native']['text']}, {_num(took['mean'], 2)} ms per step{keeps}"
     )
 
 
@@ -280,6 +356,21 @@ FLOW: Final[tuple[FlowStep, ...]] = (
         "Does it get there on its own feet?",
         _walk,
         robots="stand",
+    ),
+    FlowStep(
+        "robotics.part_life",
+        "Life of your part",
+        "How many steps does your part last when every walk differs?",
+        _part_life,
+        optional=True,
+        robots="stand",
+    ),
+    FlowStep(
+        "robotics.part_life_used",
+        "Life your part has used",
+        "How much of its life did your part use up in the runs so far?",
+        _life_used,
+        optional=True,
     ),
     FlowStep(
         "robotics.motor_heat",

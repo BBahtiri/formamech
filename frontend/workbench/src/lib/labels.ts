@@ -46,6 +46,9 @@ const OTHER_TITLES: Record<string, string> = {
   "control.steer_tendon_arm_clik": "Steer a tendon arm",
   "control.tactile_slip_sweep": "Tactile slip sweep",
   "design.adopt_candidate_3d": "Adopt a design candidate",
+  "design.lighten_part_3d": "Lighten a part",
+  "design.reshape_part_3d": "Reshape a part",
+  "design.round_corners_3d": "Round the corners of a part",
   "design.rank_candidates_3d": "Rank design candidates",
   "export.c99_edge_runtime": "Put the surrogate on a controller (C99)",
   "export.fmu": "Export the surrogate as FMU",
@@ -60,6 +63,7 @@ const OTHER_TITLES: Record<string, string> = {
   "governance.continual_query_fallbacks": "Review FEM fallbacks",
   "governance.continual_run_cycle": "Run a qualification cycle",
   "governance.continual_status": "Qualification status",
+  "governance.credibility_table_3d": "Show how credible the part check is",
   "governance.decide_reuse": "Decide: re-solve, retrain or adapt",
   "governance.fleet_submit_3d": "Submit a batch of solves",
   "governance.record_hitl_signoff": "Record an engineer sign-off",
@@ -72,8 +76,8 @@ const OTHER_TITLES: Record<string, string> = {
   "identify.amortized_material": "Identify a material from measurements",
   "ingest.screen_cae_archive": "Screen a CAE archive",
   "materials.admit_neural_pann": "Admit a learned material",
-  "optimize.ffd_shape_3d": "Reshape a part",
-  "optimize.topology_simp_3d": "Lighten a part",
+  "optimize.ffd_shape_3d": "Reshape a sample block with a control cage",
+  "optimize.topology_simp_3d": "Topology optimisation of a block",
   "robotics.design_joint_excitation": "Plan a run that reveals your robot's drives",
   "robotics.identify_joint_drives": "Fit your robot's drives to a logged run",
   "robotics.identify_motor_thermal": "Fit your robot's motors to a warm-up log",
@@ -86,6 +90,8 @@ const OTHER_TITLES: Record<string, string> = {
   "robotics.contact_log_check": "Check a contact log for slip and jams",
   "robotics.mount_part_on_robot": "Mount your part on the robot",
   "robotics.part_interface_stiffness": "Measure your part's stiffness",
+  "robotics.part_life": "How long your part lasts on a walking robot",
+  "robotics.part_life_used": "How much of its life your part has used",
   "robotics.reduce_flexible_part": "Make your part a flexible body",
   "robotics.robot_effective_mass": "Effective mass of your robot at the tool",
   "robotics.fingertip_pad": "Put your own soft fingertip on the robot",
@@ -101,6 +107,7 @@ const OTHER_TITLES: Record<string, string> = {
   "surrogate.calibrate_bands_3d": "Calibrate the surrogate's error bands",
   "surrogate.calibrate_part_3d": "Get your part ready for quick answers",
   "surrogate.check_discretization_3d": "Check surrogate mesh sensitivity",
+  "surrogate.recheck_bands_3d": "Check whether the error bands still hold",
   "surrogate.red_team_3d": "Try to break the surrogate (red team)",
   "surrogate.check_regime_guards_3d": "Check regime guards",
   "surrogate.estimate_archive_breakeven": "Estimate the break-even",
@@ -137,6 +144,8 @@ export function capabilityHref(name: string): string {
   if (name === "surrogate.teach_solver_3d") return "/p/surrogate#teach-solver";
   if (name === "surrogate.calibrate_part_3d" || name === "surrogate.predict_part_3d") return "/p/surrogate#part-loads";
   if (name === "surrogate.map_self_heating_3d" || name === "surrogate.predict_self_heating_3d") return "/p/surrogate#part-heating";
+  if (name === "surrogate.recheck_bands_3d") return "/p/surrogate#part-loads";
+  if (name === "governance.record_hitl_signoff") return "/p/certify#signoff";
   return `/c/${encodeURIComponent(name)}`;
 }
 

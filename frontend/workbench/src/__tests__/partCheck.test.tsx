@@ -71,7 +71,10 @@ const CAP = {
   version: "1",
   input_schema: {
     type: "object",
-    properties: { material: { type: "object", properties: { preset: { type: "string", "x-presets": { "aluminium-6061-t6": ALU, "steel-s355": STEEL } } } } },
+    properties: {
+      material: { type: "object", properties: { preset: { type: "string", "x-presets": { "aluminium-6061-t6": ALU, "steel-s355": STEEL } } } },
+      load_cycles: { type: "object", "x-presets-with-curve": ["aluminium-6061-t6", "steel-s355"] },
+    },
   },
 };
 
@@ -231,6 +234,38 @@ describe("BriefEditor", () => {
     expect(screen.getByLabelText("Safety factor to reach")).toHaveValue(2.5);
   });
 
+  it("keeps how often the load comes, and asks for the curve of a material that has none", async () => {
+    const fetchMock = server({
+      saved: {
+        schema: "s",
+        geometry_id: "geo-1",
+        faces: [
+          { face_tag: "face-0001", role: "clamped", force_n: null, pressure_mpa: null },
+          { face_tag: "face-0002", role: "loaded", force_n: null, pressure_mpa: 4 },
+        ],
+        material: STEEL,
+        safety_factor_target: 2,
+        load_cycles: { planned_cycles: 2e6, load_ratio: -1, bearable_mpa: 188.4, sn_curve: { ultimate_tensile_mpa: 470, source: "estimate" }, given: {} },
+        brief_sha256: "ab",
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    wrap(<BriefEditor project={project({ briefs: [briefRow("present")] })} />);
+    await waitFor(() => expect(screen.getByLabelText("Load cycles it has to take")).toHaveValue(2e6));
+    expect(screen.getByText(/takes 188.4 MPa for 2 million load cycles/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save brief" }));
+    await screen.findByText(/Saved: 1 clamped/);
+    const call = (fetchMock.mock.calls as unknown as [string, RequestInit][]).find(([u]) => u.includes("cad.set_design_brief_3d/invoke"));
+    expect(JSON.parse(String(call?.[1].body)).arguments.load_cycles).toEqual({ planned_cycles: 2e6, load_ratio: -1 });
+
+    // The curve of steel says nothing about another material.
+    await userEvent.selectOptions(screen.getByLabelText("Material"), "custom");
+    expect(screen.getByLabelText("S-N curve of the material")).toHaveValue("tensile");
+    expect(screen.queryByText(/takes 188.4 MPa/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Save brief" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("needs the tensile strength");
+  });
+
   it("does not reuse a brief written for another geometry", async () => {
     vi.stubGlobal(
       "fetch",
@@ -286,6 +321,46 @@ describe("PartCheckResult", () => {
     expect(screen.getByText("Load direction turned 10°")).toBeInTheDocument();
     expect(screen.getByText(/SF 2.92/)).toBeInTheDocument();
     expect(screen.getByText("3 exact solves")).toBeInTheDocument();
+  });
+
+  it("counts load cycles when the load comes again, and leads on to the breaking part", () => {
+    const load_cycles = { planned_cycles: 2e6, load_ratio: 0, bearable_mpa: 268.4, sn_curve: { ultimate_tensile_mpa: 470, source: "estimate" }, given: {} };
+    const doc = DOC();
+    const { container, unmount } = wrap(<PartCheckResult doc={doc} />);
+    expect(container).not.toHaveTextContent("load cycles");
+    unmount();
+    wrap(
+      <PartCheckResult
+        doc={{
+          ...doc,
+          requirement: { ...doc.requirement, limit_mpa: 268.4, load_cycles },
+          scenarios: doc.scenarios.map((s) => ({ ...s, cycles_until_crack: 4.1e6, never_cracks: false })),
+        }}
+      />,
+    );
+    expect(screen.getByText("4.1 million")).toBeInTheDocument();
+    expect(screen.getByText("2 million planned")).toBeInTheDocument();
+    expect(screen.getByText("allowable 268.4 for 2 million load cycles")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Follow the crack until the part breaks" })).toHaveAttribute(
+      "href",
+      "/p/analysis?physics=multiphysics.solve_fatigue_life_3d",
+    );
+  });
+
+  it("offers to change a part that is too weak, or far stronger than asked for", () => {
+    const at = (nominal: number, overload: number) =>
+      DOC().scenarios.map((x) => ({ ...x, safety_factor: x.name === "overload" ? overload : nominal }));
+    const { unmount } = wrap(<PartCheckResult doc={DOC({ workspace_dir: "study_3d" })} />);
+    expect(screen.getByLabelText("Change the part")).toHaveTextContent("It is 105% stronger than your brief asks for");
+    expect(screen.getByRole("link", { name: "Lighten a part" })).toHaveAttribute("href", "/p/design?goal=design.lighten_part_3d&part=study_3d");
+    unmount();
+    const weak = wrap(<PartCheckResult doc={DOC({ workspace_dir: "study_3d", verdict: "NEAR_MISS", scenarios: at(1.35, 1.14) })} />);
+    expect(screen.getByLabelText("Change the part")).toHaveTextContent("It carries 80% of what your brief asks for");
+    expect(screen.queryByRole("link", { name: "Lighten a part" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Reshape a part" })).toHaveAttribute("href", "/p/design?goal=design.reshape_part_3d&part=study_3d");
+    weak.unmount();
+    wrap(<PartCheckResult doc={DOC({ workspace_dir: "study_3d", scenarios: at(1.6, 1.5) })} />);
+    expect(screen.queryByLabelText("Change the part")).toBeNull();
   });
 
   it("states the scope and never shows a validated status", () => {
@@ -462,8 +537,8 @@ describe("PartCheckResult", () => {
     wrap(<PartCheckResult doc={DOC({ passport_path: "study_3d/certification_3d/credibility_passport.json" })} />);
     await userEvent.click(screen.getByRole("button", { name: "Verify passport" }));
     expect(await screen.findByText("passport verified")).toBeInTheDocument();
-    const call = (fetchMock.mock.calls as unknown as [string, RequestInit][])[0];
-    expect(call?.[0]).toContain("governance.verify_credibility_passport/invoke");
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    const call = calls.find(([url]) => url.includes("governance.verify_credibility_passport/invoke"));
     expect(JSON.parse(String(call?.[1].body)).arguments).toEqual({ target_path: "study_3d/certification_3d/credibility_passport.json" });
   });
 });
@@ -529,6 +604,36 @@ describe("PartCheckSection and BriefNotice", () => {
         { workspace_dir: "study_3d", held_out: false },
       ]);
     });
+  });
+
+  it("rounds the corner of an earlier check and checks the changed part again", async () => {
+    const brief = { path: "b/design_brief_3d.json", workspace: "b", status: "present" as const, face_count: 2, material: "x", safety_factor_target: 1.5, mtime: 2 };
+    const row = { path: "b/certification_3d/part_check.json", workspace: "b", verdict: "UNPROVEN" as const, receipt_sha256: "ab", mtime: 3 };
+    const sharp = { faces: ["face-0008", "face-0009"], angle_deg: 270, xyz_mm: [6, 3, 6], element_size_mm: 0.6, stress_mpa: { nominal: 292 }, radius_mm: 0.9 };
+    const started: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/project")) return json(project({ briefs: [{ ...brief, path: "a/design_brief_3d.json", workspace: "a" }, brief], part_checks: [row] }));
+        if (url.includes("design.round_corners_3d/invoke")) {
+          return json(envelope({ step_file: "b/geometry_3d/x-rounded.step", corners: [{ faces: sharp.faces, radius_mm: 1 }], brief: { status: "carried", faces: {} } }));
+        }
+        if (url.endsWith("/jobs") && init?.method === "POST") {
+          started.push(JSON.parse(String(init.body)).arguments);
+          return json({ id: "j1", capability: "certify.check_part_3d", state: "PENDING" });
+        }
+        if (url.includes("/jobs/j1")) return json({ id: "j1", capability: "certify.check_part_3d", state: "RUNNING", dry_run: false, created_at: "", started_at: null, finished_at: null, exit_code: null, error: null, ok: null });
+        if (url.includes("/jobs")) return json([]);
+        if (url.includes("part_check.json")) return json(DOC({ verdict: "UNPROVEN", requirement: { ...DOC({}).requirement, corner_radius_mm: 0.05 }, sharp_corners: [sharp] as SharpCornerDoc[] }));
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+    wrap(<PartCheckSection />);
+    await userEvent.click(await screen.findByRole("button", { name: "b · unproven" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Round it in the CAD file" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Check it again" }));
+    await waitFor(() => expect(started).toEqual([{ workspace_dir: "b", held_out: true }]));
+    expect(screen.queryByText("Inner corners without a radius")).not.toBeInTheDocument();
   });
 
   it("asks for the brief to be saved again when the faces were changed elsewhere", async () => {

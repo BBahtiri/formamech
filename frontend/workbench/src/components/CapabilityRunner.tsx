@@ -2,7 +2,7 @@ import Form from "@rjsf/core";
 import type { IconButtonProps, RJSFSchema } from "@rjsf/utils";
 import { customizeValidator } from "@rjsf/validator-ajv8";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../api/client";
 import type { CapabilityDoc, Envelope, Job } from "../api/types";
 import { Button, Spinner } from "../kit";
@@ -53,6 +53,9 @@ const NO_PATCHES: (FormPatch | null | undefined)[] = [];
 /** Schema-generated form with Run and Dry run, used by every capability page. */
 export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runLabel, patches = NO_PATCHES }: RunnerProps) {
   const qc = useQueryClient();
+  // A page shows many of these forms, and the same argument in several of them: without its own prefix
+  // a label would name, and focus, the field of the first form.
+  const idPrefix = useId();
   const [formData, setFormData] = useState<Record<string, unknown>>(() =>
     patches.reduce((form, patch) => patch?.apply(form) ?? form, initial ?? {}),
   );
@@ -106,6 +109,7 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runL
     <div className="stack">
       <div className="card rjsf">
         <Form
+          idPrefix={idPrefix}
           schema={schema as RJSFSchema}
           validator={validator}
           widgets={{ ProjectFile: ProjectFileWidget, ByMaterial: ByMaterialWidget }}

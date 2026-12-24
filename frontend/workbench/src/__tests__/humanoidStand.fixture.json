@@ -2982,6 +2982,7 @@
   0.0,
   0.0
  ],
+ "payload": null,
  "stiff_hold": {
   "base_height_start_m": 0.7698,
   "controller": "stiff_hold",

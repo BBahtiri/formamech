@@ -3,23 +3,39 @@
 :mod:`piginot.robotics.command_guard` is the filter; it has no FormaMech imports, because the
 generated ROS 2 node ships it. This module writes its guard file from a robot model: the joint
 chain and limits, the watched links, the capsules around the links that can touch, the floor and
-the keep-out sphere. ``control.robot_mpc_track`` tests a guard file in simulation and saves it
-beside the robot, and ``export.ros2_robot_safety_package`` puts that same file in the package.
+the keep-out sphere. If the robot carries a part whose stress is to stay within its limit,
+:func:`with_part_limit` adds what the filter needs to know of it. ``control.robot_mpc_track`` tests
+a guard file in simulation and saves it beside the robot, and ``export.ros2_robot_safety_package``
+puts that same file in the package.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
-from typing import Any, Final
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
 
 from piginot.robotics.collision import SelfCollision
-from piginot.robotics.command_guard import GUARD_SCHEMA
+from piginot.robotics.command_guard import (
+    GUARD_SCHEMA,
+    GuardConfig,
+    PartLimit,
+    PartStress,
+    RobotGeometry,
+)
+from piginot.robotics.part_bound import (
+    PART_MARGIN_SHARE,
+    pick_nodes,
+    scaled_deviator,
+)
 from piginot.robotics.rigid_body import DynamicsUnavailableError, KinematicTree
 from piginot.robotics.robot_model import RobotModel
+
+if TYPE_CHECKING:
+    from piginot.robotics.part_health import PartHealthModel
 
 FloatArray = NDArray[np.float64]
 _MM_PER_M: Final = 1000.0
@@ -38,6 +54,7 @@ SPEED_SHARE: Final = 0.95
 DEFAULT_ACCELERATION: Final = 5.0
 MAX_ACCELERATION: Final = 50.0
 _POSES: Final = 128
+_LOADS: Final = 4096
 
 
 def watched_links(
@@ -242,12 +259,107 @@ def guard_document(
         if command_timeout_s is None
         else command_timeout_s,
         "state_timeout_s": 5.0 * dt if state_timeout_s is None else state_timeout_s,
+        "part": None,
+    }
+
+
+def _motions(
+    config: GuardConfig, seed: int
+) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Poses, speeds and accelerations spread over what the joints may do, from slow to full."""
+    rng = np.random.default_rng(seed)
+    n = len(config.joint_names)
+    low = np.where(np.isfinite(config.lower), config.lower, -math.pi)
+    high = np.where(np.isfinite(config.upper), config.upper, math.pi)
+    q = low + rng.random((_LOADS, n)) * (high - low)
+    pace = rng.random((2, _LOADS, 1))
+    either = 2.0 * rng.random((2, _LOADS, n)) - 1.0
+    return (
+        q,
+        pace[0] * either[0] * config.max_velocity,
+        pace[1] * either[1] * config.max_acceleration,
+    )
+
+
+def with_part_limit(
+    doc: Mapping[str, Any],
+    model: RobotModel,
+    parts: Sequence[PartHealthModel],
+    *,
+    margin_share: float = PART_MARGIN_SHARE,
+) -> dict[str, Any]:
+    """The guard file ``doc`` with the stress limit of the part ``model`` carries.
+
+    ``parts`` is that part with each payload its limit must hold for: one entry when the part
+    carries nothing, the lightest and the heaviest when it does. The stress is linear in the
+    carried mass and von Mises stress is convex, so what holds for both holds in between.
+
+    The filter looks at a few nodes only: those where the peak sits in thousands of motions spread
+    over the joints' ranges, speeds and accelerations. The limit it keeps is lowered by the most
+    that any other node was found above them, and by ``margin_share``.
+    """
+    if not parts:
+        raise ValueError("the part's stress model is missing")
+    if not 0.0 <= margin_share < 0.9:
+        raise ValueError("the part's margin must be in [0, 0.9)")
+    mounted = next(iter(model.mounted_parts), None)
+    if mounted is None:
+        raise ValueError(
+            "the robot carries no part: mount it with robotics.mount_part_on_robot first"
+        )
+    frame = KinematicTree(model).frames[mounted.link]
+    if frame.body < 0:
+        raise ValueError("the part is fixed to the robot's base, so no motion loads it")
+    limit = min(p.spec.stress_limit_mpa for p in parts)
+    every = np.concatenate(
+        [scaled_deviator(p.basis.stress[:, p.evaluated]) for p in parts], axis=1
+    )
+    places = np.concatenate([p.basis.positions_mm[p.evaluated] for p in parts])
+    config = GuardConfig.from_document({**doc, "part": None})
+    placed = PartLimit(
+        name=mounted.link,
+        joint=int(frame.body),
+        rotation=np.array(frame.offset.r, dtype=np.float64).reshape(3, 3),
+        position=np.array(frame.offset.p, dtype=np.float64),
+        stress=every,
+        limit=limit,
+        held=limit,
+    )
+    motion = PartStress(config, placed, RobotGeometry(config))
+
+    kept, share = pick_nodes(every, lambda seed: motion.loads(*_motions(config, seed)))
+    carried = [round(1000.0 * p.basis.payload_t, 9) for p in parts]
+    return {
+        **doc,
+        "part": {
+            "name": mounted.link,
+            "parent_link": mounted.parent_link,
+            "material": parts[0].material.name,
+            "joint": placed.joint,
+            "rotation": [float(v) for v in placed.rotation.reshape(-1)],
+            "position": [float(v) for v in placed.position],
+            "limit_mpa": limit,
+            "held_mpa": limit * share * (1.0 - margin_share),
+            "margin_share": float(margin_share),
+            "peak_share": share,
+            "carried_kg": [min(carried), max(carried)],
+            "nodes_mm": [[round(float(v), 4) for v in places[k]] for k in kept],
+            # Per unit of each load: m/s^2 for the first three, rad/s^2 for the others.
+            "stress": [
+                [[float(f"{v:.9g}") for v in every[c, k]] for k in kept]
+                for c in range(12)
+            ],
+            "mesh_sha256": mounted.mesh_sha256,
+            "provenance": dict(parts[0].provenance),
+        },
     }
 
 
 __all__ = (
     "APPROACH_RATE",
+    "PART_MARGIN_SHARE",
     "accelerations_available",
     "guard_document",
     "watched_links",
+    "with_part_limit",
 )

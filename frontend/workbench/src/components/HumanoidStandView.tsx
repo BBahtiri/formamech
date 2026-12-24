@@ -2,8 +2,10 @@ import { Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge } from ".
 import { formatNumber } from "../lib/run";
 import { type HumanoidStand, type HumanoidStandRun, downloadText, toCsv } from "../lib/robotics";
 import { ControllerCodeLink } from "./ControllerCodeView";
+import { PartHealthView } from "./PartHealthView";
 import { MotorHeatLink } from "./MotorHeatLink";
 import { MultiLineChart } from "./MultiLineChart";
+import { PushStat } from "./PushStat";
 import { RobotScene } from "./RobotScene";
 import { RunSpeedStat } from "./RunSpeedStat";
 import { soleLine } from "./SolePadView";
@@ -96,18 +98,10 @@ export function HumanoidStandView({ stand }: { stand: HumanoidStand }) {
             <Stat
               label="Most loaded joint"
               value={`${pct(bal.peak_torque_utilisation)} of its effort limit`}
-              hint={`peak over the run; ${formatNumber(bal.mass_kg)} kg robot on ${stand.feet.length} feet`}
+              hint={`peak over the run; ${formatNumber(bal.mass_kg)} kg robot on ${stand.feet.length} feet${stand.payload ? `, carrying ${formatNumber(stand.payload.mass_kg)} kg on ${stand.payload.link}` : ""}`}
             />
           </Card>
-          {push ? (
-            <Card>
-              <Stat
-                label="Push"
-                value={<span className="mono">{`${formatNumber(Math.hypot(...push.force_n))} N for ${formatNumber(push.duration_s)} s`}</span>}
-                hint={`on ${push.link} at ${formatNumber(push.start_s)} s; impulse ${formatNumber(push.impulse_n_s)} N s`}
-              />
-            </Card>
-          ) : null}
+          {push ? <PushStat push={push} /> : null}
           {bal.real_time ? <RunSpeedStat speed={bal.real_time} steps={bal.steps_run} /> : null}
           {bal.qp ? (
             <Card>
@@ -186,6 +180,7 @@ export function HumanoidStandView({ stand }: { stand: HumanoidStand }) {
             at {stand.contact_points.length} points under the feet, friction coefficient {formatNumber(stand.floor.friction_mu)}.
           </p>
         ) : null}
+        {stand.part_health ? <PartHealthView health={stand.part_health} /> : null}
         <div className="row">
           <Button
             variant="tertiary"

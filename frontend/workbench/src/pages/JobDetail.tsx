@@ -3,10 +3,12 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, streamJob } from "../api/client";
 import { AnalysisResult } from "../components/AnalysisResult";
+import { BandRecheckResult } from "../components/BandChecks";
 import { HeatingAnswersResult, HeatingMapResult } from "../components/HeatingMap";
 import { CalibrationResult, PartAnswersResult } from "../components/PartAnswers";
 import { TEACH_SOLVER, TaughtSolverResult } from "../components/TaughtSolver";
 import { Button, Card, EmptyState, Spinner } from "../kit";
+import { RECHECK_BANDS } from "../lib/bandChecks";
 import { MAP_HEATING, PREDICT_HEATING } from "../lib/heatingMap";
 import { CALIBRATE_PART, PREDICT_PART } from "../lib/partLoads";
 import { useJobRetry } from "../lib/retry";
@@ -70,6 +72,7 @@ export default function JobDetail() {
           {job.capability === PREDICT_PART && job.result.ok ? (
             <PartAnswersResult result={job.result.result} version={job.id} />
           ) : null}
+          {job.capability === RECHECK_BANDS && job.result.ok ? <BandRecheckResult result={job.result.result} /> : null}
           {job.capability === MAP_HEATING && job.result.ok ? <HeatingMapResult result={job.result.result} /> : null}
           {job.capability === PREDICT_HEATING && job.result.ok ? (
             <HeatingAnswersResult result={job.result.result} version={job.id} />
