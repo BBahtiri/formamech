@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final
 
+from piginot.certify.sharp_corners import SMALLEST_REAL_RADIUS_MM, radius_needed_mm
 from piginot.contracts.canonical import canonical_json_bytes
 
 REQUIREMENT_CONTRACT_SCHEMA: Final = "formamech.requirement-contract-v1"
@@ -172,8 +173,10 @@ QOIS: Final[dict[str, QoiSpec]] = {
             "Safety factor",
             "",
             (Evidence.FEM, Evidence.FEM_HELD_OUT),
-            "Allowable von Mises stress over the stress the check uses for the "
-            "safety factor (the conservative peak of the FEM solution on this mesh).",
+            "Allowable von Mises stress over the peak stress of the check, which it "
+            "follows onto finer meshes until it holds. Inner corners drawn without a "
+            "radius have none; for them the radius they need is compared with that of the "
+            "real part.",
             "safety-factor",
         ),
         QoiSpec(
@@ -181,8 +184,8 @@ QOIS: Final[dict[str, QoiSpec]] = {
             "Peak von Mises stress",
             "MPa",
             (Evidence.FEM, Evidence.FEM_HELD_OUT),
-            "Largest nodal von Mises stress of the FEM solution. A peak at a clamp or "
-            "loaded-face edge depends on the mesh.",
+            "Largest nodal von Mises stress of the FEM solution on the finest mesh the "
+            "check solved, without edges of supports where it rises without end.",
             "stress",
         ),
         QoiSpec(
@@ -491,6 +494,10 @@ class _Values:
     problem_status: str = "MISSING"
     next_step: str = ""
     next_capabilities: tuple[str, ...] = ()
+    #: By how much a peak stress may still rise on finer meshes, relative to its value.
+    may_rise: float = 0.0
+    #: Why values inside the window prove nothing yet, and what to do about it.
+    unproven: tuple[str, str, tuple[str, ...]] | None = None
 
 
 def _scenarios(report: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
@@ -575,7 +582,61 @@ def _values(req: Requirement, report: Mapping[str, Any]) -> _Values:
                 next_capabilities=_RECHECK,
             )
         points.append((n, v))
-    return _Values(points=tuple(points))
+    if req.qoi not in _FROM_PEAK_STRESS:
+        return _Values(points=tuple(points))
+    study = report.get("peak_stress")
+    study = study if isinstance(study, Mapping) else {}
+    return _Values(
+        points=tuple(points),
+        may_rise=float(study.get("may_still_rise_by") or 0.0),
+        unproven=_no_peak(req, report, study),
+    )
+
+
+#: Quantities that rest on the highest stress of the part.
+_FROM_PEAK_STRESS: Final = ("safety_factor", "peak_von_mises_mpa")
+
+
+def _no_peak(
+    req: Requirement, report: Mapping[str, Any], study: Mapping[str, Any]
+) -> tuple[str, str, tuple[str, ...]] | None:
+    """Why a part check gives no peak stress to rely on for this window, if it does not."""
+    if study.get("status") not in ("HOLDS", "STILL_CHANGES"):
+        why = study.get("stopped")
+        return (
+            "the peak stress was not followed onto finer meshes"
+            + (f" ({why})" if why else ""),
+            "Run certify.check_part_3d with peak_check auto.",
+            _RECHECK,
+        )
+    limits = report.get("requirement") or {}
+    if req.qoi == "safety_factor":
+        most = float(limits.get("allowable_von_mises_mpa", 0.0)) / (req.min or math.inf)
+    else:
+        most = req.max if req.max is not None else math.inf
+    if not 0.0 < most < math.inf:
+        return None
+    assumed = float(limits.get("corner_radius_mm", SMALLEST_REAL_RADIUS_MM))
+    held_out = req.evidence is Evidence.FEM_HELD_OUT
+    for corner in report.get("sharp_corners") or ():
+        stress = corner["stress_mpa"]
+        needs = radius_needed_mm(
+            angle_deg=float(corner["angle_deg"]),
+            stress_mpa=max(stress.values()) if held_out else stress["nominal"],
+            element_size_mm=float(corner["element_size_mm"]),
+            allowed_mpa=most,
+        )
+        if needs > assumed:
+            return (
+                f"the inner corner between {' and '.join(corner['faces'])} is drawn "
+                f"without a radius. It needs about {_fmt(needs)} mm for this window, and "
+                f"{_fmt(assumed)} mm is assumed",
+                "Draw the radius of the real part, import it again and run "
+                "certify.check_part_3d, or state the smallest radius it has "
+                "(corner_radius_mm).",
+                _REMESH,
+            )
+    return None
 
 
 def _violation_text(static: Mapping[str, Any]) -> str:
@@ -636,7 +697,11 @@ def _certified_stiffness(report: Mapping[str, Any], f_net: float) -> _Values:
     lo = bound.get("qoi_lower_ball")
     hi = bound.get("qoi_upper_ball")
     nominal = _scenarios(report).get("nominal") or {}
-    u_solve = nominal.get("total_strain_energy_mj")
+    # The interval belongs to the solve on the mesh of the part. The nominal scenario may
+    # come from a finer one. Older reports know only one mesh.
+    u_solve = tier.get("solved_energy_mj") if isinstance(tier, Mapping) else None
+    if u_solve is None:
+        u_solve = nominal.get("total_strain_energy_mj")
     if not all(isinstance(v, (int, float)) for v in (lo, hi, u_solve)):
         return _Values(
             problem="the certificate has no energy interval", next_capabilities=_RECHECK
@@ -741,6 +806,29 @@ def _judge(req: Requirement, vals: _Values) -> dict[str, Any]:
     first = vals.points[0][1]
     row["value"] = first
     outside = [(n, v) for n, v in vals.points if not inside(v)]
+    if not outside and vals.unproven is not None:
+        row["status"] = "UNPROVEN"
+        row["reason"], row["next_step"], capabilities = vals.unproven
+        row["next_capabilities"] = list(capabilities)
+        return row
+    if not outside and vals.may_rise > 0.0:
+        more = 1.0 + vals.may_rise
+        for name, v in vals.points:
+            risen = v / more if req.qoi == "safety_factor" else v * more
+            if inside(risen):
+                continue
+            row["status"] = "UNPROVEN"
+            row["reason"] = (
+                f"{_fmt(v)}{unit} under {_SCENARIO_LABEL[name]} lies inside "
+                f"{req.window_text()}, but the peak stress may still rise by "
+                f"{_fmt(100.0 * vals.may_rise)}% on finer meshes, to {_fmt(risen)}{unit}"
+            )
+            row["next_step"] = (
+                "Change the design so that it keeps more margin, or let the check go on "
+                "to finer meshes with a higher limit on degrees of freedom and time."
+            )
+            row["next_capabilities"] = list(_REDESIGN)
+            return row
     if not outside:
         row["status"] = "MET"
         if len(vals.points) > 1:

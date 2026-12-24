@@ -209,7 +209,7 @@ export function CandidatesSection() {
               {busy ? <Spinner label="Starting" /> : null}
               <CostChip cost="SOLVER_ORACLE" />
               <span className="muted" role="status">
-                about {plan.solves} exact solve{plan.solves === 1 ? "" : "s"}
+                about {plan.solves + plan.leaderSolves} exact solves
                 {remaining !== undefined ? `, ${remaining} left in this session` : ""}
               </span>
             </div>

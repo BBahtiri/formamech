@@ -207,8 +207,13 @@ def compute_3d_face_sensitivities(
     perturbation_fraction: float = 0.015,
     load_steps: int = 2,
     baseline_result: FemResult3D | None = None,
+    counted_nodes: NDArray[np.bool_] | None = None,
 ) -> BRepSensitivityReport:
-    """Compute ranked B-Rep face normal sensitivities via warm-started 3D FEM."""
+    """Compute ranked B-Rep face normal sensitivities via warm-started 3D FEM.
+
+    ``counted_nodes`` leaves the other nodes of the mesh out of the peak stress, for
+    example those at the edge of a rigid support.
+    """
     if objective not in ("peak_von_mises", "compliance"):
         raise ValueError(
             f"unsupported objective {objective!r}; expected 'peak_von_mises' or 'compliance'"
@@ -237,13 +242,22 @@ def compute_3d_face_sensitivities(
     if not res0.converged:
         raise RuntimeError(f"baseline 3D FEM did not converge: {res0.reason}")
 
+    def nodal_stress(res: FemResult3D) -> FloatArray:
+        stress = np.asarray(res.nodal_von_mises_mpa, dtype=np.float64)
+        return stress if counted_nodes is None else np.where(counted_nodes, stress, 0.0)
+
+    def peak(res: FemResult3D) -> float:
+        if counted_nodes is None:
+            return float(res.peak_von_mises_mpa)
+        return float(np.max(nodal_stress(res)))
+
     face_map = _face_normals_and_nodes(mesh)
     hotspot_tag, hotspot_node, hotspot_xyz = _locate_hotspot_face(
-        mesh, res0.nodal_von_mises_mpa, face_map
+        mesh, nodal_stress(res0), face_map
     )
     base_vol = _mesh_volume_mm3(mesh)
     base_mass_g = base_vol * (density_g_per_cm3 * 1.0e-3)
-    base_vm = float(res0.peak_von_mises_mpa)
+    base_vm = peak(res0)
     base_comp = float(res0.total_strain_energy_n_mm)
 
     nodes = np.asarray(mesh.nodes, dtype=np.float64)
@@ -283,7 +297,7 @@ def compute_3d_face_sensitivities(
             continue
         p_vol = _mesh_volume_mm3(perturbed)
         p_mass_g = p_vol * (density_g_per_cm3 * 1.0e-3)
-        d_vm = (float(res_p.peak_von_mises_mpa) - base_vm) / delta_mm
+        d_vm = (peak(res_p) - base_vm) / delta_mm
         d_comp = (float(res_p.total_strain_energy_n_mm) - base_comp) / delta_mm
         d_vol = (p_vol - base_vol) / delta_mm
         d_mass = (p_mass_g - base_mass_g) / delta_mm

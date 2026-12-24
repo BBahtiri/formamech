@@ -1,4 +1,4 @@
-import type { CandidateRankBy, CandidateRow, CandidateVerdict, ProjectFile } from "../api/types";
+import type { CandidateRankBy, CandidateRow, CandidateVerdict, PeakStatus, ProjectFile } from "../api/types";
 
 export interface FamilyChoice {
   id: string;
@@ -26,6 +26,8 @@ export interface CandidatePlan {
   candidates: number;
   /** Exact solves they cost: one each, or three each with the held-out loads. */
   solves: number;
+  /** The leader is then checked again, with its peak stress followed onto two finer meshes or more. */
+  leaderSolves: number;
 }
 
 export function planCandidates(opts: {
@@ -36,7 +38,8 @@ export function planCandidates(opts: {
 }): CandidatePlan {
   const variants = Object.values(opts.familyCounts).reduce((a, b) => a + Math.max(0, Math.floor(b)), 0);
   const candidates = (opts.includeCurrent ? 1 : 0) + variants + opts.steps;
-  return { candidates, solves: candidates * (opts.heldOut ? 3 : 1) };
+  const each = opts.heldOut ? 3 : 1;
+  return { candidates, solves: candidates * each, leaderSolves: candidates === 0 ? 0 : each + 2 };
 }
 
 /** The arguments of design.rank_candidates_3d for what the form says; families with no variants are left out. */
@@ -72,6 +75,7 @@ export function candidateStepFiles(files: ProjectFile[]): ProjectFile[] {
 export const CANDIDATE_VERDICT_LABEL: Record<CandidateVerdict, string> = {
   PASS: "passes",
   NEAR_MISS: "near miss",
+  UNPROVEN: "unproven",
   FAIL: "fails",
   REFUSED: "refused",
   UNMATCHED: "no matching face",
@@ -79,7 +83,19 @@ export const CANDIDATE_VERDICT_LABEL: Record<CandidateVerdict, string> = {
 };
 
 export const isChecked = (c: CandidateRow): boolean =>
-  c.verdict === "PASS" || c.verdict === "NEAR_MISS" || c.verdict === "FAIL";
+  c.verdict === "PASS" || c.verdict === "NEAR_MISS" || c.verdict === "UNPROVEN" || c.verdict === "FAIL";
+
+/** What a safety factor in the ranking rests on: only the leaders are followed onto finer meshes. */
+export function peakText(status: PeakStatus | undefined): string {
+  switch (status) {
+    case "HOLDS":
+      return "holds on finer meshes";
+    case "STILL_CHANGES":
+      return "still changes on finer meshes";
+    default:
+      return "on its own mesh";
+  }
+}
 
 /** Share of faces that are planes, cylinders or cones, as a whole percentage. */
 export function analyticPercent(ratio: number | null): string {
