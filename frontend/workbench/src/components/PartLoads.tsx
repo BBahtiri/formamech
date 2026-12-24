@@ -16,6 +16,7 @@ import {
 } from "../lib/partLoads";
 import { formatNumber } from "../lib/run";
 import { ResultView } from "../pages/ResultView";
+import { BandChecks } from "./BandChecks";
 import { CapabilityTool } from "./CapabilityTool";
 import { JobCard } from "./JobCard";
 import { PartSection, Slider } from "./PartSection";
@@ -76,6 +77,7 @@ function TryLoads({ part, known }: { part: string; known: QuickAnswers }) {
           {percent(quantities.max_displacement_mm ?? 0)} of the solver, for {percent(coverage)} of loads with{" "}
           {percent(confidence)} confidence. Measured on {test_loads} loads.
         </p>
+        <BandChecks part={part} of="other_loads" bandsSha={known.bands.bands_sha256} />
         {range.scale ? (
           <div className="grid grid-3">
             <Slider

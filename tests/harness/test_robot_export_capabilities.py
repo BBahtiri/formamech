@@ -191,6 +191,111 @@ def test_a_filter_that_let_the_robot_touch_something_is_not_shipped(
     assert need["status"] == "stale"
 
 
+ARM_WITH_PART = {
+    "start_joint_positions": [-60, 45, -100, 0, -35, 0],
+    "target_joint_positions": [0, 45, -100, 0, -35, 0],
+    "payload_range_kg": [0, 2],
+    "true_payload_kg": 2,
+    "filter_type": "fast",
+    "part_health": True,
+    # The 2 kg on the part's end take it to 70% of this limit before the arm moves.
+    "part_health_settings": {"allowable_von_mises_mpa": 16.0, "safety_factor": 1.5},
+}
+
+
+def test_the_parts_stress_limit_goes_from_its_brief_through_the_run_to_the_node(
+    tmp_path: Path,
+) -> None:
+    h = _project(tmp_path, brief=False)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    unmounted = h.invoke("control.robot_mpc_track", ARM_WITH_PART)
+    assert not unmounted.ok
+    assert "robotics.mount_part_on_robot" in (unmounted.error_message or "")
+    metal = {**BRIEF, "material": {"preset": "aluminium-6061-t6"}}
+    _ok(h.invoke("cad.set_design_brief_3d", metal))
+    _ok(h.invoke("robotics.mount_part_on_robot", {}))
+    dry = h.invoke("control.robot_mpc_track", ARM_WITH_PART, dry_run=True)
+    assert dry.ok and dry.document()["result"]["estimated_fem_solves"] == 1
+
+    before = h.fem_solves_used
+    run = _ok(h.invoke("control.robot_mpc_track", ARM_WITH_PART))
+    assert h.fem_solves_used - before == 1  # one factorisation for both payloads
+    # The payload hangs on the part, at the centre of the faces the brief loads.
+    assert run["tool_link"] == "formamech_part"
+    assert run["payload_offset_mm"] == pytest.approx([60.0, 6.0, 4.0], abs=1e-6)
+    health = run["part_health"]
+    assert health["verdict"] == "PASS", health["reasons"]
+    gate = health["gate"]
+    assert gate["unfiltered_peak_utilisation"] > 1.0 > gate["peak_utilisation"]
+    assert health["limits"]["stress_limit_mpa"] == pytest.approx(16.0 / 1.5)
+    assert run["guard"]["part_peak_utilisation"] == pytest.approx(
+        gate["peak_utilisation"], abs=1e-6
+    )
+    step = {s["capability"]: s for s in h.robot_status()["steps"]}[
+        "control.robot_mpc_track"
+    ]
+    assert step["state"] == "done"
+    reached = (
+        f"your part at {100.0 * gate['peak_utilisation']:.0f}% of its stress limit"
+    )
+    assert reached in step["detail"]
+    shown = json.loads(
+        FIXTURE.with_name("partHealthArm.fixture.json").read_text(encoding="utf-8")
+    )
+    assert _keys(shown) == _keys(health)
+
+    # The node takes that filter with the part's limit in it ...
+    ros = _ok(h.invoke("export.ros2_robot_safety_package", {}))
+    assert any("the stress in the carried part" in k for k in ros["keeps"])
+    package = tmp_path / "exports/ros2/formamech_demo_arm_safety"
+    guard = json.loads((package / "config/guard.json").read_text(encoding="utf-8"))
+    assert guard["part"]["carried_kg"] == [0.0, 2.0]
+    assert guard["part"]["limit_mpa"] == pytest.approx(16.0 / 1.5)
+    # ... until the brief that limit came from says something else.
+    _ok(h.invoke("cad.set_design_brief_3d", {**metal, "safety_factor_target": 2.0}))
+    changed = h.invoke("export.ros2_robot_safety_package", {})
+    assert not changed.ok and "design brief" in (changed.error_message or "")
+
+
+def test_a_filter_that_let_the_part_go_over_its_limit_is_not_shipped(
+    tmp_path: Path,
+) -> None:
+    h = _project(tmp_path, brief=False)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    _ok(
+        h.invoke(
+            "cad.set_design_brief_3d",
+            {**BRIEF, "material": {"preset": "aluminium-6061-t6"}},
+        )
+    )
+    _ok(h.invoke("robotics.mount_part_on_robot", {}))
+    weak = {
+        **ARM_WITH_PART,
+        "part_health_settings": {
+            "allowable_von_mises_mpa": 10.0,
+            "safety_factor": 1.5,
+        },
+    }
+    run = _ok(h.invoke("control.robot_mpc_track", weak))
+    # Holding the load still already takes this part over its limit.
+    assert run["part_health"]["verdict"] == "FAIL"
+    assert min(run["part_health"]["standing"].values()) > 1.0
+    step = {s["capability"]: s for s in h.robot_status()["steps"]}[
+        "control.robot_mpc_track"
+    ]
+    assert step["state"] == "check"
+    refused = h.invoke("export.ros2_robot_safety_package", {})
+    assert not refused.ok and "the weight alone" in (refused.error_message or "")
+
+    # One that the motion takes over its limit needs gentler limits, not a lighter load.
+    file = tmp_path / run["guard"]["file"]
+    doc = json.loads(file.read_text(encoding="utf-8"))
+    doc["tested_in"]["part_rest_utilisation"] = 0.9
+    file.write_text(json.dumps(doc), encoding="utf-8")
+    refused = h.invoke("export.ros2_robot_safety_package", {})
+    assert not refused.ok and "acceleration_limits" in (refused.error_message or "")
+
+
 def test_a_part_alone_is_exported_with_the_brief_density(tmp_path: Path) -> None:
     h = _project(tmp_path)
     _ok(h.invoke("robotics.part_interface_stiffness", {}))
@@ -281,6 +386,8 @@ _NAMED_KEYS = {
     "units",
     "material",
     "guard_status_share",
+    "other_runs",
+    "standing",
 }
 
 

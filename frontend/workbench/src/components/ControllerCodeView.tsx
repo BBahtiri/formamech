@@ -78,6 +78,17 @@ export function ControllerCodeView({ result }: { result: ControllerCode }) {
             value={result.joints.length}
             hint={`a torque each, every ${formatNumber(result.control_period_s * 1000)} ms`}
           />
+          {result.part ? (
+            <Stat
+              label="Your part's stress limit"
+              value={`kept below ${formatNumber(result.part.held_mpa)} MPa`}
+              hint={`${
+                checks.compiled && checks.native.peak_part_share !== undefined
+                  ? `it planned for at most ${Math.round(100 * checks.native.peak_part_share)}% of the limit of ${formatNumber(result.part.limit_mpa)} MPa`
+                  : `the part's limit is ${formatNumber(result.part.limit_mpa)} MPa`
+              }; ${result.part.material}${result.part.carried_kg > 0 ? `, carrying ${formatNumber(result.part.carried_kg)} kg` : ""}`}
+            />
+          ) : null}
         </div>
         <p style={{ margin: 0 }}>
           The folder is <span className="mono">{root}</span>. Run its test on the robot&apos;s own computer first. It says

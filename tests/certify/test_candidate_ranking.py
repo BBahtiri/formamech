@@ -249,7 +249,13 @@ def _fake_check(table: dict[str, dict[str, Any]]) -> Callable[..., PartCheckRepo
             },
             "tier1_25": {"passed_tolerance": True},
             "claim": {"verification_tier": "HYPERCIRCLE_CERTIFIED"},
-            "peak_stress": {"status": "HOLDS" if followed else "NOT_CHECKED"},
+            "peak_stress": {
+                "status": "HOLDS"
+                if followed and "stopped" not in spec
+                else "NOT_CHECKED",
+                "stopped": spec.get("stopped"),
+            },
+            "sharp_corners": spec.get("corners", []),
             "receipt_sha256": f"r-{cid}-{sf}",
         }
         return PartCheckReport(
@@ -391,6 +397,30 @@ def test_a_lower_safety_factor_on_finer_meshes_can_cost_the_lead(
         ("b", 2.9),
         ("a", 2.6),
     ]
+
+
+def test_a_leader_whose_peak_cannot_be_followed_keeps_its_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    too_large = {"verdict": "UNPROVEN", "stopped": "a finer mesh has 60066 nodes"}
+    table = {
+        "light": {"verdict": "PASS", "sf": 2.2, "mass": 1.0, "finer": too_large},
+        "heavy": {"verdict": "PASS", "sf": 2.4, "mass": 2.0},
+    }
+    out = _rank(["light", "heavy"], table, monkeypatch, peak_check="auto")
+    assert [(r.candidate_id, r.verdict) for r in out.results] == [
+        ("light", "PASS"),
+        ("heavy", "PASS"),
+    ]
+    assert [r.peak_status for r in out.results] == ["NOT_CHECKED"] * 2
+    assert [r.fem_solves for r in out.results] == [6, 3]
+    (warning,) = (w for w in out.document["warnings"] if "light" in w)
+    assert "a finer mesh has 60066 nodes" in warning and "UNPROVEN" in warning
+
+    # A sharp corner is a reason of its own.
+    table["light"]["finer"] = {**too_large, "corners": [{"radius_mm": 0.9}]}
+    out = _rank(["light", "heavy"], table, monkeypatch, peak_check="auto")
+    assert [r.candidate_id for r in out.results] == ["heavy", "light"]
 
 
 def test_the_ranking_says_when_the_peak_of_the_best_was_not_followed(

@@ -11,7 +11,8 @@ step works on the same model and can prove it by its hash:
 * ``control.robot_reach_clik`` moves the tool to a target with the closed-loop IK controller of the
   tendon arm, around an optional obstacle.
 * ``control.robot_mpc_track`` drives the robot with torque MPC behind the rollout safety filter,
-  with an uncertain payload, and compares with the unfiltered controller.
+  with an uncertain payload, and compares with the unfiltered controller. With ``part_health`` the
+  mounted part's stress is followed and, by the fast filter, kept below its limit.
 * ``robotics.robot_grasp_check`` checks whether two or more contacts on the robot's links (two
   fingertips, both hands) hold an object by friction, with the joint torques for that grasp and an
   optional tactile-pad FEM check of partial slip.
@@ -21,13 +22,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from piginot.harness.artifacts import ROBOTS_DIR, beside_robot
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.domains.robotics_part_health import (
+    mounted_part,
+    part_health_models,
+    part_health_settings_arg,
+)
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
@@ -149,6 +156,14 @@ def _keep_guard(
         "acted": doc["closed_loop"]["filter_modified_fraction"] > 0.0,
         "clear": not any(r["violated"] for r in runs),
         "closest_mm": min(near) if near else None,
+        # The largest stress in the carried part over its limit, if the filter knows that part.
+        "part_peak_utilisation": max(float(r["part_peak_utilisation"]) for r in runs)
+        if guard.get("part")
+        else None,
+        # The same from the weight alone, at the start or the target: no filter can lower that.
+        "part_rest_utilisation": max(doc["part_health"]["standing"].values())
+        if guard.get("part")
+        else None,
     }
     doc["guard"] = {
         "file": None,
@@ -184,16 +199,23 @@ def record_joint_run(
     q: Any,
     tau: Any,
     cycle: Mapping[str, Any] | None = None,
+    locked: Sequence[Mapping[str, Any]] = (),
+    carried: tuple[str, float, Sequence[float]] | None = None,
+    imu: tuple[Any, Any] | None = None,
 ) -> None:
     """Keep a run's joint positions and torques as a joint log and name it in the report.
 
-    ``robotics.motor_heat`` repeats the log to see whether the motors can keep it up. ``cycle``
-    is the part of the run worth repeating (a stride of a walk); ``base_sha`` is the saved
-    robot's hash. The report's receipt is sealed again over the added block.
+    ``robotics.motor_heat`` repeats the log to see whether the motors can keep it up, and
+    ``robotics.part_life_used`` counts what it did to the mounted part. ``cycle`` is the part of the run
+    worth repeating (a stride of a walk); ``base_sha`` is the saved robot's hash; ``locked`` are the
+    joints held still; ``carried`` is the link, the mass (kg) and the place (mm) of a payload;
+    ``imu`` is what the base's gyro and accelerometer read. The report's receipt is sealed again over
+    the added block.
     """
     from piginot.contracts.canonical import canonical_json_bytes
     from piginot.identify.joint_drives import joint_log_csv
     from piginot.robotics.actuator_thermal import FRICTION_IN_SIMULATED_TORQUE
+    from piginot.robotics.part_life_used import STEPPED
 
     moving = model.moving_joints
     rel = run_file_for(ctx.relative_path(path))
@@ -202,7 +224,20 @@ def record_joint_run(
         "robot_file": ctx.relative_path(path),
         "model_sha256": base_sha,
         "friction_in_torque": FRICTION_IN_SIMULATED_TORQUE,
+        "steps": STEPPED,
         "cycle": None if cycle is None else dict(cycle),
+        "held_joints": {
+            str(j["joint"]): float(j["position"])
+            * (1.0e-3 if j["unit"] == "mm" else math.pi / 180.0)
+            for j in locked
+        },
+        "payload": None
+        if carried is None or carried[1] <= 0.0
+        else {
+            "link": carried[0],
+            "mass_kg": carried[1],
+            "offset_mm": [float(v) for v in carried[2]],
+        },
     }
     text = joint_log_csv(
         [j.name for j in moving],
@@ -211,6 +246,7 @@ def record_joint_run(
         tau,
         kinds=[j.kind for j in moving],
         note=note,
+        imu=imu,
     )
     out = ctx.resolve_path(rel)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -696,7 +732,12 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
     )
 
     def _mpc(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-        from piginot.robotics.robot_runs import to_internal, track_with_mpc
+        from piginot.robotics.guard_setup import PART_MARGIN_SHARE
+        from piginot.robotics.robot_runs import (
+            PART_LINK_NAME,
+            to_internal,
+            track_with_mpc,
+        )
 
         saved, path = _load_model(ctx, args)
         model, locked = _apply_locks(saved, args)
@@ -706,23 +747,43 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
         rubbing = [float(v) for v in args.get("friction_range", [0.7, 1.3])]
         if len(rubbing) != 2:
             raise ValueError("friction_range must be [low, high]")
+        true_kg = (
+            0.5 * (prange[0] + prange[1])
+            if args.get("true_payload_kg") is None
+            else float(args["true_payload_kg"])
+        )
+        tool, offset = args.get("tool_link"), args.get("payload_offset_mm")
+        parts: tuple[Any, ...] = ()
+        settings = args.get("part_health_settings")
+        if args.get("part_health"):
+            part = mounted_part(ctx, saved, settings)
+            carried = sorted({prange[0], prange[1], true_kg})
+            if tool is None and part.carries and carried[-1] > 0.0:
+                tool = PART_LINK_NAME
+            on_part = tool == PART_LINK_NAME
+            parts = part_health_models(
+                ctx,
+                part,
+                counted="cycle",
+                payloads_kg=carried if on_part else (0.0,),
+                payload_point_mm=offset if on_part else None,
+            )
+            if on_part and offset is None:
+                # Where the brief's loaded faces are, for the robot's dynamics as for the part.
+                offset = parts[-1].basis.payload_point_mm
         doc = track_with_mpc(
             model,
             target_joint_positions=args["target_joint_positions"],
             start_joint_positions=args.get("start_joint_positions"),
-            tool_link=args.get("tool_link"),
+            tool_link=tool,
             payload_range_kg=(prange[0], prange[1]),
-            true_payload_kg=(
-                None
-                if args.get("true_payload_kg") is None
-                else float(args["true_payload_kg"])
-            ),
+            true_payload_kg=true_kg,
             assumed_payload_kg=(
                 None
                 if args.get("assumed_payload_kg") is None
                 else float(args["assumed_payload_kg"])
             ),
-            payload_offset_mm=tuple(args.get("payload_offset_mm", (0.0, 0.0, 0.0))),
+            payload_offset_mm=(0.0, 0.0, 0.0) if offset is None else tuple(offset),
             floor_z_mm=None
             if args.get("floor_z_mm") is None
             else float(args["floor_z_mm"]),
@@ -742,6 +803,9 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             friction_compensation=bool(args.get("friction_compensation", True)),
             friction_range=(rubbing[0], rubbing[1]),
             mujoco_check=bool(args.get("mujoco_check", False)),
+            part_health=parts,
+            hold_part=bool((settings or {}).get("hold_in_filter", True)),
+            part_margin=float((settings or {}).get("filter_margin", PART_MARGIN_SHARE)),
         )
         run = doc["closed_loop"]
         if "guard" in doc:
@@ -756,7 +820,22 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             time_s=[float(doc["dt_s"]) * k for k in range(len(run["torque_applied"]))],
             q=[to_internal(model, row) for row in run["joint_positions"]],
             tau=run["torque_applied"],
+            locked=locked,
+            carried=(
+                doc["tool_link"],
+                true_kg,
+                (0.0, 0.0, 0.0) if offset is None else offset,
+            ),
         )
+        # robotics.working_limits looks for the fastest this move can go.
+        names = [j.name for j in model.moving_joints]
+        ctx.state_kv["last_arm_move"] = {
+            "robot_file": ctx.relative_path(path),
+            "start": dict(zip(names, run["joint_positions"][0], strict=True)),
+            "target": dict(zip(names, args["target_joint_positions"], strict=True)),
+            "payload_link": tool,
+            "payload_offset_mm": None if offset is None else [float(v) for v in offset],
+        }
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
     reg.register(
@@ -786,8 +865,16 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "Robots whose file gives no effort limits "
                 "need effort_limits. The run's joint angles and torques are kept as "
                 "robots/<name>.run.csv, so robotics.motor_heat can say how long the motors can "
-                "keep repeating it. Runs about 10 to 60 s with the rollout filter, a few seconds "
-                "with the fast one."
+                "keep repeating it. With part_health, the part mounted with "
+                "robotics.mount_part_on_robot is followed through every run: its stress from its "
+                "link's motion and the payload it carries (one FEM solve), and after the run its "
+                "peak stress, its fatigue damage over a service life of such moves and a PASS, "
+                "FAIL or REFUSED verdict. The fast filter then also keeps the part below its "
+                "stress limit, at any payload in the range: it slows the robot, and stops it only "
+                "as hard as the part survives, and the controller plans the fastest straight move "
+                "that the part takes. The node that "
+                "export.ros2_robot_safety_package writes does the same. Runs about 10 to 60 s "
+                "with the rollout filter, a few seconds with the fast one."
             ),
             input_schema={
                 "type": "object",
@@ -885,6 +972,21 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                             "limits allow with the heaviest payload."
                         ),
                     },
+                    "part_health": {
+                        "type": "boolean",
+                        "default": False,
+                        "title": "Keep the part mounted on the robot within its limits",
+                        "description": (
+                            "Follows the stress in the part from robotics.mount_part_on_robot "
+                            "through the run, with the design brief's faces (clamped and "
+                            "supported hold it, loaded faces carry the payload) and material. "
+                            "The payload hangs on the part when tool_link is formamech_part, "
+                            "which is the default here if the brief loads a face. With "
+                            "filter_type fast the filter keeps the part below its limit. Spends "
+                            "one FEM solve."
+                        ),
+                    },
+                    "part_health_settings": part_health_settings_arg("cycle"),
                     "steps": {
                         "type": "integer",
                         "minimum": 5,
@@ -906,7 +1008,19 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
                 "additionalProperties": False,
             },
             cost_class=CostClass.ZERO_SOLVE,
-            tags=("robotics", "mpc", "cbf", "safety", "payload", "dynamics"),
+            # The part check factorises the mounted part once; a run alone spends no solve.
+            fem_solve_estimate=lambda _ctx, a: 1 if a.get("part_health") else 0,
+            tags=(
+                "robotics",
+                "mpc",
+                "cbf",
+                "safety",
+                "payload",
+                "dynamics",
+                "part-health",
+                "fatigue",
+                "fem",
+            ),
         ),
         _mpc,
     )
@@ -957,6 +1071,18 @@ def register_robot_capabilities(reg: CapabilityRegistry) -> None:
             joint_values=to_display(model, q),
             fingertip=own,
         )
+        # robotics.working_limits swings this grasp around.
+        ctx.state_kv["last_grasp"] = {
+            "robot_file": ctx.relative_path(path),
+            "joints": dict(
+                zip([j.name for j in model.moving_joints], q.tolist(), strict=True)
+            ),
+            "object_center_mm": doc["object"]["center_mm"],
+            "contacts": [
+                {k: c[k] for k in ("link", "point_mm")} for c in doc["contacts"]
+            ],
+            **{k: doc[k] for k in ("grasp_force_n", "friction_mu", "safety_factor")},
+        }
         if tactile:
             ctx.consume_fem_solves(int(doc["tactile"]["fem_solves"]))
             doc.pop("receipt_sha256", None)

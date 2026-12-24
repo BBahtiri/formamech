@@ -5,8 +5,10 @@ import type { Envelope } from "../api/types";
 import { Button, Card, ReceiptChip, StatusBadge } from "../kit";
 import { noSolution } from "../lib/convergence";
 import { capabilityHref, capabilityLabel } from "../lib/labels";
+import { BandRecheckPlan } from "../components/BandChecks";
 import { ConvergencePanel } from "../components/ConvergencePanel";
 import { PlanCheckView, StepInputsView, stepInputsOf } from "../components/PlanCheck";
+import { CredibilityResult } from "../components/CredibilityTable";
 import { HeatingPlan } from "../components/HeatingMap";
 import { MoreSolves } from "../components/MoreSolves";
 import { AnswersPlan } from "../components/PartAnswers";
@@ -89,6 +91,8 @@ export function ResultView({
         <LessonPlan env={env} />
         <AnswersPlan env={env} />
         <HeatingPlan env={env} />
+        <BandRecheckPlan env={env} />
+        <CredibilityResult env={env} />
         <MoreSolves env={env} />
         {planOf(env) ? <PlanCheckView plan={planOf(env)!} /> : null}
 

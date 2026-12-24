@@ -22,6 +22,10 @@ from typing import TYPE_CHECKING, Any
 
 from piginot.harness.artifacts import beside_robot
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.domains.robotics_part_health import (
+    humanoid_part,
+    part_health_settings_arg,
+)
 from piginot.harness.domains.robotics_robots import (
     _FREE,
     _JOINTS,
@@ -37,7 +41,7 @@ from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
-    from piginot.robotics.humanoid_balance import JointTrace
+    from piginot.robotics.humanoid_balance import JointTrace, Push
     from piginot.robotics.state_estimation import SensorSpec
 
 _FEET = {
@@ -52,7 +56,59 @@ _FEET = {
 }
 
 
-#: Arguments that decide what a run reports or checks beside it, not what the controller does.
+_PAYLOAD: dict[str, Any] = {
+    "type": "object",
+    "title": "Payload",
+    "properties": {
+        "link": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Link that carries it (default: the base)",
+        },
+        "mass_kg": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "maximum": 100.0,
+            "title": "Mass (kg)",
+        },
+        "offset_mm": {**_VEC3, "title": "Where on the link (mm)"},
+    },
+    "required": ["mass_kg"],
+    "additionalProperties": False,
+}
+
+_PUSH_ARG: dict[str, Any] = {
+    "type": "object",
+    "title": "Push",
+    "properties": {
+        "link": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Link pushed (default: the base)",
+        },
+        "force_n": {**_VEC3, "title": "Force (N, world x y z)"},
+        "point_mm": {**_VEC3, "title": "Point on the link (mm)"},
+        "start_s": {
+            "type": "number",
+            "minimum": 0.0,
+            "default": 0.5,
+            "title": "Starts at (s)",
+        },
+        "duration_s": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "maximum": 2.0,
+            "default": 0.1,
+            "title": "Lasts (s)",
+        },
+    },
+    "required": ["force_n"],
+    "additionalProperties": False,
+}
+
+
+#: Arguments that decide what a run reports or checks beside it, not what the controller does. What
+#: ``part_health`` puts into the controller is saved on its own, as numbers.
 _NOT_THE_CONTROLLER = frozenset(
     {
         "robot",
@@ -64,6 +120,10 @@ _NOT_THE_CONTROLLER = frozenset(
         "part_health_settings",
     }
 )
+
+
+#: What a walk that slows down for the mounted part changes of the gait it was asked for.
+_PACE = ("single_support_s", "double_support_s")
 
 
 def hold_joints(
@@ -91,6 +151,20 @@ def hold_joints(
     return model, feet, locked
 
 
+def _payload(model: Any, args: Mapping[str, Any]) -> Any:
+    """What the robot carries through a stand or a walk, or None."""
+    from piginot.robotics.humanoid_balance import Payload
+
+    load = args.get("payload")
+    if not load:
+        return None
+    return Payload(
+        link=str(load.get("link") or model.base_link),
+        mass_kg=float(load["mass_kg"]),
+        offset_m=_mm_to_m(load.get("offset_mm")),
+    )
+
+
 def _start(
     model: Any, feet: list[str], sole: Mapping[str, Any] | None, args: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -105,6 +179,7 @@ def _start(
         "dt_s": float(args.get("dt_s", 0.002)),
         "ground": GroundContact(friction_mu=float(args.get("friction_mu", 0.8))),
         "effort_limits": args.get("effort_limits"),
+        "payload": _payload(model, args),
         "sole": sole,
     }
 
@@ -113,30 +188,34 @@ def stand_setup(
     model: Any, feet: list[str], sole: Mapping[str, Any] | None, args: Mapping[str, Any]
 ) -> tuple[dict[str, Any], Any]:
     """The set-up of ``control.humanoid_stand`` with these arguments, and its push."""
+    duration = float(args.get("duration_s", 2.0))
+    setup = {**_start(model, feet, sole, args), "duration_s": duration}
+    return setup, push_of(model, args)
+
+
+def push_of(model: Any, args: Mapping[str, Any]) -> Push | None:
+    """The push that a stand or a walk is asked to take, if any."""
     from piginot.robotics.humanoid_balance import Push
 
-    push_args = args.get("push")
-    push = None
-    if push_args:
-        force = [float(v) for v in push_args["force_n"]]
-        push = Push(
-            link=str(push_args.get("link") or model.base_link),
-            force_n=(force[0], force[1], force[2]),
-            start_s=float(push_args.get("start_s", 0.5)),
-            duration_s=float(push_args.get("duration_s", 0.1)),
-            point_m=_mm_to_m(push_args.get("point_mm")),
-        )
-    duration = float(args.get("duration_s", 2.0))
-    return {**_start(model, feet, sole, args), "duration_s": duration}, push
+    push = args.get("push")
+    if not push:
+        return None
+    force = [float(v) for v in push["force_n"]]
+    return Push(
+        link=str(push.get("link") or model.base_link),
+        force_n=(force[0], force[1], force[2]),
+        start_s=float(push.get("start_s", 0.5)),
+        duration_s=float(push.get("duration_s", 0.1)),
+        point_m=_mm_to_m(push.get("point_mm")),
+    )
 
 
 def walk_setup(
     model: Any, feet: list[str], sole: Mapping[str, Any] | None, args: Mapping[str, Any]
 ) -> tuple[dict[str, Any], float]:
     """The set-up of ``control.humanoid_walk`` with these arguments, and its step gate (m)."""
-    from piginot.robotics.humanoid_walk import GaitSpec, Payload
+    from piginot.robotics.humanoid_walk import GaitSpec
 
-    load = args.get("payload")
     crouch = args.get("crouch_mm")
     first = args.get("first_foot")
     setup = {
@@ -150,13 +229,6 @@ def walk_setup(
             first_foot=None if first is None else str(first),
         ),
         "crouch_m": None if crouch is None else float(crouch) / 1000.0,
-        "payload": None
-        if not load
-        else Payload(
-            link=str(load.get("link") or model.base_link),
-            mass_kg=float(load["mass_kg"]),
-            offset_m=_mm_to_m(load.get("offset_mm")),
-        ),
     }
     return setup, float(args.get("gate_mm", 20.0)) / 1000.0
 
@@ -169,6 +241,7 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
         model, feet, locked = hold_joints(saved, args)
         sole = saved_sole(ctx, path) if args.get("soft_soles") else None
         setup, push = stand_setup(model, feet, sole, args)
+        part, bound = humanoid_part(ctx, saved, args, setup["payload"], "run")
         trace: JointTrace = []
         doc = stand_run(
             model,
@@ -176,10 +249,12 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
             push=push,
             compare_stiff_hold=bool(args.get("compare_stiff_hold", True)),
             mujoco_check=bool(args.get("mujoco_check", False)),
+            part_health=part,
+            part_bound=bound,
             joint_trace=trace,
         )
         if doc["balance"]["stood"]:
-            _keep_controller(ctx, doc, "stand", path, saved, args)
+            _keep_controller(ctx, doc, "stand", path, saved, args, bound)
             _record_trace(
                 ctx,
                 doc,
@@ -188,6 +263,8 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                 saved.model_sha256,
                 "control.humanoid_stand",
                 trace,
+                locked,
+                setup["payload"],
             )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
 
@@ -203,7 +280,12 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                 "with Coulomb friction). A whole-body QP balance controller computes the joint "
                 "torques each step: the centre of mass follows a point over the feet, the base "
                 "stays upright and the feet still, inside the effort limits and the friction "
-                "cones. An optional push on a link tests recovery. Reports whether it stood or "
+                "cones. An optional push on a link tests recovery, and payload adds a carried "
+                "mass. With part_health, the part mounted with robotics.mount_part_on_robot is "
+                "checked at every step (peak stress, fatigue damage over a service life and a "
+                "PASS, FAIL or REFUSED verdict; one FEM factorisation), and the controller moves "
+                "the joints so that they do not take the part over its stress limit, unless the "
+                "balance needs it. Reports whether it stood or "
                 "when and why it fell, the centre-of-mass margin inside the support polygon, "
                 "foot forces, slip and torque use over time, beside a stiff-hold baseline (every "
                 "joint held by a stiff PD). mujoco_check runs the same controller with MuJoCo "
@@ -245,34 +327,22 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                         "default": 0.8,
                         "title": "Floor friction coefficient",
                     },
-                    "push": {
-                        "type": "object",
-                        "title": "Push",
-                        "properties": {
-                            "link": {
-                                "type": "string",
-                                "maxLength": 128,
-                                "title": "Link pushed (default: the base)",
-                            },
-                            "force_n": {**_VEC3, "title": "Force (N, world x y z)"},
-                            "point_mm": {**_VEC3, "title": "Point on the link (mm)"},
-                            "start_s": {
-                                "type": "number",
-                                "minimum": 0.0,
-                                "default": 0.5,
-                                "title": "Starts at (s)",
-                            },
-                            "duration_s": {
-                                "type": "number",
-                                "exclusiveMinimum": 0.0,
-                                "maximum": 2.0,
-                                "default": 0.1,
-                                "title": "Lasts (s)",
-                            },
-                        },
-                        "required": ["force_n"],
-                        "additionalProperties": False,
+                    "push": _PUSH_ARG,
+                    "payload": _PAYLOAD,
+                    "part_health": {
+                        "type": "boolean",
+                        "default": False,
+                        "title": "Check the part mounted on the robot",
+                        "description": (
+                            "Computes the stress in the part from robotics.mount_part_on_robot "
+                            "at every step from its link's motion, with the design brief's "
+                            "faces (clamped and supported hold it, loaded faces carry a payload "
+                            "on the part) and material, and gives the balance controller the "
+                            "part's stress limit. Reports the peak stress, the fatigue damage "
+                            "over the service life and a verdict. Spends one FEM solve."
+                        ),
                     },
+                    "part_health_settings": part_health_settings_arg("run"),
                     "compare_stiff_hold": {
                         "type": "boolean",
                         "default": True,
@@ -306,7 +376,19 @@ def register_humanoid_capabilities(reg: CapabilityRegistry) -> None:
                 "additionalProperties": False,
             },
             cost_class=CostClass.ZERO_SOLVE,
-            tags=("robotics", "humanoid", "balance", "floating-base", "contact", "qp"),
+            # The part check factorises the mounted part once; a stand alone spends no solve.
+            fem_solve_estimate=lambda _ctx, a: 1 if a.get("part_health") else 0,
+            tags=(
+                "robotics",
+                "humanoid",
+                "balance",
+                "floating-base",
+                "contact",
+                "qp",
+                "part-health",
+                "fatigue",
+                "fem",
+            ),
         ),
         _stand,
     )
@@ -322,13 +404,7 @@ def _register_walk(reg: CapabilityRegistry) -> None:
         model, feet, locked = hold_joints(saved, args)
         sole = saved_sole(ctx, path) if args.get("soft_soles") else None
         setup, gate_m = walk_setup(model, feet, sole, args)
-        part_model = (
-            part_health_model(
-                ctx, saved, setup["payload"], args.get("part_health_settings")
-            )
-            if args.get("part_health")
-            else None
-        )
+        part, bound = humanoid_part(ctx, saved, args, setup["payload"], "step")
         spec = sensor_spec(bool(args.get("sensors")), args.get("sensor_settings"))
         bag_rel = None if spec is None else bag_dir_for(ctx.relative_path(path))
         trace: JointTrace = []
@@ -339,13 +415,21 @@ def _register_walk(reg: CapabilityRegistry) -> None:
             gate_m=gate_m,
             sensors=spec,
             ros2_bag_dir=None if bag_rel is None else ctx.resolve_path(bag_rel),
-            part_health=part_model,
+            part_health=part,
+            part_bound=bound,
+            slow_down=bound is not None
+            and bool((args.get("part_health_settings") or {}).get("slow_down", True)),
             joint_trace=trace,
+            push=push_of(model, args),
         )
+        pace = None if part is None else doc["part_health"]["gate"]["pace"]
+        if pace is not None and pace["times_longer"] is not None:
+            # The walk that was tested is the one that the mounted part survives.
+            args = {**args, **{k: doc["gait"][k] for k in _PACE}}
         if bag_rel is not None:
             _record_bag(ctx, doc, bag_rel)
         if doc["walk"]["walked"]:
-            _keep_controller(ctx, doc, "walk", path, saved, args)
+            _keep_controller(ctx, doc, "walk", path, saved, args, bound)
             _record_trace(
                 ctx,
                 doc,
@@ -354,6 +438,8 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 saved.model_sha256,
                 "control.humanoid_walk",
                 trace,
+                locked,
+                setup["payload"],
                 cycle=steady_stride(doc["plan"]["footsteps"]),
             )
         return _finish(ctx, doc, path, model, saved.model_sha256, locked)
@@ -378,12 +464,15 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                 "error, the CoM, ZMP and capture point over time, foot forces, slip and torque "
                 "use, and the pose at each landing. The native floor solves contact impulses "
                 "each step; mujoco_check walks it again with MuJoCo as the plant (optional "
-                "extra sim-mujoco). payload adds a carried mass. With part_health, the part "
+                "extra sim-mujoco). payload adds a carried mass, and push shoves a link on the "
+                "way. With part_health, the part "
                 "mounted with robotics.mount_part_on_robot is checked at every step: its stress "
                 "from its link's motion (FEM of the part held at its mount, one factorisation of "
-                "twelve unit load cases, superposed), a step gate that keeps the foot down once "
-                "the part went over its allowable stress over the safety factor, and after the "
-                "walk its peak stress, fatigue damage over a service life (rainflow, Basquin, "
+                "twelve unit load cases, superposed). The controller moves the joints so that they "
+                "do not take the part over its stress limit, unless the balance needs it, and when "
+                "landings do, the robot takes the same steps more slowly until the part survives "
+                "them; a step gate keeps the foot down if it still goes over, and after the walk "
+                "come its peak stress, fatigue damage over a service life (rainflow, Basquin, "
                 "Goodman, Miner) and a PASS, FAIL or REFUSED verdict. The joint torques of a walk "
                 "that got there are kept as robots/<name>.run.csv for robotics.motor_heat, which "
                 "says how long the motors can keep walking. Try it on "
@@ -409,8 +498,8 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                     },
                     "step_length_mm": {
                         "type": "number",
-                        "minimum": -300.0,
-                        "maximum": 300.0,
+                        "minimum": -1000.0,
+                        "maximum": 1000.0,
                         "default": 60.0,
                         "title": "Step length (mm, negative walks backwards)",
                     },
@@ -467,26 +556,8 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                         "default": 0.8,
                         "title": "Floor friction coefficient",
                     },
-                    "payload": {
-                        "type": "object",
-                        "title": "Payload",
-                        "properties": {
-                            "link": {
-                                "type": "string",
-                                "maxLength": 128,
-                                "title": "Link that carries it (default: the base)",
-                            },
-                            "mass_kg": {
-                                "type": "number",
-                                "exclusiveMinimum": 0.0,
-                                "maximum": 100.0,
-                                "title": "Mass (kg)",
-                            },
-                            "offset_mm": {**_VEC3, "title": "Where on the link (mm)"},
-                        },
-                        "required": ["mass_kg"],
-                        "additionalProperties": False,
-                    },
+                    "payload": _PAYLOAD,
+                    "push": _PUSH_ARG,
                     "soft_soles": {
                         "type": "boolean",
                         "default": False,
@@ -519,13 +590,15 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                             "Computes the stress in the part from robotics.mount_part_on_robot "
                             "at every step from its link's motion, with the design brief's "
                             "faces (clamped and supported hold it, loaded faces carry a payload "
-                            "on the part) and material. The step gate keeps the foot down once "
-                            "the part went over its allowable stress over the safety factor; "
-                            "after the walk it reports the peak stress, the fatigue damage over "
-                            "the service life and a verdict. Spends one FEM solve."
+                            "on the part) and material. The balance controller gets the part's "
+                            "stress limit, the allowable stress over the safety factor. The robot "
+                            "walks more slowly than asked if landings take the part over it, and "
+                            "stands if they still do. After the walk it reports the peak stress, "
+                            "the fatigue damage over the service life and a verdict. Spends one "
+                            "FEM solve."
                         ),
                     },
-                    "part_health_settings": _PART_HEALTH_SETTINGS_ARG,
+                    "part_health_settings": part_health_settings_arg("step"),
                     "mujoco_check": {
                         "type": "boolean",
                         "default": False,
@@ -573,6 +646,7 @@ def _mm_to_m(values: Any) -> tuple[float, float, float]:
 __all__ = (
     "controller_file_for",
     "hold_joints",
+    "push_of",
     "register_humanoid_capabilities",
     "saved_sole",
     "stand_setup",
@@ -623,212 +697,6 @@ def sensor_spec(enabled: bool, settings: Any) -> SensorSpec | None:
     return spec
 
 
-_PART_HEALTH_SETTINGS_ARG: dict[str, Any] = {
-    "type": "object",
-    "title": "Part check settings",
-    "description": (
-        "Limits and fatigue data for the part check when part_health is on; leave a field out "
-        "for the design brief's value or the default."
-    ),
-    "properties": {
-        "service_steps": {
-            "type": "number",
-            "minimum": 1.0,
-            "default": 1.0e7,
-            "title": "Steps over the part's service life",
-            "description": "About 1.25 years of 4 hours' walking a day at 1.5 steps per second.",
-        },
-        "max_damage": {
-            "type": "number",
-            "exclusiveMinimum": 0.0,
-            "maximum": 1.0,
-            "default": 0.5,
-            "title": "Fatigue damage allowed over that life (Miner sum)",
-        },
-        "stop_when_overstressed": {
-            "type": "boolean",
-            "default": True,
-            "title": "Stop the walk when the part is overstressed",
-        },
-        "allowable_von_mises_mpa": {
-            "type": "number",
-            "exclusiveMinimum": 0.0,
-            "title": "Allowable stress (MPa; default: the design brief's)",
-        },
-        "safety_factor": {
-            "type": "number",
-            "minimum": 1.0,
-            "title": "Safety factor (default: the design brief's)",
-        },
-        "interface_band_mm": {
-            "type": "number",
-            "minimum": 0.0,
-            "title": "Band around the mount and tool faces left out of the verdict (mm)",
-            "description": "Default: the part's smallest overall dimension.",
-        },
-        "ultimate_tensile_mpa": {
-            "type": "number",
-            "exclusiveMinimum": 0.0,
-            "title": "Tensile strength R_m (MPa; default: the brief's preset material)",
-        },
-        "alloy_family": {
-            "type": "string",
-            "enum": ["steel", "aluminium", "titanium"],
-            "title": "Alloy family for the fatigue estimate",
-        },
-        "fatigue_strength_coeff_mpa": {
-            "type": "number",
-            "exclusiveMinimum": 0.0,
-            "title": "Measured S-N law: sigma_f' (MPa)",
-        },
-        "fatigue_strength_exp": {
-            "type": "number",
-            "exclusiveMaximum": 0.0,
-            "minimum": -0.5,
-            "title": "Measured S-N law: exponent b",
-        },
-        "endurance_limit_mpa": {
-            "type": "number",
-            "minimum": 0.0,
-            "title": "Endurance limit (MPa; default: none)",
-        },
-        "workspace_dir": {
-            "type": "string",
-            "title": "3D workspace of the part (default: where it was mounted from)",
-        },
-    },
-    "additionalProperties": False,
-}
-
-_FATIGUE_KEYS = (
-    "ultimate_tensile_mpa",
-    "alloy_family",
-    "fatigue_strength_coeff_mpa",
-    "fatigue_strength_exp",
-    "endurance_limit_mpa",
-)
-
-
-def _analysis_dofs(mesh: Any) -> int:
-    """Degrees of freedom of the part's stress model: a TET4 mesh gains a node per edge."""
-    import numpy as np
-
-    n = len(mesh.nodes)
-    if mesh.cell_type.value != "tet4":
-        return 3 * n
-    cells = np.asarray(mesh.cells, dtype=np.int64)
-    pairs = np.concatenate(
-        [
-            np.sort(cells[:, [a, b]], axis=1)
-            for a, b in ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))
-        ]
-    )
-    return 3 * (n + int(np.unique(pairs, axis=0).shape[0]))
-
-
-def part_health_model(
-    ctx: HarnessContext, model: Any, payload: Any, settings: Any
-) -> Any:
-    """The mounted part's stress model for a run: mesh, brief, material, limits, unit fields."""
-    from piginot.robotics.part_health import (
-        PartHealthSpec,
-        PartMaterial,
-        build_part_health_model,
-        fatigue_spec_for,
-    )
-    from piginot.robotics.robot_runs import PART_LINK_NAME
-    from piginot.ui.workbench_3d.brief_3d import load_design_brief
-    from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
-
-    opts: Mapping[str, Any] = settings if isinstance(settings, Mapping) else {}
-    if settings is not None and not isinstance(settings, Mapping):
-        raise ValueError("part_health_settings must be an object")
-    part = next((p for p in model.mounted_parts if p.link == PART_LINK_NAME), None)
-    if part is None:
-        raise ValueError(
-            "no part is mounted on this robot: mesh it on the Geometry page and mount it with "
-            "robotics.mount_part_on_robot, or switch part_health off"
-        )
-    ws = Workbench3DWorkspace(
-        ctx.resolve_path(str(opts.get("workspace_dir") or part.workspace_dir))
-    )
-    mesh = ws.load_mesh()
-    if mesh is None or not ws.mesh_path.is_file():
-        raise FileNotFoundError(
-            f"the mounted part's mesh is not in {ctx.relative_path(ws.root)}: mesh it on the "
-            "Geometry page again"
-        )
-    mesh_sha = hashlib.sha256(ws.mesh_path.read_bytes()).hexdigest()
-    if part.mesh_sha256 and mesh_sha != part.mesh_sha256:
-        raise ValueError(
-            "the part's mesh changed since it was mounted, so the robot carries another part's "
-            "mass: mount it again with robotics.mount_part_on_robot"
-        )
-    loaded = load_design_brief(ws)
-    if loaded is None:
-        raise ValueError(
-            "the part check needs the part's design brief (which faces hold it, which carry a "
-            "load, its material): state it on the Geometry page (cad.set_design_brief_3d)"
-        )
-    brief = loaded[0]
-    mount = sorted(
-        f.face_tag for f in brief.faces if f.role in ("clamped", "supported")
-    )
-    tool = sorted(f.face_tag for f in brief.faces if f.role == "loaded")
-    notes = []
-    if any(f.role == "supported" for f in brief.faces):
-        notes.append(
-            "Faces the brief supports in some directions only are held in all three here, as "
-            "part of the rigid mount."
-        )
-    if tool:
-        notes.append(
-            "The brief's loads on the loaded faces are not applied: in a run the part is loaded "
-            "by its motion, and by a payload the walk carries on the part."
-        )
-    material = brief.material
-    spec = PartHealthSpec(
-        allowable_von_mises_mpa=float(
-            opts.get("allowable_von_mises_mpa", material.allowable_von_mises_mpa)
-        ),
-        safety_factor=float(opts.get("safety_factor", brief.safety_factor_target)),
-        fatigue=fatigue_spec_for(
-            material.name, {k: opts[k] for k in _FATIGUE_KEYS if k in opts}
-        ),
-        service_steps=float(opts.get("service_steps", 1.0e7)),
-        max_damage=float(opts.get("max_damage", 0.5)),
-        stop_when_overstressed=bool(opts.get("stop_when_overstressed", True)),
-    )
-    on_part = payload is not None and payload.link == PART_LINK_NAME
-    ctx.check_mesh_3d(mesh)
-    ctx.check_dofs(_analysis_dofs(mesh))
-    ctx.consume_fem_solves(1)
-    return build_part_health_model(
-        mesh,
-        material=PartMaterial(
-            name=material.name,
-            youngs_modulus_mpa=float(material.youngs_modulus_mpa),
-            poisson_ratio=float(material.poisson_ratio),
-            density_kg_m3=float(part.density_kg_m3),
-        ),
-        spec=spec,
-        mount_faces=mount,
-        tool_faces=tool,
-        payload_kg=float(payload.mass_kg) if on_part else 0.0,
-        payload_point_mm=[1000.0 * v for v in payload.offset_m] if on_part else None,
-        interface_band_mm=None
-        if opts.get("interface_band_mm") is None
-        else float(opts["interface_band_mm"]),
-        provenance={
-            "mesh_sha256": mesh_sha,
-            "brief_sha256": str(brief.brief_sha256),
-            "workspace_dir": ctx.relative_path(ws.root),
-            "mounted_on": part.parent_link,
-        },
-        notes=notes,
-    )
-
-
 def steady_stride(footsteps: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     """One stride (a step of each foot) from the middle of a walk, or ``None`` if it has none.
 
@@ -852,8 +720,21 @@ def _record_trace(
     base_sha: str,
     source: str,
     trace: JointTrace,
+    locked: list[dict[str, Any]],
+    payload: Any,
     cycle: Mapping[str, Any] | None = None,
 ) -> None:
+    import numpy as np
+
+    from piginot.robotics.state_estimation import base_imu
+
+    times, q, qd, tau = (np.array(column) for column in zip(*trace, strict=True))
+    # The trace has the end of every step. The robot stood still before the first one, and the
+    # jolt with which it starts loads a part on it.
+    times = np.concatenate([[0.0], times])
+    q = np.vstack([q[0] - times[1] * qd[0], q])
+    qd = np.vstack([np.zeros_like(qd[0]), qd])
+    tau = np.vstack([tau[0], tau])
     record_joint_run(
         ctx,
         doc,
@@ -861,10 +742,19 @@ def _record_trace(
         model,
         base_sha=base_sha,
         source=source,
-        time_s=[t for t, _, _ in trace],
-        q=[q for _, q, _ in trace],
-        tau=[tau for _, _, tau in trace],
+        time_s=times,
+        q=q[:, 6:],
+        tau=tau[:, 6:],
         cycle=cycle,
+        locked=locked,
+        carried=None
+        if payload is None
+        else (
+            payload.link,
+            payload.mass_kg,
+            [1000.0 * v for v in payload.offset_m],
+        ),
+        imu=base_imu(times, q, qd),
     )
 
 
@@ -880,6 +770,7 @@ def _keep_controller(
     path: Path,
     saved: Any,
     args: Mapping[str, Any],
+    part: Any,
 ) -> None:
     """Save what this run tested beside the robot, for ``export.humanoid_controller_c99``.
 
@@ -889,6 +780,7 @@ def _keep_controller(
     from piginot.robotics.controller_export import outcome
 
     rel = controller_file_for(ctx.relative_path(path))
+    health = doc.get("part_health")
     record = {
         "schema": "formamech.humanoid-controller-v1",
         "motion": motion,
@@ -898,10 +790,15 @@ def _keep_controller(
         "sole_receipt_sha256": (
             (doc.get("sole") or doc["floor"].get("sole")) or {}
         ).get("receipt_sha256"),
+        # The mounted part's limit as the controller had it.
+        "part": None if part is None else part.document(),
         "tested_in": {
             "capability": f"control.humanoid_{motion}",
             "text": outcome(doc["walk" if motion == "walk" else "balance"])["text"],
-            "part_checked": bool(args.get("part_health")),
+            "part_checked": health is not None,
+            "part_peak_utilisation": (
+                None if health is None else health["gate"]["peak_utilisation"]
+            ),
         },
     }
     out = ctx.resolve_path(rel)

@@ -181,6 +181,17 @@ class _Edges:
         return distance[row, first], np.flatnonzero(chosen)[at[row, first]]
 
 
+def sharp_corners(mesh: CanonicalMesh3D) -> dict[tuple[str, str], FloatArray]:
+    """Points along every inner corner without a radius, by the two faces that make it."""
+    edges = _Edges.of(mesh)
+    out: dict[tuple[str, str], FloatArray] = {}
+    sharp = edges.sharp()
+    for a, b in np.unique(edges.faces[sharp], axis=0):
+        here = sharp & np.all(edges.faces == (a, b), axis=1)
+        out[(edges.names[a], edges.names[b])] = edges.ends[here].reshape(-1, 3)
+    return out
+
+
 # -- places that have no highest stress ------------------------------------------------------
 
 
@@ -355,6 +366,8 @@ class PeakStudy:
     finest: _Solved | None = field(repr=False, default=None)
     #: Stress this close to an edge counts as that of the edge.
     reach_mm: float = 0.0
+    #: The caller did not want the peak followed. Otherwise it was tried.
+    not_wanted: bool = False
 
     @property
     def change(self) -> float | None:
@@ -460,9 +473,9 @@ def _xyz(place: _Place) -> tuple[float, float, float]:
     return (float(place.xyz[0]), float(place.xyz[1]), float(place.xyz[2]))
 
 
-def not_checked(why: str) -> PeakStudy:
+def not_checked(why: str, *, not_wanted: bool = False) -> PeakStudy:
     """For a check that kept to the mesh of the part."""
-    return PeakStudy("NOT_CHECKED", why, (), (), 0, "none")
+    return PeakStudy("NOT_CHECKED", why, (), (), 0, "none", not_wanted=not_wanted)
 
 
 def _depth_mm(mesh: CanonicalMesh3D) -> float:
@@ -594,7 +607,7 @@ def follow_peak(
     each new mesh before it is solved. ``solve`` may raise ``ValueError`` when no further
     solve is allowed. The study then ends with what it has, as it does before a mesh of more
     than ``max_nodes``, and before a solve that would not end by ``deadline`` (on ``clock``)
-    together with ``solves_after`` further ones that the caller wants to do.
+    together with ``solves_after`` further ones that the caller wants to do on that mesh.
     """
     depth = _depth_mm(mesh)
     fixed = _held_faces(dirichlet_bcs, 3)
@@ -611,7 +624,7 @@ def follow_peak(
     make = finer if finer is not None else cut_finer(mesh, max_nodes=max_nodes)
     spots: list[FinerSpot] = []
     stopped: str | None = None
-    longest = float(result.wall_time_s)
+    longest = latest = float(result.wall_time_s)
     solves = 0
     status: PeakStatus = "STILL_CHANGES"
 
@@ -656,6 +669,11 @@ def follow_peak(
         if why:
             stopped = f"a finer mesh was refused: {why}"
             break
+        # The solve on it, and those of the caller, take longer the more nodes it has.
+        each = latest * max(1.0, len(fine.nodes) / len(last.mesh.nodes))
+        if deadline is not None and clock() + (1 + solves_after) * each > deadline:
+            stopped = f"the time of the call was too short for a mesh of {len(fine.nodes)} nodes"
+            break
         started = clock()
         try:
             solved = solve(fine, _on_other_mesh(last, fine))
@@ -663,9 +681,17 @@ def follow_peak(
             stopped = str(exc)
             break
         solves += 1
-        longest = max(longest, clock() - started)
+        latest = clock() - started
+        longest = max(longest, latest)
         if not solved.converged:
             stopped = f"the solve on a finer mesh did not converge: {solved.reason}"
+            break
+        if deadline is not None and clock() + 1.25 * solves_after * latest > deadline:
+            # It took longer than expected. The caller's solves run on the mesh before it.
+            stopped = (
+                "the time of the call was too short for the changed loads on a mesh of "
+                f"{len(fine.nodes)} nodes"
+            )
             break
         search.meshes.append(_Solved.of(fine, solved, nodal_only=nodal_only))
 
@@ -799,5 +825,6 @@ __all__ = (
     "follow_peak",
     "not_checked",
     "same_part",
+    "sharp_corners",
     "size_at",
 )

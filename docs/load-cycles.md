@@ -9,8 +9,9 @@ It also answers the question of an inspection: **the part has a crack. How long 
 
 ## Run it
 
-Mesh, supports and loads come from the [design brief](design-brief-and-part-check.md). In the Workbench,
-open **Analysis**, choose *Load cycles until it breaks (crack growth)* and run it. On the command line:
+Mesh, supports and loads come from the [design brief](design-brief-and-part-check.md). So do the load cycles, the load
+ratio and the S-N curve when it [says how often the load comes](design-brief-and-part-check.md#a-load-that-comes-again-and-again),
+unless you give others here. In the Workbench, open **Analysis**, choose *Load cycles until it breaks (crack growth)* and run it. On the command line:
 
 ```bash
 formamech agent invoke cad.generate_sample_3d --workspace ./study \
@@ -32,6 +33,9 @@ The time of the call was over there. The part held up to then, so the answer to 
 The load goes away and comes back in each cycle. `load_ratio` is the lowest load over the highest: 0 is that,
 -1 turns the load around, 0.5 only halves it. `load_factor` makes the cycles larger or smaller than the
 loads of the brief, and with `planned_cycles` the answer says whether the part takes as many as it has to.
+
+**As a requirement.** *At least 1 million load cycles until it breaks* is a window of the
+[requirement contract](requirement-contracts.md#until-it-cracks-until-it-breaks). This solve is the evidence for it.
 
 **A part that is cracked already.** Set `with_crack` and give the middle of the crack, the direction straight
 out of it and its radius. Take the largest crack that your inspection may miss, and you have the cycles until

@@ -16,10 +16,11 @@ import {
   isRos2Package,
   stiffnessUnit,
 } from "../lib/robotExports";
-import type { RobotMount, RobotMpc } from "../lib/robotics";
+import type { PartHealth, RobotMount, RobotMpc } from "../lib/robotics";
 import { runsAsJob } from "../lib/run";
 // Real outputs of the harness on a TPU finger and the demo arm (tests/harness/test_robot_export_capabilities.py keeps them current).
 import fixture from "./robotExports.fixture.json";
+import partHealthArm from "./partHealthArm.fixture.json";
 
 const stiffness = fixture.stiffness as unknown as PartStiffness;
 const mount = fixture.mount as unknown as RobotMount;
@@ -109,6 +110,50 @@ describe("robot exports", () => {
     held.unmount();
     wrap(<RobotMpcView run={{ ...fastRun, guard: { ...guard, clear: false } }} />);
     expect(screen.getByText(/the ROS 2 node does not take this filter/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Put this filter in a ROS 2 node" })).toBeNull();
+  });
+
+  it("shows the part behind the filter and keeps an overstressed one off the robot", () => {
+    const guard = fastRun.guard!;
+    const run = {
+      ...fastRun,
+      part_health: partHealthArm as unknown as PartHealth,
+      // The filtered move takes longer than the one without the filter: both are drawn.
+      closed_loop: { ...fastRun.closed_loop, part_peak_utilisation: 0.88, arrived: true, part_utilisation: fastRun.closed_loop.joint_positions.map(() => 0.8) },
+      unfiltered: {
+        ...fastRun.unfiltered!,
+        joint_positions: fastRun.unfiltered!.joint_positions.slice(0, -3),
+        clearance_mm: fastRun.unfiltered!.clearance_mm!.slice(0, -3),
+        part_utilisation: fastRun.unfiltered!.joint_positions.slice(0, -3).map(() => 1.04),
+      },
+      payload_checks: (fastRun.payload_checks ?? []).map((c) => ({ ...c, part_peak_utilisation: 0.01 })),
+      guard: { ...guard, part_peak_utilisation: 0.88 },
+    };
+    const { unmount } = wrap(<RobotMpcView run={run} />);
+    expect(screen.getByText("your part: within its limits")).toBeInTheDocument();
+    for (const name of ["Peak stress in your part over time, as a share of its limit", "Clearance over time"]) {
+      const chart = screen.getByRole("img", { name }).closest("figure")!;
+      expect(within(chart).getAllByText("Without the filter").length).toBeGreaterThan(0);
+    }
+    expect(screen.getByRole("columnheader", { name: "Your part, share of its stress limit" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Put this filter in a ROS 2 node" })).toBeInTheDocument();
+    unmount();
+    const idle = wrap(<RobotMpcView run={{ ...run, guard: { ...run.guard, acted: false } }} />);
+    expect(screen.getByText(/the controller planned a move that your part survives/)).toBeInTheDocument();
+    idle.unmount();
+    const heavy = wrap(
+      <RobotMpcView run={{ ...run, guard: { ...run.guard, acted: false, part_peak_utilisation: 1.38, part_rest_utilisation: 1.31 } }} />,
+    );
+    expect(screen.getByText(/The weight alone takes your part to 131% of its stress limit/)).toBeInTheDocument();
+    expect(screen.queryByText(/The filter had nothing to do/)).toBeNull();
+    heavy.unmount();
+    wrap(
+      <RobotMpcView
+        run={{ ...run, closed_loop: { ...run.closed_loop, arrived: false }, guard: { ...run.guard, part_peak_utilisation: 1.04 } }}
+      />,
+    );
+    expect(screen.getByText("did not get to its target")).toBeInTheDocument();
+    expect(screen.getByText(/Your part went over its stress limit behind this filter/)).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Put this filter in a ROS 2 node" })).toBeNull();
   });
 

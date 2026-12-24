@@ -28,8 +28,8 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
@@ -52,6 +52,9 @@ from piginot.robotics.humanoid_balance import (
     FreeRobot,
     JointTrace,
     MotionReference,
+    PartPlan,
+    Payload,
+    Push,
     StandPlant,
     StepClock,
     _convex_hull,
@@ -63,11 +66,15 @@ from piginot.robotics.humanoid_balance import (
     finite,
     footprint_margin_m,
     free_robot,
+    part_limit_summary,
+    push_doc,
     rounded,
+    static_sink_m,
     steady_steps,
     support_margin_m,
 )
 from piginot.robotics.joint_friction import friction_scope, friction_summary
+from piginot.robotics.part_bound import PartBound
 from piginot.robotics.rigid_body import DTYPE, STANDARD_GRAVITY_M_S2, KinematicTree
 from piginot.robotics.robot_model import RobotModel
 from piginot.robotics.soft_sole import SoleLaw
@@ -75,6 +82,8 @@ from piginot.robotics.state_estimation import SensorSpec, sense_and_estimate
 from piginot.robotics.tree_state import TreeStateEvaluator
 
 if TYPE_CHECKING:
+    from piginot.robotics.humanoid_mujoco import MujocoContactPlant
+    from piginot.robotics.humanoid_part import PartOnRobot
     from piginot.robotics.impulse_contact import ImpulseContactPlant
     from piginot.robotics.part_health import PartHealthModel, PartStressGate
 
@@ -95,6 +104,8 @@ SUPPORT_MARGIN_M: Final = 0.005
 """How far inside the soles' outline the commanded ZMP stays."""
 _DEFAULT_FALL: Final = FallLimits()
 _DEFAULT_GROUND: Final = GroundContact()
+SLOWER: Final = (1.25, 1.5, 2.0)
+"""How many times as long the steps may take, one after the other, until the mounted part survives."""
 WALK_GAINS: Final = BalanceGains(
     velocity_terms=True,
     posture_weight=1.0e-3,
@@ -114,6 +125,14 @@ class GaitSpec:
     settle_s: float = 1.5
     hold_s: float = 1.0
     first_foot: str | None = None
+
+    def slower(self, times_longer: float) -> GaitSpec:
+        """The same steps, each ``times_longer`` as long in time."""
+        return replace(
+            self,
+            single_support_s=round(times_longer * self.single_support_s, 4),
+            double_support_s=round(times_longer * self.double_support_s, 4),
+        )
 
     def check(self) -> None:
         if not (2 <= self.steps <= 20):
@@ -815,13 +834,17 @@ def simulate_walk(
     trace: list[tuple[float, FloatArray, FloatArray, FloatArray, FloatArray]]
     | None = None,
     part_gate: PartStressGate | None = None,
+    part_bound: PartBound | None = None,
+    push: Push | None = None,
 ) -> dict[str, Any]:
     """Walk ``plan`` on ``plant`` from ``q0`` and return the time series and the verdict.
 
+    With ``push``, a force acts on one link for its time; the controller does not know of it.
     With ``trace`` (a list), every step appends ``(t, q, qd, applied torque, contact forces)``
     for the robot's sensors to read afterwards (:mod:`piginot.robotics.state_estimation`).
     With ``part_gate``, every step's motion loads the mounted part, and the step gate also keeps
-    the foot down when the part went over its stress limit during the step before.
+    the foot down when the part went over its stress limit during the step before. With
+    ``part_bound`` the balance controller keeps the part's stress below its limit.
     """
     began = time.perf_counter()
     tree, points, ground = plant.tree, plant.points, plant.ground
@@ -838,6 +861,7 @@ def simulate_walk(
         q_posture=np.asarray(q0, dtype=np.float64),
         com_target_m=state.com_m,
         gains=gains,
+        part=part_bound,
     )
     tracker = WalkTracker(
         plan=plan,
@@ -848,12 +872,16 @@ def simulate_walk(
     )
     kp, kd = drive_gains(n, "balance")
     drive = (kp, kd, q.copy())
+    pushed = (
+        None if push is None else TreeStateEvaluator(tree, ((push.link, push.point_m),))
+    )
     effort_act = effort_np[6:]
     base_height0 = float(q[2])
     steps = max(1, int(round(plan.duration_s / dt_s)))
     feet = plan.feet
     watch = FeetWatch(tree, points, feet, state)
     log: list[_WalkStep] = []
+    part_plans: list[PartPlan] = []
     solve_ms: list[float] = []
     not_converged = 0
     fell: dict[str, Any] | None = None
@@ -881,9 +909,20 @@ def simulate_walk(
         )
         solve_ms.append(out.solve_ms)
         not_converged += 0 if out.converged else 1
+        if out.part is not None:
+            part_plans.append(out.part)
         before = state
+        external = None
+        if push is not None and pushed is not None and push.active(t):
+            at_push = pushed(before.q, before.qd).points_jacobian
+            external = at_push.T @ np.array(push.force_n, dtype=np.float64)
         q, qd, contact = plant.step(
-            before, out.tau, dt_s, drive=drive, drive_velocity=drive_velocity
+            before,
+            out.tau,
+            dt_s,
+            external=external,
+            drive=drive,
+            drive_velocity=drive_velocity,
         )
         t_next = t + dt_s
         fell = broke_down(qd, t_next, first=k == 0)
@@ -892,8 +931,10 @@ def simulate_walk(
             break
         applied = out.tau + kp * (drive[2] - q) - kd * qd + kd * drive_velocity
         if part_gate is not None:
+            if not part_gate.times_s:
+                part_gate.observe(t, before, np.zeros_like(qd))
             # The acceleration over the step, as the plant integrated it (impulses included).
-            part_gate.observe(t, before, (qd - before.qd) / dt_s)
+            part_gate.observe(t_next, before, (qd - before.qd) / dt_s)
         if trace is not None:
             trace.append(
                 (t_next, q.copy(), qd.copy(), applied.copy(), contact.forces_n.copy())
@@ -1023,21 +1064,17 @@ def simulate_walk(
             "not_converged_steps": not_converged,
             "steps": len(solve_ms),
         },
+        **(
+            {}
+            if part_bound is None
+            else {"part_limit": part_limit_summary(part_bound, part_plans)}
+        ),
         "real_time": clock.summary(),
         "wall_time_s": round(clock.wall_s, 3),
         "final_q": final_q,
         "frames_q": frames,
         "series": series,
     }
-
-
-@dataclass(frozen=True, slots=True)
-class Payload:
-    """A point mass the robot carries, fixed to ``link`` at ``offset_m`` in the link's frame."""
-
-    link: str
-    mass_kg: float
-    offset_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
 
 def _sole_summary(doc: Mapping[str, Any], law: SoleLaw | None) -> dict[str, Any]:
@@ -1086,6 +1123,22 @@ class WalkSetup:
             self.robot.tree, self.robot.points, self.ground, sole=self.sole_law
         )
 
+    def mujoco_plant(self, dt_s: float) -> MujocoContactPlant:
+        """The same robot on MuJoCo's floor, whose contact gives way a little."""
+        from piginot.robotics.humanoid_mujoco import MujocoContactPlant
+
+        tree = self.robot.tree
+        kp, kd = drive_gains(tree.n, "balance")
+        return MujocoContactPlant(
+            self.model,
+            tree,
+            self.robot.points,
+            self.ground,
+            dt_s=dt_s,
+            drive_kp=kp,
+            drive_kd=kd,
+        )
+
 
 def set_up_walk(
     model: RobotModel,
@@ -1105,17 +1158,7 @@ def set_up_walk(
         raise ValueError("dt_s must be in (0, 0.005] s: a walk needs a small step")
     gait.check()
     if payload is not None:
-        from piginot.robotics.mujoco_replay import with_payload
-
-        model.link(payload.link)
-        if not (0.0 < payload.mass_kg <= 100.0):
-            raise ValueError("payload mass_kg must be in (0, 100] kg")
-        model = with_payload(
-            model,
-            payload.link,
-            payload.mass_kg,
-            [MM_PER_M * v for v in payload.offset_m],
-        )
+        model = payload.on(model)
     robot = free_robot(
         model,
         feet=feet,
@@ -1134,6 +1177,12 @@ def set_up_walk(
         law = sole_law(
             sole, points=points, feet=feet2, mass_kg=robot.free.total_mass_kg
         )
+        # Start with the pads pressed in by the weight. Any other depth throws the robot up or
+        # lets it drop, and that jolt would be the hardest one the part sees.
+        weight = robot.free.total_mass_kg * GRAVITY_M_S2 / len(points)
+        q_on_pads = robot.q0.copy()
+        q_on_pads[2] += static_sink_m(tree, len(points), ground) - law.depth_at(weight)
+        robot = replace(robot, q0=q_on_pads)
     evaluate = TreeStateEvaluator(tree, tuple((c.link, c.point_m) for c in points))
     still = np.zeros(tree.n)
     pos0 = evaluate(robot.q0, still).points_m
@@ -1156,6 +1205,74 @@ def set_up_walk(
     return WalkSetup(model, robot, ground, law, drop, q0, plan)
 
 
+_Samples = list[tuple[float, FloatArray, FloatArray, FloatArray, FloatArray]]
+
+
+class _NativeWalk(NamedTuple):
+    """One walk on the native floor and what it was made with."""
+
+    gait: GaitSpec
+    setup: WalkSetup
+    plant: ImpulseContactPlant
+    part: PartOnRobot | None
+    gate: PartStressGate | None
+    samples: _Samples | None
+    run: dict[str, Any]
+
+    def survived(self) -> bool:
+        return (
+            self.gate is not None
+            and self.run["walked"]
+            and self.gate.peak_utilisation <= 1.0
+        )
+
+    def pace(self, times_longer: float) -> dict[str, Any]:
+        first, last = self.setup.plan.steps[0], self.setup.plan.steps[-1]
+        way = abs(self.gait.step_length_m) * (self.gait.steps - 1)
+        return {
+            "times_longer": times_longer,
+            "single_support_s": self.gait.single_support_s,
+            "double_support_s": self.gait.double_support_s,
+            "speed_mm_s": round(
+                MM_PER_M * way / (last.touchdown_s - first.liftoff_s), 3
+            ),
+            "peak_utilisation": None
+            if self.gate is None
+            else round(self.gate.peak_utilisation, 6),
+            "completed": self.run["walked"],
+        }
+
+
+def _slower_for_part(
+    asked: _NativeWalk, walked_with: Callable[[GaitSpec], _NativeWalk]
+) -> tuple[_NativeWalk, dict[str, Any] | None]:
+    """The first walk, with steps that take longer and longer, that the mounted part survives.
+
+    ``asked`` itself when the part survives it, when the part is over its limit from the weight
+    alone, or when no slower walk helps. The second value says what was tried.
+    """
+    if (
+        asked.part is None
+        or asked.gate is None
+        or asked.gate.peak_utilisation <= 1.0
+        or asked.run["fell"] is not None
+        or asked.part.at_rest(asked.setup.q0) > 1.0
+    ):
+        return asked, None
+    tried = [asked.pace(1.0)]
+    for times in SLOWER:
+        gait = asked.gait.slower(times)
+        try:
+            gait.check()
+        except ValueError:
+            break  # as slow as a gait may be
+        walk = walked_with(gait)
+        tried.append(walk.pace(times))
+        if walk.survived():
+            return walk, {"times_longer": times, "tried": tried}
+    return asked, {"times_longer": None, "tried": tried}
+
+
 def walk_run(
     model: RobotModel,
     *,
@@ -1174,7 +1291,10 @@ def walk_run(
     sensors: SensorSpec | None = None,
     ros2_bag_dir: Path | None = None,
     part_health: PartHealthModel | None = None,
+    part_bound: PartBound | None = None,
+    slow_down: bool = False,
     joint_trace: JointTrace | None = None,
+    push: Push | None = None,
 ) -> dict[str, Any]:
     """Walk ``model`` (its base pinned, as imported) ``gait.steps`` steps on a flat floor.
 
@@ -1184,52 +1304,75 @@ def walk_run(
     plant (optional extra sim-mujoco) and the report says how far the two land apart. With
     ``part_health`` (the part mounted with ``robotics.mount_part_on_robot``), the step gate also
     watches the part's stress, and the report gains the part's peak stress, fatigue and verdict.
+    With ``part_bound`` (:func:`~piginot.robotics.part_bound.build_part_bound`) the balance
+    controller keeps the part's stress below its limit as well. Landings load a part more than the
+    motion does and no controller plans them away, so with ``slow_down`` a walk that takes the part
+    over its limit is planned again with steps that take longer (:data:`SLOWER`), and the report is
+    that of the first one that the part survives.
     ``joint_trace`` (a list) receives the native walk's joint positions and torques at every step.
+    ``push`` shoves a link on the way.
     """
+    from piginot.robotics.humanoid_part import (
+        humanoid_part_report,
+        limit_acted,
+        part_on_robot,
+    )
     from piginot.robotics.impulse_contact import impulse_plant_info
     from piginot.robotics.robot_runs import to_display
 
-    if part_health is not None:
-        _check_part_payload(model, part_health, payload)
-    setup = set_up_walk(
-        model,
-        feet=feet,
-        start_joint_positions=start_joint_positions,
-        gait=gait,
-        crouch_m=crouch_m,
-        dt_s=dt_s,
-        ground=ground,
-        effort_limits=effort_limits,
-        payload=payload,
-        sole=sole,
-    )
+    pinned = model
+    if part_bound is not None and part_health is None:
+        raise ValueError("part_bound needs part_health, the model of the same part")
+    if push is not None:
+        model.link(push.link)
+    senses = sensors is not None or ros2_bag_dir is not None
+
+    def walked_with(gait: GaitSpec) -> _NativeWalk:
+        setup = set_up_walk(
+            pinned,
+            feet=feet,
+            start_joint_positions=start_joint_positions,
+            gait=gait,
+            crouch_m=crouch_m,
+            dt_s=dt_s,
+            ground=ground,
+            effort_limits=effort_limits,
+            payload=payload,
+            sole=sole,
+        )
+        part = (
+            None
+            if part_health is None
+            else part_on_robot(
+                pinned, setup.robot.tree, part_health, payload, bound=part_bound
+            )
+        )
+        plant, gate = setup.plant(), None if part is None else part.gate()
+        samples: _Samples | None = None if not senses and joint_trace is None else []
+        run = simulate_walk(
+            plant,
+            setup.q0,
+            setup.plan,
+            effort_limits=setup.robot.effort,
+            dt_s=dt_s,
+            gate_m=gate_m,
+            fall=fall,
+            trace=samples,
+            part_gate=gate,
+            part_bound=part_bound,
+            push=push,
+        )
+        return _NativeWalk(gait, setup, plant, part, gate, samples, run)
+
+    t0 = time.perf_counter()
+    native, pace = walked_with(gait), None
+    if slow_down:
+        native, pace = _slower_for_part(native, walked_with)
+    gait, setup, plant, part, part_gate, samples, run = native
     model, robot, plan, q0 = setup.model, setup.robot, setup.plan, setup.q0
     drop, sole_law_ = setup.crouch_m, setup.sole_law
-    plant = setup.plant()
     feet2, tree, points = plan.feet, robot.tree, robot.points
     start = plant.evaluate(q0, np.zeros(tree.n))
-    t0 = time.perf_counter()
-    senses = sensors is not None or ros2_bag_dir is not None
-    samples: (
-        list[tuple[float, FloatArray, FloatArray, FloatArray, FloatArray]] | None
-    ) = None if not senses and joint_trace is None else []
-    part_gate = None
-    if part_health is not None:
-        from piginot.robotics.part_health import PartStressGate
-        from piginot.robotics.robot_runs import PART_LINK_NAME
-
-        part_gate = PartStressGate(model=part_health, tree=tree, link=PART_LINK_NAME)
-    run = simulate_walk(
-        plant,
-        q0,
-        plan,
-        effort_limits=robot.effort,
-        dt_s=dt_s,
-        gate_m=gate_m,
-        fall=fall,
-        trace=samples,
-        part_gate=part_gate,
-    )
     native_info = impulse_plant_info(plant)
     free = robot.free
     joints = model.moving_joints
@@ -1283,13 +1426,8 @@ def walk_run(
             "preview_horizon_s": PREVIEW_HORIZON_S,
             "zmp_plan_max_error_mm": round(MM_PER_M * plan.zmp_tracking_max_m, 3),
         },
-        "payload": None
-        if payload is None
-        else {
-            "link": payload.link,
-            "mass_kg": payload.mass_kg,
-            "offset_mm": [MM_PER_M * v for v in payload.offset_m],
-        },
+        "payload": None if payload is None else payload.document(),
+        "push": push_doc(push),
         "dt_s": dt_s,
         "floor": {"friction_mu": ground.friction_mu, "native": native_info},
         "sole": None if sole is None else _sole_summary(sole, sole_law_),
@@ -1309,7 +1447,7 @@ def walk_run(
         "walk": _walk_report(run, free, tree),
     }
     if joint_trace is not None and samples is not None:
-        joint_trace.extend((t, q[6:], tau[6:]) for t, q, _, tau, _ in samples)
+        joint_trace.extend((t, q, qd, tau) for t, q, qd, tau, _ in samples)
     if senses and samples is not None:
         doc["state_estimate"] = sense_and_estimate(
             tree,
@@ -1324,26 +1462,59 @@ def walk_run(
             bag_dir=ros2_bag_dir,
             robot_name=model.name,
         )
+    mujoco_gate = None if part is None else part.gate()
     if mujoco_check:
         doc["mujoco"] = _mujoco_walk(
-            model,
-            tree,
-            points,
-            ground,
-            q0,
-            plan,
-            robot.effort,
+            setup,
             doc,
             dt_s,
             gate_m,
             fall,
+            mujoco_gate,
+            part_bound,
+            push,
         )
-    if part_gate is not None and part_health is not None:
-        doc["part_health"] = _part_health_doc(part_health, part_gate, run, dt_s)
-        if mujoco_check:
-            doc["part_health"]["warnings"].append(
-                "The part is checked on the native walk only, not on the MuJoCo walk."
+    if part is not None and part_gate is not None and mujoco_gate is not None:
+        without = None
+        if limit_acted(run):
+            bare_gate = part.gate()
+            bare = simulate_walk(
+                setup.plant(),
+                q0,
+                plan,
+                effort_limits=robot.effort,
+                dt_s=dt_s,
+                gate_m=gate_m,
+                fall=fall,
+                part_gate=bare_gate,
+                push=push,
             )
+            without = {
+                "peak_utilisation": round(bare_gate.peak_utilisation, 6),
+                "completed": bare["walked"],
+                "steps_completed": bare["steps_completed"],
+            }
+        doc["part_health"] = humanoid_part_report(
+            part,
+            part_gate,
+            run,
+            q0=q0,
+            dt_s=dt_s,
+            what="walk",
+            events=[
+                (
+                    f"the landing of step {n['step']}",
+                    n["time_s"] - 0.02,
+                    n["time_s"] + 0.05,
+                )
+                for n in run["landings"]
+            ],
+            pace=pace,
+            without=without,
+            other_runs={"on MuJoCo's floor": round(mujoco_gate.peak_utilisation, 6)}
+            if mujoco_check
+            else None,
+        )
     doc["wall_time_s"] = round(time.perf_counter() - t0, 3)
     doc["scope"] = (
         "Rigid-body simulation of the robot with a free-floating base walking on a flat floor. "
@@ -1361,72 +1532,32 @@ def walk_run(
     return doc
 
 
-def _check_part_payload(
-    model: RobotModel, part: PartHealthModel, payload: Payload | None
-) -> None:
-    """The mass the part carries in its stress is the walk's payload on the part, if any."""
-    from piginot.robotics.robot_runs import PART_LINK_NAME
-
-    if not any(p.link == PART_LINK_NAME for p in model.mounted_parts):
-        raise ValueError(
-            "the part health check needs a part on the robot: mount the meshed part with "
-            "robotics.mount_part_on_robot first"
-        )
-    on_part = payload is not None and payload.link == PART_LINK_NAME
-    carried_kg = part.basis.payload_t * 1000.0
-    walk_kg = payload.mass_kg if on_part and payload is not None else 0.0
-    if not math.isclose(carried_kg, walk_kg, rel_tol=1.0e-9, abs_tol=1.0e-12):
-        raise ValueError(
-            f"the part's stress model carries {carried_kg:g} kg on its tool faces but the walk "
-            f"carries {walk_kg:g} kg on the part: give the same payload to both"
-        )
-
-
-def _part_health_doc(
-    part: PartHealthModel, gate: PartStressGate, run: Mapping[str, Any], dt_s: float
-) -> dict[str, Any]:
-    from piginot.robotics.part_health import part_health_report
-
-    tripped = gate.tripped is not None
-    return part_health_report(
-        part,
-        gate.coefficients(),
-        gate.times_s,
-        dt_s=dt_s,
-        steps_completed=int(run["steps_completed"]),
-        gate={
-            "stop_when_overstressed": part.spec.stop_when_overstressed,
-            "stopped_the_walk": tripped,
-            "stopped_at": gate.tripped if tripped else None,
-            "peak_utilisation": round(gate.peak_utilisation, 6),
-            "nodes_watched": int(part.evaluated.sum()),
-            "steps_observed": len(gate.history),
-        },
-    )
-
-
 def _mujoco_walk(
-    model: RobotModel,
-    tree: KinematicTree,
-    points: Sequence[ContactPoint],
-    ground: GroundContact,
-    q0: FloatArray,
-    plan: WalkPlan,
-    effort: FloatArray,
+    setup: WalkSetup,
     doc: dict[str, Any],
     dt_s: float,
     gate_m: float,
     fall: FallLimits,
+    part_gate: PartStressGate | None,
+    part_bound: PartBound | None,
+    push: Push | None,
 ) -> dict[str, Any]:
     """The same walk with MuJoCo as the plant, and how far it lands from the native one."""
-    from piginot.robotics.humanoid_mujoco import MujocoContactPlant, plant_info
+    from piginot.robotics.humanoid_mujoco import plant_info
 
-    kp, kd = drive_gains(tree.n, "balance")
-    plant = MujocoContactPlant(
-        model, tree, points, ground, dt_s=dt_s, drive_kp=kp, drive_kd=kd
-    )
+    tree = setup.robot.tree
+    plant = setup.mujoco_plant(dt_s)
     run = simulate_walk(
-        plant, q0, plan, effort_limits=effort, dt_s=dt_s, gate_m=gate_m, fall=fall
+        plant,
+        setup.q0,
+        setup.plan,
+        effort_limits=setup.robot.effort,
+        dt_s=dt_s,
+        gate_m=gate_m,
+        fall=fall,
+        part_gate=part_gate,
+        part_bound=part_bound,
+        push=push,
     )
     native = doc["walk"]
     a = np.asarray(native["series"]["base_position_m"], dtype=np.float64)

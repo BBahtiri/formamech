@@ -356,6 +356,11 @@ export interface CandidateRow {
   peak_von_mises_mpa: number | null;
   /** Absent in rankings made before the peak was followed. */
   peak_status?: PeakStatus;
+  /** Only when the brief says how often the load comes. Null beside `never_cracks`: no limit. */
+  cycles_until_crack?: number | null;
+  never_cracks?: boolean;
+  /** Whether the supports and loads were found where they are on your part, or by the side they are on. */
+  matched_by?: "place" | "side";
   sf_per_cm3: number | null;
   hotspot_face: string | null;
   hotspot_on_support: boolean;
@@ -378,6 +383,49 @@ export interface RankingSummary {
   time_limited: boolean;
 }
 
+/** One side of a pocket, or one of its round corners, up to where it ends. */
+export interface PocketEdge {
+  to: [number, number];
+  arc: boolean;
+}
+
+/** What design.lighten_part_3d cut into the part, in the plane across each wall. */
+export interface LightenDoc {
+  min_wall_mm: number;
+  cutter_radius_mm: number;
+  removable_pct: number;
+  search_solves: number;
+  notes: string[];
+  walls: { axis: Axis; faces: [string, string]; thickness_mm: number; outline_mm: [number, number][][] }[];
+  versions: {
+    candidate_id: string;
+    asked_pct: number;
+    removed_pct: number;
+    times_softer: number;
+    pockets: { wall: number; depth_mm: number; area_mm2: number; outline_mm: PocketEdge[] }[];
+  }[];
+}
+
+/** How design.reshape_part_3d moved the flat faces of the part. Inwards is negative. */
+export interface ReshapeDoc {
+  workspace_dir: string;
+  geometry_id: string;
+  safety_factor_target: number;
+  safety_factor_found_now: number;
+  search_solves: number;
+  notes: string[];
+  faces: { face: string; normal: number[]; behind_mm: number; inwards_mm: number; outwards_mm: number }[];
+  /** Faces that could not move, each with the reason. */
+  left_out: Record<string, string>;
+  versions: {
+    candidate_id: string;
+    aim: number;
+    expected_safety_factor: number;
+    volume_change_pct: number;
+    moves: { face: string; by_mm: number }[];
+  }[];
+}
+
 export interface RankingDoc {
   schema: string;
   rank_by: CandidateRankBy;
@@ -393,6 +441,8 @@ export interface RankingDoc {
   summary: RankingSummary;
   warnings: string[];
   receipt_sha256: string;
+  lighten?: LightenDoc;
+  reshape?: ReshapeDoc;
   ranking_path?: string;
   csv_path?: string;
   workspace_dir?: string;
@@ -421,12 +471,32 @@ export interface BriefFaceDoc {
 
 export type Axis = "x" | "y" | "z";
 
+/** How often the load of a brief comes, and what the material takes that often. */
+export interface LoadCyclesDoc {
+  planned_cycles: number;
+  /** Lowest load of a cycle over the highest. */
+  load_ratio: number;
+  /** The peak stress with which a crack starts after the planned cycles. */
+  bearable_mpa: number;
+  sn_curve: { ultimate_tensile_mpa: number; source: string };
+  /** What was stated about the material. The rest of the curve follows from it. */
+  given: {
+    alloy_family?: "steel" | "aluminium" | "titanium";
+    ultimate_tensile_mpa?: number;
+    fatigue_strength_coeff_mpa?: number;
+    fatigue_strength_exp?: number;
+    endurance_limit_mpa?: number;
+  };
+}
+
 export interface DesignBriefDoc {
   schema: string;
   geometry_id: string;
   faces: BriefFaceDoc[];
   material: MaterialPreset;
   safety_factor_target: number;
+  /** Absent when the load comes a few times only. */
+  load_cycles?: LoadCyclesDoc;
   derived_tractions_mpa?: Record<string, number[]>;
   brief_sha256: string;
 }
@@ -456,6 +526,9 @@ export interface PartCheckScenario {
   max_displacement_mm: number | null;
   /** Only when the solver had been taught the part. */
   start?: SolveStart | null;
+  /** Only when the brief says how often the load comes. Null beside `never_cracks`: no limit. */
+  cycles_until_crack?: number | null;
+  never_cracks?: boolean;
 }
 
 /** Edges of the part where the stress of the model rises without end, left out of the peak. */
@@ -481,6 +554,12 @@ export interface SharpCornerDoc {
   radius_mm: number;
 }
 
+/** What became of the design brief when a part was replaced by a changed version of it. */
+export type ImportedBrief =
+  | { status: "none" }
+  | { status: "carried"; faces: Record<string, string[]> }
+  | { status: "lost"; reason: string };
+
 /** The peak stress followed onto finer meshes. */
 export interface PeakStressDoc {
   status: PeakStatus;
@@ -501,6 +580,27 @@ export interface FaceSensitivityRow {
   priority_rank: number;
 }
 
+export type EvidenceStatus = "SHOWN" | "PARTLY" | "AGAINST" | "NONE";
+
+/** The evidence of a project by the credibility factors of ASME V&V 40, for each statement that rests on it. */
+export interface CredibilityTableDoc {
+  standard: string;
+  claims: { id: string; text: string; result: string; found: string | null }[];
+  factors: {
+    id: string;
+    name: string;
+    group: string;
+    asks: string;
+    status: Record<string, EvidenceStatus>;
+    evidence: { claims: string[]; status: EvidenceStatus; text: string; source: string | null }[];
+    next: { text: string; capability: string | null } | null;
+  }[];
+  reading: string;
+  /** Each file with the hash it states about itself; a part check with its receipt. */
+  files: { path: string; sha256: string }[];
+  scope: string;
+}
+
 export interface PartCheckDoc {
   schema: string;
   verdict: PartVerdict;
@@ -515,6 +615,9 @@ export interface PartCheckDoc {
     near_miss_floor: number;
     /** Smallest radius the real part has where the file draws a sharp inner corner. Absent in older reports. */
     corner_radius_mm?: number;
+    /** The peak stress at which the safety factor is 1, when the load comes again and again. */
+    limit_mpa?: number;
+    load_cycles?: LoadCyclesDoc;
   };
   material: { youngs_modulus_mpa: number; poisson_ratio: number; model: string; stress_basis: string };
   part: {
@@ -1214,6 +1317,18 @@ export interface LedgerVerify {
   errors: string[];
   /** Lines where an older FormaMech started a new chain for a new session. */
   restarts?: number[];
+  /** The last counts of the later checks of each set of error bands, oldest bands first. */
+  band_checks?: (BandCheckSummary & { bands_of: "other_loads" | "self_heating"; entry: number; timestamp_utc: string })[];
+}
+
+/** What solves after a set of error bands was measured say about it. */
+export interface BandCheckSummary {
+  bands_sha256: string;
+  status: "NOT_CHECKED" | "NOTHING_AGAINST" | "CONFIRMED" | "BROKEN";
+  coverage: number;
+  checked: { range: number; asked: number };
+  outside: { range: number; asked: number };
+  more_to_confirm: number;
 }
 
 export interface ReceiptVerification {

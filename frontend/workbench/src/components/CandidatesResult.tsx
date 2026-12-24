@@ -5,8 +5,11 @@ import { ApiError, api } from "../api/client";
 import type { CandidateRow, CandidateVerdict, RankingDoc } from "../api/types";
 import { Button, Card, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
 import { CANDIDATE_VERDICT_LABEL, analyticPercent, isChecked, parameterText, peakText, yieldText } from "../lib/candidates";
+import { cyclesText, untilCrackText } from "../lib/loadCycles";
 import { refreshProjectViews } from "../lib/queries";
 import { formatNumber } from "../lib/run";
+import { MovedFaces } from "./MovedFaces";
+import { PocketPictures } from "./PocketPictures";
 import { downloadJson } from "./ReceiptVerify";
 
 const num = (v: number | null): string => (v === null ? "-" : formatNumber(v));
@@ -27,10 +30,14 @@ function verdictTone(c: CandidateRow): Tone {
   }
 }
 
-function sourceLabel(c: CandidateRow): string {
+function originText(c: CandidateRow): string {
   if (c.source === "current") return "your part";
-  if (c.source === "step") return "STEP file";
-  return "variant";
+  const pockets = c.parameters.pockets;
+  if (pockets !== undefined) return `your part with ${pockets} pocket${pockets === 1 ? "" : "s"}`;
+  const moved = c.parameters.moved_faces;
+  if (moved !== undefined) return `your part with ${moved} face${moved === 1 ? "" : "s"} moved`;
+  const drawn = parameterText(c);
+  return `${c.source === "step" ? "STEP file" : "variant"}${drawn ? ` · ${drawn}` : ""}`;
 }
 
 interface Adopted {
@@ -51,6 +58,8 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
   const s = doc.summary;
   const checked = doc.candidates.filter(isChecked).length;
   const best = doc.candidates.find((c) => c.candidate_id === s.best_candidate_id);
+  const planned = doc.requirement.load_cycles?.planned_cycles;
+  const columns = planned === undefined ? 8 : 9;
 
   const adopt = async (c: CandidateRow) => {
     setBusy(c.candidate_id);
@@ -103,6 +112,9 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
           </div>
         ) : null}
 
+        {doc.lighten ? <PocketPictures doc={doc.lighten} candidates={doc.candidates} /> : null}
+        {doc.reshape ? <MovedFaces doc={doc.reshape} candidates={doc.candidates} /> : null}
+
         <div style={{ overflowX: "auto" }}>
           <table className="table" aria-label="Candidates ranked against the brief">
             <thead>
@@ -112,6 +124,9 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                 <th>Result</th>
                 <th title="Nominal load. The target is the safety factor of the brief.">Safety factor</th>
                 <th title="The lower of the two held-out solves: the load turned up, the load direction turned.">Held-out</th>
+                {planned !== undefined ? (
+                  <th title={`Until a crack starts under your load. The brief asks for ${cyclesText(planned, 4)}.`}>Load cycles</th>
+                ) : null}
                 <th>Mass (g)</th>
                 <th title="Safety factor per cubic centimetre of material">SF per cm³</th>
                 <th title="Faces, and the share that are planes, cylinders or cones">Faces</th>
@@ -130,8 +145,7 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                         <div className="stack" style={{ gap: 0 }}>
                           <span>{c.label}</span>
                           <span className="muted" style={{ fontSize: "0.85em" }}>
-                            {sourceLabel(c)}
-                            {parameterText(c) ? ` · ${parameterText(c)}` : ""}
+                            {originText(c)}
                           </span>
                         </div>
                       </td>
@@ -149,6 +163,7 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                         </div>
                       </td>
                       <td className="mono">{num(c.held_out_min_sf)}</td>
+                      {planned !== undefined ? <td className="mono">{untilCrackText(c) ?? "-"}</td> : null}
                       <td className="mono">{num(c.mass_g)}</td>
                       <td className="mono">{num(c.sf_per_cm3)}</td>
                       <td className="mono" title={Object.entries(c.face_kind_counts).map(([k, n]) => `${n} ${k}`).join(", ")}>
@@ -170,7 +185,7 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                     {done ? (
                       <tr>
                         <td />
-                        <td colSpan={8}>
+                        <td colSpan={columns}>
                           <span role="status">
                             {done.note} <Link to="/p/certify">Check it on Certify</Link>
                           </span>
@@ -180,7 +195,7 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                     {isOpen ? (
                       <tr>
                         <td />
-                        <td colSpan={8}>
+                        <td colSpan={columns}>
                           <div className="stack" style={{ gap: 4 }}>
                             <ul className="stack" style={{ gap: 2, margin: 0, paddingLeft: 18 }} aria-label={`Why ${c.label}`}>
                               {c.reasons.map((r) => (

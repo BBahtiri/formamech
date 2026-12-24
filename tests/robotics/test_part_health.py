@@ -12,6 +12,7 @@ from piginot.robotics.humanoid_walk import GaitSpec, Payload, walk_run
 from piginot.robotics.newton_scenarios import part_arrays_from_mesh
 from piginot.robotics.part_health import (
     PART_HEALTH_SCHEMA,
+    VIBRATION_DAMPING,
     FatigueSpec,
     PartHealthModel,
     PartHealthSpec,
@@ -19,6 +20,7 @@ from piginot.robotics.part_health import (
     PartStressGate,
     build_part_health_model,
     fatigue_spec_for,
+    felt_loads,
     part_health_report,
 )
 from piginot.robotics.rigid_body import KinematicTree
@@ -80,7 +82,7 @@ def test_a_bracket_that_bounces_gently_passes_with_its_evidence(
     peak = doc["peak"]["von_mises_mpa"]
     assert peak == pytest.approx(6.0 * 0.5 * 1.3 * G * 74.0 / (10.0 * 6.0**2), rel=0.1)
     assert doc["evidence"]["stress_jump_rel"] < 0.15
-    assert doc["evidence"]["quasi_static_ratio"] > 5.0
+    assert abs(doc["evidence"]["softer_mount_changes"]) < 0.02
     fat = doc["fatigue"]
     assert fat["service_steps"] == 1.0e7 and fat["damage"] < 0.5
     assert fat["material"]["source"].startswith("estimate: uniform material law")
@@ -113,13 +115,13 @@ def _fields(model: PartHealthModel) -> dict[str, object]:
 
 
 def test_the_verdict_is_refused_without_evidence(bracket: PartHealthModel) -> None:
-    # A load that varies near the part's own frequency: quasi-static stress is not valid.
+    # A load that varies near the part's own frequency: the stress hangs on both of them.
     f1 = bracket.basis.first_frequency_hz
     assert f1 is not None
-    c, t = _bounce(hz=f1 / 2.0)
+    c, t = _bounce(hz=f1 / 1.3, seconds=1.0, dt=0.0005)
     doc = part_health_report(bracket, c, t, dt_s=0.0005, steps_completed=4)
     assert doc["verdict"] == "REFUSED"
-    assert any("rings at" in r for r in doc["reasons"])
+    assert any("the part rings at" in r for r in doc["reasons"])
     # No completed step: the damage cannot be scaled to a service life.
     c, t = _bounce()
     doc = part_health_report(bracket, c, t, dt_s=0.002, steps_completed=0)
@@ -130,6 +132,127 @@ def test_the_verdict_is_refused_without_evidence(bracket: PartHealthModel) -> No
     doc = part_health_report(at_clamp, c, t, dt_s=0.002, steps_completed=4)
     assert doc["verdict"] == "REFUSED"
     assert any("not resolved" in r for r in doc["reasons"])
+
+
+def test_the_parts_own_vibration_is_that_of_a_damped_oscillator() -> None:
+    dt, f1 = 0.002, 40.0
+    loads = np.zeros((1000, 12))
+    loads[:, 2] = G
+    loads[500:, 0] = 1.0  # a jump from one step to the next
+    rung, step_of = felt_loads(loads, dt, np.full(12, f1))
+    assert len(rung) == len(step_of) == 1 + 2 * 999 and step_of[-1] == 999
+    # What does not change does not ring; a jump overshoots by exp(-pi zeta / sqrt(1 - zeta^2)).
+    np.testing.assert_allclose(rung[:, 2], G, rtol=1e-9)
+    over = math.exp(-math.pi * VIBRATION_DAMPING / math.sqrt(1 - VIBRATION_DAMPING**2))
+    assert rung[:, 0].max() == pytest.approx(1.0 + over, rel=0.02)
+    # A slow sine passes, amplified by 1 / (1 - r^2) once the start has died out.
+    t = dt * np.arange(3000)
+    loads = np.zeros((3000, 12))
+    loads[:, 0] = np.sin(2.0 * math.pi * 10.0 * t)
+    late = felt_loads(loads, dt, np.full(12, f1))[0][:, 0]
+    late = late[late.size // 2 :]
+    assert late.max() == pytest.approx(1.0 / (1.0 - (10.0 / f1) ** 2), rel=0.01)
+
+
+def test_a_jolt_loads_the_part_the_same_at_any_time_step(
+    bracket: PartHealthModel,
+) -> None:
+    """A foot that lands stops the link within a step: 0.1 m/s here, whatever the step is."""
+    peaks = []
+    for dt in (0.002, 0.001, 0.0005, 0.00025):
+        c = np.zeros((int(0.5 / dt), 12))
+        c[:, 2] = G
+        c[len(c) // 2, 2] += 0.1 / dt
+        doc = part_health_report(
+            bracket, c, dt * np.arange(len(c)), dt_s=dt, steps_completed=1
+        )
+        assert doc["verdict"] == "PASS", doc["reasons"]
+        assert doc["peak"]["time_s"] == pytest.approx(0.25, abs=0.01)
+        peaks.append(doc["peak"]["von_mises_mpa"])
+    # An oscillator that loses the speed v swings through v omega.
+    omega = 2.0 * math.pi * float(bracket.basis.load_frequencies_hz[2])
+    at_rest = peaks[0] / (1.0 + 0.1 * omega / G)
+    np.testing.assert_allclose(peaks, peaks[-1], rtol=0.06)
+    assert at_rest == pytest.approx(6.0 * 0.5 * G * 74.0 / (10.0 * 6.0**2), rel=0.12)
+
+
+def test_the_part_rings_after_each_load_at_the_frequency_of_its_shape(
+    bracket: PartHealthModel,
+) -> None:
+    """A cantilever with a mass on its end: 3 E I / L^3 over the mass and a quarter of its own."""
+    basis = bracket.basis
+    own = 80.0 * 10.0 * 6.0 * 2.7e-9
+    for load, width, depth in ((2, 10.0, 6.0), (1, 6.0, 10.0)):
+        stiffness = 3.0 * 68_900.0 * width * depth**3 / 12.0 / 80.0**3
+        by_hand = math.sqrt(stiffness / (0.5e-3 + 0.24 * own)) / (2.0 * math.pi)
+        assert basis.load_frequencies_hz[load] == pytest.approx(by_hand, rel=0.03)
+    assert basis.first_frequency_hz is not None
+    # Rayleigh's quotient is never below the first frequency.
+    assert basis.load_frequencies_hz.min() >= basis.first_frequency_hz * (1.0 - 1e-9)
+    assert basis.load_frequencies_hz[2] < 1.01 * basis.first_frequency_hz
+
+
+def test_the_gate_and_the_report_see_the_same_peak(bracket: PartHealthModel) -> None:
+    model = load_builtin_robot("demo_arm_6dof")
+    nodes, tets, _ = part_arrays_from_mesh(MESH)
+    mounted, _ = mount_part(model, nodes_mm=nodes, tets=tets, density_kg_m3=2700.0)
+    tree = KinematicTree(mounted)
+    gate = PartStressGate(model=bracket, tree=tree, link=PART_LINK_NAME)
+    evaluate = TreeStateEvaluator(tree, ())
+    rng = np.random.default_rng(3)
+    q = rng.uniform(-0.5, 0.5, tree.n)
+    for k in range(50):
+        gate.observe(0.002 * k, evaluate(q, 0.0 * q), rng.uniform(-3.0, 3.0, tree.n))
+    doc = part_health_report(
+        bracket, gate.coefficients(), gate.times_s, dt_s=0.002, steps_completed=1
+    )
+    assert doc["peak"]["utilisation"] == pytest.approx(gate.peak_utilisation, abs=1e-6)
+    assert doc["peak"]["time_s"] == pytest.approx(gate.peak_time_s, abs=1e-4)
+
+
+def test_vibration_that_may_take_the_part_over_its_limit_is_not_passed(
+    bracket: PartHealthModel,
+) -> None:
+    f1 = bracket.basis.first_frequency_hz
+    assert f1 is not None
+    c, t = _bounce(hz=f1 / 4.0, seconds=1.0, dt=0.0005)
+    calm = part_health_report(bracket, c, t, dt_s=0.0005, steps_completed=4)
+    assert calm["verdict"] == "PASS", calm["reasons"]
+    evidence = calm["evidence"]
+    assert 0.0 < evidence["softer_mount_changes"] < 0.05
+    softer = evidence["on_a_softer_mount_mpa"]
+    peak = calm["peak"]["von_mises_mpa"]
+    assert softer == pytest.approx(
+        (1.0 + evidence["softer_mount_changes"]) * peak, rel=1e-5
+    )
+    near = PartHealthModel(
+        **{**_fields(bracket), "spec": _spec(allowable=1.5 * 0.5 * (softer + peak))}
+    )
+    doc = part_health_report(near, c, t, dt_s=0.0005, steps_completed=4)
+    assert doc["peak"]["utilisation"] < 1.0
+    assert doc["verdict"] == "REFUSED" and "over the limit" in doc["reasons"][0]
+
+
+def test_an_arms_move_counts_there_and_back(bracket: PartHealthModel) -> None:
+    """The way back is the way there in reverse, so a one-way ramp makes one full cycle."""
+    t = np.linspace(0.0, 1.0, 501)
+    c = np.zeros((t.size, 12))
+    c[:, 2] = G * (1.0 + t)
+    doc = part_health_report(
+        bracket, c, t, dt_s=0.002, steps_completed=1, counted="cycle"
+    )
+    fatigue = doc["fatigue"]
+    assert fatigue["cycles_in_run"] == 1
+    # The most tensile plane goes from its stress at 1 g to that at 2 g and back.
+    assert fatigue["largest_range_mpa"] == pytest.approx(
+        0.5 * doc["peak"]["von_mises_mpa"], rel=0.25
+    )
+    assert fatigue["damage"] == pytest.approx(1.0e7 * fatigue["damage_per_cycle"])
+    away = part_health_report(
+        bracket, c, t, dt_s=0.002, steps_completed=0, counted="cycle"
+    )
+    assert away["verdict"] == "REFUSED"
+    assert any("did not get to its target" in r for r in away["reasons"])
 
 
 def test_the_gate_trips_once_the_part_goes_over_its_limit() -> None:
@@ -154,12 +277,14 @@ def test_the_gate_trips_once_the_part_goes_over_its_limit() -> None:
     assert gate.refusal() is None
     jolt = np.zeros(tree.n)
     jolt[tree.joint_names.index("left_knee_joint")] = 400.0  # rad/s^2 at the knee
-    assert gate.observe(0.002, pose, jolt) > 1.0
+    # The part does not follow at once: it swings into the load over a few steps.
+    felt = [gate.observe(0.002 * k, pose, jolt) for k in range(1, 6)]
+    assert felt[0] < 1.0 < felt[-1]
     reason = gate.refusal()
-    assert reason is not None and "of its stress limit at 0.00 s" in reason
+    assert reason is not None and "of its stress limit at 0.01 s" in reason
     assert gate.last_refusal is not None and gate.last_refusal["utilisation"] > 1.0
     assert gate.refusal() is None  # each decision starts a new window
-    assert gate.coefficients().shape == (2, 12)
+    assert gate.coefficients().shape == (6, 12)
     assert gate.peak_utilisation > 1.0
 
 
@@ -239,37 +364,3 @@ def test_a_walk_refuses_a_part_check_that_does_not_match_the_robot() -> None:
     )
     with pytest.raises(ValueError, match="same payload"):
         walk_run(mounted, gait=GaitSpec(steps=2), part_health=_model())
-
-
-def _keys(doc: object, prefix: str = "") -> set[str]:
-    if not isinstance(doc, dict):
-        return set()
-    out: set[str] = set()
-    for k, v in doc.items():
-        out.add(prefix + k)
-        if k not in ("material", "provenance"):
-            out |= _keys(v, f"{prefix}{k}.")
-    return out
-
-
-def test_the_workbench_fixture_has_the_fields_a_report_returns(
-    bracket: PartHealthModel,
-) -> None:
-    import json
-    from pathlib import Path
-
-    fixture = Path(__file__).resolve().parents[2] / (
-        "frontend/workbench/src/__tests__/partHealth.fixture.json"
-    )
-    c, t = _bounce()
-    gate = {
-        "stop_when_overstressed": True,
-        "stopped_the_walk": False,
-        "stopped_at": None,
-        "peak_utilisation": 0.04,
-        "nodes_watched": 1,
-        "steps_observed": 1,
-    }
-    doc = part_health_report(bracket, c, t, dt_s=0.002, steps_completed=2, gate=gate)
-    shown = json.loads(fixture.read_text(encoding="utf-8"))
-    assert _keys(shown) == _keys(doc)

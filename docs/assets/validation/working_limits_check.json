@@ -1,0 +1,2019 @@
+{
+ "schema": "formamech.working-limits-check-v1",
+ "mujoco": "4.2.0",
+ "torque_share": 0.9,
+ "arm": {
+  "moves": 108,
+  "within every limit 10% slower": 99,
+  "over the limit that was named 10% faster": 105,
+  "most used of any limit at the edge": {
+   "least": 0.9212978328932725,
+   "median": 1.00005601128714,
+   "most": 1.1412163370123276
+  },
+  "by the limit that comes first": {
+   "joint_speed": {
+    "moves": 26,
+    "used of it 10% slower": {
+     "least": 0.9054001761002956,
+     "median": 0.9083129533396507,
+     "most": 0.9090243401670197
+    },
+    "used of it at the edge": {
+     "least": 0.9971855060579504,
+     "median": 0.9990414823391289,
+     "most": 0.9999222889420442
+    },
+    "used of it 10% faster": {
+     "least": 1.096445618784429,
+     "median": 1.0989445194726153,
+     "most": 1.1057538475533417
+    }
+   },
+   "joint_torque": {
+    "moves": 27,
+    "used of it 10% slower": {
+     "least": 0.8002485952414615,
+     "median": 0.9397631923966704,
+     "most": 1.058752331570547
+    },
+    "used of it at the edge": {
+     "least": 0.9957711045939175,
+     "median": 1.0565813839807687,
+     "most": 1.1111111111111112
+    },
+    "used of it 10% faster": {
+     "least": 1.0227037814131852,
+     "median": 1.1111111111111112,
+     "most": 1.1111111111111112
+    }
+   },
+   "motor_heat": {
+    "moves": 40,
+    "used of it 10% slower": {
+     "least": 0.6638387786063624,
+     "median": 0.7807633238167696,
+     "most": 1.0390854387155395
+    },
+    "used of it at the edge": {
+     "least": 0.9212978328932725,
+     "median": 1.0000845858756886,
+     "most": 1.1412163370123276
+    },
+    "used of it 10% faster": {
+     "least": 0.9631124289852616,
+     "median": 1.3269765242969047,
+     "most": 1.8586387511411615
+    }
+   },
+   "part": {
+    "moves": 15,
+    "used of it 10% slower": {
+     "least": 0.8681987159283635,
+     "median": 0.9455190085945971,
+     "most": 1.006133755036614
+    },
+    "used of it at the edge": {
+     "least": 0.9977706776459985,
+     "median": 1.0032355232236736,
+     "most": 1.1405513085181291
+    },
+    "used of it 10% faster": {
+     "least": 1.0095275990935915,
+     "median": 1.1002881111774894,
+     "most": 1.3657859114713673
+    }
+   }
+  }
+ },
+ "walk": {
+  "edges": 12,
+  "with FormaMech alone, stopped by": {
+   "part": 2,
+   "joint_speed": 3,
+   "balance": 7
+  },
+  "of these, MuJoCo walks the edge too": 7,
+  "with an edge that holds in both": 12,
+  "of these, both hold with 10% shorter steps": 12,
+  "steps of the edge in both over FormaMech alone": {
+   "least": 0.9090909090909091,
+   "median": 1.0,
+   "most": 1.0
+  }
+ },
+ "rows": {
+  "arm": [
+   {
+    "seed": 0,
+    "payload_kg": 11.966519229470531,
+    "move_time_s": 0.9922653109308481,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.9812460726306934,
+     "at the edge": 1.0562925489073802,
+     "10% faster": 1.160113519113691
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9812460726306934,
+     "at the edge": 1.0562925489073802,
+     "10% faster": 1.160113519113691
+    }
+   },
+   {
+    "seed": 1,
+    "payload_kg": 6.494722266569211,
+    "move_time_s": 0.4250439300278649,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.972339860250002,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.972339860250002,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.4345267916231892
+    }
+   },
+   {
+    "seed": 2,
+    "payload_kg": 5.650918624989091,
+    "move_time_s": 0.3702909015607936,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.8406565824229457,
+     "at the edge": 0.9629184833172022,
+     "10% faster": 1.1494752168771705
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8406565824229457,
+     "at the edge": 0.9629184833172022,
+     "10% faster": 1.1494752168771705
+    }
+   },
+   {
+    "seed": 3,
+    "payload_kg": 5.6557159821819765,
+    "move_time_s": 0.7088139170156592,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.9280141713220259,
+     "at the edge": 0.9886452515471428,
+     "10% faster": 1.0651787551634282
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9280141713220259,
+     "at the edge": 0.9886452515471428,
+     "10% faster": 1.0651787551634282
+    }
+   },
+   {
+    "seed": 4,
+    "payload_kg": 6.00271427218495,
+    "move_time_s": 0.5989544669830587,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.6971359947372879,
+     "at the edge": 0.9969635195010398,
+     "10% faster": 1.8586387511411615
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.877105995949829,
+     "at the edge": 1.0331960459295808,
+     "10% faster": 1.8586387511411615
+    }
+   },
+   {
+    "seed": 5,
+    "payload_kg": 2.7278223019308974,
+    "move_time_s": 0.9688008915135942,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.8904987451225876,
+     "at the edge": 0.9212978328932725,
+     "10% faster": 0.9631124289852616
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8904987451225876,
+     "at the edge": 0.9212978328932725,
+     "10% faster": 0.9631124289852616
+    }
+   },
+   {
+    "seed": 6,
+    "payload_kg": 1.2825609428285096,
+    "move_time_s": 1.0595299799269764,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.9003998801477213,
+     "at the edge": 0.9584319614513112,
+     "10% faster": 1.0328608180998902
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9003998801477213,
+     "at the edge": 0.9584319614513112,
+     "10% faster": 1.0328608180998902
+    }
+   },
+   {
+    "seed": 9,
+    "payload_kg": 8.49848296923807,
+    "move_time_s": 0.5086746889805425,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9983744859211212,
+     "at the edge": 1.0775193311006892,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9983744859211212,
+     "at the edge": 1.0775193311006892,
+     "10% faster": 1.1111111111111112
+    }
+   },
+   {
+    "seed": 10,
+    "payload_kg": 3.389202205976155,
+    "move_time_s": 0.5563377578943864,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7657398259425781,
+     "at the edge": 1.0083104253963764,
+     "10% faster": 1.382666347898662
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8039757049981241,
+     "at the edge": 1.0083104253963764,
+     "10% faster": 1.382666347898662
+    }
+   },
+   {
+    "seed": 11,
+    "payload_kg": 2.8236147800109666,
+    "move_time_s": 0.47689930970464645,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 1.0098364226675713,
+     "at the edge": 1.1007703979278805,
+     "10% faster": 1.2898278387933027
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 1.0098364226675713,
+     "at the edge": 1.1007703979278805,
+     "10% faster": 1.2898278387933027
+    }
+   },
+   {
+    "seed": 13,
+    "payload_kg": 0.36152995650388764,
+    "move_time_s": 0.8192643282814056,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7924386924746871,
+     "at the edge": 1.0088177392572049,
+     "10% faster": 1.3315002208367483
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7924386924746871,
+     "at the edge": 1.0088177392572049,
+     "10% faster": 1.3315002208367483
+    }
+   },
+   {
+    "seed": 14,
+    "payload_kg": 1.845557014630955,
+    "move_time_s": 0.8281511429809484,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9087883982925209,
+     "at the edge": 0.9971855060579504,
+     "10% faster": 1.099631410777432
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9087883982925209,
+     "at the edge": 0.9971855060579504,
+     "10% faster": 1.099631410777432
+    }
+   },
+   {
+    "seed": 15,
+    "payload_kg": 4.338329795168923,
+    "move_time_s": 0.6782901090304612,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7665226137725353,
+     "at the edge": 0.9997809664756128,
+     "10% faster": 1.3509549921158368
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7665226137725353,
+     "at the edge": 0.9997809664756128,
+     "10% faster": 1.3509549921158368
+    }
+   },
+   {
+    "seed": 17,
+    "payload_kg": 4.813992653999299,
+    "move_time_s": 0.3658847828364321,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9564760065464366,
+     "at the edge": 1.090954970827924,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9564760065464366,
+     "at the edge": 1.090954970827924,
+     "10% faster": 1.9625127560393625
+    }
+   },
+   {
+    "seed": 18,
+    "payload_kg": 4.508472872674256,
+    "move_time_s": 0.7913343392256997,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9054001761002956,
+     "at the edge": 0.9984128955222937,
+     "10% faster": 1.0982499106191785
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9054001761002956,
+     "at the edge": 0.9984128955222937,
+     "10% faster": 1.0982499106191785
+    }
+   },
+   {
+    "seed": 19,
+    "payload_kg": 5.5423441768269015,
+    "move_time_s": 0.37550352676682996,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7665648950231098,
+     "at the edge": 0.9453841619506549,
+     "10% faster": 1.3296152978640354
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7665648950231098,
+     "at the edge": 0.9453841619506549,
+     "10% faster": 1.3296152978640354
+    }
+   },
+   {
+    "seed": 20,
+    "payload_kg": 5.609104291747538,
+    "move_time_s": 0.25403270213514617,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.8095394992649283,
+     "at the edge": 0.9989245497596394,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8095394992649283,
+     "at the edge": 0.9989245497596394,
+     "10% faster": 1.780251432515536
+    }
+   },
+   {
+    "seed": 21,
+    "payload_kg": 9.135221328537012,
+    "move_time_s": 0.2888977561003273,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9904832418348305,
+     "at the edge": 1.0244148120083658,
+     "10% faster": 1.0708210713660007
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9904832418348305,
+     "at the edge": 1.0244148120083658,
+     "10% faster": 1.0708210713660007
+    }
+   },
+   {
+    "seed": 22,
+    "payload_kg": 10.179832845887892,
+    "move_time_s": 0.47188214455582067,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.919902627554859,
+     "at the edge": 0.9981983783913462,
+     "10% faster": 1.0903631265457072
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.919902627554859,
+     "at the edge": 0.9981983783913462,
+     "10% faster": 1.0903631265457072
+    }
+   },
+   {
+    "seed": 23,
+    "payload_kg": 9.939939575878066,
+    "move_time_s": 1.55399820036057,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9067996515326244,
+     "at the edge": 0.9989952494778431,
+     "10% faster": 1.0988928161877654
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9067996515326244,
+     "at the edge": 0.9989952494778431,
+     "10% faster": 1.0988928161877654
+    }
+   },
+   {
+    "seed": 25,
+    "payload_kg": 7.263104784309636,
+    "move_time_s": 0.30585141521700776,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.892298266384305,
+     "at the edge": 1.1070567449524158,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.892298266384305,
+     "at the edge": 1.1070567449524158,
+     "10% faster": 1.1111111111111112
+    }
+   },
+   {
+    "seed": 26,
+    "payload_kg": 8.424826910920789,
+    "move_time_s": 1.023551203487187,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9084156156710049,
+     "at the edge": 0.9992522947852763,
+     "10% faster": 1.096445618784429
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9084156156710049,
+     "at the edge": 0.9992522947852763,
+     "10% faster": 1.096445618784429
+    }
+   },
+   {
+    "seed": 27,
+    "payload_kg": 1.3357028909849116,
+    "move_time_s": 0.5212176018526067,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.8901021636673433,
+     "at the edge": 0.9264616603857273,
+     "10% faster": 0.9763163650272214
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8901021636673433,
+     "at the edge": 0.9264616603857273,
+     "10% faster": 0.9763163650272214
+    }
+   },
+   {
+    "seed": 28,
+    "payload_kg": 5.742269724454614,
+    "move_time_s": 0.5279071553843742,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9053323085400159,
+     "at the edge": 1.0320857933002998,
+     "10% faster": 1.1671763213513513
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9053323085400159,
+     "at the edge": 1.0320857933002998,
+     "10% faster": 1.1671763213513513
+    }
+   },
+   {
+    "seed": 29,
+    "payload_kg": 7.304440979669895,
+    "move_time_s": 0.9203077580512689,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.8469275964636751,
+     "at the edge": 0.9967678245423572,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8469275964636751,
+     "at the edge": 0.9967678245423572,
+     "10% faster": 1.1828066716089236
+    }
+   },
+   {
+    "seed": 30,
+    "payload_kg": 10.82799579048206,
+    "move_time_s": 0.7253180014576674,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.908148565418523,
+     "at the edge": 0.998962750971549,
+     "10% faster": 1.0988584159578278
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.908148565418523,
+     "at the edge": 0.998962750971549,
+     "10% faster": 1.0988584159578278
+    }
+   },
+   {
+    "seed": 31,
+    "payload_kg": 6.932316982050283,
+    "move_time_s": 0.575256807670198,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9763057449145501,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9763057449145501,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.1111111111111112
+    }
+   },
+   {
+    "seed": 32,
+    "payload_kg": 1.9343751064286545,
+    "move_time_s": 0.4596543487444783,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7821302382358256,
+     "at the edge": 0.9996969917933463,
+     "10% faster": 1.3079584451607702
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7821302382358256,
+     "at the edge": 0.9996969917933463,
+     "10% faster": 1.3079584451607702
+    }
+   },
+   {
+    "seed": 33,
+    "payload_kg": 2.5147423644701608,
+    "move_time_s": 0.4494748138278273,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7375341653078064,
+     "at the edge": 1.0001592237729109,
+     "10% faster": 1.4084340277226552
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8157676761204189,
+     "at the edge": 1.0001592237729109,
+     "10% faster": 1.4084340277226552
+    }
+   },
+   {
+    "seed": 34,
+    "payload_kg": 0.09724171612476651,
+    "move_time_s": 0.5488120101711478,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 1.0390854387155395,
+     "at the edge": 1.1412163370123276,
+     "10% faster": 1.279113685928884
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 1.0390854387155395,
+     "at the edge": 1.1412163370123276,
+     "10% faster": 1.279113685928884
+    }
+   },
+   {
+    "seed": 35,
+    "payload_kg": 11.586560389870318,
+    "move_time_s": 0.6628351138264217,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 1.0014646169663821,
+     "at the edge": 1.0565813839807687,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 1.0014646169663821,
+     "at the edge": 1.0565813839807687,
+     "10% faster": 1.1111111111111112
+    }
+   },
+   {
+    "seed": 36,
+    "payload_kg": 4.787199925820348,
+    "move_time_s": 0.4827526690449431,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9075392854493018,
+     "at the edge": 0.9982927080374474,
+     "10% faster": 1.0981215188742501
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9075392854493018,
+     "at the edge": 0.9982927080374474,
+     "10% faster": 1.0981215188742501
+    }
+   },
+   {
+    "seed": 37,
+    "payload_kg": 3.9631175792457523,
+    "move_time_s": 0.5588463404687993,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9090243401670197,
+     "at the edge": 0.9999222889420442,
+     "10% faster": 1.099910440355791
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9090243401670197,
+     "at the edge": 0.9999222889420442,
+     "10% faster": 1.099910440355791
+    }
+   },
+   {
+    "seed": 38,
+    "payload_kg": 6.47669658236421,
+    "move_time_s": 0.8344988677663361,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.944130167347424,
+     "at the edge": 1.001422506657771,
+     "10% faster": 1.0898515824312476
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.944130167347424,
+     "at the edge": 1.001422506657771,
+     "10% faster": 1.0898515824312476
+    }
+   },
+   {
+    "seed": 39,
+    "payload_kg": 9.264260661351589,
+    "move_time_s": 0.6041061320510718,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.8923168737929735,
+     "at the edge": 0.9957923566586224,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8923168737929735,
+     "at the edge": 0.9957923566586224,
+     "10% faster": 1.1111111111111112
+    }
+   },
+   {
+    "seed": 41,
+    "payload_kg": 10.049586179088925,
+    "move_time_s": 0.589681469860635,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.8002485952414615,
+     "at the edge": 0.9957711045939175,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8002485952414615,
+     "at the edge": 0.9957711045939175,
+     "10% faster": 1.1161195615274417
+    }
+   },
+   {
+    "seed": 42,
+    "payload_kg": 5.60065204472441,
+    "move_time_s": 0.8256120530667933,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9087081984630858,
+     "at the edge": 0.9995684309959172,
+     "10% faster": 1.0995156500168715
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9087081984630858,
+     "at the edge": 0.9995684309959172,
+     "10% faster": 1.0995156500168715
+    }
+   },
+   {
+    "seed": 43,
+    "payload_kg": 1.4227272251081624,
+    "move_time_s": 1.4114995528178245,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9081535857417102,
+     "at the edge": 0.9989641968087959,
+     "10% faster": 1.0988563011652466
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9081535857417102,
+     "at the edge": 0.9989641968087959,
+     "10% faster": 1.0988563011652466
+    }
+   },
+   {
+    "seed": 45,
+    "payload_kg": 4.4324610687618335,
+    "move_time_s": 0.5613549230432121,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.8045439746136949,
+     "at the edge": 0.9989322547154051,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8425294402146949,
+     "at the edge": 0.9989322547154051,
+     "10% faster": 1.1799761845302013
+    }
+   },
+   {
+    "seed": 46,
+    "payload_kg": 6.013687036042592,
+    "move_time_s": 0.5337605147246709,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.9345255745139538,
+     "at the edge": 1.007177485150981,
+     "10% faster": 1.100289420041527
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9345255745139538,
+     "at the edge": 1.007177485150981,
+     "10% faster": 1.100289420041527
+    }
+   },
+   {
+    "seed": 47,
+    "payload_kg": 11.341424571951814,
+    "move_time_s": 0.6484104516359849,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9828621244184356,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9828621244184356,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.6002984541655707
+    }
+   },
+   {
+    "seed": 48,
+    "payload_kg": 10.623799988403306,
+    "move_time_s": 0.35542025086607376,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9168050300057163,
+     "at the edge": 1.0000515388555284,
+     "10% faster": 1.1035308219498257
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9168050300057163,
+     "at the edge": 1.0000515388555284,
+     "10% faster": 1.1035308219498257
+    }
+   },
+   {
+    "seed": 49,
+    "payload_kg": 10.445526905229672,
+    "move_time_s": 0.6782901090304612,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9012818084337668,
+     "at the edge": 1.0092332548259486,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9012818084337668,
+     "at the edge": 1.0092332548259486,
+     "10% faster": 1.1111111111111112
+    }
+   },
+   {
+    "seed": 50,
+    "payload_kg": 5.38332660221498,
+    "move_time_s": 0.7329352712001327,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9077278323161196,
+     "at the edge": 0.9984891638039134,
+     "10% faster": 1.098327670174708
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9077278323161196,
+     "at the edge": 0.9984891638039134,
+     "10% faster": 1.098327670174708
+    }
+   },
+   {
+    "seed": 51,
+    "payload_kg": 1.1049159502285222,
+    "move_time_s": 0.8306902328951035,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9085875901108871,
+     "at the edge": 0.9994450570662827,
+     "10% faster": 1.0993883881570286
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9085875901108871,
+     "at the edge": 0.9994450570662827,
+     "10% faster": 1.0993883881570286
+    }
+   },
+   {
+    "seed": 52,
+    "payload_kg": 9.278845477518342,
+    "move_time_s": 0.9860081324195804,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9085728427541343,
+     "at the edge": 0.9994268588047035,
+     "10% faster": 1.0993665734302633
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9085728427541343,
+     "at the edge": 0.9994268588047035,
+     "10% faster": 1.0993665734302633
+    }
+   },
+   {
+    "seed": 53,
+    "payload_kg": 6.039928195151646,
+    "move_time_s": 0.6113184631462902,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.8957545654981655,
+     "at the edge": 1.0134309200123595,
+     "10% faster": 1.2765808930466125
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8957545654981655,
+     "at the edge": 1.0134309200123595,
+     "10% faster": 1.2765808930466125
+    }
+   },
+   {
+    "seed": 54,
+    "payload_kg": 11.417497140283018,
+    "move_time_s": 0.9077934010287334,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.977699832840913,
+     "at the edge": 1.0009310390016601,
+     "10% faster": 1.038629647644742
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.977699832840913,
+     "at the edge": 1.0009310390016601,
+     "10% faster": 1.038629647644742
+    }
+   },
+   {
+    "seed": 55,
+    "payload_kg": 6.990246561927346,
+    "move_time_s": 0.7189702766722796,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 1.058752331570547,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 1.058752331570547,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.1795990492478343
+    }
+   },
+   {
+    "seed": 56,
+    "payload_kg": 4.881396002227069,
+    "move_time_s": 0.6741687769760507,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7521473659477652,
+     "at the edge": 1.002637019698431,
+     "10% faster": 1.3909198290215654
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7521473659477652,
+     "at the edge": 1.002637019698431,
+     "10% faster": 1.3909198290215654
+    }
+   },
+   {
+    "seed": 57,
+    "payload_kg": 2.8419377068856786,
+    "move_time_s": 0.798951608968165,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.904071452677289,
+     "at the edge": 0.9314103852034673,
+     "10% faster": 0.966840881700642
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.904071452677289,
+     "at the edge": 0.9314103852034673,
+     "10% faster": 0.966840881700642
+    }
+   },
+   {
+    "seed": 58,
+    "payload_kg": 1.8481412300477436,
+    "move_time_s": 0.51536424251231,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.6638387786063624,
+     "at the edge": 0.9951641808831163,
+     "10% faster": 1.5701847285187662
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.6638387786063624,
+     "at the edge": 0.9951641808831163,
+     "10% faster": 1.5701847285187662
+    }
+   },
+   {
+    "seed": 59,
+    "payload_kg": 0.7470804703658778,
+    "move_time_s": 0.6071971310918797,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9079023096167249,
+     "at the edge": 0.9986911406700998,
+     "10% faster": 1.0985589821389778
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9079023096167249,
+     "at the edge": 0.9986911406700998,
+     "10% faster": 1.0985589821389778
+    }
+   },
+   {
+    "seed": 60,
+    "payload_kg": 11.79889831589157,
+    "move_time_s": 1.118555378823166,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 1.0221689204919016,
+     "at the edge": 1.0539190256960485,
+     "10% faster": 1.0911365026252435
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 1.0221689204919016,
+     "at the edge": 1.0539190256960485,
+     "10% faster": 1.0911365026252435
+    }
+   },
+   {
+    "seed": 61,
+    "payload_kg": 6.057904476191624,
+    "move_time_s": 0.9625437130023263,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9279372866109821,
+     "at the edge": 1.0073764723256808,
+     "10% faster": 1.1112433268590654
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9279372866109821,
+     "at the edge": 1.0073764723256808,
+     "10% faster": 1.1112433268590654
+    }
+   },
+   {
+    "seed": 63,
+    "payload_kg": 11.792390743086964,
+    "move_time_s": 1.7011638834481881,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9879638416428445,
+     "at the edge": 1.0013957260628226,
+     "10% faster": 1.0158788169627504
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9879638416428445,
+     "at the edge": 1.0013957260628226,
+     "10% faster": 1.0158788169627504
+    }
+   },
+   {
+    "seed": 64,
+    "payload_kg": 5.817643613880016,
+    "move_time_s": 1.2862458077448338,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9086768150527932,
+     "at the edge": 0.9995273857858915,
+     "10% faster": 1.099464567949108
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9086768150527932,
+     "at the edge": 0.9995273857858915,
+     "10% faster": 1.099464567949108
+    }
+   },
+   {
+    "seed": 65,
+    "payload_kg": 9.235352274615575,
+    "move_time_s": 0.2544796900064947,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9678849625864204,
+     "at the edge": 1.1405513085181291,
+     "10% faster": 1.3657859114713673
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9678849625864204,
+     "at the edge": 1.1405513085181291,
+     "10% faster": 1.3657859114713673
+    }
+   },
+   {
+    "seed": 66,
+    "payload_kg": 8.006072755757803,
+    "move_time_s": 0.4223293873834246,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7662699967718247,
+     "at the edge": 0.9395373538050157,
+     "10% faster": 1.2351404242106
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8473607493206459,
+     "at the edge": 0.9552560682295685,
+     "10% faster": 1.2351404242106
+    }
+   },
+   {
+    "seed": 68,
+    "payload_kg": 2.5003869664573033,
+    "move_time_s": 0.6308947904047402,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9078874632639192,
+     "at the edge": 0.9986754987492692,
+     "10% faster": 1.098542402407734
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9078874632639192,
+     "at the edge": 0.9986754987492692,
+     "10% faster": 1.098542402407734
+    }
+   },
+   {
+    "seed": 69,
+    "payload_kg": 5.638229754841099,
+    "move_time_s": 0.2728061927317822,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.90808135134661,
+     "at the edge": 0.9988893640863903,
+     "10% faster": 1.1057538475533417
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.93519684062884,
+     "at the edge": 1.0695780374317547,
+     "10% faster": 1.6648931878029811
+    }
+   },
+   {
+    "seed": 70,
+    "payload_kg": 2.097538853654563,
+    "move_time_s": 0.26967727763234284,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.6768504586460461,
+     "at the edge": 1.0020825697566769,
+     "10% faster": 1.556790216826851
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.6768504586460461,
+     "at the edge": 1.0020825697566769,
+     "10% faster": 1.556790216826851
+    }
+   },
+   {
+    "seed": 71,
+    "payload_kg": 3.9034650015104493,
+    "move_time_s": 0.4576184417611481,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.8239570505174998,
+     "at the edge": 0.9416136730482071,
+     "10% faster": 1.1256800511180391
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8239570505174998,
+     "at the edge": 0.9416136730482071,
+     "10% faster": 1.1256800511180391
+    }
+   },
+   {
+    "seed": 72,
+    "payload_kg": 5.856155937025312,
+    "move_time_s": 1.093498188294641,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 1.006133755036614,
+     "at the edge": 1.0108336363504802,
+     "10% faster": 1.0195657546280514
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 1.006133755036614,
+     "at the edge": 1.0108336363504802,
+     "10% faster": 1.0195657546280514
+    }
+   },
+   {
+    "seed": 73,
+    "payload_kg": 0.9778501611762969,
+    "move_time_s": 0.456939806100038,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7318743887439144,
+     "at the edge": 1.004110702548552,
+     "10% faster": 1.4215690205678504
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7318743887439144,
+     "at the edge": 1.004110702548552,
+     "10% faster": 1.4215690205678504
+    }
+   },
+   {
+    "seed": 74,
+    "payload_kg": 2.6779820641083036,
+    "move_time_s": 0.6236824593095218,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.8062203438101914,
+     "at the edge": 0.9970010033238291,
+     "10% faster": 1.4445330997470807
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8062203438101914,
+     "at the edge": 0.9970010033238291,
+     "10% faster": 1.4445330997470807
+    }
+   },
+   {
+    "seed": 75,
+    "payload_kg": 11.953245240545028,
+    "move_time_s": 1.0079082572090177,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9813611129861939,
+     "at the edge": 1.0000604837187517,
+     "10% faster": 1.0227037814131852
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9813611129861939,
+     "at the edge": 1.0000604837187517,
+     "10% faster": 1.0227037814131852
+    }
+   },
+   {
+    "seed": 76,
+    "payload_kg": 5.603356100919077,
+    "move_time_s": 0.8510029522083443,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9083640834280817,
+     "at the edge": 0.9992000368889961,
+     "10% faster": 1.0991196270314127
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9083640834280817,
+     "at the edge": 0.9992000368889961,
+     "10% faster": 1.0991196270314127
+    }
+   },
+   {
+    "seed": 77,
+    "payload_kg": 0.910204509292575,
+    "move_time_s": 0.7926038841827773,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7965372399174936,
+     "at the edge": 1.0056324492674649,
+     "10% faster": 1.3075299065150863
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7965372399174936,
+     "at the edge": 1.0056324492674649,
+     "10% faster": 1.3075299065150863
+    }
+   },
+   {
+    "seed": 78,
+    "payload_kg": 10.80272075875883,
+    "move_time_s": 0.5437948450223222,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9397631923966704,
+     "at the edge": 1.0010161578815555,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9397631923966704,
+     "at the edge": 1.0010161578815555,
+     "10% faster": 1.1111111111111112
+    }
+   },
+   {
+    "seed": 80,
+    "payload_kg": 8.902108978553894,
+    "move_time_s": 2.034823892420053,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9973140814593553,
+     "at the edge": 1.0032355232236736,
+     "10% faster": 1.0095275990935915
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9973140814593553,
+     "at the edge": 1.0032355232236736,
+     "10% faster": 1.0095275990935915
+    }
+   },
+   {
+    "seed": 81,
+    "payload_kg": 11.763913604899155,
+    "move_time_s": 1.093498188294641,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9084191014868909,
+     "at the edge": 0.9992575399542073,
+     "10% faster": 1.0991801375888286
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9084191014868909,
+     "at the edge": 0.9992575399542073,
+     "10% faster": 1.0991801375888286
+    }
+   },
+   {
+    "seed": 82,
+    "payload_kg": 8.62423202821997,
+    "move_time_s": 0.35762331022825444,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9066577010043577,
+     "at the edge": 0.9980044429165496,
+     "10% faster": 1.1083089878808339
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9432361300767256,
+     "at the edge": 1.0820867226845774,
+     "10% faster": 1.2931477439122876
+    }
+   },
+   {
+    "seed": 83,
+    "payload_kg": 3.8754373475017814,
+    "move_time_s": 0.5865904708198271,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7792186525782283,
+     "at the edge": 1.0120057455755325,
+     "10% faster": 1.528266326219248
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.78633592049338,
+     "at the edge": 1.0120057455755325,
+     "10% faster": 1.528266326219248
+    }
+   },
+   {
+    "seed": 84,
+    "payload_kg": 2.662501647583838,
+    "move_time_s": 0.37618216242794006,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7312393852885919,
+     "at the edge": 1.0017688998213752,
+     "10% faster": 1.432750106889624
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8165234962616974,
+     "at the edge": 1.0017688998213752,
+     "10% faster": 1.432750106889624
+    }
+   },
+   {
+    "seed": 85,
+    "payload_kg": 10.157484036065451,
+    "move_time_s": 0.7367439060713653,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 1.0242023936634204,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 1.0242023936634204,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.830192875580026
+    }
+   },
+   {
+    "seed": 86,
+    "payload_kg": 10.463770283230414,
+    "move_time_s": 0.49613177610847825,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 1.017344777184035,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 1.017344777184035,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.1111111111111112
+    }
+   },
+   {
+    "seed": 87,
+    "payload_kg": 11.478334780349075,
+    "move_time_s": 0.3985771392445723,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.906941025553787,
+     "at the edge": 1.077548359286075,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.906941025553787,
+     "at the edge": 1.077548359286075,
+     "10% faster": 1.4373148001222986
+    }
+   },
+   {
+    "seed": 88,
+    "payload_kg": 3.4834987249728195,
+    "move_time_s": 0.46770117359846597,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.8681987159283635,
+     "at the edge": 1.001427012741377,
+     "10% faster": 1.13712688435262
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8681987159283635,
+     "at the edge": 1.001427012741377,
+     "10% faster": 1.13712688435262
+    }
+   },
+   {
+    "seed": 89,
+    "payload_kg": 1.200006709073258,
+    "move_time_s": 0.7837170694832345,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.8206979862909827,
+     "at the edge": 1.0017801739150842,
+     "10% faster": 1.39880228136632
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8206979862909827,
+     "at the edge": 1.0017801739150842,
+     "10% faster": 1.39880228136632
+    }
+   },
+   {
+    "seed": 90,
+    "payload_kg": 0.5097348076036345,
+    "move_time_s": 0.6185307942415086,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7298131436034796,
+     "at the edge": 1.0000099479784665,
+     "10% faster": 1.4229504793320575
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7298131436034796,
+     "at the edge": 1.0000099479784665,
+     "10% faster": 1.4229504793320575
+    }
+   },
+   {
+    "seed": 91,
+    "payload_kg": 9.387303695156959,
+    "move_time_s": 0.4886060283852397,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9455190085945971,
+     "at the edge": 1.023914554863701,
+     "10% faster": 1.0987542398143089
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9676563108133053,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.2440942041453928
+    }
+   },
+   {
+    "seed": 92,
+    "payload_kg": 10.624597790411771,
+    "move_time_s": 0.5053299122146586,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9787827522855667,
+     "at the edge": 1.0150962293485093,
+     "10% faster": 1.144814682599547
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9787827522855667,
+     "at the edge": 1.0150962293485093,
+     "10% faster": 1.144814682599547
+    }
+   },
+   {
+    "seed": 93,
+    "payload_kg": 3.7658621157857186,
+    "move_time_s": 0.7583261703416835,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.832995666036445,
+     "at the edge": 1.0016501805289526,
+     "10% faster": 1.223709070219102
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.832995666036445,
+     "at the edge": 1.0016501805289526,
+     "10% faster": 1.223709070219102
+    }
+   },
+   {
+    "seed": 94,
+    "payload_kg": 8.386957604844673,
+    "move_time_s": 0.6494407846495875,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9507241945544108,
+     "at the edge": 1.080638313848601,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9507241945544108,
+     "at the edge": 1.080638313848601,
+     "10% faster": 1.647956945503685
+    }
+   },
+   {
+    "seed": 95,
+    "payload_kg": 4.179287267851562,
+    "move_time_s": 0.7951429740969324,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7793964093977136,
+     "at the edge": 0.966187900140064,
+     "10% faster": 1.2382201548464664
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7793964093977136,
+     "at the edge": 0.966187900140064,
+     "10% faster": 1.2382201548464664
+    }
+   },
+   {
+    "seed": 96,
+    "payload_kg": 10.063922819230825,
+    "move_time_s": 0.8921504547505641,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 1.0374995496298332,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 1.0374995496298332,
+     "at the edge": 1.1111111111111112,
+     "10% faster": 1.4153089133061434
+    }
+   },
+   {
+    "seed": 98,
+    "payload_kg": 3.4170655016495277,
+    "move_time_s": 0.3526664266633479,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7616992432384105,
+     "at the edge": 0.950117388589531,
+     "10% faster": 1.2265003229569271
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7616992432384105,
+     "at the edge": 0.950117388589531,
+     "10% faster": 1.2265003229569271
+    }
+   },
+   {
+    "seed": 99,
+    "payload_kg": 7.024556586046849,
+    "move_time_s": 0.701196647273194,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7349562009599128,
+     "at the edge": 0.9625243059210494,
+     "10% faster": 1.3243377507297738
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7349562009599128,
+     "at the edge": 0.9625243059210494,
+     "10% faster": 1.3243377507297738
+    }
+   },
+   {
+    "seed": 100,
+    "payload_kg": 8.297167592579985,
+    "move_time_s": 0.3207220659117276,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9405550081901566,
+     "at the edge": 1.1057195442686456,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9405550081901566,
+     "at the edge": 1.1057195442686456,
+     "10% faster": 1.1111111111111112
+    }
+   },
+   {
+    "seed": 101,
+    "payload_kg": 8.007905114830429,
+    "move_time_s": 0.34330342437407985,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.899602445434109,
+     "at the edge": 0.9991385834657333,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.899602445434109,
+     "at the edge": 0.9991385834657333,
+     "10% faster": 1.1111111111111112
+    }
+   },
+   {
+    "seed": 102,
+    "payload_kg": 1.5194156602595736,
+    "move_time_s": 0.28755679248628185,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.907949268271319,
+     "at the edge": 0.9987440574235258,
+     "10% faster": 1.0986183380067067
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.907949268271319,
+     "at the edge": 0.9987440574235258,
+     "10% faster": 1.0986183380067067
+    }
+   },
+   {
+    "seed": 103,
+    "payload_kg": 1.9545159136152188,
+    "move_time_s": 0.4693735619814079,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.908719688565585,
+     "at the edge": 0.9995916354670326,
+     "10% faster": 1.099550779054985
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.908719688565585,
+     "at the edge": 0.9995916354670326,
+     "10% faster": 1.099550779054985
+    }
+   },
+   {
+    "seed": 104,
+    "payload_kg": 2.28316252665486,
+    "move_time_s": 0.2951555862992059,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7065292664018216,
+     "at the edge": 1.0468381492538061,
+     "10% faster": 1.638615109492734
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7065292664018216,
+     "at the edge": 1.0468381492538061,
+     "10% faster": 1.638615109492734
+    }
+   },
+   {
+    "seed": 105,
+    "payload_kg": 8.686801355795112,
+    "move_time_s": 0.6545924497176007,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9118605919990856,
+     "at the edge": 0.9979975936767299,
+     "10% faster": 1.1013167537025994
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9118605919990856,
+     "at the edge": 0.9979975936767299,
+     "10% faster": 1.1013167537025994
+    }
+   },
+   {
+    "seed": 107,
+    "payload_kg": 10.593851702122151,
+    "move_time_s": 0.47773550389611735,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9270739656001291,
+     "at the edge": 0.9995974866771363,
+     "10% faster": 1.087093186854517
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9270739656001291,
+     "at the edge": 0.9995974866771363,
+     "10% faster": 1.087093186854517
+    }
+   },
+   {
+    "seed": 108,
+    "payload_kg": 7.67390765184374,
+    "move_time_s": 0.7253180014576674,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7714729457734331,
+     "at the edge": 0.9927476748777057,
+     "10% faster": 1.3404718786108265
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7714729457734331,
+     "at the edge": 0.9927476748777057,
+     "10% faster": 1.3404718786108265
+    }
+   },
+   {
+    "seed": 109,
+    "payload_kg": 3.3553382981906656,
+    "move_time_s": 0.9140505795400011,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9089590089191251,
+     "at the edge": 0.9998502915107528,
+     "10% faster": 1.0998311223177897
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9089590089191251,
+     "at the edge": 0.9998502915107528,
+     "10% faster": 1.0998311223177897
+    }
+   },
+   {
+    "seed": 110,
+    "payload_kg": 6.804847956729896,
+    "move_time_s": 0.6906541051936927,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7547810789385517,
+     "at the edge": 1.0032570372940892,
+     "10% faster": 1.4499774874909979
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.7713191961282437,
+     "at the edge": 1.0032570372940892,
+     "10% faster": 1.4499774874909979
+    }
+   },
+   {
+    "seed": 111,
+    "payload_kg": 3.0243990978606314,
+    "move_time_s": 0.5220537960440776,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.7701268791291205,
+     "at the edge": 0.9977748447412703,
+     "10% faster": 1.5399644645694464
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8906796510389834,
+     "at the edge": 1.070345991870958,
+     "10% faster": 1.5399644645694464
+    }
+   },
+   {
+    "seed": 112,
+    "payload_kg": 5.820668641381944,
+    "move_time_s": 0.5834994717790192,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9082618232512196,
+     "at the edge": 0.9990877152004148,
+     "10% faster": 1.0989962227574652
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9082618232512196,
+     "at the edge": 0.9990877152004148,
+     "10% faster": 1.0989962227574652
+    }
+   },
+   {
+    "seed": 113,
+    "payload_kg": 5.886261106417929,
+    "move_time_s": 0.6308947904047402,
+    "first_limit": "part",
+    "used_of_first_limit": {
+     "10% slower": 0.9066570149259983,
+     "at the edge": 0.9977706776459985,
+     "10% faster": 1.1002881111774894
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9066570149259983,
+     "at the edge": 0.9977706776459985,
+     "10% faster": 1.1002881111774894
+    }
+   },
+   {
+    "seed": 114,
+    "payload_kg": 6.1851059015427765,
+    "move_time_s": 0.47773550389611735,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9080534429089469,
+     "at the edge": 0.9988586959213376,
+     "10% faster": 1.0987444825399102
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9158887759418861,
+     "at the edge": 0.9988586959213376,
+     "10% faster": 1.0987444825399102
+    }
+   },
+   {
+    "seed": 115,
+    "payload_kg": 0.04445360937635856,
+    "move_time_s": 1.201436855186749,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9084157429342591,
+     "at the edge": 0.9992558671800352,
+     "10% faster": 1.0991801358811073
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9084157429342591,
+     "at the edge": 0.9992558671800352,
+     "10% faster": 1.0991801358811073
+    }
+   },
+   {
+    "seed": 116,
+    "payload_kg": 4.021059072288656,
+    "move_time_s": 0.9813152485361296,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.9089372824049581,
+     "at the edge": 0.9998303719342901,
+     "10% faster": 1.0970838187688225
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9089372824049581,
+     "at the edge": 0.9998303719342901,
+     "10% faster": 1.0970838187688225
+    }
+   },
+   {
+    "seed": 117,
+    "payload_kg": 0.49086809594439984,
+    "move_time_s": 0.6741687769760507,
+    "first_limit": "motor_heat",
+    "used_of_first_limit": {
+     "10% slower": 0.8478229333762213,
+     "at the edge": 1.0155239390878013,
+     "10% faster": 1.4078033282242273
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.8478229333762213,
+     "at the edge": 1.0155239390878013,
+     "10% faster": 1.4078033282242273
+    }
+   },
+   {
+    "seed": 118,
+    "payload_kg": 6.4369163878018085,
+    "move_time_s": 0.4019703175501226,
+    "first_limit": "joint_speed",
+    "used_of_first_limit": {
+     "10% slower": 0.905625891668004,
+     "at the edge": 0.9986655026290712,
+     "10% faster": 1.0985311519352983
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.905625891668004,
+     "at the edge": 0.9986655026290712,
+     "10% faster": 1.0985311519352983
+    }
+   },
+   {
+    "seed": 119,
+    "payload_kg": 8.313371102279593,
+    "move_time_s": 0.31962053623063724,
+    "first_limit": "joint_torque",
+    "used_of_first_limit": {
+     "10% slower": 0.9373869672253974,
+     "at the edge": 1.0481784339919769,
+     "10% faster": 1.1111111111111112
+    },
+    "most_used_of_any_limit": {
+     "10% slower": 0.9373869672253974,
+     "at the edge": 1.0481784339919769,
+     "10% faster": 1.1111111111111112
+    }
+   }
+  ],
+  "walk": [
+   {
+    "seed": 0,
+    "payload_kg": 1.88,
+    "seconds_a_step": 0.74,
+    "FormaMech alone": {
+     "step_length_mm": 300.00000000000006,
+     "stopped_by": "part"
+    },
+    "both": {
+     "step_length_mm": 300.00000000000006,
+     "stopped_by": "part"
+    },
+    "MuJoCo walks the edge of FormaMech alone": true,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 1,
+    "payload_kg": 0.75,
+    "seconds_a_step": 0.7,
+    "FormaMech alone": {
+     "step_length_mm": 315.49472493203984,
+     "stopped_by": "joint_speed"
+    },
+    "both": {
+     "step_length_mm": 315.49472493203984,
+     "stopped_by": "joint_speed"
+    },
+    "MuJoCo walks the edge of FormaMech alone": true,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 2,
+    "payload_kg": 2.99,
+    "seconds_a_step": 0.6900000000000001,
+    "FormaMech alone": {
+     "step_length_mm": 300.00000000000006,
+     "stopped_by": "balance"
+    },
+    "both": {
+     "step_length_mm": 300.00000000000006,
+     "stopped_by": "balance"
+    },
+    "MuJoCo walks the edge of FormaMech alone": true,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 3,
+    "payload_kg": 1.98,
+    "seconds_a_step": 0.63,
+    "FormaMech alone": {
+     "step_length_mm": 300.00000000000006,
+     "stopped_by": "balance"
+    },
+    "both": {
+     "step_length_mm": 275.0,
+     "stopped_by": "balance"
+    },
+    "MuJoCo walks the edge of FormaMech alone": false,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 4,
+    "payload_kg": 0.55,
+    "seconds_a_step": 0.56,
+    "FormaMech alone": {
+     "step_length_mm": 275.0,
+     "stopped_by": "balance"
+    },
+    "both": {
+     "step_length_mm": 250.0,
+     "stopped_by": "balance"
+    },
+    "MuJoCo walks the edge of FormaMech alone": false,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 5,
+    "payload_kg": 1.15,
+    "seconds_a_step": 0.6599999999999999,
+    "FormaMech alone": {
+     "step_length_mm": 275.37684053203213,
+     "stopped_by": "joint_speed"
+    },
+    "both": {
+     "step_length_mm": 275.37684053203213,
+     "stopped_by": "joint_speed"
+    },
+    "MuJoCo walks the edge of FormaMech alone": true,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 6,
+    "payload_kg": 1.19,
+    "seconds_a_step": 0.6900000000000001,
+    "FormaMech alone": {
+     "step_length_mm": 300.00000000000006,
+     "stopped_by": "balance"
+    },
+    "both": {
+     "step_length_mm": 275.0,
+     "stopped_by": "balance"
+    },
+    "MuJoCo walks the edge of FormaMech alone": false,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 7,
+    "payload_kg": 2.57,
+    "seconds_a_step": 0.6499999999999999,
+    "FormaMech alone": {
+     "step_length_mm": 257.5,
+     "stopped_by": "part"
+    },
+    "both": {
+     "step_length_mm": 257.5,
+     "stopped_by": "part"
+    },
+    "MuJoCo walks the edge of FormaMech alone": true,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 8,
+    "payload_kg": 0.87,
+    "seconds_a_step": 0.6699999999999999,
+    "FormaMech alone": {
+     "step_length_mm": 276.7410547833515,
+     "stopped_by": "joint_speed"
+    },
+    "both": {
+     "step_length_mm": 276.7410547833515,
+     "stopped_by": "joint_speed"
+    },
+    "MuJoCo walks the edge of FormaMech alone": true,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 9,
+    "payload_kg": 0.2,
+    "seconds_a_step": 0.5900000000000001,
+    "FormaMech alone": {
+     "step_length_mm": 275.0,
+     "stopped_by": "balance"
+    },
+    "both": {
+     "step_length_mm": 275.0,
+     "stopped_by": "balance"
+    },
+    "MuJoCo walks the edge of FormaMech alone": true,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 10,
+    "payload_kg": 3.67,
+    "seconds_a_step": 0.62,
+    "FormaMech alone": {
+     "step_length_mm": 300.00000000000006,
+     "stopped_by": "balance"
+    },
+    "both": {
+     "step_length_mm": 275.0,
+     "stopped_by": "balance"
+    },
+    "MuJoCo walks the edge of FormaMech alone": false,
+    "both hold with 10% shorter steps": true
+   },
+   {
+    "seed": 11,
+    "payload_kg": 0.85,
+    "seconds_a_step": 0.68,
+    "FormaMech alone": {
+     "step_length_mm": 300.00000000000006,
+     "stopped_by": "balance"
+    },
+    "both": {
+     "step_length_mm": 275.0,
+     "stopped_by": "balance"
+    },
+    "MuJoCo walks the edge of FormaMech alone": false,
+    "both hold with 10% shorter steps": true
+   }
+  ]
+ }
+}

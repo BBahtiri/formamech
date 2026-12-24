@@ -1,0 +1,373 @@
+{
+ "schema": "formamech.part-life-used-v1",
+ "action": "add",
+ "robot_file": "robots/formamech_demo_biped.robot.json",
+ "model_sha256": "413c19ed3eeca68d1702ad982e616b39f23509f4c8e6797ec10071b08eab76ba",
+ "part": {
+  "workspace_dir": "arm",
+  "mesh_sha256": "b601ce23d3f96fa30e0cb9452c3145134fca99af0e04f9218c88d6fead80404e",
+  "mounted_on": "pelvis",
+  "robot": "formamech_demo_biped"
+ },
+ "judged_by": {
+  "mesh_sha256": "b601ce23d3f96fa30e0cb9452c3145134fca99af0e04f9218c88d6fead80404e",
+  "mount_faces": [
+   "x_min"
+  ],
+  "loaded_faces": [
+   "x_max"
+  ],
+  "material": {
+   "name": "Aluminium 6061-T6",
+   "youngs_modulus_mpa": 68900.0,
+   "poisson_ratio": 0.33,
+   "density_kg_m3": 2700.0
+  },
+  "interface_band_mm": 6.0,
+  "allowable_von_mises_mpa": 276.0,
+  "fatigue_material": {
+   "model": "basquin-sn",
+   "mean_stress_model": "goodman",
+   "ultimate_tensile_mpa": 310.0,
+   "fatigue_strength_coeff_mpa": 517.6999999999999,
+   "fatigue_strength_exp": -0.095,
+   "endurance_limit_mpa": 0.0,
+   "source": "estimate: uniform material law for aluminium alloys from R_m = 310 MPa (Baeumel and Seeger 1990), median behaviour of polished specimens, no endurance limit",
+   "surface_roughness_rz_um": 10.0,
+   "surface_factor": 0.917962
+  }
+ },
+ "spread": {
+  "eight_of_ten_within": [
+   0.249326,
+   4.010812
+  ],
+  "sn_band": 14.5,
+  "miner_cov": 0.3,
+  "unknown_surface_rz_um": null,
+  "unknown_surface_life_factor": 1.0,
+  "basis": "Scatter of an S-N law estimated from the tensile strength: nine of ten lives lie below 14.5 times the life that one in ten does not reach (Waechter and Esderts 2018, 344 data sets). Damage sum at failure 1 with a coefficient of variation of 0.3 (Wirsching 1984)."
+ },
+ "life": {
+  "state": "fine",
+  "used": 2.415668606929644e-16,
+  "used_range": [
+   4.8196309760285045e-17,
+   8.535092992904082e-14
+  ],
+  "hours": 137.75,
+  "hours_left": 10000000.0,
+  "hours_left_range": [
+   10000000.0,
+   10000000.0
+  ],
+  "most_hours": 10000000.0,
+  "peak_mpa": 38.810891,
+  "allowable_mpa": 276.0,
+  "shares": [
+   0.796974,
+   0.007735,
+   0.195291
+  ]
+ },
+ "entries": [
+  {
+   "cycles": 70,
+   "damage": 1.925224610528298e-21,
+   "damage_range": [
+    1.925224610528298e-21,
+    5.4922954233896715e-21
+   ],
+   "duration_s": 4.1,
+   "how": {
+    "held_joints": {},
+    "place": {
+     "link": "pelvis",
+     "origin": {
+      "rotation": [
+       [
+        1,
+        0,
+        0
+       ],
+       [
+        0,
+        1,
+        0
+       ],
+       [
+        0,
+        0,
+        1
+       ]
+      ],
+      "translation": [
+       0,
+       0,
+       0
+      ]
+     },
+     "robot": "formamech_demo_biped"
+    },
+    "stepped": true
+   },
+   "largest_range_mpa": 8.542191,
+   "log": {
+    "file": "arm/part_life_logs/7dd067ec6b3037f4.csv",
+    "run": "control.humanoid_walk",
+    "sha256": "7dd067ec6b3037f4f11b8d47bab163e85d704204a0be411c307480ffbb550509",
+    "source": "simulated"
+   },
+   "node": 104,
+   "payload": {
+    "mass_kg": 3,
+    "offset_mm": [
+     80,
+     5,
+     3
+    ]
+   },
+   "peak_mpa": 38.188196,
+   "plane": 0,
+   "plane_normal": [
+    1,
+    0,
+    0
+   ],
+   "range_from": [
+    {
+     "times": 2.853,
+     "what": "softer_mount"
+    }
+   ],
+   "reading": {
+    "enough_hz": 156.603,
+    "imu": "part",
+    "longest_window_s": 0,
+    "noisy": [],
+    "not_logged": [],
+    "sample_rate_hz": 500
+   },
+   "stress_jump_rel": 0.029246,
+   "times": 100000,
+   "xyz_mm": [
+    10,
+    0,
+    6
+   ]
+  },
+  {
+   "cycles": 130,
+   "damage": 1.8685120381108462e-21,
+   "damage_range": [
+    7.838764894385392e-22,
+    2.4123988716059576e-20
+   ],
+   "duration_s": 4.1,
+   "how": {
+    "held_joints": {},
+    "place": {
+     "link": "pelvis",
+     "origin": {
+      "rotation": [
+       [
+        1,
+        0,
+        0
+       ],
+       [
+        0,
+        1,
+        0
+       ],
+       [
+        0,
+        0,
+        1
+       ]
+      ],
+      "translation": [
+       0,
+       0,
+       0
+      ]
+     },
+     "robot": "formamech_demo_biped"
+    },
+    "stepped": false
+   },
+   "largest_range_mpa": 8.514637,
+   "log": {
+    "file": "real1.csv",
+    "run": null,
+    "sha256": "b17107f9830dff1bed2e3329d064f44ce3550609be4dfa2cdd3151272f2c39d6",
+    "source": "measured"
+   },
+   "node": 104,
+   "payload": {
+    "mass_kg": 3,
+    "offset_mm": [
+     80,
+     5,
+     3
+    ]
+   },
+   "peak_mpa": 38.185341,
+   "plane": 0,
+   "plane_normal": [
+    1,
+    0,
+    0
+   ],
+   "range_from": [
+    {
+     "times": 7.665,
+     "what": "softer_mount"
+    },
+    {
+     "times": 1.684,
+     "what": "noisy_log"
+    }
+   ],
+   "reading": {
+    "enough_hz": 156.603,
+    "imu": "part",
+    "longest_window_s": 0.018,
+    "noisy": [],
+    "not_logged": [],
+    "sample_rate_hz": 500
+   },
+   "stress_jump_rel": 0.031778,
+   "times": 1000,
+   "xyz_mm": [
+    10,
+    0,
+    6
+   ]
+  },
+  {
+   "log": {
+    "file": "real5.csv",
+    "sha256": "f03f00875d8247be4199a3a0a5c70737497ed5ae17ea1dcdc66c9c03658ff774",
+    "source": "measured",
+    "run": null
+   },
+   "times": 20000.0,
+   "payload": {
+    "mass_kg": 3.0,
+    "offset_mm": [
+     80.0,
+     5.0,
+     3.0
+    ]
+   },
+   "how": {
+    "place": {
+     "robot": "formamech_demo_biped",
+     "link": "pelvis",
+     "origin": {
+      "translation": [
+       0.0,
+       0.0,
+       0.0
+      ],
+      "rotation": [
+       [
+        1.0,
+        0.0,
+        0.0
+       ],
+       [
+        0.0,
+        1.0,
+        0.0
+       ],
+       [
+        0.0,
+        0.0,
+        1.0
+       ]
+      ]
+     }
+    },
+    "stepped": false,
+    "held_joints": {}
+   },
+   "duration_s": 4.09,
+   "damage": 2.3587943801011864e-21,
+   "damage_range": [
+    1.1904071731058004e-21,
+    1.0353426212216501e-18
+   ],
+   "range_from": [
+    {
+     "what": "slow_log",
+     "times": 112.3
+    },
+    {
+     "what": "noisy_log",
+     "times": 2.083
+    },
+    {
+     "what": "softer_mount",
+     "times": 1.876
+    }
+   ],
+   "peak_mpa": 38.810891,
+   "node": 138,
+   "plane": 0,
+   "xyz_mm": [
+    10.0,
+    10.0,
+    6.0
+   ],
+   "plane_normal": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "largest_range_mpa": 8.67724,
+   "cycles": 111,
+   "stress_jump_rel": 0.031421,
+   "reading": {
+    "sample_rate_hz": 100.0,
+    "enough_hz": 156.603,
+    "imu": "part",
+    "longest_window_s": 0.03,
+    "noisy": [],
+    "not_logged": []
+   }
+  }
+ ],
+ "counted_entry": 3,
+ "earlier_parts": [],
+ "warnings": [],
+ "narrower": [
+  {
+   "what": "slow_log",
+   "times": 112.3,
+   "do": "log 160 times a second or more, so that no shock is missed"
+  },
+  {
+   "what": "strength_scatter",
+   "times": 4.011,
+   "do": "give the S-N curve of a test of your material"
+  },
+  {
+   "what": "noisy_log",
+   "times": 2.083,
+   "do": "log faster, or with an IMU that has less noise"
+  },
+  {
+   "what": "softer_mount",
+   "times": 1.876,
+   "do": "stiffen the part or its mount, so that it does not ring with its load"
+  }
+ ],
+ "record_file": "arm/part_life_used.json",
+ "record_sha256": "3e6acdaca018a70fd06692ddb1c04eb70483e08013e4e334ab66e31407f36115",
+ "passport_file": null,
+ "claim_level": "discrete FEM verification",
+ "scope": "The damage that starts a crack in a part without a flaw, below yield, from the motion in the logs and linear-elastic FEM of the part held rigidly at its mount. The range has what the reading of a log leaves open and the scatter that tests of metal parts show: eight of ten parts lie in it. It does not find a crack, and knocks, corrosion, loose screws and motions without a log are not in it. Not a validation against a physical test.",
+ "receipt_sha256": "c901037aaf0aa442569e9b55cd3e82831deb6c984c0cc5783acd3bb78fcd4902"
+}

@@ -32,10 +32,18 @@ A brief names:
   requires. Cast iron and concrete crack before they yield, so theirs is the tensile strength, and
   [the load at which the part breaks](breaking-load.md) says more about them.
 - **Safety factor to reach** (default 1.5, between 1 and 20).
+- **How often the load comes** (`load_cycles`, only when it comes again and again): the load cycles that the part has
+  to take, and whether the load goes away in between or turns around. See [a load that comes again and
+  again](#a-load-that-comes-again-and-again).
 
 Every face you do not name is free. Faces are referred to by tag (`face-0004`), and a brief that names a face the
-part does not have is refused rather than guessed. The brief is tied to the geometry it was written for: change the
-part and it is reported as stale instead of being applied to different faces.
+part does not have is refused rather than guessed.
+
+**A changed version of the part keeps its brief.** Change the part in your CAD tool and import it again into the same
+workspace (`cad.import_3d`, or *Import* on the Geometry page). The numbers of the faces are usually different then, so
+every face of the brief is looked up by its place. When each one is still where it was, also if it is a bit
+larger or smaller or was cut in two, the supports, loads and material are kept. When one of them moved, the brief is not
+applied, and the answer names the face.
 
 Saving a brief also sets the supports and loads of the workspace. `fem.solve_3d_solid` then solves the same
 problem, and when the call names no material of its own, with the brief's material (the ledger records that as a
@@ -115,6 +123,10 @@ Only the surroundings of the peak get smaller elements, so the finer meshes stay
 above, where the whole part with such elements would need millions. A part without a CAD file is refined by cutting
 its elements in two.
 
+When not even one finer mesh can be solved, because it has more nodes than the session allows or the solves are used
+up, the part does not pass. The verdict is `UNPROVEN` and says what was in the way. Give the part a coarser mesh to
+start from, or start the session with a higher `--max-dofs`, and check again.
+
 There are two places where the stress of a model never settles, because it has no highest value:
 
 - **The edge of a clamp or a load.** An ideal clamp ends at once, a real one does not. Stress closer to such an edge
@@ -127,7 +139,10 @@ There are two places where the stress of a model never settles, because it has n
 A corner that needs more than 0.05 mm makes the verdict `UNPROVEN`. That is what ISO 13715 allows for an edge that a
 drawing calls sharp, so any real corner has about that much. You then have two ways on:
 
-- Draw the radius of the real part, import the file again and check again. This is the exact answer.
+- Give the corner a radius and check again. This is the exact answer. `design.round_corners_3d` (*Round it in the CAD
+  file* below the result on the Certify page) does it for you: it writes the radius into a copy of your STEP file,
+  meshes it and keeps your supports and loads. Without a radius of your own it takes what the corner needs, rounded up to
+  the next radius of DIN 250. You can also draw the radius in your CAD tool and import the file again.
 - If the real part has a radius there that the file leaves out, state the smallest one it has (`corner_radius_mm`, on
   the Certify page under *More options*).
 
@@ -141,17 +156,41 @@ of 1.5.
 `peak_check: "never"` keeps to the mesh of the part, as the check did before. A PASS then says that it holds for this
 mesh only.
 
+### A load that comes again and again
+
+A part that carries its load once can crack after a million times of it. When the brief says how often the load comes,
+the check compares the peak stress with the **lower of two stresses**: the allowable one, and the one that the S-N curve
+of the material gives for that many cycles, with Goodman's correction for the mean stress.
+
+```json
+"load_cycles": {"planned_cycles": 2000000, "load_ratio": 0}
+```
+
+`load_ratio` is the lowest load of a cycle over the highest: 0 when the load goes away and comes back, -1 when it turns
+around. For steel S355 and two million cycles of a load that comes and goes, the limit is 268 MPa instead of 355 MPa.
+Everything that rests on the limit follows: the safety factor, the verdict, the ranking of candidates, the radius that a
+sharp corner needs, and *Lighten a part* and *Reshape a part*. The report also says after how many cycles a crack starts,
+for your load and for each changed one (`cycles_until_crack`).
+
+The metals of the brief bring a typical S-N curve. For another material give its tensile strength and `alloy_family`, or
+the curve of its datasheet (`ultimate_tensile_mpa`, `fatigue_strength_coeff_mpa`, `fatigue_strength_exp` and
+`endurance_limit_mpa`). Without them the brief is refused, because a guessed curve would decide the verdict.
+
+This is the time until a crack starts. How long the part lasts from there until it breaks is a solve of its own,
+[How many load cycles does your part take?](load-cycles.md), which takes the cycles, the load ratio and the curve from
+the brief. A brief without `load_cycles` is checked as before.
+
 ### The verdict
 
 | Verdict | Meaning |
 | --- | --- |
 | **PASS** | The safety factor under your load meets the target **and** both held-out solves keep at least 95% of it. |
 | **NEAR_MISS** | The nominal safety factor is within 15% below the target, **or** it meets the target but a held-out load, or what the peak stress may still gain on finer meshes, does not keep the margin. |
-| **UNPROVEN** | The part meets the target, but the model cannot tell for all of it: a sharp inner corner needs a larger radius than is assumed, or the peak stress was still changing when the time or the solves ran out. |
+| **UNPROVEN** | The part meets the target, but the model cannot tell for all of it: a sharp inner corner needs a larger radius than is assumed, the peak stress was still changing when the time or the solves ran out, or it could not be followed onto a finer mesh at all. |
 | **FAIL** | The nominal safety factor is more than 15% below the target. |
 | **REFUSED** | A Tier 0 check failed, so no safety factor is claimed. |
 
-The safety factor is the allowable stress divided by the *larger* of the nodal peak and the Gauss-point peak von
+The safety factor is the allowable stress, or the lower stress of a load that comes again and again, divided by the *larger* of the nodal peak and the Gauss-point peak von
 Mises stress, so it errs on the safe side of the two, and it is that of the part away from the places above. With
 `held_out` switched off the check solves once and says
 that the margin to a changed load was not checked.
@@ -160,13 +199,46 @@ The held-out numbers are fixed in the request (`overload_factor`, `direction_shi
 recorded in the report. The direction shift is one deterministic axis, perpendicular to the resultant load, not a
 sweep of directions.
 
+### How credible the result is
+
+A safety factor is one number. Whoever has to rely on it asks what it rests on: is the mesh fine enough, did anybody
+check the inputs, was a real part ever tested? ASME V&V 40-2018 has 13 such questions, the credibility factors. Every
+part check puts what your project knows under each of them, for each statement that rests on it: the part check itself,
+and your [quick answers for other loads](quick-answers.md) if there are any.
+
+![The credibility table of a part check: the reading, the statements, and the evidence with the next step for each factor](assets/workbench/workbench-credibility-table.png)
+
+| In the table | Meaning |
+| --- | --- |
+| **answered** (`SHOWN`) | The evidence answers the question for this statement. |
+| **in part** (`PARTLY`) | There is evidence, and something is missing. |
+| **speaks against it** (`AGAINST`) | For example a peak stress that was still changing, a sharp corner that needs a larger radius, error bands that no longer hold, or a review that turned the report down. |
+| **no evidence yet** (`NONE`) | Nothing in the project says anything about it. The table names the step that would. |
+
+Six of the 13 factors are about tests. Only readings of a real part count for them: a [calibration of the sensor
+twin](identify-from-sensors-and-words.md) whose readings you give as measured, and never more than *in part*, because sensors do not
+measure the peak stress. Readings that FormaMech simulated do not count, and neither does the agreement of two
+computations.
+
+Evidence often comes after the check: more solves against the error bands, a proof load with strain gages, a colleague who
+signs the report off. *Update with the latest evidence* on Certify, or `governance.credibility_table_3d`, takes it in
+without a new solve. The report stays as it is, so a sign-off on it stays valid.
+
+```bash
+formamech agent invoke governance.credibility_table_3d --workspace ./study --args-json '{"workspace_dir": "box"}'
+```
+
+The table is part of the credibility passport and of its hash. It grades nothing and is no statement of conformity: how
+much evidence is enough depends on what a wrong decision would do, and that is for you to set.
+
 ### What it writes
 
 Under `<workspace>/certification_3d/`:
 
 - `part_check.json`: the report, with the numbers of every solve, the checks that ran, the verdict and its reasons.
-- `credibility_passport.json`: an ASME V&V 40 style credibility passport that
-  `governance.verify_credibility_passport` verifies as it is.
+- `credibility_passport.json`: a passport for the result, laid out after ASME V&V 40, with its context of use and the
+  credibility table. `governance.verify_credibility_passport` verifies it as it is.
+- `credibility_passport.html`: the same as a page to hand over, which checks its own hash in the browser.
 
 and under `<workspace>/results_3d/`: `part_check_fields.npz` (and `latest_fem_3d.npz`, so
 `export.vtu_or_glb_3d` and the surrogate capabilities can use the certified solution without a second solve).
@@ -198,28 +270,35 @@ than cut, so the table never silently shows less than you asked for.
 
 ### How the brief is carried to another part
 
-Face names mean nothing on another solid (`face-0004` is a different face of every STEP file). The brief is
-therefore turned into **selectors**: the side of the bounding box each briefed face lies on (`x_min` ... `z_max`).
-A candidate is matched by those sides:
+Face names mean nothing on another solid (`face-0004` is a different face of every STEP file).
+
+**A STEP file with a changed version of your part** is matched **by place**: when every briefed face, also one in a bore
+or on a slope, is still where it was, the candidate is held and loaded there (`matched_by: "place"`).
+
+For any other part the brief is turned into **selectors**: the side of the bounding box each briefed face lies on
+(`x_min` ... `z_max`). A candidate is then matched by those sides:
 
 - A **force** keeps its total. It is spread over every matched face, so a wider loaded face carries the same load
   at a lower stress. A **pressure** pushes into each matched face along its outward normal.
 - A candidate with **no face on a needed side** is reported `UNMATCHED` and is **not solved**. The same goes for a
   candidate that would need one face to be both clamped and loaded. A face is never guessed.
 - A brief that cannot be written as selectors (a face on a cylinder or a slanted face, or a side of which the brief
-  covers only some faces) is refused for the whole call, before any solve, with the face named. Compare such parts
-  one at a time with `certify.check_part_3d`.
+  covers only some faces) cannot get to a part of another shape. Such a STEP file is reported `UNMATCHED` with the face
+  named, and a call that asks for variants of the built-in families is refused before any solve.
 
 ### What each row is
 
-Every matched candidate gets the same certified check as a single part, with the material, the allowable stress and
-the safety-factor target **of the brief** (1 exact solve, or 3 with the held-out loads; the face sensitivities are
-not run), first on the mesh it came with. The peak stress of the part that leads is then followed onto finer meshes,
-and when that costs it the lead, so is that of the next one, for up to three parts. So the part on top has a safety
-factor that holds, and `peak_status` says for each row whether it was followed. A row reports the verdict, the safety factor, the lowest held-out safety factor, the peak stress, the
-mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
+Every matched candidate is solved like a single part, with the material, the allowable stress and the safety-factor
+target **of the brief** (1 exact solve, or 3 with the held-out loads; the face sensitivities are not run), first on the
+mesh it came with. The part that leads then gets the full check: its peak stress is followed onto finer meshes and its
+energy gets the Tier 1.25 certificate. When that costs it the lead, so does the next one, for up to three parts. So the
+part on top has a safety factor that holds, and `peak_status` says for each row whether it was followed. When the peak
+of the leader cannot be followed, it keeps its place, and a warning says why. With
+`peak_check: "never"` nothing is followed, and every row has the certificate of its own mesh. A row reports the verdict,
+the safety factor, the lowest held-out safety factor, the peak stress, the mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
 cones, as against B-splines and other freeform faces), whether the stress peaks on a clamped or loaded face, and the
-receipt of its own check.
+receipt of its own check. When the brief says how often the load comes, it also reports the load cycles until a crack
+starts.
 
 Ranking: parts that **PASS** come first, then **NEAR_MISS**, **UNPROVEN** and **FAIL**, then the ones that were refused,
 unmatched or not run, which carry no rank. Within PASS the order is the criterion you pick (`rank_by`): the
@@ -247,7 +326,7 @@ is the SHA-256 of its canonical JSON, which holds no wall time, so the same call
 receipt; `piginot.certify.candidate_ranking.ranking_receipt(doc)` recomputes it from the file.
 
 `design.adopt_candidate_3d` imports one ranked candidate into a workspace of its own (`study_3d_<id>` by default)
-and applies the brief of the ranking to it, by the same selectors. It refuses a ranking file whose receipt no longer
+and applies the brief of the ranking to it, matched in the same way. It refuses a ranking file whose receipt no longer
 matches, a candidate that was not checked and the current part. The new workspace reads like any other: Analysis,
 Certify and export work on it. `certify.check_part_3d` there gives the ranked safety factor again when the peak of
 that part was followed in the ranking (`peak_status`). For the others it follows the peak now, so the number is often
@@ -271,7 +350,92 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
     the ranking says so in its warnings. Without
     the held-out loads a PASS only means the nominal load is carried with the margin.
 
-## 4. What the verdict does not say
+## 4. Make your own part lighter
+
+`design.lighten_part_3d` answers the question the other way round: not which of these parts is the lightest, but **how
+light can mine get and still carry its loads?** It cuts pockets into your CAD file where your brief needs the least
+material, and compares the versions as in section 3. On the Design page it is the card **Lighten a part**.
+
+1. **Which walls can have pockets.** Rays along x, y and z find every flat wall of the part, from one flat face to the
+   flat face behind it. A pocket may go through it, but not through a face of the brief or one of `keep_faces`, and a
+   rim of `min_wall_mm` stays around the wall, around every hole in it and beside every step.
+2. **Where the material carries the least.** The part is solved about 20 to 60 times on a coarse mesh while the walls
+   get thinner where that costs the least stiffness (topology optimisation, SIMP). The density is one number for the
+   whole depth of a wall, so all it can make are pockets that go straight through. It counts your load and the same load
+   turned by 10°, so the part is not made for one direction only.
+3. **What a cutter can make.** The empty regions become pockets with straight sides and round corners of
+   `cutter_radius_mm`, with at least `min_wall_mm` between them. They are cut in the CAD kernel, so the STEP file has
+   exact planes and cylinders and no faceted surface.
+4. **Which version is good enough.** The part and each version (`reductions_pct`, by default 10, 20, 30 and 40 %
+   lighter) go through the check and the ranking of section 3. The lightest one that passes is on top, and **Use this
+   part** takes it over with your brief. Nothing says that a version passes except its own exact solves.
+
+Without `min_wall_mm` 6 % of the second largest dimension of the part stays. Without `cutter_radius_mm` the corners get
+the radius of DIN 250 that is not below that wall and not below a tenth of the depth of the pocket.
+
+An example: a plate of aluminium 6061-T6, 120 × 60 × 8 mm, screwed down at one end and loaded with 2000 N in a bore at
+the other, with a safety factor of 1.5 to reach. The whole call took 8 minutes on four processor cores.
+
+| Version | Mass | Safety factor | Verdict |
+| --- | --- | --- | --- |
+| **29 % lighter**, 4 pockets | 105.8 g | 2.72, holds on finer meshes | `PASS` |
+| 20 % lighter, 3 pockets | 119.6 g | 3.05 on its own mesh | `PASS` |
+| 4 % lighter, 1 pocket | 142.8 g | 3.64 on its own mesh | `PASS` |
+| The part as it was | 149.2 g | 3.75 on its own mesh | `PASS` |
+| 39 % lighter, 4 pockets | 91.3 g | 1.44, holds on finer meshes | `NEAR_MISS` |
+
+The version that is 39 % lighter passed on its own mesh. The finer meshes showed that it does not.
+
+A part without a flat wall that has room for a pocket is refused, and the message names the rim and the cutter that did
+not fit. So is one without a CAD file. When the walls cannot give as much as you ask for, the notes of the result say so,
+and the version is named by what was really taken.
+
+What the search leaves out is for you to judge: it goes by stiffness, not by stress, buckling or vibration of the thin
+walls that are left. The stress is checked afterwards. For thin walls also run
+[Buckling and snap-through](buckling-and-snap-through.md), and for a load that repeats
+[How many load cycles does your part take?](load-cycles.md)
+
+## 5. Reshape your own part
+
+`design.reshape_part_3d` is for a part that does not reach its safety factor, or has far more of it than it needs. It
+**moves the flat faces of your CAD file**: outwards where the part is too weak, inwards where it is stronger than it has
+to be. On the Design page it is the card **Reshape a part**, and a part check that comes out too weak links to it.
+
+1. **Which faces can move.** Flat faces whose neighbours all stand at right angles to them. When such a face moves, its
+   neighbours get longer or shorter and nothing else changes, so every hole keeps its place and its diameter. Faces of
+   the brief stay, and so do those in `keep_faces`: name what another part touches. Round and sloped faces stay as well,
+   and so do flat faces that end in a round or a slope. The result lists each of them with the reason.
+2. **How far.** A wall gets at most 45 % thinner or 90 % thicker where it is thinnest. `max_move_mm` sets a smaller limit,
+   `keep_outside` keeps the outer dimensions, and `may_thin: false` lets faces go outwards only.
+3. **What each move does.** The search tries about 20 versions of the CAD file, each meshed and solved on a coarse mesh
+   under your load, the load turned up and the load turned. From them it learns by which power the stress goes down when
+   a wall gets thicker, and puts material where it brings the most for its volume. When the part has a part check, the
+   search starts from the safety factor of that check, so it only has to find what changes.
+4. **Which version is good enough.** There is one STEP file for each of `aims`, by default for 1.05, 1.2 and 1.4 times the
+   safety factor of the brief. They go through the check and the ranking of section 3 together with the part as it is.
+   The lightest one that passes is on top, and **Use this part** takes it over with your brief.
+
+The plate of section 4 again, now with 6000 N. Its part check comes out as a `NEAR_MISS`: it reaches 1.16 of the 1.5 that
+are asked for when the load is turned up. The whole call took 3 minutes on four processor cores.
+
+| Version | What moved | Mass | Safety factor | Verdict |
+| --- | --- | --- | --- | --- |
+| **24 % heavier** | 2.8 mm thicker, 3.6 mm narrower, 2.6 mm shorter | 184.5 g | 1.69, holds on finer meshes | `PASS` |
+| 42 % heavier | 4.5 mm thicker, 3.6 mm narrower, 3.4 mm shorter | 212.0 g | 1.97 on its own mesh | `PASS` |
+| 71 % heavier | 7.0 mm thicker, 3.6 mm narrower, 3.4 mm shorter | 254.4 g | 2.30 on its own mesh | `PASS` |
+| The part as it was | | 149.2 g | 1.25 on its own mesh | `FAIL` |
+
+With 2000 N the same call takes material away instead. The plate gets half as heavy, 74.6 g, and has a safety factor of
+2.07 that holds on finer meshes. Its faces may not move further.
+
+When the faces have too little room for a safety factor, the notes say how far the part gets. A face of the brief stays
+where it is, but it gets larger or smaller with the walls around it. The search leaves out versions in which it would be
+less than half or more than twice as large.
+
+The search looks at the stress only. It does not know how the part is made or what stands next to it, so give the faces
+that matter to another part as `keep_faces`. For thin walls also run [Buckling and snap-through](buckling-and-snap-through.md).
+
+## 6. What the verdict does not say
 
 !!! warning "Numerical verification, not experimental validation"
     A PASS means: *the discrete FEM model of this part, under this brief, meets the margin.* The claim reads
@@ -283,18 +447,21 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
       peak stress of the FEM solution, which was seen to settle on finer meshes. That is strong evidence and no bound.
     - **Stress at the edge of a rigid clamp or of a loaded face is left out** where it rises without end. How the
       part is held and loaded there is for you to judge.
-    - **The radius a sharp corner needs is an estimate**, for static loads. Under a load that comes again and again a
-      corner needs more.
+    - **The radius a sharp corner needs is an estimate.** It follows the limit of the check, so it only counts a load
+      that comes again and again when the brief says so.
+    - **Load cycles are counted on the peak von Mises stress and a median S-N curve** of smooth bars. Half of such bars
+      crack earlier, and a rough, welded or rusty surface much earlier. The safety factor is there for that. Every cycle
+      is the same, without overloads.
     - The model is finite-strain hyperelastic, equal to linear elasticity at small strain. There is **no plasticity,
-      fatigue, buckling, contact or thermal** assessment, and no welded or bolted joint model. For a slender or
-      thin part, also run [Buckling and snap-through](buckling-and-snap-through.md) on the same brief, and for a load
-      that comes again and again [How many load cycles does your part take?](load-cycles.md)
+      buckling, contact or thermal** assessment, no fatigue unless the brief says how often the load comes, and no welded
+      or bolted joint model. For a slender or thin part, also run
+      [Buckling and snap-through](buckling-and-snap-through.md) on the same brief.
     - The allowable stress and the material numbers are inputs you chose. FormaMech does not check them against a
       standard.
     - It is **not a regulatory certificate** and not a substitute for the sign-off your process requires. The
       Certify page's engineer sign-off is the place where a person takes that responsibility.
 
-## 5. Related
+## 7. Related
 
 - [Workbench](workbench.md): the pages these capabilities appear on.
 - [Advanced workflows](advanced-workflows.md): the parametric 3D families the variants come from (`cad.parametric_3d_sample` draws the same ones).

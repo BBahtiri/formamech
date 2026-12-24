@@ -12,7 +12,11 @@ The log is a CSV of one run of the robot (an excitation from
   ratio. Only with it can the transmission's compliance be told apart from the link's motion;
 * optionally ``winding_<joint>_c`` and ``housing_<joint>_c``, the motor's temperatures, and
   ``ambient_c``, the air's: :mod:`piginot.identify.motor_thermal` fits the motors' thermal values
-  to them. The drive fit leaves them alone.
+  to them. The drive fit leaves them alone;
+* optionally the base's IMU, as ``imu_gyro_x_rad_s`` (or ``_deg_s``), ``_y_``, ``_z_`` and
+  ``imu_accel_x_m_s2`` (or ``_g``), ``_y_``, ``_z_``, in the axes of the link it sits on: what it
+  reads standing still is gravity, pointing up. A robot on legs needs it to know what a part on it
+  felt (:mod:`piginot.robotics.part_life_used`).
 
 A log FormaMech writes for a simulated run starts with a comment line that says where it is from and
 which friction its torque leaves out (:data:`LOG_NOTE_PREFIX`); a measured log needs none.
@@ -47,7 +51,6 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import io
 import itertools
 import json
 import math
@@ -74,7 +77,13 @@ _POSITION_UNITS: Final = {"rad": 1.0, "deg": math.pi / 180.0, "m": 1.0, "mm": 1.
 _TORQUE_UNITS: Final = {"nm": 1.0, "n": 1.0}
 _TEMPERATURE_UNITS: Final = {"c": 1.0}
 _COLUMN = re.compile(r"^(q|tau|motor|winding|housing)_(.+)_([a-z]+)$")
+_IMU_COLUMN = re.compile(r"^imu_(gyro|accel)_([xyz])_(rad_s|deg_s|m_s2|g)$")
+_IMU_UNITS: Final[dict[str, dict[str, float]]] = {
+    "gyro": {"rad_s": 1.0, "deg_s": math.pi / 180.0},
+    "accel": {"m_s2": 1.0, "g": 9.80665},
+}
 AMBIENT_COLUMN: Final = "ambient_c"
+MOST_LOG_VALUES: Final = 60_000_000
 LOG_NOTE_PREFIX: Final = "# formamech.joint-log-v1 "
 EPISTEMIC_SCOPE: Final = (
     "Drive values fitted to one logged run of the robot (calibration on measured data, not a "
@@ -99,6 +108,8 @@ class JointLog:
     housing_c: Mapping[str, FloatArray] = field(default_factory=dict)
     ambient_c: FloatArray | None = None
     note: Mapping[str, Any] = field(default_factory=dict)
+    gyro_rad_s: FloatArray | None = None  # (T, 3), the base IMU's, in its own axes
+    accel_m_s2: FloatArray | None = None  # (T, 3), acceleration minus gravity
 
     @property
     def sample_rate_hz(self) -> float:
@@ -126,6 +137,8 @@ class JointLog:
                 "housing": sorted(self.housing_c),
                 "ambient": self.ambient_c is not None,
             }
+        if self.gyro_rad_s is not None:
+            doc["imu"] = True
         return doc
 
 
@@ -143,19 +156,73 @@ def read_log_note(text: str) -> dict[str, Any]:
     return note
 
 
-def read_joint_log(text: str, *, source: Mapping[str, Any] | None = None) -> JointLog:
-    """Parse a joint log CSV (see the module docstring for its columns)."""
-    rows = list(csv.reader(io.StringIO(text)))
-    rows = [r for r in rows if r and not r[0].lstrip().startswith("#")]
-    if len(rows) < 3:
+def _log_table(text: str) -> tuple[list[str], FloatArray]:
+    """The header and the numbers of a log, without its comment lines."""
+    lines = [
+        line
+        for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if len(lines) < 3:
         raise ObservationError("the log has no data rows")
-    header = [h.strip() for h in rows[0]]
+    header = [h.strip() for h in next(csv.reader([lines[0]]))]
     if header[0] != "time_s":
         raise ObservationError("the first column of the log must be time_s")
+    if (len(lines) - 1) * len(header) > MOST_LOG_VALUES:
+        raise ObservationError(
+            f"the log has {len(lines) - 1} rows of {len(header)} values, more than fit here: cut "
+            "it into shorter logs"
+        )
+    if any(line.count(",") != len(header) - 1 for line in lines[1:]):
+        raise ObservationError("every row needs a value in every column")
+    try:
+        data = np.loadtxt(lines[1:], delimiter=",", quotechar='"', ndmin=2)
+    except ValueError as exc:
+        raise ObservationError(
+            f"the log has a value that is not a number: {exc}"
+        ) from exc
+    if not np.all(np.isfinite(data)):
+        raise ObservationError("the log has values that are not finite")
+    return header, np.asarray(data, dtype=np.float64)
+
+
+def _imu_columns(imu: Mapping[tuple[str, str], tuple[int, float]]) -> None:
+    """Refuse half an IMU."""
+    missing = [
+        f"imu_{what}_{axis}_{next(iter(units))}"
+        for what, units in _IMU_UNITS.items()
+        for axis in "xyz"
+        if (what, axis) not in imu
+    ]
+    if imu and missing:
+        raise ObservationError(f"the log's IMU lacks {', '.join(missing)}")
+
+
+def read_joint_log(
+    text: str,
+    *,
+    source: Mapping[str, Any] | None = None,
+    needs_torque: bool = True,
+) -> JointLog:
+    """Parse a joint log CSV (see the module docstring for its columns).
+
+    With ``needs_torque`` off, a joint without a ``tau_`` column is taken too, with a torque of zero.
+    """
+    header, data = _log_table(text)
     cols: dict[tuple[str, str], tuple[int, float]] = {}
+    imu: dict[tuple[str, str], tuple[int, float]] = {}
     order: list[str] = []
     ambient: int | None = None
     for i, name in enumerate(header[1:], start=1):
+        read = _IMU_COLUMN.match(name)
+        if read is not None and read.group(3) in _IMU_UNITS[read.group(1)]:
+            if (read.group(1), read.group(2)) in imu:
+                raise ObservationError(f"column {name!r} appears twice")
+            imu[(read.group(1), read.group(2))] = (
+                i,
+                _IMU_UNITS[read.group(1)][read.group(3)],
+            )
+            continue
         if name == AMBIENT_COLUMN:
             if ambient is not None:
                 raise ObservationError(f"column {name!r} appears twice")
@@ -165,7 +232,8 @@ def read_joint_log(text: str, *, source: Mapping[str, Any] | None = None) -> Joi
         if m is None:
             raise ObservationError(
                 f"column {name!r}: expected q_<joint>_<unit>, tau_<joint>_<unit>, "
-                "motor_<joint>_<unit>, winding_<joint>_c, housing_<joint>_c or ambient_c"
+                "motor_<joint>_<unit>, winding_<joint>_c, housing_<joint>_c, ambient_c, "
+                "imu_gyro_<x|y|z>_rad_s or imu_accel_<x|y|z>_m_s2"
             )
         what, joint, unit = m.group(1), m.group(2), m.group(3)
         units = (
@@ -187,23 +255,14 @@ def read_joint_log(text: str, *, source: Mapping[str, Any] | None = None) -> Joi
     if not order:
         raise ObservationError("the log has no q_<joint>_<unit> columns")
     for joint in order:
-        if ("tau", joint) not in cols:
+        if needs_torque and ("tau", joint) not in cols:
             raise ObservationError(f"joint {joint!r} has a position but no tau_ column")
+    _imu_columns(imu)
     extra = sorted({j for (w, j) in cols if j not in order})
     if extra:
         raise ObservationError(
             f"columns for {', '.join(extra)} have no q_ column for the same joint"
         )
-    try:
-        data = np.asarray([[float(v) for v in r] for r in rows[1:]], dtype=np.float64)
-    except ValueError as exc:
-        raise ObservationError(
-            f"the log has a value that is not a number: {exc}"
-        ) from exc
-    if data.shape[1] != len(header):
-        raise ObservationError("every row needs a value in every column")
-    if not np.all(np.isfinite(data)):
-        raise ObservationError("the log has values that are not finite")
     t = data[:, 0]
     dt = np.diff(t)
     if np.any(dt <= 0.0):
@@ -217,11 +276,20 @@ def read_joint_log(text: str, *, source: Mapping[str, Any] | None = None) -> Joi
         i, scale = cols[(what, joint)]
         return np.asarray(data[:, i] * scale, dtype=np.float64)
 
+    def axes(what: str) -> FloatArray | None:
+        if not imu:
+            return None
+        return np.column_stack(
+            [data[:, imu[(what, a)][0]] * imu[(what, a)][1] for a in "xyz"]
+        )
+
     return JointLog(
         joints=tuple(order),
         time_s=t - t[0],
         q=np.column_stack([col("q", j) for j in order]),
-        tau=np.column_stack([col("tau", j) for j in order]),
+        tau=np.column_stack(
+            [col("tau", j) if ("tau", j) in cols else np.zeros(t.size) for j in order]
+        ),
         motor={j: col("motor", j) for j in order if ("motor", j) in cols},
         csv_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         source=dict(source or {}),
@@ -229,6 +297,8 @@ def read_joint_log(text: str, *, source: Mapping[str, Any] | None = None) -> Joi
         housing_c={j: col("housing", j) for j in order if ("housing", j) in cols},
         ambient_c=None if ambient is None else data[:, ambient].copy(),
         note=read_log_note(text),
+        gyro_rad_s=axes("gyro"),
+        accel_m_s2=axes("accel"),
     )
 
 
@@ -244,8 +314,11 @@ def joint_log_csv(
     housing_c: Mapping[str, FloatArray] | None = None,
     ambient_c: FloatArray | None = None,
     note: Mapping[str, Any] | None = None,
+    imu: tuple[FloatArray, FloatArray] | None = None,
 ) -> str:
     """Write a joint log in the format :func:`read_joint_log` reads (SI units, temperatures in C).
+
+    ``imu`` is the base's gyro (rad/s) and accelerometer (m/s^2), each ``(T, 3)``.
 
     ``note`` is written as the log's first line: where a simulated run is from and which
     friction its torque leaves out.
@@ -269,6 +342,9 @@ def joint_log_csv(
     if ambient_c is not None:
         warm.append((AMBIENT_COLUMN, ambient_c))
     header += [name for name, _ in warm]
+    if imu is not None:
+        header += [f"imu_gyro_{a}_rad_s" for a in "xyz"]
+        header += [f"imu_accel_{a}_m_s2" for a in "xyz"]
     lines = (
         []
         if note is None
@@ -281,6 +357,8 @@ def joint_log_csv(
         vals += [f"{v:.8g}" for v in tau[k]]
         vals += [f"{m[j][k]:.10g}" for j in joints if j in m]
         vals += [f"{column[k]:.6g}" for _, column in warm]
+        if imu is not None:
+            vals += [f"{v:.8g}" for v in (*imu[0][k], *imu[1][k])]
         lines.append(",".join(vals))
     return "\n".join(lines) + "\n"
 
