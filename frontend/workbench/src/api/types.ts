@@ -356,6 +356,8 @@ export interface CandidateRow {
   peak_von_mises_mpa: number | null;
   /** Absent in rankings made before the peak was followed. */
   peak_status?: PeakStatus;
+  /** Whether the supports and loads were found where they are on your part, or by the side they are on. */
+  matched_by?: "place" | "side";
   sf_per_cm3: number | null;
   hotspot_face: string | null;
   hotspot_on_support: boolean;
@@ -480,6 +482,12 @@ export interface SharpCornerDoc {
   stress_mpa: Record<string, number>;
   radius_mm: number;
 }
+
+/** What became of the design brief when a part was replaced by a changed version of it. */
+export type ImportedBrief =
+  | { status: "none" }
+  | { status: "carried"; faces: Record<string, string[]> }
+  | { status: "lost"; reason: string };
 
 /** The peak stress followed onto finer meshes. */
 export interface PeakStressDoc {

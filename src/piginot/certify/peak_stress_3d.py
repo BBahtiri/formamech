@@ -181,6 +181,17 @@ class _Edges:
         return distance[row, first], np.flatnonzero(chosen)[at[row, first]]
 
 
+def sharp_corners(mesh: CanonicalMesh3D) -> dict[tuple[str, str], FloatArray]:
+    """Points along every inner corner without a radius, by the two faces that make it."""
+    edges = _Edges.of(mesh)
+    out: dict[tuple[str, str], FloatArray] = {}
+    sharp = edges.sharp()
+    for a, b in np.unique(edges.faces[sharp], axis=0):
+        here = sharp & np.all(edges.faces == (a, b), axis=1)
+        out[(edges.names[a], edges.names[b])] = edges.ends[here].reshape(-1, 3)
+    return out
+
+
 # -- places that have no highest stress ------------------------------------------------------
 
 
@@ -799,5 +810,6 @@ __all__ = (
     "follow_peak",
     "not_checked",
     "same_part",
+    "sharp_corners",
     "size_at",
 )

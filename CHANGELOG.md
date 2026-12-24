@@ -19,6 +19,9 @@ All notable changes to this project are recorded here. The format follows
 - **Workbench.** The result of a check shows the peak on each mesh and a table of the sharp corners with the radius each one needs.
 - **A comparison that anyone can repeat** (`scripts/verify_corner_radius.py`).
 
+- **Round a sharp corner in your CAD file.** `design.round_corners_3d` writes the radius that the check asks for, or your own, into a copy of your STEP file and keeps your supports and loads, so the next check is one click away.
+- **A changed version of your part keeps its supports and loads.** Import it again, or rank it as a candidate, and every face of the brief is found by its place, also in a bore or on a slope. Before, the brief had to be written again, and only faces on the sides of the bounding box could be carried over.
+
 ### Changed (a peak stress that holds)
 
 - **Stress at the edge of a clamp or a load is left out of the safety factor** where it rises with every finer mesh, and the report names the edge. Before, it was counted and came with a warning.

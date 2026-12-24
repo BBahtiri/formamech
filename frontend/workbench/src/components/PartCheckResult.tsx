@@ -168,7 +168,7 @@ function Sensitivities({ doc }: { doc: PartCheckDoc }) {
 }
 
 /** The verdict of a part check with the numbers behind it, the checks that ran, and what to do next. */
-export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
+export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCheckAgain?: () => void }) {
   const tone = verdictTone(doc.verdict, doc.claim.verification_tier);
   const req = doc.requirement;
   const nominal = doc.scenarios.find((s) => s.name === "nominal");
@@ -255,7 +255,12 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
         ) : null}
 
         <PeakStress doc={doc.peak_stress} limit={limit} />
-        <SharpCorners corners={doc.sharp_corners} assumed={req.corner_radius_mm} />
+        <SharpCorners
+          corners={doc.sharp_corners}
+          assumed={req.corner_radius_mm}
+          workspace={doc.workspace_dir}
+          onCheckAgain={onCheckAgain}
+        />
 
         <div className="stack" style={{ gap: 6 }}>
           <h4 style={{ margin: 0 }}>Checks that ran</h4>
