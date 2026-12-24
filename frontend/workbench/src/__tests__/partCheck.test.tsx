@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PartCheckDoc, PreviewMesh, Project } from "../api/types";
+import type { PartCheckDoc, PeakStressDoc, PreviewMesh, Project, SharpCornerDoc } from "../api/types";
 import { BriefEditor } from "../components/BriefEditor";
 import { BriefNotice } from "../components/BriefNotice";
 import { PartCheckResult, verdictTone } from "../components/PartCheckResult";
@@ -41,6 +41,21 @@ const PREVIEW: PreviewMesh = {
 
 const STEEL = { name: "Structural steel S355", youngs_modulus_mpa: 210000, poisson_ratio: 0.3, density_g_per_cm3: 7.85, allowable_von_mises_mpa: 355 };
 const ALU = { name: "Aluminium 6061-T6", youngs_modulus_mpa: 68900, poisson_ratio: 0.33, density_g_per_cm3: 2.7, allowable_von_mises_mpa: 276 };
+
+const PEAK = (patch: Partial<PeakStressDoc>): PeakStressDoc => ({
+  status: "HOLDS",
+  stopped: null,
+  change: 0.015,
+  may_still_rise_by: 0.015,
+  meshed_from: "cad_file",
+  on_meshes: [
+    { nodes: 900, element_size_mm: 2.57, stress_mpa: 31.3, xyz_mm: [5, 0, 30] },
+    { nodes: 1400, element_size_mm: 1.1, stress_mpa: 33.6, xyz_mm: [5, 0, 30] },
+    { nodes: 2900, element_size_mm: 0.51, stress_mpa: 34.1, xyz_mm: [5, 0, 30] },
+  ],
+  set_aside: [],
+  ...patch,
+});
 
 const CAP = {
   name: "cad.set_design_brief_3d",
@@ -318,6 +333,62 @@ describe("PartCheckResult", () => {
     expect(verdictTone("NEAR_MISS", "HYPERCIRCLE_CERTIFIED")).toBe("fallback");
     expect(verdictTone("FAIL", "HYPERCIRCLE_CERTIFIED")).toBe("refused");
     expect(verdictTone("REFUSED", "x")).toBe("refused");
+    expect(verdictTone("UNPROVEN", "HYPERCIRCLE_CERTIFIED")).toBe("unverified");
+  });
+
+  it("shows how the peak stress settled on finer meshes", () => {
+    wrap(<PartCheckResult doc={DOC({ peak_stress: PEAK({}) })} />);
+    expect(screen.getByText("holds")).toBeInTheDocument();
+    expect(screen.getByText(/changed the peak by 1.5%, so it may still rise by 1.5%/)).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Your mesh, 2.57 mm: 31.3 MPa/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Finer mesh 2, 0.51 mm: 34.1 MPa/ })).toBeInTheDocument();
+    expect(screen.getByText(/made from your CAD file/)).toBeInTheDocument();
+  });
+
+  const corner = (faces: string[], radius_mm: number): SharpCornerDoc => ({ faces, angle_deg: 270, xyz_mm: [6, 3, 6], element_size_mm: 0.6, stress_mpa: { nominal: 292 }, radius_mm });
+  const assuming = (corner_radius_mm: number) => ({ ...DOC({}).requirement, corner_radius_mm });
+
+  it("says which radius a sharp inner corner needs", () => {
+    wrap(
+      <PartCheckResult
+        doc={DOC({
+          verdict: "UNPROVEN",
+          requirement: assuming(0.05),
+          peak_stress: PEAK({}),
+          sharp_corners: [corner(["face-0008", "face-0009"], 0.9), corner(["face-0001", "face-0002"], 0.004)],
+        })}
+      />,
+    );
+    expect(screen.getByText("unproven")).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Inner corners without a radius" });
+    expect(within(table).getByText("face-0008 and face-0009")).toBeInTheDocument();
+    expect(within(table).getByText("about 0.9 mm")).toBeInTheDocument();
+    expect(within(table).getByText("too sharp")).toBeInTheDocument();
+    expect(within(table).queryByText("face-0001 and face-0002")).not.toBeInTheDocument();
+    expect(screen.getByText(/Draw the radius of the real part/)).toBeInTheDocument();
+  });
+
+  it("shows only the worst corner when every one has enough", () => {
+    wrap(
+      <PartCheckResult
+        doc={DOC({ requirement: assuming(1), sharp_corners: [corner(["face-0008", "face-0009"], 0.9), corner(["face-0001", "face-0002"], 0.004)] })}
+      />,
+    );
+    expect(screen.getByText("enough")).toBeInTheDocument();
+    expect(screen.getByText("The other one needs less.")).toBeInTheDocument();
+  });
+
+  it("says why the study ended when the peak still changes", () => {
+    wrap(<PartCheckResult doc={DOC({ peak_stress: PEAK({ status: "STILL_CHANGES", stopped: "the time of the call was over", may_still_rise_by: 0.08 }) })} />);
+    expect(screen.getByText(/ended there: the time of the call was over. By the last change, it may still rise by 8%/)).toBeInTheDocument();
+  });
+
+  it("shows no study for a check that kept to its mesh, or an older report", () => {
+    const { unmount } = wrap(<PartCheckResult doc={DOC({})} />);
+    expect(screen.queryByText("Peak stress on finer meshes")).not.toBeInTheDocument();
+    unmount();
+    wrap(<PartCheckResult doc={DOC({ peak_stress: PEAK({ status: "NOT_CHECKED", on_meshes: [] }) })} />);
+    expect(screen.queryByText("Peak stress on finer meshes")).not.toBeInTheDocument();
   });
 
   it("calls an unbalanced energy interval an estimate, not a bound", () => {

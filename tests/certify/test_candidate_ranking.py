@@ -216,6 +216,9 @@ def _fake_check(table: dict[str, dict[str, Any]]) -> Callable[..., PartCheckRepo
     def fake(mesh: CanonicalMesh3D, **kw: Any) -> PartCheckReport:
         cid = str(kw["provenance"]["candidate_id"])
         spec = table[cid]
+        followed = kw["peak_check"] == "auto"
+        if followed:
+            spec = {**spec, **spec.get("finer", {})}
         kw["charge"](1 + (2 if kw["held_out"] else 0))
         if spec.get("raises"):
             raise ValueError(spec["raises"])
@@ -246,6 +249,7 @@ def _fake_check(table: dict[str, dict[str, Any]]) -> Callable[..., PartCheckRepo
             },
             "tier1_25": {"passed_tolerance": True},
             "claim": {"verification_tier": "HYPERCIRCLE_CERTIFIED"},
+            "peak_stress": {"status": "HOLDS" if followed else "NOT_CHECKED"},
             "receipt_sha256": f"r-{cid}-{sf}",
         }
         return PartCheckReport(
@@ -266,6 +270,8 @@ def _rank(
     **kw: Any,
 ) -> cr.RankingReport:
     monkeypatch.setattr(cr, "run_part_check", _fake_check(table))
+    # What happens to the leader on finer meshes has its own tests below.
+    kw.setdefault("peak_check", "never")
     return rank_candidates(
         [_candidate(i, volume=100.0 * (n + 1)) for n, i in enumerate(ids)],
         selectors=kw.pop("selectors", _cantilever_selectors()),
@@ -332,6 +338,86 @@ def test_a_near_miss_is_ordered_by_its_weakest_margin(
     assert [r.candidate_id for r in out.results] == ["closer", "near"]
 
 
+# ---- the leader on finer meshes ---------------------------------------------
+
+UNPROVEN = {"verdict": "UNPROVEN", "sf": 1.7}
+
+
+def test_the_leader_is_followed_onto_finer_meshes_until_one_keeps_the_lead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table = {
+        **TABLE,
+        "light-pass": {**TABLE["light-pass"], "finer": UNPROVEN},
+        "heavy-pass": {**TABLE["heavy-pass"], "finer": {"sf": 2.8}},
+    }
+    spent: list[int] = []
+    ids = ["weak", "near", "heavy-pass", "light-pass", "strong-pass"]
+    out = _rank(ids, table, monkeypatch, peak_check="auto", charge=spent.append)
+    rows = {r.candidate_id: r for r in out.results}
+    assert [r.candidate_id for r in out.results] == [
+        "heavy-pass",
+        "strong-pass",
+        "near",
+        "light-pass",
+        "weak",
+    ]
+    assert rows["light-pass"].verdict == "UNPROVEN"
+    assert [r.rank for r in out.results] == [1, 2, 3, 4, 5]
+    # The two that led were checked again, and carry what that cost and found.
+    assert rows["heavy-pass"].safety_factor == 2.8
+    assert rows["heavy-pass"].peak_status == rows["light-pass"].peak_status == "HOLDS"
+    assert rows["strong-pass"].peak_status == "NOT_CHECKED"
+    assert rows["heavy-pass"].fem_solves == 6
+    assert out.document["summary"]["fem_solves"] == sum(spent) == 5 * 3 + 2 * 3
+    assert out.document["summary"]["best_peak_status"] == "HOLDS"
+    assert out.document["summary"]["peaks_followed"] == 2
+    text = " ".join(out.document["warnings"])
+    assert "cannot tell whether light-pass carries the load" in text
+    assert "was not followed" not in text
+
+
+def test_a_lower_safety_factor_on_finer_meshes_can_cost_the_lead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table = {
+        "a": {"verdict": "PASS", "sf": 3.1, "mass": 5.0, "finer": {"sf": 2.6}},
+        "b": {"verdict": "PASS", "sf": 3.0, "mass": 5.0, "finer": {"sf": 2.9}},
+    }
+    out = _rank(
+        ["a", "b"], table, monkeypatch, peak_check="auto", rank_by="safety_factor"
+    )
+    assert [(r.candidate_id, r.safety_factor) for r in out.results] == [
+        ("b", 2.9),
+        ("a", 2.6),
+    ]
+
+
+def test_the_ranking_says_when_the_peak_of_the_best_was_not_followed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = [f"p{i}" for i in range(5)]
+    table = {
+        i: {"verdict": "PASS", "sf": 2.0, "mass": 1.0 + k, "finer": UNPROVEN}
+        for k, i in enumerate(ids)
+    }
+    many = _rank(ids, table, monkeypatch, peak_check="auto")
+    assert many.results[0].candidate_id == f"p{cr.MOST_LEADERS_FOLLOWED}"
+    assert any("others were followed before it" in w for w in many.document["warnings"])
+
+    spent = {"n": 0}
+
+    def charge(n: int) -> None:
+        if spent["n"] + n > 6:
+            raise ResourceLimitError("FEM solve budget exhausted")
+        spent["n"] += n
+
+    short = _rank(ids[:2], table, monkeypatch, peak_check="auto", charge=charge)
+    assert [r.verdict for r in short.results] == ["PASS", "PASS"]
+    assert short.document["summary"]["best_peak_status"] == "NOT_CHECKED"
+    assert any("budget exhausted" in w for w in short.document["warnings"])
+
+
 def test_metrics_are_carried_from_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
     kinds = {"a": "planar", "b": "cylindrical", "c": "conical", "d": "bspline"}
     monkeypatch.setattr(cr, "run_part_check", _fake_check(TABLE))
@@ -342,6 +428,7 @@ def test_metrics_are_carried_from_the_check(monkeypatch: pytest.MonkeyPatch) -> 
         poisson_ratio=0.3,
         density_g_per_cm3=7.85,
         requirement=REQ,
+        peak_check="never",
     )
     (res,) = out.results
     assert res.safety_factor == pytest.approx(1.8)
@@ -587,7 +674,11 @@ def test_real_checks_rank_a_stiffer_part_above_a_weaker_one() -> None:
         ("thick", "PASS"),
         ("thin", "FAIL"),
     ]
-    assert out.fem_solves_executed == 2
+    # The one that leads was followed onto finer meshes, and kept its place.
+    assert by_id["thick"].peak_status == "HOLDS"
+    assert by_id["thin"].peak_status == "NOT_CHECKED"
+    assert by_id["thin"].fem_solves == 1
+    assert out.fem_solves_executed == sum(r.fem_solves for r in out.results) >= 5
 
     # a row is the standalone check of that part under the matched brief, number for number
     setup = build_candidate_setup(thick, BBOX, sel)

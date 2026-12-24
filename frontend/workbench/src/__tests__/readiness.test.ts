@@ -302,6 +302,7 @@ describe("readiness", () => {
     it.each([
       ["FAIL", "The last check of bracket fails."],
       ["NEAR_MISS", "The last check of bracket is a near miss."],
+      ["UNPROVEN", "The last check of bracket could not tell whether it holds."],
       ["REFUSED", "The last check of bracket was refused."],
       [null, "The last check of bracket could not be read."],
     ] as const)("%s blocks the release even with an approval that holds", (verdict, detail) => {

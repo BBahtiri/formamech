@@ -17,7 +17,7 @@ What the part must achieve (stiffness, displacement, stress, safety factor, mass
 | --- | --- | --- |
 | `cad.list_faces_3d` | no solve | Lists the faces of the imported part: kind (plane, cylinder, ...), area, outward normal, which side of the bounding box it lies on, and its current role. |
 | `cad.set_design_brief_3d` | no solve | Writes `design_brief_3d.json` beside the workspace and sets the face assignments from it. |
-| `certify.check_part_3d` | 3 exact solves (more with sensitivities) | Checks the part against the brief. |
+| `certify.check_part_3d` | 3 exact solves, 2 to 6 on finer meshes (more with sensitivities) | Checks the part against the brief. |
 
 A brief names:
 
@@ -91,26 +91,69 @@ formamech agent invoke certify.check_part_3d   --workspace ./study --args-json '
    equilibrium (its traction on free faces is typically off by tens of percent of the peak stress, on any mesh), so
    today the interval is reported as an **estimate**, the certificate does not pass, and the claim is
    `DISCRETE_FEM_VERIFIED`. A finer mesh narrows the estimate but does not make it a bound.
-4. **Two held-out solves**, warm-started from the first: the load scaled up (default +10%) and every load vector
+4. **The peak stress on finer meshes**, until it holds. One mesh does not tell how high the stress really gets. The
+   check meshes your CAD file again with smaller elements around the most stressed places, solves again, and stops
+   when the peak changes by less than 3% for elements half as long ([below](#a-peak-stress-that-holds)).
+5. **Two held-out solves** on the finest of these meshes: the load scaled up (default +10%) and every load vector
    turned (default 10 degrees about one fixed axis). They test whether the answer survives a load that is a little
    off, which is the usual way a part that passes on paper fails in service.
-5. **The hotspot**: the face where the stress peaks, and a warning when that face is clamped or loaded.
-6. **Face sensitivities**, only when the part does not pass (or when asked for): for the free faces nearest the
+6. **The hotspot**: the face where the stress peaks.
+7. **Face sensitivities**, only when the part does not pass (or when asked for): for the free faces nearest the
    hotspot, how much moving each face along its normal changes the peak stress and the mass, ranked, with a plain
    edit ("offset face-0005 outward"). Each face costs one more exact solve and is skipped, not faked, when the
    solve budget is out.
+
+### A peak stress that holds
+
+Around a hole or in a radius a coarse mesh shows the peak **too low**. A plate with a hole, 40 x 60 x 4 mm with a
+radius of 5 mm, gives on a 5 mm mesh 31.3 MPa under a pull of 10 MPa. On the finer meshes of the check it settles at
+34.1 MPa, and Peterson's handbook has 34.6 MPa. The safety factor is taken from the finest mesh. The report lists the
+peak on every mesh, and by how much it may still rise. When that much would take the safety factor below the target,
+the verdict is `NEAR_MISS` instead of `PASS`.
+
+Only the surroundings of the peak get smaller elements, so the finer meshes stay small: 3,600 nodes for the plate
+above, where the whole part with such elements would need millions. A part without a CAD file is refined by cutting
+its elements in two.
+
+There are two places where the stress of a model never settles, because it has no highest value:
+
+- **The edge of a clamp or a load.** An ideal clamp ends at once, a real one does not. Stress closer to such an edge
+  than about half the thickness of the wall is left out, and the report says so. Look at that edge yourself when the
+  part may break there.
+- **An inner corner that is drawn without a radius.** Here the stress rises by 37% (at right angles) each time the
+  elements are halved. A real corner has a radius, and that decides whether the part cracks there. The check
+  therefore says **which radius each sharp inner corner needs** to carry your load.
+
+A corner that needs more than 0.05 mm makes the verdict `UNPROVEN`. That is what ISO 13715 allows for an edge that a
+drawing calls sharp, so any real corner has about that much. You then have two ways on:
+
+- Draw the radius of the real part, import the file again and check again. This is the exact answer.
+- If the real part has a radius there that the file leaves out, state the smallest one it has (`corner_radius_mm`, on
+  the Certify page under *More options*).
+
+The radius is an estimate from the stress in the sharp corner and the angle of the material (Williams, 1952). For
+brackets with inner corners of 210 to 300 degrees and radii of 0.25 to 2 mm it was 1.2 to 1.8 times the radius that
+really gave that stress, so it errs on the safe side. The stress in those radii still rose by up to 7% on the last mesh.
+`scripts/verify_corner_radius.py` repeats the comparison ([numbers](assets/validation/corner_radius_check.json)). A
+bracket that needs 0.55 mm according to the check has a safety factor of 1.60 with a radius of 0.55 mm, for a target
+of 1.5.
+
+`peak_check: "never"` keeps to the mesh of the part, as the check did before. A PASS then says that it holds for this
+mesh only.
 
 ### The verdict
 
 | Verdict | Meaning |
 | --- | --- |
 | **PASS** | The safety factor under your load meets the target **and** both held-out solves keep at least 95% of it. |
-| **NEAR_MISS** | The nominal safety factor is within 15% below the target, **or** it meets the target but a held-out load does not keep the margin. |
+| **NEAR_MISS** | The nominal safety factor is within 15% below the target, **or** it meets the target but a held-out load, or what the peak stress may still gain on finer meshes, does not keep the margin. |
+| **UNPROVEN** | The part meets the target, but the model cannot tell for all of it: a sharp inner corner needs a larger radius than is assumed, or the peak stress was still changing when the time or the solves ran out. |
 | **FAIL** | The nominal safety factor is more than 15% below the target. |
 | **REFUSED** | A Tier 0 check failed, so no safety factor is claimed. |
 
 The safety factor is the allowable stress divided by the *larger* of the nodal peak and the Gauss-point peak von
-Mises stress, so it errs on the safe side of the two. With `held_out` switched off the check solves once and says
+Mises stress, so it errs on the safe side of the two, and it is that of the part away from the places above. With
+`held_out` switched off the check solves once and says
 that the margin to a changed load was not checked.
 
 The held-out numbers are fixed in the request (`overload_factor`, `direction_shift_deg`, `held_out_margin`) and
@@ -130,7 +173,8 @@ and under `<workspace>/results_3d/`: `part_check_fields.npz` (and `latest_fem_3d
 
 The report's `receipt_sha256` is the SHA-256 of its canonical JSON without the fields that change from run to run
 (`receipt_excludes`: the time the certificate took, its own hash, and the passport hash, which carries a
-timestamp). The same part under the same brief therefore gets the same receipt, and
+timestamp). The same part under the same brief therefore gets the same receipt, unless the time for the call ran out before the
+peak stress held, and
 `piginot.certify.part_check.part_check_receipt(report)` recomputes it from a saved file to show it was not edited.
 The call also lands in the hash-chained session ledger like any other capability.
 
@@ -170,12 +214,14 @@ A candidate is matched by those sides:
 
 Every matched candidate gets the same certified check as a single part, with the material, the allowable stress and
 the safety-factor target **of the brief** (1 exact solve, or 3 with the held-out loads; the face sensitivities are
-not run). A row reports the verdict, the safety factor, the lowest held-out safety factor, the peak stress, the
+not run), first on the mesh it came with. The peak stress of the part that leads is then followed onto finer meshes,
+and when that costs it the lead, so is that of the next one, for up to three parts. So the part on top has a safety
+factor that holds, and `peak_status` says for each row whether it was followed. A row reports the verdict, the safety factor, the lowest held-out safety factor, the peak stress, the
 mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
 cones, as against B-splines and other freeform faces), whether the stress peaks on a clamped or loaded face, and the
 receipt of its own check.
 
-Ranking: parts that **PASS** come first, then **NEAR_MISS**, then **FAIL**, then the ones that were refused,
+Ranking: parts that **PASS** come first, then **NEAR_MISS**, **UNPROVEN** and **FAIL**, then the ones that were refused,
 unmatched or not run, which carry no rank. Within PASS the order is the criterion you pick (`rank_by`): the
 `lightest` part (default), the highest `safety_factor`, or the highest safety factor per volume (`sf_per_volume`).
 Ties go to the order the candidates were given in, so the same call gives the same table.
@@ -203,8 +249,9 @@ receipt; `piginot.certify.candidate_ranking.ranking_receipt(doc)` recomputes it 
 `design.adopt_candidate_3d` imports one ranked candidate into a workspace of its own (`study_3d_<id>` by default)
 and applies the brief of the ranking to it, by the same selectors. It refuses a ranking file whose receipt no longer
 matches, a candidate that was not checked and the current part. The new workspace reads like any other: Analysis,
-Certify and export work on it, and `certify.check_part_3d` there reproduces the ranked safety factor, because the
-mesh and the boundary conditions are the same. On the Design page this is the button **Use this part**.
+Certify and export work on it. `certify.check_part_3d` there gives the ranked safety factor again when the peak of
+that part was followed in the ranking (`peak_status`). For the others it follows the peak now, so the number is often
+lower than the ranked one. On the Design page this is the button **Use this part**.
 
 ```bash
 formamech agent invoke design.rank_candidates_3d --workspace ./study --args-json '{
@@ -219,8 +266,9 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
 
 !!! warning "Compare like with like"
     Safety factors are only comparable at the **same mesh size**. The current part keeps the mesh it was imported
-    with; the variants and STEP files use `mesh_size_mm`. A peak on a clamped or loaded face grows as the mesh is
-    refined, so when many candidates peak there their order is soft: the ranking says so in its warnings. Without
+    with; the variants and STEP files use `mesh_size_mm`, and only the leaders were followed onto finer meshes. A peak
+    on a clamped or loaded face grows as the mesh is refined, so when many candidates peak there their order is soft:
+    the ranking says so in its warnings. Without
     the held-out loads a PASS only means the nominal load is carried with the margin.
 
 ## 4. What the verdict does not say
@@ -232,9 +280,11 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
     V&V 10). Specifically:
 
     - **The Tier 1.25 certificate bounds the strain energy, not the peak stress.** The safety factor rests on the
-      peak stress of the FEM solution on this mesh, which is a local value the certificate does not bound.
-    - **Stress at a rigid clamp edge, or at the edge of a loaded face, depends on the mesh** and grows as it is
-      refined. When the hotspot is on such a face the report warns and says to re-check on a smaller mesh size.
+      peak stress of the FEM solution, which was seen to settle on finer meshes. That is strong evidence and no bound.
+    - **Stress at the edge of a rigid clamp or of a loaded face is left out** where it rises without end. How the
+      part is held and loaded there is for you to judge.
+    - **The radius a sharp corner needs is an estimate**, for static loads. Under a load that comes again and again a
+      corner needs more.
     - The model is finite-strain hyperelastic, equal to linear elasticity at small strain. There is **no plasticity,
       fatigue, buckling, contact or thermal** assessment, and no welded or bolted joint model. For a slender or
       thin part, also run [Buckling and snap-through](buckling-and-snap-through.md) on the same brief, and for a load
