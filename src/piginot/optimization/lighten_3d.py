@@ -18,26 +18,14 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-import torch
 from numpy.typing import NDArray
 from scipy.signal import fftconvolve  # type: ignore[import-untyped]
 from scipy.sparse import coo_matrix, csr_matrix  # type: ignore[import-untyped]
 
 from piginot.cad.part_edits import Pocket
-from piginot.fem.backend_3d import (
-    DirichletBC3D,
-    TorchFemBackend3D,
-    TractionBC3D,
-    assemble_surface_tractions_3d,
-)
-from piginot.fem.buckling_3d import free_dofs_of_fixed_supports
-from piginot.fem.linear_solvers import (
-    DisplacementUnknowns,
-    FactoredTangent,
-    LinearSolverConfig,
-)
-from piginot.fem.tangent_assembly_3d import TangentPattern3D
+from piginot.fem.backend_3d import DirichletBC3D, TractionBC3D
 from piginot.geometry.mesh3d import CanonicalMesh3D
+from piginot.optimization.linear_part_3d import LinearPart
 from piginot.optimization.pocket_layout_3d import Wall, pockets_from
 from piginot.optimization.topology_opt_3d import _heaviside_project
 
@@ -87,64 +75,6 @@ class LightenPlan:
     steps: int
     #: Targets that were not reached before the time was over.
     not_reached: tuple[float, ...]
-
-
-class _Stiffness:
-    """The part with a stiffness of its own for every element."""
-
-    def __init__(
-        self,
-        mesh: CanonicalMesh3D,
-        *,
-        youngs_modulus_mpa: float,
-        poisson_ratio: float,
-        dirichlet_bcs: Sequence[DirichletBC3D],
-        load_cases: Sequence[Sequence[TractionBC3D]],
-    ) -> None:
-        geometry = TorchFemBackend3D()._element_geometry(mesh)
-        self.cells, grads, weights, self.volume = geometry
-        e, nu = youngs_modulus_mpa, poisson_ratio
-        lam, mu = e * nu / ((1 + nu) * (1 - 2 * nu)), e / (2 * (1 + nu))
-        # K_ab = sum_q w (lam g_a g_b' + mu g_b g_a' + mu (g_a . g_b) I)
-        pair = np.einsum("eq,eqai,eqbj->eabij", weights, grads, grads, optimize=True)
-        blocks = lam * pair + mu * np.swapaxes(pair, 3, 4)
-        blocks += mu * np.einsum("eabkk->eab", pair)[..., None, None] * np.eye(3)
-        self.blocks: FloatArray = blocks
-        self.pattern = TangentPattern3D.from_cells(self.cells, len(mesh.nodes))
-        self._flat = torch.from_numpy(blocks.reshape(len(blocks), -1))
-        self.free = free_dofs_of_fixed_supports(
-            mesh, dirichlet_bcs, caller="lightening a part"
-        )
-        self.loads = [
-            assemble_surface_tractions_3d(mesh, case).reshape(-1) for case in load_cases
-        ]
-        self.unknowns = DisplacementUnknowns(
-            np.asarray(mesh.nodes, dtype=np.float64), self.free
-        )
-
-    def solve(self, scale: FloatArray) -> tuple[float, FloatArray]:
-        """Compliance over all load cases, and the part of it in every element at scale 1."""
-        values = self._flat * torch.from_numpy(scale)[:, None]
-        summed = torch.zeros((len(self.pattern.columns), 9), dtype=torch.float64)
-        summed.index_add_(0, self.pattern.slots, values.reshape(-1, 9))
-        whole = self.pattern.matrix(summed.numpy().reshape(-1, 3, 3))
-        factored = FactoredTangent(
-            whole[self.free][:, self.free],
-            # A wall is one or two elements thick, which is quick to factor.
-            config=LinearSolverConfig(rtol=1e-6, direct_dof_threshold=60_000),
-            unknowns=self.unknowns,
-            positive=True,
-        )
-        total, each = 0.0, np.zeros(len(self.cells))
-        for load in self.loads:
-            u = np.zeros(len(load))
-            u[self.free] = factored.solve(load[self.free])
-            local = u.reshape(-1, 3)[self.cells]
-            total += float(load @ u)
-            each += np.einsum(
-                "eai,eabij,ebj->e", local, self.blocks, local, optimize=True
-            )
-        return total, each
 
 
 class _Design:
@@ -234,13 +164,15 @@ class _Design:
 
 def _spread(grid: FloatArray, kernel: FloatArray) -> FloatArray:
     # The transform rounds a zero to a little below it.
-    return np.maximum(fftconvolve(grid, kernel, mode="same"), 0.0)
+    spread = fftconvolve(grid, kernel, mode="same")
+    return np.asarray(np.maximum(spread, 0.0), dtype=np.float64)
 
 
 def _cone(reach: float) -> FloatArray:
     half = max(int(math.ceil(reach)), 1)
     at = np.arange(-half, half + 1)
-    return np.maximum(reach - np.hypot(at[:, None], at[None, :]), 0.0)
+    away = np.hypot(at[:, None], at[None, :])
+    return np.asarray(np.maximum(reach - away, 0.0), dtype=np.float64)
 
 
 def _points(mesh: CanonicalMesh3D) -> tuple[FloatArray, int]:
@@ -317,7 +249,7 @@ def lighten(
     ``load_cases``: the part is made stiff for all of them together, so a load that is
     turned a little does not meet a part that was made for one direction only.
     """
-    part = _Stiffness(
+    part = LinearPart(
         mesh,
         youngs_modulus_mpa=youngs_modulus_mpa,
         poisson_ratio=poisson_ratio,
@@ -327,7 +259,7 @@ def lighten(
     design = _Design(mesh, walls, part.volume, max(1.5 * min_wall_mm, 1.2 * element_mm))
     whole = float(np.sum(part.volume))
     available = float(np.sum(design.volume))
-    density = np.ones(design.starts[-1])
+    density: FloatArray = np.ones(design.starts[-1])
     targets = sorted(set(float(r) for r in reductions))
     found: list[LighterPart] = []
     steps, at_start, longest = 0, 0.0, 0.0
@@ -344,7 +276,7 @@ def lighten(
             solid, steep = _heaviside_project(design.of_free(grids), _SHARPNESS, _HALF)
             filled = design.fixed + design.under @ solid
             scale = _VOID + (1.0 - _VOID) * filled**_POWER
-            compliance, each = part.solve(scale)
+            compliance, each = part.compliance(scale)
             steps += 1
             at_start = at_start or compliance
             if gone >= target - 1e-9:

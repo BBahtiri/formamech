@@ -8,6 +8,7 @@ radius. :func:`faces_at_same_place` goes by that, for faces of any kind.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 import numpy as np
@@ -22,11 +23,12 @@ IntArray = NDArray[np.int64]
 #: Share of a new face that has to lie on the old one, and share of the old one that has to
 #: be there still. Pockets, holes and radii may take the rest.
 _MOSTLY = 0.5
-#: Two meshes of a round face with 16 elements around are this far apart, over the length of
-#: an element. Those of a flat face lie on each other.
-_APART_ROUND, _APART_FLAT = 0.06, 1.0e-3
-#: Cosine of the angle by which the new face may be turned.
-_SAME_WAY = 0.9
+#: Two meshes of a flat face lie on each other, up to this over the length of an element.
+_APART_FLAT = 1.0e-3
+#: Angle in degrees by which the new face may be turned.
+_TURNED = 25.0
+#: Points of a face that are looked at, about.
+_POINTS = 1_000
 
 
 class NotAtSamePlace(ValueError):
@@ -38,7 +40,7 @@ class NotAtSamePlace(ValueError):
 
 
 class _Facets:
-    """The flat triangles of some faces, with their middles, normals and areas."""
+    """The flat triangles of some faces, with their normals and points all over them."""
 
     def __init__(self, mesh: CanonicalMesh3D, tags: Sequence[str]) -> None:
         self.nodes = np.asarray(mesh.nodes, dtype=np.float64)
@@ -49,7 +51,13 @@ class _Facets:
         corner = self.nodes[self.triangles]
         across = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
         twice = np.linalg.norm(across, axis=1)
-        self.middle = corner.mean(axis=1)
+        #: Each triangle in equal pieces, so that a coarse mesh says as much as a fine one.
+        pieces = min(math.ceil(math.sqrt(_POINTS / max(len(corner), 1))), 12)
+        within = _middles(pieces)
+        self.points: FloatArray = np.einsum("pc,tcx->tpx", within, corner).reshape(
+            -1, 3
+        )
+        self.owner: IntArray = np.repeat(np.arange(len(corner)), len(within))
         self.normal = across / np.maximum(twice, 1.0e-300)[:, None]
         self.area = 0.5 * twice
         sides = np.linalg.norm(np.roll(corner, -1, axis=1) - corner, axis=2)
@@ -58,7 +66,25 @@ class _Facets:
             np.min(self.normal @ self.normal[0]) > 1.0 - 1e-6
         )
         self.flat = flat
-        self.apart = length * (_APART_FLAT if flat else _APART_ROUND)
+        #: How far two facets of a round face are turned against each other, and how far that
+        #: takes the face from a mesh of it with other facets: from the middle of one to the
+        #: edge of the other.
+        self.turned = 0.0 if flat else self._between_facets()
+        self.apart = length * max(_APART_FLAT, 0.6 * math.tan(self.turned / 4.0))
+
+    def _between_facets(self) -> float:
+        """The largest angle between two triangles that share an edge, at most 60 degrees."""
+        sides = np.sort(self.triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2))
+        owner = np.repeat(np.arange(len(self.triangles)), 3)
+        order = np.lexsort((sides[:, 1], sides[:, 0]))
+        sides, owner = sides[order], owner[order]
+        shared = np.flatnonzero(np.all(sides[1:] == sides[:-1], axis=1))
+        if len(shared) == 0:
+            return math.pi / 3.0
+        cosine = np.sum(
+            self.normal[owner[shared]] * self.normal[owner[shared + 1]], axis=1
+        )
+        return min(math.acos(float(np.clip(np.min(cosine), -1.0, 1.0))), math.pi / 3.0)
 
     def share_on(self, other: _Facets) -> float:
         """How much of this area lies on the other one, looking the same way."""
@@ -66,13 +92,24 @@ class _Facets:
             return 0.0
         if self.flat != other.flat:
             return 0.0
+        looks = self.normal[self.owner]
         found = FacetedSurface(other.triangles).distance(
-            other.nodes, self.middle, -self.normal
+            other.nodes, self.points, -looks
         )
-        turned = np.sum(self.normal[found.points] * other.normal[found.facets], axis=1)
+        turned = np.sum(looks[found.points] * other.normal[found.facets], axis=1)
         near = np.abs(found.distance_mm) <= max(self.apart, other.apart)
-        here = found.points[near & (turned >= _SAME_WAY)]
-        return float(np.sum(self.area[here]) / np.sum(self.area))
+        may = max(math.radians(_TURNED), self.turned, other.turned)
+        here = found.points[near & (turned >= math.cos(may))]
+        area = self.area[self.owner]
+        return float(np.sum(area[here]) / np.sum(area))
+
+
+def _middles(n: int) -> FloatArray:
+    """Where the middles of the n² equal pieces of a triangle lie, by its three corners."""
+    up = [(3 * i + 1, 3 * j + 1) for i in range(n) for j in range(n - i)]
+    down = [(3 * i + 2, 3 * j + 2) for i in range(n - 1) for j in range(n - 1 - i)]
+    two = np.array(up + down, dtype=np.float64) / (3.0 * n)
+    return np.column_stack([1.0 - two.sum(axis=1), two])
 
 
 def faces_at_same_place(

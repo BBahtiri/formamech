@@ -329,7 +329,46 @@ walls that are left. The stress is checked afterwards. For thin walls also run
 [Buckling and snap-through](buckling-and-snap-through.md), and for a load that repeats
 [How many load cycles does your part take?](load-cycles.md)
 
-## 5. What the verdict does not say
+## 5. Reshape your own part
+
+`design.reshape_part_3d` is for a part that does not reach its safety factor, or has far more of it than it needs. It
+**moves the flat faces of your CAD file**: outwards where the part is too weak, inwards where it is stronger than it has
+to be. On the Design page it is the card **Reshape a part**, and a part check that comes out too weak links to it.
+
+1. **Which faces can move.** Flat faces whose neighbours all stand at right angles to them. When such a face moves, its
+   neighbours get longer or shorter and nothing else changes, so every hole keeps its place and its diameter. Faces of
+   the brief stay, and so do those in `keep_faces`: name what another part touches. Round and sloped faces stay as well,
+   and so do flat faces that end in a round or a slope. The result lists each of them with the reason.
+2. **How far.** A wall gets at most 45 % thinner or 90 % thicker where it is thinnest. `max_move_mm` sets a smaller limit,
+   `keep_outside` keeps the outer dimensions, and `may_thin: false` lets faces go outwards only.
+3. **What each move does.** The search tries about 20 versions of the CAD file, each meshed and solved on a coarse mesh
+   under your load, the load turned up and the load turned. From them it learns by which power the stress goes down when
+   a wall gets thicker, and puts material where it brings the most for its volume. When the part has a part check, the
+   search starts from the safety factor of that check, so it only has to find what changes.
+4. **Which version is good enough.** There is one STEP file for each of `aims`, by default for 1.05, 1.2 and 1.4 times the
+   safety factor of the brief. They go through the check and the ranking of section 3 together with the part as it is.
+   The lightest one that passes is on top, and **Use this part** takes it over with your brief.
+
+The plate of section 4 again, now with 6000 N. Its part check comes out as a `NEAR_MISS`: it reaches 1.16 of the 1.5 that
+are asked for when the load is turned up. The whole call took 3 minutes on four processor cores.
+
+| Version | What moved | Mass | Safety factor | Verdict |
+| --- | --- | --- | --- | --- |
+| **24 % heavier** | 2.8 mm thicker, 3.6 mm narrower, 2.6 mm shorter | 184.5 g | 1.69, holds on finer meshes | `PASS` |
+| 42 % heavier | 4.5 mm thicker, 3.6 mm narrower, 3.4 mm shorter | 212.0 g | 1.97 on its own mesh | `PASS` |
+| 71 % heavier | 7.0 mm thicker, 3.6 mm narrower, 3.4 mm shorter | 254.4 g | 2.30 on its own mesh | `PASS` |
+| The part as it was | | 149.2 g | 1.25 on its own mesh | `FAIL` |
+
+With 2000 N the same call takes material away instead.
+
+When the faces have too little room for a safety factor, the notes say how far the part gets. A face of the brief stays
+where it is, but it gets larger or smaller with the walls around it. The search leaves out versions in which it would be
+less than half or more than twice as large.
+
+The search looks at the stress only. It does not know how the part is made or what stands next to it, so give the faces
+that matter to another part as `keep_faces`. For thin walls also run [Buckling and snap-through](buckling-and-snap-through.md).
+
+## 6. What the verdict does not say
 
 !!! warning "Numerical verification, not experimental validation"
     A PASS means: *the discrete FEM model of this part, under this brief, meets the margin.* The claim reads
@@ -352,7 +391,7 @@ walls that are left. The stress is checked afterwards. For thin walls also run
     - It is **not a regulatory certificate** and not a substitute for the sign-off your process requires. The
       Certify page's engineer sign-off is the place where a person takes that responsibility.
 
-## 6. Related
+## 7. Related
 
 - [Workbench](workbench.md): the pages these capabilities appear on.
 - [Advanced workflows](advanced-workflows.md): the parametric 3D families the variants come from (`cad.parametric_3d_sample` draws the same ones).

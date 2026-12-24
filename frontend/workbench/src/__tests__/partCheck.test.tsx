@@ -288,6 +288,22 @@ describe("PartCheckResult", () => {
     expect(screen.getByText("3 exact solves")).toBeInTheDocument();
   });
 
+  it("offers to change a part that is too weak, or far stronger than asked for", () => {
+    const at = (nominal: number, overload: number) =>
+      DOC().scenarios.map((x) => ({ ...x, safety_factor: x.name === "overload" ? overload : nominal }));
+    const { unmount } = wrap(<PartCheckResult doc={DOC({ workspace_dir: "study_3d" })} />);
+    expect(screen.getByLabelText("Change the part")).toHaveTextContent("It is 105% stronger than your brief asks for");
+    expect(screen.getByRole("link", { name: "Lighten a part" })).toHaveAttribute("href", "/p/design?goal=design.lighten_part_3d&part=study_3d");
+    unmount();
+    const weak = wrap(<PartCheckResult doc={DOC({ workspace_dir: "study_3d", verdict: "NEAR_MISS", scenarios: at(1.35, 1.14) })} />);
+    expect(screen.getByLabelText("Change the part")).toHaveTextContent("It carries 80% of what your brief asks for");
+    expect(screen.queryByRole("link", { name: "Lighten a part" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Reshape a part" })).toHaveAttribute("href", "/p/design?goal=design.reshape_part_3d&part=study_3d");
+    weak.unmount();
+    wrap(<PartCheckResult doc={DOC({ workspace_dir: "study_3d", scenarios: at(1.6, 1.5) })} />);
+    expect(screen.queryByLabelText("Change the part")).toBeNull();
+  });
+
   it("states the scope and never shows a validated status", () => {
     wrap(<PartCheckResult doc={DOC()} />);
     expect(screen.getByText(/Not an experimental validation/)).toBeInTheDocument();

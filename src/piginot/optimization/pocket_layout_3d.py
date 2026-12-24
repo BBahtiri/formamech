@@ -61,11 +61,12 @@ class Wall:
 
     @property
     def cell_volume_mm3(self) -> FloatArray:
-        return np.where(self.inside, self.high_mm - self.low_mm, 0.0) * self.pitch_mm**2
+        depth = np.where(self.inside, self.high_mm - self.low_mm, 0.0)
+        return np.asarray(depth * self.pitch_mm**2, dtype=np.float64)
 
 
 @dataclass(frozen=True, slots=True)
-class _Rays:
+class Rays:
     """Where the rays along one axis go in and out of the part."""
 
     axis: int
@@ -79,10 +80,14 @@ class _Rays:
     face_out: IntArray
 
 
-def _cast(mesh: CanonicalMesh3D, axis: int, pitch: float, face_of: IntArray) -> _Rays:
-    """Sends rays along an axis through the middles of a square grid."""
-    nodes = np.asarray(mesh.nodes, dtype=np.float64)
-    corner = nodes[np.asarray(mesh.surface_triangles, dtype=np.int64)[:, :3]]
+def cast_rays(
+    nodes: FloatArray, triangles: IntArray, axis: int, pitch: float, face_of: IntArray
+) -> Rays:
+    """Sends rays along an axis through the middles of a square grid.
+
+    The pieces of a ray inside the part come one after the other, along the axis.
+    """
+    corner = nodes[triangles[:, :3]]
     a, b = (axis + 1) % 3, (axis + 2) % 3
     # Off the round numbers that parts are drawn with, so no ray runs along an edge.
     start = np.min(nodes, axis=0) - pitch * np.array([0.5137, 0.4871, 0.5059])
@@ -119,7 +124,7 @@ def _cast(mesh: CanonicalMesh3D, axis: int, pitch: float, face_of: IntArray) -> 
     number = np.arange(len(cell)) - np.repeat(begin, crossings)
     paired = np.repeat(crossings % 2 == 0, crossings)
     into = np.flatnonzero(paired & (number % 2 == 0))
-    return _Rays(
+    return Rays(
         axis=axis,
         origin_mm=(float(start[a]), float(start[b])),
         pitch_mm=pitch,
@@ -132,7 +137,9 @@ def _cast(mesh: CanonicalMesh3D, axis: int, pitch: float, face_of: IntArray) -> 
     )
 
 
-def _faces(mesh: CanonicalMesh3D) -> tuple[list[str], IntArray, FloatArray, BoolArray]:
+def faces_of(
+    mesh: CanonicalMesh3D,
+) -> tuple[list[str], IntArray, FloatArray, BoolArray]:
     """Names, the face of every surface triangle, its normal, and which faces are flat."""
     names = sorted(mesh.semantic_face_tags)
     face_of = np.full(len(mesh.surface_triangles), -1, dtype=np.int64)
@@ -172,12 +179,14 @@ def walls_of(
     ``keep``: faces that no pocket may go through. A rim of ``min_wall_mm`` stays around
     every wall, so also around each hole in it and beside each step.
     """
-    names, face_of, normals, flat = _faces(mesh)
+    names, face_of, normals, flat = faces_of(mesh)
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    triangles = np.asarray(mesh.surface_triangles, dtype=np.int64)
     pitch = pitch_for(mesh, min_wall_mm)
     kept = np.array([n in keep for n in names], dtype=bool)
     out: list[Wall] = []
     for axis in axes:
-        rays = _cast(mesh, axis, pitch, face_of)
+        rays = cast_rays(nodes, triangles, axis, pitch, face_of)
         usable = flat & ~kept & (np.abs(normals[:, axis]) >= _STRAIGHT_ON)
         fits = usable[rays.face_in] & usable[rays.face_out]
         for rows in _pieces(rays, fits):
@@ -187,7 +196,7 @@ def walls_of(
     return tuple(sorted(out, key=lambda w: w.thickness_mm))
 
 
-def _pieces(rays: _Rays, fits: BoolArray) -> list[IntArray]:
+def _pieces(rays: Rays, fits: BoolArray) -> list[IntArray]:
     """Rays beside each other that go in by one face and out by another."""
     rows = np.flatnonzero(fits)
     if len(rows) == 0:
@@ -206,7 +215,7 @@ def _pieces(rays: _Rays, fits: BoolArray) -> list[IntArray]:
 
 
 def _wall(
-    rays: _Rays, rows: IntArray, names: Sequence[str], min_wall: float, radius: float
+    rays: Rays, rows: IntArray, names: Sequence[str], min_wall: float, radius: float
 ) -> Wall | None:
     at = np.unravel_index(rays.cell[rows], rays.shape)
     inside = np.zeros(rays.shape, dtype=bool)
@@ -337,7 +346,8 @@ def _trace(one: BoolArray) -> FloatArray:
     """The outer points of a piece in the order of a walk around it."""
     padded = np.pad(one, 1)
     around = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
-    start = tuple(int(i) for i in np.argwhere(padded)[0])
+    row, column = np.argwhere(padded)[0]
+    start = (int(row), int(column))
     at, came = start, 7
     ring = [start]
     first: tuple[tuple[int, int], int] | None = None
@@ -398,7 +408,10 @@ def _from_line(points: FloatArray, start: FloatArray, end: FloatArray) -> FloatA
 
 
 __all__ = (
+    "Rays",
     "Wall",
+    "cast_rays",
+    "faces_of",
     "pitch_for",
     "pockets_from",
     "walls_of",

@@ -7,7 +7,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from piginot.certify.same_place import NotAtSamePlace, faces_at_same_place
+from piginot.certify.same_place import (
+    NotAtSamePlace,
+    _middles,
+    faces_at_same_place,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D, make_brick_tet4_mesh
 
 
@@ -25,6 +29,28 @@ def test_each_side_of_a_longer_block_that_stayed_is_found() -> None:
     # Less than half of the long sides is left.
     with pytest.raises(NotAtSamePlace, match="y_min"):
         faces_at_same_place(_block(30.0), ["y_min"], _block(12.0))
+
+
+@pytest.mark.parametrize("n", [1, 2, 5])
+def test_the_pieces_of_a_triangle_are_equal(n: int) -> None:
+    at = _middles(n)
+    assert len(at) == n * n == len({tuple(np.round(p, 9)) for p in at})
+    np.testing.assert_allclose(at.sum(axis=1), 1.0)
+    np.testing.assert_allclose(at.mean(axis=0), 1.0 / 3.0)
+    assert np.min(at) > 0.0
+
+
+@pytest.mark.parametrize(("left", "there"), [(0.53, True), (0.47, False)])
+def test_what_is_left_of_a_face_is_told_on_a_coarse_mesh(
+    left: float, there: bool
+) -> None:
+    before = make_brick_tet4_mesh(20.0, 12.0, 10.0, nx=2, ny=1, nz=1)
+    after = make_brick_tet4_mesh(20.0, 12.0 * left, 13.0, nx=2, ny=1, nz=2)
+    if there:
+        assert faces_at_same_place(before, ["x_min"], after) == {"x_min": ("x_min",)}
+    else:
+        with pytest.raises(NotAtSamePlace):
+            faces_at_same_place(before, ["x_min"], after)
 
 
 def test_a_face_that_is_not_on_the_part_is_named() -> None:

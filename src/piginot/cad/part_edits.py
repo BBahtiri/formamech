@@ -28,6 +28,10 @@ STANDARD_RADII_MM: Final = (
 )
 
 
+#: Thickness of the slice that joins the faces of a cut part, over the depth of the cut.
+_SLICE: Final = 0.02
+
+
 class CadEditError(ValueError):
     """A change that the CAD kernel cannot make to this part."""
 
@@ -230,6 +234,186 @@ def cut_pockets(
         return before, _write(gmsh, left, out, below=before)
 
 
+@dataclass(frozen=True, slots=True)
+class FaceMove:
+    """A flat face of the part that goes outwards by a distance, or inwards when negative."""
+
+    face: str
+    by_mm: float
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.by_mm) or self.by_mm == 0.0:
+            raise ValueError("a face moves by a finite distance that is not zero")
+
+
+@dataclass(frozen=True, slots=True)
+class _Flat:
+    """Where a flat face lies: its outward normal, its distance from the origin, points on it."""
+
+    normal: FloatArray
+    offset: float
+    points: FloatArray
+
+
+def movable_faces(step: Path) -> dict[str, FloatArray]:
+    """The flat faces that can move, with their outward normals.
+
+    All faces around such a face stand at right angles to it, so they get longer or shorter
+    when it moves and nothing else changes. A face that ends in a round or a slope does not
+    have that, and is left out.
+    """
+    with _solid(step) as (gmsh, solid, faces):
+        return {
+            name: flat.normal
+            for name, tag in faces.items()
+            if (flat := _flat(gmsh, solid, tag)) is not None
+            and all(
+                _stands_on(gmsh, edge, tag, flat.normal)
+                for edge in _edges_of(gmsh, tag)
+            )
+        }
+
+
+def move_faces(step: Path, out: Path, moves: Sequence[FaceMove]) -> tuple[float, float]:
+    """Moves flat faces of the part along their normals, and what is around them with it.
+
+    Returns the volume before and after, in mm³. The part keeps all of its faces: a move
+    that lets one vanish, or opens a new one, is refused.
+    """
+    if not moves:
+        raise ValueError("name at least one face")
+    with _solid(step) as (gmsh, solid, faces):
+        occ = gmsh.model.occ
+        before = float(occ.getMass(3, solid))
+        flats: list[_Flat] = []
+        for move in moves:
+            if move.face not in faces:
+                raise CadEditError(f"the part has no face {move.face}")
+            flat = _flat(gmsh, solid, faces[move.face])
+            if flat is None:
+                raise CadEditError(f"{move.face} is not flat, so it cannot be moved")
+            flats.append(flat)
+        # Material comes first, so that no thin place is cut through on the way.
+        for move, flat in sorted(
+            zip(moves, flats, strict=True), key=lambda pair: -pair[0].by_mm
+        ):
+            face = _face_there(gmsh, solid, flat)
+            if face is None:
+                raise CadEditError(f"{move.face} is gone when the other faces move")
+            try:
+                solid = _moved(gmsh, solid, face, move.by_mm * flat.normal, move)
+            except CadEditError:
+                raise
+            except Exception as exc:  # the CAD kernel says no more than that it failed
+                raise CadEditError(
+                    f"{move.face} cannot be moved by {move.by_mm:g} mm"
+                ) from exc
+        _drop_the_rest(gmsh, solid)
+        return before, _write(gmsh, [(3, solid)], out)
+
+
+def _drop_the_rest(gmsh: Any, solid: int) -> None:
+    """Takes everything out of the model that does not belong to one solid."""
+    occ = gmsh.model.occ
+    occ.remove([e for e in occ.getEntities(3) if e[1] != solid], recursive=True)
+    occ.synchronize()
+    own = {abs(tag) for _, tag in gmsh.model.getBoundary([(3, solid)], oriented=False)}
+    occ.remove([e for e in occ.getEntities(2) if e[1] not in own], recursive=True)
+
+
+def _moved(gmsh: Any, solid: int, face: int, way: FloatArray, move: FaceMove) -> int:
+    """The solid with one face moved, with as many faces as before."""
+    occ = gmsh.model.occ
+    wanted = len(gmsh.model.getBoundary([(3, solid)], oriented=False))
+    there = [float(c) for c in way]
+    back = [-c for c in there]
+    found = 0
+    # A round side that gets longer stays one face for the kernel only when both pieces of it
+    # were drawn in directions that fit. Which one does is not to be seen, so both are tried.
+    for reverse in (True, False):
+        start = occ.copy([(2, face)])
+        if reverse:
+            occ.translate(start, *there)
+        made = occ.extrude(start, *(back if reverse else there))
+        tool = [e for e in made if e[0] == 3]
+        if move.by_mm < 0.0:
+            left = occ.cut([(3, solid)], tool, removeObject=False)[0]
+            # Only joining makes one face of two that lie in one plane, so the cut part is
+            # joined with a thin slice of itself.
+            lid = occ.copy([(2, face)])
+            occ.translate(lid, *there)
+            slab = occ.extrude(lid, *(_SLICE * c for c in there))
+            whole = occ.fuse(left, [e for e in slab if e[0] == 3])[0]
+        else:
+            whole = occ.fuse([(3, solid)], tool, removeObject=False)[0]
+        occ.synchronize()
+        pieces = [tag for dim, tag in whole if dim == 3]
+        if len(pieces) != 1:
+            raise CadEditError(f"moving {move.face} by {move.by_mm:g} mm cuts the part")
+        found = len(gmsh.model.getBoundary(whole, oriented=False))
+        if found == wanted:
+            return int(pieces[0])
+    raise CadEditError(
+        f"moving {move.face} by {move.by_mm:g} mm gives the part {found} faces instead of "
+        f"{wanted}. Move it less far"
+    )
+
+
+def _flat(gmsh: Any, solid: int, face: int) -> _Flat | None:
+    if gmsh.model.getType(2, face) != "Plane":
+        return None
+    low, high = gmsh.model.getParametrizationBounds(2, face)
+    u, v = (np.linspace(float(low[i]), float(high[i]), 18)[1:-1] for i in (0, 1))
+    grid = np.stack(np.meshgrid(u, v, indexing="ij"), axis=-1).reshape(-1, 2)
+    inside = [
+        bool(gmsh.model.isInside(2, face, uv.tolist(), parametric=True)) for uv in grid
+    ]
+    if not any(inside):
+        return None
+    on = grid[np.array(inside)]
+    points = np.asarray(gmsh.model.getValue(2, face, on.reshape(-1).tolist()))
+    points = points.reshape(-1, 3)
+    normal = np.asarray(gmsh.model.getNormal(face, on[0].tolist()), dtype=np.float64)
+    behind = points[0] - 1e-3 * float(np.ptp(points)) * normal
+    if not gmsh.model.isInside(3, solid, behind.tolist()):
+        normal = -normal
+    normal = np.where(np.abs(normal) < 1e-12, 0.0, normal)
+    return _Flat(normal, float(normal @ points[0]), points)
+
+
+def _face_there(gmsh: Any, solid: int, flat: _Flat) -> int | None:
+    """The face of a changed solid that lies where a flat one was."""
+    here: dict[int, int] = {}
+    for dim, tag in gmsh.model.getBoundary([(3, solid)], oriented=False):
+        if dim == 2 and gmsh.model.getType(2, abs(tag)) == "Plane":
+            there = _flat(gmsh, solid, abs(tag))
+            if (
+                there is not None
+                and float(there.normal @ flat.normal) > 1.0 - 1e-9
+                and abs(there.offset - flat.offset) <= 1e-6 * (1.0 + abs(flat.offset))
+            ):
+                here[abs(tag)] = int(
+                    gmsh.model.isInside(2, abs(tag), flat.points.reshape(-1).tolist())
+                )
+    most = max(here, key=lambda tag: here[tag], default=None)
+    return most if most is not None and here[most] > 0.5 * len(flat.points) else None
+
+
+def _stands_on(gmsh: Any, edge: int, face: int, normal: FloatArray) -> bool:
+    """Whether the other face at an edge is at right angles to this one, all along it."""
+    low, high = gmsh.model.getParametrizationBounds(1, edge)
+    at = np.linspace(float(low[0]), float(high[0]), 7)[1:-1]
+    line = np.asarray(gmsh.model.getValue(1, edge, at.tolist()))
+    for other in gmsh.model.getAdjacencies(1, edge)[0]:
+        if int(other) == face:
+            continue
+        uv = gmsh.model.getParametrization(2, int(other), line.tolist())
+        across = np.asarray(gmsh.model.getNormal(int(other), uv)).reshape(-1, 3)
+        if float(np.max(np.abs(across @ normal))) > 1e-6:
+            return False
+    return True
+
+
 def _tool(occ: Any, pocket: Pocket) -> tuple[int, int]:
     """The solid that a pocket takes away, a little longer than the wall is thick."""
     beyond = 0.02 * (pocket.high_mm - pocket.low_mm)
@@ -277,8 +461,11 @@ __all__ = (
     "STANDARD_RADII_MM",
     "CadEditError",
     "CornerRadius",
+    "FaceMove",
     "Pocket",
     "cut_pockets",
+    "movable_faces",
+    "move_faces",
     "round_corners",
     "standard_radius_mm",
     "turns_of",

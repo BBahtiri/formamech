@@ -221,7 +221,8 @@ def test_fem_window_met_and_violated() -> None:
     assert _row(ev, "disp")["status"] == "MET"
     mass = _row(ev, "mass")
     assert mass["status"] == "VIOLATED"
-    assert "optimize.ffd_shape_3d" in mass["next_capabilities"]
+    assert mass["next_capabilities"][0] == "design.lighten_part_3d"
+    assert "design.lighten_part_3d takes material out" in mass["next_step"]
     assert ev["status"] == "VIOLATED"
 
 

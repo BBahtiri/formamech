@@ -11,6 +11,13 @@ All notable changes to this project are recorded here. The format follows
 - **Pockets where your loads need the least material.** `design.lighten_part_3d` cuts them into your STEP file with straight sides and the corner radius of your cutter, for each reduction you ask for, and checks every version against your design brief. The lightest one that passes is on top, and one click takes it over with your supports and loads ([Make your own part lighter](docs/design-brief-and-part-check.md#4-make-your-own-part-lighter)).
 - **Workbench.** *Lighten a part* on Design works on the part of your project and draws the pockets of every version. Before, it made a block of its own; `optimize.topology_simp_3d` still does.
 
+### Added (your own part, reshaped)
+
+- **A part that is too weak gets strong enough, with little material.** `design.reshape_part_3d` moves the flat faces of your STEP file, outwards where the part is too weak and inwards where it is stronger than it has to be. Held and loaded faces, holes and rounds keep their place. Each version is checked against your design brief like any other candidate ([Reshape your own part](docs/design-brief-and-part-check.md#5-reshape-your-own-part)). A plate that reached 1.16 of the 1.5 it was asked for passes with 24 % more mass.
+- **Workbench.** *Reshape a part* on Design works on the part of your project. You tick the faces that have to stay, in a list or in the picture, and see how far each face moved in every version. Before, it reshaped a sample block; `optimize.ffd_shape_3d` still does.
+- **From a result to the change.** A part check that comes out too weak, or far stronger than asked for, links to the step on Design that changes the part. So does a requirement that the part cannot meet, which used to name the sample block.
+- **Faces of the brief are found on coarse meshes as well.** How much of a face is left was judged by the middles of its triangles, which is too rough where it has only a few.
+
 ### Changed (candidate ranking)
 
 - **A ranking takes about a third of the time.** Only the parts that lead get the certificate of their energy, together with the peak stress on finer meshes. The safety factors are the same as before.

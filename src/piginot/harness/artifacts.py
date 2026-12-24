@@ -804,6 +804,7 @@ _SAVED_ROBOT = ArtifactOutput(K.ROBOT, path_arg="robot")
 _LOADS = ArtifactNeed(K.LOADS_AND_SUPPORTS, side_input=True)
 _ANY_BRIEF = ArtifactNeed(K.DESIGN_BRIEF, side_input=True)
 _ANY_PART = ArtifactNeed(K.PART_MESH, side_input=True)
+_ANY_CHECK = ArtifactNeed(K.PART_CHECK, side_input=True)
 _ANY_CONTRACT = ArtifactNeed(K.REQUIREMENT_CONTRACT, side_input=True)
 _TAUGHT_SOLVER = ArtifactNeed(
     K.TAUGHT_SOLVER,
@@ -1204,6 +1205,10 @@ BUILTIN_ARTIFACT_IO: Final[
     ),
     "design.lighten_part_3d": (
         needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _TAUGHT_SOLVER),
+        produces(K.CANDIDATE_RANKING),
+    ),
+    "design.reshape_part_3d": (
+        needs(K.PART_MESH, K.DESIGN_BRIEF, _ANY_CHECK, _LOADS, _TAUGHT_SOLVER),
         produces(K.CANDIDATE_RANKING),
     ),
     "design.round_corners_3d": (

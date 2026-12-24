@@ -1,10 +1,12 @@
 import { type ReactNode, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { CapabilityRunner } from "../components/CapabilityRunner";
 import { CandidatesSection } from "../components/CandidatesSection";
 import { DesignResult } from "../components/DesignResult";
 import { DesignViewer } from "../components/DesignViewer";
 import { JobCard } from "../components/JobCard";
 import { LightenPart } from "../components/LightenPart";
+import { ReshapePart } from "../components/ReshapePart";
 import { Card, CostChip, EmptyState, EpistemicBanner, Spinner } from "../kit";
 import { useCapability, useFiles } from "../lib/queries";
 import type { CostClass } from "../api/types";
@@ -28,12 +30,11 @@ const METHODS: {
     own: LightenPart,
   },
   {
-    cap: "optimize.ffd_shape_3d",
+    cap: "design.reshape_part_3d",
     title: "Reshape a part",
-    detail: "Moves a control cage around the part to save volume while keeping deflection under a limit and every element valid.",
+    detail: "Moves the flat faces of your CAD file, outwards where the part is too weak and inwards where it is stronger than it has to be, and checks every version.",
     cost: "SOLVER_ORACLE",
-    initial: { output_dir: "design/shape", nx: 4, ny: 2, nz: 2, iterations: 8 },
-    button: "Optimise shape",
+    own: ReshapePart,
   },
   {
     cap: "cad.synthesize_brep_3d",
@@ -89,7 +90,17 @@ function PastDesigns() {
 
 /** Design hub: pick a goal, set the numbers, run, inspect the shape and the verdict. */
 export function DesignPage() {
-  const [chosen, setChosen] = useState<string>("");
+  const [params, setParams] = useSearchParams();
+  const chosen = params.get("goal") ?? "";
+  // Only the goal changes, so the part that a link named stays chosen.
+  const setChosen = (goal: string) =>
+    setParams(
+      (old) => {
+        old.set("goal", goal);
+        return old;
+      },
+      { replace: true },
+    );
   const method = METHODS.find((m) => m.cap === chosen);
   return (
     <PageView

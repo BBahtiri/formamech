@@ -7,6 +7,9 @@ the part, so the check can run again at once. The old file stays beside it.
 ``design.lighten_part_3d`` cuts pockets into the flat walls of the part where the material
 carries the least. It makes several versions, each lighter than the one before, checks them
 all against the brief and ranks them like any other candidates.
+
+``design.reshape_part_3d`` moves the flat faces of the part, outwards where it is too weak and
+inwards where it is stronger than it has to be, and checks and ranks its versions as well.
 """
 
 from __future__ import annotations
@@ -27,8 +30,10 @@ from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
+    from piginot.certify.part_check import PartRequirement
     from piginot.geometry.mesh3d import CanonicalMesh3D
     from piginot.optimization.pocket_layout_3d import Wall
+    from piginot.ui.workbench_3d.brief_3d import DesignBrief3D
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
 
@@ -159,14 +164,14 @@ _AXES = ("x", "y", "z")
 _REDUCTIONS_PCT = (10.0, 20.0, 30.0, 40.0)
 
 
-def _search_mesh(step: Path) -> tuple[CanonicalMesh3D, float]:
+def _search_mesh(step: Path, nodes: int) -> tuple[CanonicalMesh3D, float]:
     """The part with about as many nodes as the search has time for, and their distance."""
     from piginot.cad.importing_3d import import_cad_3d
 
     size = 6.0
     imported = import_cad_3d(step, mesh_size_mm=size)
     for _ in range(3):
-        off = len(imported.mesh.nodes) / _SEARCH_NODES
+        off = len(imported.mesh.nodes) / nodes
         if 0.5 <= off <= 1.6:
             break
         # Between a sheet (squared) and a block (cubed), and no finer than is any use.
@@ -197,19 +202,12 @@ def _wall_outline(mesh: CanonicalMesh3D, wall: Wall) -> list[list[list[float]]]:
     return sorted(lines, key=len, reverse=True)
 
 
-def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-    from piginot.cad.part_edits import cut_pockets, standard_radius_mm
-    from piginot.certify.candidate_ranking import setup_from_roles
-    from piginot.certify.part_check import (
-        face_areas_mm2,
-        rotate_tractions,
-        shift_axis_for,
-    )
-    from piginot.optimization.lighten_3d import NothingToRemove, lighten
-    from piginot.optimization.pocket_layout_3d import walls_of
+def _part_and_brief(
+    ctx: HarnessContext, args: Mapping[str, Any]
+) -> tuple[Workbench3DWorkspace, Mapping[str, Any], Path, DesignBrief3D]:
+    """The part of the workspace: its preview, its CAD file and what it has to carry."""
     from piginot.ui.workbench_3d.brief_3d import load_design_brief
 
-    started = time.monotonic()
     ws = _workspace(ctx, args)
     preview, step = ws.load_preview(), ws.step_file()
     if preview is None:
@@ -226,17 +224,47 @@ def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
             "no design brief for the imported part; call cad.set_design_brief_3d "
             "to state the clamped faces, the loads and the material"
         )
-    brief, _ = loaded
+    ctx.record_input(step, ArtifactKind.CAD_FILE)
+    return ws, preview, step, loaded[0]
+
+
+def _faces_that_stay(
+    args: Mapping[str, Any], preview: Mapping[str, Any], brief: DesignBrief3D
+) -> frozenset[str]:
     tags = {str(g["face_tag"]) for g in preview["face_groups"]}
     keep = {str(t) for t in args.get("keep_faces") or ()}
     if not keep <= tags:
         raise ValueError(f"the part has no face {sorted(keep - tags)[0]}")
-    keep |= {f.face_tag for f in brief.faces}
+    return frozenset(keep | {f.face_tag for f in brief.faces})
+
+
+def _output_dir(
+    ctx: HarnessContext, args: Mapping[str, Any], ws: Workbench3DWorkspace
+) -> Path:
+    raw = args.get("output_dir")
+    if isinstance(raw, str) and raw.strip():
+        return ctx.resolve_path(raw)
+    return ws.root / "candidates_3d"
+
+
+def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+    from piginot.cad.part_edits import cut_pockets, standard_radius_mm
+    from piginot.certify.candidate_ranking import setup_from_roles
+    from piginot.certify.part_check import (
+        face_areas_mm2,
+        rotate_tractions,
+        shift_axis_for,
+    )
+    from piginot.optimization.lighten_3d import NothingToRemove, lighten
+    from piginot.optimization.pocket_layout_3d import walls_of
+
+    started = time.monotonic()
+    ws, preview, step, brief = _part_and_brief(ctx, args)
+    keep = _faces_that_stay(args, preview, brief)
     axes = [_AXES.index(str(a)) for a in args.get("directions") or _AXES]
     asked = sorted({float(p) for p in args.get("reductions_pct") or _REDUCTIONS_PCT})
 
-    ctx.record_input(step, ArtifactKind.CAD_FILE)
-    mesh, element = _search_mesh(step)
+    mesh, element = _search_mesh(step, _SEARCH_NODES)
     ctx.check_dofs(3 * len(mesh.nodes))
     size = sorted(
         max(float(n[i]) for n in mesh.nodes) - min(float(n[i]) for n in mesh.nodes)
@@ -286,12 +314,7 @@ def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         deadline=started + _SEARCH_SHARE * ctx.harness.seconds_per_call,
     )
 
-    out_raw = args.get("output_dir")
-    out_dir = (
-        ctx.resolve_path(str(out_raw))
-        if isinstance(out_raw, str) and out_raw.strip()
-        else ws.root / "candidates_3d"
-    )
+    out_dir = _output_dir(ctx, args, ws)
     made: list[MadeVersion] = []
     versions: list[dict[str, Any]] = []
     notes = [
@@ -312,6 +335,11 @@ def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         path = out_dir / "steps" / "lighter" / f"{step.stem}-{cid}.step"
         before, after = cut_pockets(step, path, part.pockets)
         removed = 100.0 * (1.0 - after / before)
+        if abs(removed - share) > 0.25 * share:
+            notes.append(
+                f"{removed:.0f}% less is the nearest to {share:g}% that pockets worth "
+                "making come"
+            )
         made.append(
             MadeVersion(
                 candidate_id=cid,
@@ -378,6 +406,178 @@ def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     )
 
 
+#: Nodes of the meshes on which the versions of a reshaped part are tried.
+_TRIAL_NODES = 5_000
+#: Just over what is asked for, as the check of a finished part never agrees to the last percent.
+_AIMS = (1.05, 1.2, 1.4)
+
+
+def _share_used(
+    ctx: HarnessContext, ws: Workbench3DWorkspace, mesh_id: str, wanted: PartRequirement
+) -> float | None:
+    """How much of what it may bear the part bears, from its last check if there is one."""
+    path = ws.root / "certification_3d" / "part_check.json"
+    if not path.is_file():
+        return None
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if (report.get("part") or {}).get("mesh_id") != mesh_id:
+        return None
+    ctx.record_input(path, ArtifactKind.PART_CHECK)
+    used = [
+        (1.0 if s["name"] == "nominal" else wanted.held_out_margin)
+        * wanted.safety_factor_target
+        / float(s["safety_factor"])
+        for s in report.get("scenarios") or ()
+        if s.get("safety_factor")
+    ]
+    return max(used, default=None)
+
+
+def _reshape(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+    from piginot.cad.importing_3d import import_cad_3d
+    from piginot.cad.part_edits import move_faces
+    from piginot.certify.candidate_ranking import setup_from_roles
+    from piginot.certify.part_check import (
+        PartRequirement,
+        face_areas_mm2,
+        rotate_tractions,
+        shift_axis_for,
+    )
+    from piginot.optimization.reshape_3d import LoadedPart, reshape, rooms_of
+    from piginot.ui.workbench_3d.brief_3d import brief_at_same_place
+
+    started = time.monotonic()
+    ws, preview, step, brief = _part_and_brief(ctx, args)
+    keep = _faces_that_stay(args, preview, brief)
+    aims = sorted({float(a) for a in args.get("aims") or _AIMS})
+    first, element = _search_mesh(step, _TRIAL_NODES)
+    ctx.check_dofs(3 * len(first.nodes))
+    own_limit = args.get("max_move_mm")
+    rooms, left_out = rooms_of(
+        step,
+        first,
+        keep=keep,
+        keep_outside=bool(args.get("keep_outside", False)),
+        may_thin=bool(args.get("may_thin", True)),
+        max_move_mm=None if own_limit is None else float(own_limit),
+    )
+    wanted = PartRequirement(
+        allowable_von_mises_mpa=brief.material.allowable_von_mises_mpa,
+        safety_factor_target=brief.safety_factor_target,
+        overload_factor=float(args.get("overload_factor", 1.10)),
+        direction_shift_deg=float(args.get("direction_shift_deg", 10.0)),
+    )
+    shift = wanted.direction_shift_deg
+    margin = wanted.held_out_margin if args.get("held_out", True) else 0.0
+
+    def loaded(path: Path) -> LoadedPart:
+        mesh = first if path == step else import_cad_3d(path, mesh_size_mm=element).mesh
+        there = brief_at_same_place(brief, first, mesh)[0]
+        setup = setup_from_roles(mesh, [f.document() for f in there.faces])
+        loads = setup.traction_bcs
+        cases = [(max(1.0, wanted.overload_factor * margin), loads)]
+        if margin > 0.0 and shift > 0.0:
+            axis = shift_axis_for(loads, face_areas_mm2(mesh))
+            cases.append((margin, rotate_tractions(loads, axis, shift)))
+        return LoadedPart(mesh, setup.dirichlet_bcs, cases)
+
+    ctx.consume_fem_solves(1)
+    target = float(wanted.safety_factor_target)
+    plan = reshape(
+        step,
+        rooms,
+        load=loaded,
+        youngs_modulus_mpa=brief.material.youngs_modulus_mpa,
+        poisson_ratio=brief.material.poisson_ratio,
+        may_bear_mpa=float(wanted.allowable_von_mises_mpa) / target,
+        used_now=_share_used(ctx, ws, str(preview["geometry_id"]), wanted),
+        aims=aims,
+        deadline=started + _SEARCH_SHARE * ctx.harness.seconds_per_call,
+    )
+
+    out_dir = _output_dir(ctx, args, ws)
+    made: list[MadeVersion] = []
+    versions: list[dict[str, Any]] = []
+    notes: list[str] = []
+    if len(plan.parts) < len(aims) or plan.parts[-1].used * aims[-1] > 1.05:
+        most = 1.0 / min(p.used for p in plan.parts)
+        notes.append(
+            f"With these faces the part gets to about {most * target:.2g} as its safety "
+            f"factor. Let more faces move, or move them further"
+        )
+    if plan.refused:
+        notes.append(
+            f"{plan.refused} of the {plan.refused + plan.solves} versions that the search "
+            "tried lost a face, or left a held or loaded one less than half or more than "
+            "twice as large, so the search went less far"
+        )
+    for part in plan.parts:
+        if not part.moves or any(list(part.moves) == v["_moves"] for v in versions):
+            continue
+        cid = f"reshaped-{len(made) + 1}"
+        path = out_dir / "steps" / "reshaped" / f"{step.stem}-{cid}.step"
+        before, after = move_faces(step, path, part.moves)
+        change = 100.0 * (after / before - 1.0)
+        size = f"{abs(change):.0f}% {'heavier' if change > 0.0 else 'lighter'}"
+        made.append(
+            MadeVersion(
+                candidate_id=cid,
+                label="as heavy as before" if abs(change) < 0.5 else size,
+                step=path,
+                parameters={"moved_faces": float(len(part.moves))},
+            )
+        )
+        versions.append(
+            {
+                "_moves": list(part.moves),
+                "candidate_id": cid,
+                "aim": part.aim,
+                "expected_safety_factor": target / part.used,
+                "volume_change_pct": change,
+                "moves": [{"face": m.face, "by_mm": m.by_mm} for m in part.moves],
+            }
+        )
+    if not made:
+        raise ValueError(
+            "the part is already the lightest one that these faces can make for its loads"
+        )
+    return rank_versions(
+        ctx,
+        {
+            "mesh_size_mm": float(preview.get("mesh_size_mm") or 6.0),
+            "load_steps": 1,
+            **{k: args[k] for k in _FOR_THE_RANKING if k in args},
+        },
+        started=started,
+        made=made,
+        more={
+            "reshape": {
+                "workspace_dir": ctx.relative_path(ws.root),
+                "geometry_id": str(preview["geometry_id"]),
+                "safety_factor_target": target,
+                "safety_factor_found_now": target / plan.used_now,
+                "search_solves": plan.solves,
+                "notes": notes,
+                "faces": [
+                    {
+                        "face": f.face,
+                        "normal": [round(float(c), 6) for c in f.normal],
+                        "behind_mm": round(f.behind_mm, 3),
+                        "inwards_mm": round(f.inwards_mm, 3),
+                        "outwards_mm": round(f.outwards_mm, 3),
+                    }
+                    for f in rooms
+                ],
+                "left_out": left_out,
+                "versions": [
+                    {k: v for k, v in version.items() if k != "_moves"}
+                    for version in versions
+                ],
+            }
+        },
+    )
+
+
 #: What a call says about the checks and the ranking.
 _FOR_THE_RANKING = (
     "workspace_dir",
@@ -391,6 +591,42 @@ _FOR_THE_RANKING = (
     "corner_radius_mm",
     "trained_start",
 )
+
+
+#: The part of the input that is about the checks and the ranking.
+_CHECKS: Mapping[str, Any] = {
+    "mesh_size_mm": {
+        "type": "number",
+        "minimum": 0.1,
+        "maximum": 100.0,
+        "description": "For the checks. Without it, that of the part.",
+    },
+    "held_out": {"type": "boolean", "default": True},
+    "rank_by": {
+        "type": "string",
+        "enum": ["lightest", "safety_factor", "sf_per_volume"],
+        "default": "lightest",
+    },
+    "overload_factor": {
+        "type": "number",
+        "minimum": 1.0,
+        "maximum": 3.0,
+        "default": 1.10,
+    },
+    "direction_shift_deg": {
+        "type": "number",
+        "minimum": 0.0,
+        "maximum": 45.0,
+        "default": 10.0,
+    },
+    "peak_check": PEAK_CHECK,
+    "corner_radius_mm": CORNER_RADIUS,
+    "trained_start": TRAINED_START,
+    "output_dir": {
+        "type": "string",
+        "description": "Defaults to candidates_3d inside the 3D workspace.",
+    },
+}
 
 
 def _register(reg: CapabilityRegistry) -> None:
@@ -520,37 +756,7 @@ def _register(reg: CapabilityRegistry) -> None:
                         "maxItems": 3,
                         "description": "Along which axes pockets may go. Without it, all.",
                     },
-                    "mesh_size_mm": {
-                        "type": "number",
-                        "minimum": 0.1,
-                        "maximum": 100.0,
-                        "description": "For the checks. Without it, that of the part.",
-                    },
-                    "held_out": {"type": "boolean", "default": True},
-                    "rank_by": {
-                        "type": "string",
-                        "enum": ["lightest", "safety_factor", "sf_per_volume"],
-                        "default": "lightest",
-                    },
-                    "overload_factor": {
-                        "type": "number",
-                        "minimum": 1.0,
-                        "maximum": 3.0,
-                        "default": 1.10,
-                    },
-                    "direction_shift_deg": {
-                        "type": "number",
-                        "minimum": 0.0,
-                        "maximum": 45.0,
-                        "default": 10.0,
-                    },
-                    "peak_check": PEAK_CHECK,
-                    "corner_radius_mm": CORNER_RADIUS,
-                    "trained_start": TRAINED_START,
-                    "output_dir": {
-                        "type": "string",
-                        "description": "Defaults to candidates_3d inside the 3D workspace.",
-                    },
+                    **_CHECKS,
                 },
                 "additionalProperties": False,
             },
@@ -567,6 +773,84 @@ def _register(reg: CapabilityRegistry) -> None:
             ),
         ),
         _lighten,
+    )
+    reg.register(
+        CapabilitySpec(
+            name="design.reshape_part_3d",
+            domain=CapabilityDomain.OPTIMIZE,
+            summary="Move the flat faces of your part until it carries its loads with little material, and check every version.",
+            description=(
+                "For a part that does not reach its safety factor, or has far more of it "
+                "than it needs. Moves flat faces of the CAD file outwards where the part is "
+                "too weak and inwards where it is stronger than it has to be; the faces "
+                "around them follow. Clamped, supported and loaded faces stay, as do round "
+                "and sloped ones and flat ones that end in a round or a slope. The search "
+                "tries some 20 versions on a coarse mesh, starting from the last part check "
+                "when there is one, and writes one STEP file for each aim. These and the "
+                "part itself are then checked and ranked like in "
+                "design.rank_candidates_3d, the lightest one that passes first. Take one "
+                "over with design.adopt_candidate_3d."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "workspace_dir": {"type": "string"},
+                    "aims": {
+                        "type": "array",
+                        "items": {"type": "number", "minimum": 0.5, "maximum": 5.0},
+                        "minItems": 1,
+                        "maxItems": 6,
+                        "default": list(_AIMS),
+                        "description": (
+                            "Safety factors that the versions aim at, over the one of the "
+                            "brief: 1.05 for just enough."
+                        ),
+                    },
+                    "keep_faces": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 200,
+                        "description": "More faces that stay where they are.",
+                    },
+                    "may_thin": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "Whether faces may also go inwards, where the part is "
+                            "stronger than it has to be."
+                        ),
+                    },
+                    "keep_outside": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Whether the part has to stay within its outer dimensions.",
+                    },
+                    "max_move_mm": {
+                        "type": "number",
+                        "minimum": 0.1,
+                        "maximum": 1000.0,
+                        "description": (
+                            "Furthest that a face may go. A wall gets at most 45% thinner "
+                            "or 90% thicker in any case."
+                        ),
+                    },
+                    **_CHECKS,
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=13,
+            tags=(
+                *("design", "3d", "stronger", "thicker", "thinner", "mass", "weight"),
+                *("shape-optimization", "faces", "step", "brief"),
+            ),
+            epistemic_scope=(
+                "The search says how far to move the faces, on a coarse mesh and with small "
+                "strains. What each version carries comes from its own exact check, which "
+                "is numerical agreement with the FEM model and not an experiment."
+            ),
+        ),
+        _reshape,
     )
 
 

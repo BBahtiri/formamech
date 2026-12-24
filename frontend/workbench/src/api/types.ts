@@ -399,6 +399,26 @@ export interface LightenDoc {
   }[];
 }
 
+/** How design.reshape_part_3d moved the flat faces of the part. Inwards is negative. */
+export interface ReshapeDoc {
+  workspace_dir: string;
+  geometry_id: string;
+  safety_factor_target: number;
+  safety_factor_found_now: number;
+  search_solves: number;
+  notes: string[];
+  faces: { face: string; normal: number[]; behind_mm: number; inwards_mm: number; outwards_mm: number }[];
+  /** Faces that could not move, each with the reason. */
+  left_out: Record<string, string>;
+  versions: {
+    candidate_id: string;
+    aim: number;
+    expected_safety_factor: number;
+    volume_change_pct: number;
+    moves: { face: string; by_mm: number }[];
+  }[];
+}
+
 export interface RankingDoc {
   schema: string;
   rank_by: CandidateRankBy;
@@ -415,6 +435,7 @@ export interface RankingDoc {
   warnings: string[];
   receipt_sha256: string;
   lighten?: LightenDoc;
+  reshape?: ReshapeDoc;
   ranking_path?: string;
   csv_path?: string;
   workspace_dir?: string;

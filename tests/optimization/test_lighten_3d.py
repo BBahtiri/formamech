@@ -17,9 +17,9 @@ from piginot.optimization.lighten_3d import (  # noqa: E402
     LightenPlan,
     NothingToRemove,
     _Design,
-    _Stiffness,
     lighten,
 )
+from piginot.optimization.linear_part_3d import LinearPart  # noqa: E402
 from piginot.optimization.pocket_layout_3d import Wall, walls_of  # noqa: E402
 from tests.plate_step import (  # noqa: E402
     HOLES,
@@ -102,7 +102,7 @@ def test_a_face_that_has_to_stay_and_a_narrow_wall_get_no_pocket(
 
 def test_the_search_goes_by_the_change_of_stiffness(plate: CanonicalMesh3D) -> None:
     held, loads = _held_and_loaded(plate)
-    part = _Stiffness(
+    part = LinearPart(
         plate,
         youngs_modulus_mpa=70_000.0,
         poisson_ratio=0.33,
@@ -112,9 +112,9 @@ def test_the_search_goes_by_the_change_of_stiffness(plate: CanonicalMesh3D) -> N
     rng = np.random.default_rng(3)
     scale = rng.uniform(0.4, 1.0, len(plate.cells))
     way = rng.uniform(-1.0, 1.0, len(plate.cells))
-    _, each = part.solve(scale)
-    more, _ = part.solve(scale + 1e-3 * way)
-    less, _ = part.solve(scale - 1e-3 * way)
+    _, each = part.compliance(scale)
+    more, _ = part.compliance(scale + 1e-3 * way)
+    less, _ = part.compliance(scale - 1e-3 * way)
     assert (more - less) / 2e-3 == pytest.approx(-float(each @ way), rel=1e-3)
 
 
