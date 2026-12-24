@@ -8,7 +8,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed (the robot card after a part is mounted)
 
-- **A part you just mounted counts as done.** The robot card and `robotics.robot_status` said "the part was meshed again since" right after mounting, because the mesh was compared with its preview file. The step now goes out of date only when the part is meshed again, and *Mount a part* is no longer offered as the next step for a part that is on the robot.
+- **A part you just mounted counts as done.** The robot card and `robotics.robot_status` said "the part was meshed again since" right after mounting, because the mesh was compared with its preview file. The step now goes out of date only when the part is meshed again, and mounting is no longer offered as the next step for a part that is already on the robot.
 
 ### Added (how many load cycles does your part take?)
 
