@@ -46,6 +46,8 @@ def brick():  # type: ignore[no-untyped-def]
 
 
 def _check(brick, allowable: float, **kw):  # type: ignore[no-untyped-def]
+    # The finer meshes have their own tests, in test_peak_stress_3d.py.
+    kw.setdefault("peak_check", "never")
     return run_part_check(
         brick,
         dirichlet_bcs=CLAMP,

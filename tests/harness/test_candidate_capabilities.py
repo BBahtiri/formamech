@@ -99,11 +99,17 @@ def test_ranking_checks_the_current_part_a_family_variant_and_a_step_file(
         assert r["safety_factor"] > 1.5
         assert r["held_out_min_sf"] is None  # held-out loads were not asked for
         assert r["n_faces"] >= 6 and 0.0 < r["analytic_face_ratio"] <= 1.0
-        assert r["receipt_sha256"] and r["fem_solves"] == 1
+        assert r["receipt_sha256"]
+        # The peak stress of a part that leads is followed onto finer meshes.
+        followed = r["peak_status"] != "NOT_CHECKED"
+        assert r["fem_solves"] > 2 if followed else r["fem_solves"] == 1
+    assert doc["candidates"][0]["peak_status"] == "HOLDS"
+    assert doc["summary"]["best_peak_status"] == "HOLDS"
     assert doc["held_out"] is False
     assert any("held-out loads were not run" in w for w in doc["warnings"])
-    assert doc["summary"]["fem_solves"] == 3
-    assert doc["summary"]["certified_parts_per_solve"] == pytest.approx(1.0)
+    solves = sum(r["fem_solves"] for r in rows.values())
+    assert doc["summary"]["fem_solves"] == solves
+    assert doc["summary"]["certified_parts_per_solve"] == pytest.approx(3 / solves)
     assert doc["selectors"]["clamped_sides"] == ["x_min"]
     assert doc["selectors"]["loads"][0]["side"] == "x_max"
     assert env.receipt_sha256 == doc["receipt_sha256"]
@@ -161,9 +167,7 @@ def test_adopting_a_candidate_gives_a_workspace_that_checks_to_the_ranked_number
 ) -> None:
     h, env = ranked
     cid = "holed-block-3d-s1-v000"
-    ranked_sf = next(
-        c["safety_factor"] for c in env.result["candidates"] if c["candidate_id"] == cid
-    )
+    row = next(c for c in env.result["candidates"] if c["candidate_id"] == cid)
     adopted = h.invoke(
         "design.adopt_candidate_3d", {"workspace_dir": "box", "candidate_id": cid}
     )
@@ -180,12 +184,16 @@ def test_adopting_a_candidate_gives_a_workspace_that_checks_to_the_ranked_number
 
     check = h.invoke(
         "certify.check_part_3d",
-        {"workspace_dir": res["workspace_dir"], "held_out": False},
+        {
+            "workspace_dir": res["workspace_dir"],
+            "held_out": False,
+            "peak_check": "never" if row["peak_status"] == "NOT_CHECKED" else "auto",
+        },
     )
     assert check.ok, check.error_message
     assert check.result["verdict"] == "PASS"
     assert check.result["scenarios"][0]["safety_factor"] == pytest.approx(
-        ranked_sf, rel=1e-9
+        row["safety_factor"], rel=1e-9
     )
 
 

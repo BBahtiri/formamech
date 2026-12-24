@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 
+from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.banded_answers import (
     estimates,
@@ -375,6 +376,41 @@ def _requirement(ws: Workbench3DWorkspace) -> dict[str, float] | None:
     }
 
 
+def _finer_mesh_note(ctx: HarnessContext, ws: Workbench3DWorkspace) -> str | None:
+    """What the last part check says about the stress on finer meshes than the part's own.
+
+    The answers, and the solves behind them, are on the mesh of the part.
+    """
+    path = ws.root / "certification_3d" / "part_check.json"
+    if not path.is_file():
+        return None
+    ctx.record_input(path, ArtifactKind.PART_CHECK)
+    try:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        study, of = report["peak_stress"], report["part"]["mesh_id"]
+        stress = [float(m["stress_mpa"]) for m in study["on_meshes"]]
+        smallest = float(report["requirement"]["corner_radius_mm"])
+        weak = [c for c in report["sharp_corners"] if c["radius_mm"] > smallest]
+    except (ValueError, KeyError, TypeError):
+        return None  # a check from before the peak was followed, or not a check
+    if of != (ws.load_preview() or {}).get("geometry_id") or len(stress) < 2:
+        return None
+    if weak:
+        return (
+            f"The inner corner between {' and '.join(weak[0]['faces'])} is drawn without a "
+            "radius, and the last part check could not tell whether it carries the load. "
+            "The stress there depends on the mesh, and so do these safety factors."
+        )
+    more = stress[-1] / max(stress[0], 1.0e-300) - 1.0
+    if more < 0.02:
+        return None
+    return (
+        f"In the last part check the peak stress came out {percent(more)} higher on finer "
+        "meshes than on the mesh of these answers. Expect about the same here, and safety "
+        "factors that much lower."
+    )
+
+
 def _estimates(state: DisplacedState, bands: Mapping[str, float]) -> dict[str, Any]:
     from piginot.serving.part_answers_3d import QUANTITIES, quantities_of
 
@@ -504,6 +540,9 @@ class _Call:
         members = PartMembers(
             own, PartFamily() if answers is None else answers.bands.family
         )
+        note = _finer_mesh_note(ctx, ws)
+        if note is not None:
+            warnings.append(note)
         requirement = _requirement(ws)
         wants_largest = bool(args.get("find_largest_load", False))
         if wants_largest and requirement is None:

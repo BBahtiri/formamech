@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 from piginot.cad._errors import CadImportError
 from piginot.cad.importing_3d import import_cad_3d
 from piginot.cad.skin_3d import Skin3D, faces_of_skin, fill_skin, read_stl
+from piginot.certify.peak_stress_3d import finer_from_step
 from piginot.contracts import Unit
 from piginot.geometry.mesh3d import CellType3D
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
@@ -173,10 +174,10 @@ def test_a_skin_of_another_part_is_refused() -> None:
         fill_skin(Skin3D.of(np.concatenate((corners, corners + (40.0, 0, 0)))), 3.0)
 
 
-def test_a_step_file_with_faces_but_no_solid_is_filled(tmp_path: Path) -> None:
-    pytest.importorskip("pytetwild")
+def shell_step(folder: Path) -> Path:
+    """A STEP file with the faces of a block with a hole, and no solid."""
     gmsh = pytest.importorskip("gmsh")
-    path = tmp_path / "shell.step"
+    path = folder / "shell.step"
     gmsh.initialize([], readConfigFiles=False, interruptible=False)
     try:
         gmsh.option.setNumber("General.Terminal", 0)
@@ -190,12 +191,29 @@ def test_a_step_file_with_faces_but_no_solid_is_filled(tmp_path: Path) -> None:
         gmsh.write(str(path))
     finally:
         gmsh.finalize()
+    return path
+
+
+def test_a_step_file_with_faces_but_no_solid_is_filled(tmp_path: Path) -> None:
+    pytest.importorskip("pytetwild")
+    path = shell_step(tmp_path)
     part = import_cad_3d(path, mesh_size_mm=4.0, element_type=CellType3D.TET4)
     assert part.source_format == "step"
     assert part.volume_mm3 == pytest.approx(30 * 20 * 8 - math.pi * 16 * 8, rel=0.03)
     kinds = sorted(f.kind for f in part.faces)
     assert kinds == ["cylindrical"] + ["planar"] * 6
     assert part.notes
+
+
+def test_a_filled_part_is_never_said_to_be_meshed_finer(tmp_path: Path) -> None:
+    # The same mesh twice would make its peak stress look as if it held.
+    pytest.importorskip("pytetwild")
+    path = shell_step(tmp_path)
+    part = import_cad_3d(path, mesh_size_mm=4.0, element_type=CellType3D.TET4)
+    assert part.is_filled_skin
+    with pytest.raises(CadImportError, match="elements of one size"):
+        import_cad_3d(path, mesh_size_mm=4.0, finer_at=((10.0, 10.0, 4.0, 1.0),))
+    assert finer_from_step(path, part.mesh, mesh_size_mm=4.0) is None
 
 
 def test_the_harness_imports_an_stl_and_its_holes_carry_the_brief(

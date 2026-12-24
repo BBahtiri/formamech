@@ -51,7 +51,7 @@ def test_capabilities_are_registered_with_honest_costs() -> None:
     reg = build_default_registry()
     check = reg.get("certify.check_part_3d")
     assert check[0].cost_class is CostClass.SOLVER_ORACLE
-    assert check[0].default_fem_solves == 3
+    assert check[0].default_fem_solves == 6
     assert "not an experimental validation" in check[0].epistemic_scope.lower()
     assert reg.get("cad.set_design_brief_3d")[0].cost_class is CostClass.ZERO_SOLVE
     assert reg.get("cad.list_faces_3d")[0].cost_class is CostClass.ZERO_SOLVE
@@ -142,7 +142,12 @@ def test_check_passes_and_spends_what_it_said(checked) -> None:  # type: ignore[
     assert doc["tier1_25"]["static_admissibility"]["admissible"] is True
     assert doc["tier1_25"]["dual_stress"]["method"] == "equilibrated"
     assert doc["claim"]["experimental_validation_tier"] == "UNVALIDATED"
-    assert h.fem_solves_used == 3
+    # The peak stress was followed onto finer meshes of the CAD file, until it held.
+    study = doc["peak_stress"]
+    assert (study["status"], study["meshed_from"]) == ("HOLDS", "cad_file")
+    assert (
+        h.fem_solves_used == doc["fem_solves_executed"] == 2 + len(study["on_meshes"])
+    )
     assert env.receipt_sha256 == doc["receipt_sha256"]
     # The values the check took from the brief are in the ledger, so an audit can see them.
     entry = [e for e in h.read_ledger() if e["capability"] == "certify.check_part_3d"][
@@ -173,6 +178,29 @@ def test_check_writes_its_files_and_they_verify(checked) -> None:  # type: ignor
         verify.result["epistemic_posture"]["experimental_validation_tier"]
         == "UNVALIDATED"
     )
+
+
+def test_quick_answers_say_that_finer_meshes_read_higher(checked) -> None:  # type: ignore[no-untyped-def]
+    h, env = checked
+    stress = [m["stress_mpa"] for m in env.result["peak_stress"]["on_meshes"]]
+    assert stress[-1] > 1.02 * stress[0]
+    asked = {"workspace_dir": "box", "mode": "exact"}
+    said = h.invoke("surrogate.predict_part_3d", asked).result["warnings"]
+    more = 100.0 * (stress[-1] / stress[0] - 1.0)
+    (note,) = (w for w in said if "finer meshes" in w)
+    assert f"{more:.2g}" in note
+
+    # A corner that needs more than the part has, as the check would have found it.
+    path = _file(h, env.result["report_path"])
+    before = path.read_text()
+    report = json.loads(before)
+    report["sharp_corners"] = [{"faces": ["face-0003", "face-0004"], "radius_mm": 0.9}]
+    path.write_text(json.dumps(report))
+    try:
+        said = h.invoke("surrogate.predict_part_3d", asked).result["warnings"]
+    finally:
+        path.write_text(before)
+    assert any("face-0003 and face-0004 is drawn without a radius" in w for w in said)
 
 
 def _file(h: FormaMechAgentHarness, rel: str) -> Path:
@@ -211,7 +239,8 @@ def test_the_analysis_solves_the_briefed_problem_with_the_briefed_material(
     assert resolved["youngs_modulus_mpa"] == 210_000.0
     # A load of 500 N on a 8 x 8 mm bar of 20 mm length: the same order as the check.
     check = h.invoke(
-        "certify.check_part_3d", {"workspace_dir": "box", "held_out": False}
+        "certify.check_part_3d",
+        {"workspace_dir": "box", "held_out": False, "peak_check": "never"},
     )
     assert check.result is not None
     nominal = check.result["scenarios"][0]
@@ -253,14 +282,19 @@ def test_a_dry_run_spends_nothing_and_an_empty_budget_stops_the_check(
     assert h.invoke("cad.set_design_brief_3d", CANTILEVER).ok
     dry = h.invoke("certify.check_part_3d", {"workspace_dir": "box"}, dry_run=True)
     assert dry.ok and dry.dry_run
+    assert dry.result is not None
+    assert dry.result["estimated_fem_solves"] == 6
     assert h.fem_solves_used == 0
     env = h.invoke("certify.check_part_3d", {"workspace_dir": "box"})
     assert not env.ok
     assert env.error_code == "BUDGET_OR_RESOURCE_LIMIT"
-    # The one-solve variant still fits.
-    assert h.invoke(
-        "certify.check_part_3d", {"workspace_dir": "box", "held_out": False}
-    ).ok
+    # Without the held-out loads it still fits. The finer meshes end with the budget, and
+    # the report says that the peak was still changing.
+    env = h.invoke("certify.check_part_3d", {"workspace_dir": "box", "held_out": False})
+    assert env.ok and env.result is not None
+    assert env.result["peak_stress"]["status"] == "STILL_CHANGES"
+    assert "budget" in env.result["peak_stress"]["stopped"]
+    assert env.result["verdict"] == "UNPROVEN"
 
 
 def test_sensitivities_are_skipped_not_faked_when_the_budget_runs_out(
@@ -275,7 +309,9 @@ def test_sensitivities_are_skipped_not_faked_when_the_budget_runs_out(
         ],
     }
     assert h.invoke("cad.set_design_brief_3d", brief).ok
-    env = h.invoke("certify.check_part_3d", {"workspace_dir": "box"})
+    env = h.invoke(
+        "certify.check_part_3d", {"workspace_dir": "box", "peak_check": "never"}
+    )
     assert env.ok and env.result is not None
     assert env.result["verdict"] == "FAIL"
     assert "solve budget" in env.result["sensitivities"]["skipped"]
@@ -302,7 +338,7 @@ def test_a_failing_part_gets_ranked_face_edits(tmp_path: Path) -> None:
     assert {f["face_tag"] for f in sens["face_sensitivities"]}.isdisjoint(
         {"face-0001", "face-0002"}
     )
-    assert h.fem_solves_used == 5
+    assert h.fem_solves_used == env.result["fem_solves_executed"]
 
 
 def test_a_step_part_with_curved_holes_is_certified(tmp_path: Path) -> None:
@@ -349,6 +385,6 @@ def test_a_step_part_with_curved_holes_is_certified(tmp_path: Path) -> None:
     assert tier["passed_tolerance"] is True
     assert doc["claim"]["verification_tier"] == "HYPERCIRCLE_CERTIFIED"
     lo, hi = tier["bound"]["qoi_lower_ball"], tier["bound"]["qoi_upper_ball"]
-    energy = doc["scenarios"][0]["total_strain_energy_mj"]
+    energy = tier["solved_energy_mj"]
     assert lo < hi
     assert lo == pytest.approx(energy, rel=1e-2)

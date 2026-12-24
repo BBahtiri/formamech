@@ -13,10 +13,17 @@ import json
 import re
 import time
 from collections.abc import Mapping
+from functools import partial
 from typing import Any
 
+from piginot.certify.sharp_corners import SMALLEST_REAL_RADIUS_MM
 from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.domains.part_brief import (
+    CORNER_RADIUS,
+    PEAK_CHECK,
+    finer_mesh_of,
+)
 from piginot.harness.domains.part_learning import TRAINED_START, taught_solver
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
@@ -87,6 +94,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         selectors_from_roles,
     )
     from piginot.certify.part_check import PartRequirement
+    from piginot.certify.peak_stress_3d import finer_from_step
     from piginot.contracts import canonical_json_bytes
     from piginot.mcp.brep_sensitivity import _mesh_volume_mm3
     from piginot.ui.workbench_3d.brief_3d import (
@@ -189,6 +197,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
                     ),
                     roles=roles,
                 ),
+                finer=partial(finer_mesh_of, ctx, ws, mesh),
             )
         )
 
@@ -227,6 +236,12 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
                     volume_mm3=float(imp.volume_mm3),
                     parameters=dict(inst.parameters),
                     step_file=ctx.relative_path(step_dir / f"{inst.instance_id}.step"),
+                    finer=partial(
+                        finer_from_step,
+                        step_dir / f"{inst.instance_id}.step",
+                        imp.mesh,
+                        mesh_size_mm=mesh_size,
+                    ),
                 )
             )
     for raw in step_paths:
@@ -254,6 +269,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
                 face_kinds={f.name: f.kind for f in imp.faces},
                 volume_mm3=float(imp.volume_mm3),
                 step_file=ctx.relative_path(path),
+                finer=partial(finer_from_step, path, imp.mesh, mesh_size_mm=mesh_size),
             )
         )
 
@@ -271,6 +287,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         safety_factor_target=target,
         overload_factor=float(args.get("overload_factor", 1.10)),
         direction_shift_deg=float(args.get("direction_shift_deg", 10.0)),
+        corner_radius_mm=float(args.get("corner_radius_mm", SMALLEST_REAL_RADIUS_MM)),
     )
 
     def precheck(candidate_mesh: Any) -> str | None:
@@ -306,6 +323,8 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
             "material_brief": material.document(),
             "brief_sha256": str(brief_doc["brief_sha256"]),
         },
+        peak_check=str(args.get("peak_check", "auto")),  # type: ignore[arg-type]
+        max_nodes=ctx.max_dofs // 3,
     )
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -459,11 +478,13 @@ def _register(reg: CapabilityRegistry) -> None:
                 "Each matched candidate gets the same certified check as "
                 "certify.check_part_3d (1 exact solve, or 3 with the held-out loads), with "
                 "the brief's material, allowable stress and safety-factor target. The "
-                "result ranks PASS before NEAR_MISS before FAIL, then by the chosen "
+                "result ranks PASS before NEAR_MISS, UNPROVEN and FAIL, then by the chosen "
                 "criterion, reports the safety factor, the held-out minimum, the volume, "
                 "the safety factor per cm3, the face count and the share of planar, "
                 "cylindrical and conical faces, and writes ranking.json (with a receipt) "
-                "and ranking.csv. It also reports how many certified parts the run found "
+                "and ranking.csv. The peak stress of the leading part is then followed onto "
+                "finer meshes as in the part check (2 to 6 more solves), and when that "
+                "costs it the lead, so is that of the next one. It also reports how many certified parts the run found "
                 "per exact solve."
             ),
             input_schema={
@@ -537,6 +558,8 @@ def _register(reg: CapabilityRegistry) -> None:
                     },
                     "allowable_von_mises_mpa": {"type": "number", "minimum": 0.001},
                     "load_steps": {"type": "integer", "minimum": 1, "maximum": 10},
+                    "peak_check": PEAK_CHECK,
+                    "corner_radius_mm": CORNER_RADIUS,
                     "trained_start": TRAINED_START,
                     "output_dir": {
                         "type": "string",
@@ -552,8 +575,8 @@ def _register(reg: CapabilityRegistry) -> None:
                 "Each row is numerical agreement with the discrete FEM model of that "
                 "candidate under the brief; the ranking orders those numbers and does not "
                 "say how a part behaves in service. Safety factors are comparable only at "
-                "the same mesh size. Peak stress at a clamp or load edge depends on the "
-                "mesh. Not an experimental validation."
+                "the same mesh size, and only that of the leading part is followed onto "
+                "finer meshes. Not an experimental validation."
             ),
         ),
         _rank,

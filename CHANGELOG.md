@@ -6,6 +6,29 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (the fracture study)
+
+- **Study 4 no longer claims a speed-up that does not hold.** It said that an operator's first guess makes a 3D fracture solve 1.33 times faster with the same end state. With the present solver the guess saves nothing on one mesh and 59 % of the solves on another, and once the crack has run through, the two starts end in different cracks. The page now says so, with new numbers and a new figure ([Study 4](docs/open-source-3d-studies.md#study-4-3d-phase-field-fracture-with-a-predicted-start-carpiuc)).
+- **The study's script runs to the end again.** It allowed fewer passes for each load step than the step in which the crack runs through can need. It also reports up to which step both starts give the same crack.
+
+### Added (a peak stress that holds)
+
+- **The part check follows the peak stress onto finer meshes until it holds.** `certify.check_part_3d` meshes your CAD file again with smaller elements where the stress is high, and takes the safety factor from the finest mesh ([A peak stress that holds](docs/design-brief-and-part-check.md#a-peak-stress-that-holds)). A plate with a hole settles at 34.1 MPa, where its 5 mm mesh shows 31.3 MPa and the handbook has 34.6 MPa.
+- **Which radius a sharp inner corner needs.** A model has no highest stress in an inner corner that is drawn without a radius. The check says how large the radius has to be to carry your load. When the real part is not known to have that much, the verdict is the new `UNPROVEN` instead of `PASS`. `corner_radius_mm` states the smallest radius the part has.
+- **The same number everywhere.** The ranking of candidates follows the part that leads, a requirement contract accepts a safety factor or a peak stress only when it holds, and answers without a solve say when finer meshes read higher.
+- **Workbench.** The result of a check shows the peak on each mesh and a table of the sharp corners with the radius each one needs.
+- **A comparison that anyone can repeat** (`scripts/verify_corner_radius.py`).
+
+### Changed (a peak stress that holds)
+
+- **Stress at the edge of a clamp or a load is left out of the safety factor** where it rises with every finer mesh, and the report names the edge. Before, it was counted and came with a warning.
+- **A part check costs 2 to 6 more solves.** `peak_check: "never"` keeps to the mesh of the part, as before.
+- **Contracts with a window on the safety factor or the peak stress need a new part check,** because earlier reports do not say whether the peak holds.
+
+### Fixed (jobs on Windows)
+
+- **A running job no longer fails to load, or drops out of the list,** while its record is being replaced.
+
 ### Fixed (the robot card after a part is mounted)
 
 - **A part you just mounted counts as done.** The robot card and `robotics.robot_status` said "the part was meshed again since" right after mounting, because the mesh was compared with its preview file. The step now goes out of date only when the part is meshed again, and mounting is no longer offered as the next step for a part that is already on the robot.

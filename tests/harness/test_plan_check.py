@@ -100,8 +100,9 @@ def test_the_brief_to_closure_chain_is_ready_when_built_in_order(
         "status": "planned",
         "from_step": 2,
     }
-    assert report["fem_solves_planned"] == 3
-    assert report["steps"][3]["cumulative_fem_solves"] == 3
+    # Three loads, and the peak stress on three finer meshes.
+    assert report["fem_solves_planned"] == 6
+    assert report["steps"][3]["cumulative_fem_solves"] == 6
     # Nothing ran: no geometry was written and no solve was spent.
     assert not (harness.workspace_root / "study_3d").exists()
     assert harness.fem_solves_used == 0
@@ -158,7 +159,8 @@ def test_a_brief_set_on_other_geometry_is_stale_on_disk(
 def test_the_budget_is_checked_step_by_step(harness: FormaMechAgentHarness) -> None:
     steps = [("cad.generate_sample_3d", {"template": "box"})]
     steps.append(("cad.set_design_brief_3d", {"faces": [], "material": {}}))
-    steps += [("certify.check_part_3d", {})] * 3  # 9 solves, 8 left
+    # 9 solves, 8 left
+    steps += [("certify.check_part_3d", {"peak_check": "never"})] * 3
     report = _plan(harness, *steps)
     assert [s["budget_ok"] for s in report["steps"]] == [True, True, True, True, False]
     assert report["verdict"] == "BLOCKED" and not report["budget_ok"]

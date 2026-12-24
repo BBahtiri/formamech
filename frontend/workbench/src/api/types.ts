@@ -354,6 +354,8 @@ export interface CandidateRow {
   safety_factor: number | null;
   held_out_min_sf: number | null;
   peak_von_mises_mpa: number | null;
+  /** Absent in rankings made before the peak was followed. */
+  peak_status?: PeakStatus;
   sf_per_cm3: number | null;
   hotspot_face: string | null;
   hotspot_on_support: boolean;
@@ -366,7 +368,7 @@ export interface CandidateRow {
 
 export interface RankingSummary {
   n_candidates: number;
-  verdict_counts: Record<CandidateVerdict, number>;
+  verdict_counts: Partial<Record<CandidateVerdict, number>>;
   fem_solves: number;
   certified_parts: number;
   certified_parts_per_solve: number | null;
@@ -396,7 +398,8 @@ export interface RankingDoc {
   workspace_dir?: string;
 }
 
-export type PartVerdict = "PASS" | "NEAR_MISS" | "FAIL" | "REFUSED";
+/** UNPROVEN: the model cannot tell, most often because an inner corner is drawn without a radius. */
+export type PartVerdict = "PASS" | "NEAR_MISS" | "UNPROVEN" | "FAIL" | "REFUSED";
 export type FaceRoleName = "clamped" | "supported" | "loaded";
 
 export interface MaterialPreset {
@@ -455,6 +458,40 @@ export interface PartCheckScenario {
   start?: SolveStart | null;
 }
 
+/** Edges of the part where the stress of the model rises without end, left out of the peak. */
+export interface PeakAside {
+  kind: "sharp_corner" | "support_edge" | "load_edge";
+  faces: string[];
+  within_mm: number;
+  angle_deg: number | null;
+  xyz_mm: number[] | null;
+  /** The highest stress there on each mesh. */
+  stress_mpa: number[];
+}
+
+export type PeakStatus = "HOLDS" | "STILL_CHANGES" | "NOT_CHECKED";
+
+/** An inner corner that is drawn without a radius, and the one it needs to carry the loads. */
+export interface SharpCornerDoc {
+  faces: string[];
+  angle_deg: number;
+  xyz_mm: number[];
+  element_size_mm: number;
+  stress_mpa: Record<string, number>;
+  radius_mm: number;
+}
+
+/** The peak stress followed onto finer meshes. */
+export interface PeakStressDoc {
+  status: PeakStatus;
+  stopped: string | null;
+  change: number | null;
+  may_still_rise_by: number;
+  meshed_from: "cad_file" | "cut_elements" | "none";
+  on_meshes: { nodes: number; element_size_mm: number; stress_mpa: number; xyz_mm: number[] }[];
+  set_aside: PeakAside[];
+}
+
 export interface FaceSensitivityRow {
   face_tag: string;
   area_mm2: number;
@@ -476,6 +513,8 @@ export interface PartCheckDoc {
     direction_shift_deg: number;
     held_out_margin: number;
     near_miss_floor: number;
+    /** Smallest radius the real part has where the file draws a sharp inner corner. Absent in older reports. */
+    corner_radius_mm?: number;
   };
   material: { youngs_modulus_mpa: number; poisson_ratio: number; model: string; stress_basis: string };
   part: {
@@ -501,6 +540,10 @@ export interface PartCheckDoc {
     dual_stress?: { method: "equilibrated" | "recovered" | "external"; note: string | null } | null;
   } | null;
   scenarios: PartCheckScenario[];
+  /** Absent in reports made before the peak was followed. */
+  peak_stress?: PeakStressDoc;
+  /** The one that needs the largest radius first. Absent in older reports. */
+  sharp_corners?: SharpCornerDoc[];
   hotspot: { face_tag: string; on_clamped_face: boolean; on_loaded_face: boolean } | null;
   sensitivities:
     | { skipped: string }

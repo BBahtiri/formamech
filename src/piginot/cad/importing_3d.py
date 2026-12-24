@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -97,6 +97,11 @@ class ImportedCad3D:
     provenance: Mapping[str, str]
     #: What a person should know about how the file was read.
     notes: tuple[str, ...] = ()
+
+    @property
+    def is_filled_skin(self) -> bool:
+        """Whether the file held only the skin of the part, which was filled here."""
+        return "filled_by" in self.provenance
 
     def summary_document(self) -> dict[str, Any]:
         xs = [p[0] for p in self.mesh.nodes]
@@ -277,6 +282,7 @@ def import_cad_3d(
     element_type: CellType3D = CellType3D.TET10,
     poisson_ratio: float | None = None,
     second_order_linear: bool = True,
+    finer_at: Sequence[tuple[float, float, float, float]] = (),
 ) -> ImportedCad3D:
     """Import one part from a STEP/STP or STL file into a ``CanonicalMesh3D``.
 
@@ -287,6 +293,9 @@ def import_cad_3d(
     When ``poisson_ratio`` is provided, immediately enforces
     :meth:`CanonicalMesh3D.validate_incompressibility_locking` (refusing ``TET4``
     at ``poisson_ratio >= 0.45``).
+
+    ``finer_at``: places ``(x, y, z, size)`` in mm with smaller elements. Away from such a
+    place they grow by half of the distance to it, up to ``mesh_size_mm``.
     """
     path = Path(source)
     if path.is_symlink() or not path.is_file():
@@ -308,10 +317,20 @@ def import_cad_3d(
         raise CadImportError(
             "element", f"Gmsh 3D importer supports tet4 or tet10, got {ctype.value!r}"
         )
+    if any(
+        len(s) != 4 or not all(map(math.isfinite, s)) or s[3] <= 0.0 for s in finer_at
+    ):
+        raise CadImportError(
+            "mesh_size", "finer_at needs finite (x, y, z, size) with a positive size"
+        )
 
     source_sha = _sha256_bytes(path.read_bytes())
 
     def from_skin(skin: Any) -> ImportedCad3D:
+        if finer_at:
+            raise CadImportError(
+                "mesh_size", "the skin of a part is filled with elements of one size"
+            )
         return _import_skin(
             skin,
             path,
@@ -368,9 +387,10 @@ def import_cad_3d(
             kind = _face_kind_name(str(gmsh.model.getType(2, f_tag)))
             face_records.append((f_tag, candidate, kind, raw_label))
 
-        gmsh.option.setNumber(
-            "Mesh.CharacteristicLengthMin", 0.35 * float(mesh_size_mm)
-        )
+        smallest = min((float(mesh_size_mm), *(float(s[3]) for s in finer_at)))
+        gmsh.option.setNumber("Mesh.CharacteristicLengthMin", 0.35 * smallest)
+        if finer_at:
+            _finer_at(gmsh, finer_at)
         gmsh.option.setNumber("Mesh.CharacteristicLengthMax", float(mesh_size_mm))
         gmsh.option.setNumber("Mesh.CharacteristicLengthFromCurvature", 1)
         gmsh.option.setNumber("Mesh.MinimumElementsPerTwoPi", 16)
@@ -585,6 +605,19 @@ def import_cad_3d(
         )
     finally:
         gmsh.finalize()
+
+
+def _finer_at(gmsh: Any, spots: Sequence[tuple[float, float, float, float]]) -> None:
+    """Smaller elements at the given places of the current model."""
+    fields = []
+    for x, y, z, size in spots:
+        away = f"Sqrt((x-({x:.9f}))^2+(y-({y:.9f}))^2+(z-({z:.9f}))^2)"
+        one = gmsh.model.mesh.field.add("MathEval")
+        gmsh.model.mesh.field.setString(one, "F", f"Max({size:.9f}, 0.5*{away})")
+        fields.append(one)
+    smallest = gmsh.model.mesh.field.add("Min")
+    gmsh.model.mesh.field.setNumbers(smallest, "FieldsList", fields)
+    gmsh.model.mesh.field.setAsBackgroundMesh(smallest)
 
 
 def _generate_3d_box_step_gmsh(

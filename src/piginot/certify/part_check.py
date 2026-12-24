@@ -12,27 +12,36 @@ elsewhere?* It runs, in order:
    the stress behind its upper side is measured to be in equilibrium with the loads;
    otherwise its energy interval is reported as an estimate and the claim stays at
    discrete FEM verification,
-4. two held-out solves: the load scaled by an overload factor, and the load vectors
-   turned by a fixed angle about one deterministic axis,
-5. optionally, ranked face-normal sensitivities when the part does not pass.
+4. the peak stress on finer and finer meshes until it holds
+   (:mod:`piginot.certify.peak_stress_3d`). The edge of a support, where it never does, is
+   set aside, and the report says so. For an inner corner that is drawn sharp the check
+   says which radius it needs, and the part passes when the real one has at least that
+   (``corner_radius_mm``),
+5. two held-out solves on the finest of these meshes: the load scaled by an overload
+   factor, and the load vectors turned by a fixed angle about one deterministic axis,
+6. optionally, ranked face-normal sensitivities when the part does not pass.
 
-Everything here is numerical agreement with the discrete FEM model of the part. It is
-not an experimental validation, and a peak von Mises value read at a point load, a
-sharp re-entrant corner or the edge of a clamp grows with mesh refinement; the report
-says so whenever the hotspot sits there.
+Everything here is numerical agreement with the FEM model of the part. It is not an
+experimental validation.
 """
 
 from __future__ import annotations
 
 import hashlib
 import math
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
 from numpy.typing import NDArray
 
+from piginot.certify.sharp_corners import (
+    SMALLEST_REAL_RADIUS_MM,
+    corner_exponent,
+    radius_needed_mm,
+)
 from piginot.contracts import (
     CanonicalQuantity,
     MaterialSpec,
@@ -49,20 +58,33 @@ from piginot.fem.backend_3d import (
 )
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 
+if TYPE_CHECKING:
+    from piginot.certify.peak_stress_3d import (
+        CountedPeak,
+        FinerMesh,
+        PeakStudy,
+        SharpCorner,
+    )
+
 FloatArray = NDArray[np.float64]
 
 PART_CHECK_SCHEMA: Final = "formamech.part-check-3d-v1"
 
-Verdict = Literal["PASS", "NEAR_MISS", "FAIL", "REFUSED"]
+Verdict = Literal["PASS", "NEAR_MISS", "UNPROVEN", "FAIL", "REFUSED"]
 StressBasis = Literal["conservative", "nodal_peak"]
 SensitivityMode = Literal["auto", "always", "never"]
+PeakCheckMode = Literal["auto", "never"]
+
+MOST_CORNERS_LISTED: Final = 12
 
 SCOPE_STATEMENT: Final = (
     "Numerical agreement with the discrete FEM model of this part under the stated "
     "brief. A passed Tier 1.25 certificate encloses the linear-elastic strain energy; "
-    "one that did not pass gives an estimate, not a bound. The safety factor rests on the peak stress of the FEM solution on this mesh, which is "
-    "a local value the certificate does not bound. It is not an experimental "
-    "validation, not a regulatory certificate and not a fatigue or buckling assessment."
+    "one that did not pass gives an estimate, not a bound. The safety factor rests on the "
+    "peak stress, which the certificate does not bound. The report says on which meshes "
+    "the peak was followed and whether it holds. In an inner corner that is drawn sharp "
+    "it has none, and the radius given for it is an estimate. It is not an experimental validation, "
+    "not a regulatory certificate and not a fatigue or buckling assessment."
 )
 
 
@@ -163,12 +185,15 @@ class PartRequirement:
     direction_shift_deg: float = 10.0
     held_out_margin: float = 0.95
     near_miss_floor: float = 0.85
+    #: Smallest radius that the real part has in inner corners the model draws sharp.
+    corner_radius_mm: float = SMALLEST_REAL_RADIUS_MM
 
     def __post_init__(self) -> None:
         for label, value in (
             ("allowable_von_mises_mpa", self.allowable_von_mises_mpa),
             ("safety_factor_target", self.safety_factor_target),
             ("overload_factor", self.overload_factor),
+            ("corner_radius_mm", self.corner_radius_mm),
         ):
             if not math.isfinite(float(value)) or float(value) <= 0.0:
                 raise ValueError(f"{label} must be finite and positive")
@@ -193,6 +218,7 @@ class PartRequirement:
             "direction_shift_deg": float(self.direction_shift_deg),
             "held_out_margin": float(self.held_out_margin),
             "near_miss_floor": float(self.near_miss_floor),
+            "corner_radius_mm": float(self.corner_radius_mm),
         }
 
 
@@ -379,13 +405,164 @@ def classify_verdict(
     nominal_sf: float | None,
     held_out: Sequence[tuple[str, float | None, bool]],
     refused: bool,
+    peak: PeakStudy | None = None,
+    corners: Sequence[CornerNeed] = (),
 ) -> tuple[Verdict, tuple[str, ...]]:
-    """Decide PASS, NEAR_MISS, FAIL or REFUSED, with the reasons in plain words.
+    """Decide PASS, NEAR_MISS, UNPROVEN, FAIL or REFUSED, with the reasons in plain words.
 
     ``held_out`` lists ``(name, safety_factor, converged)`` for the held-out solves.
     A held-out solve counts as passed when it converged and its safety factor is at
-    least ``held_out_margin`` times the target.
+    least ``held_out_margin`` times the target. ``peak`` says whether the stress behind
+    the safety factor holds on finer meshes, and ``corners`` which radius the sharp inner
+    corners need. A part that passes but for these is UNPROVEN: it may carry the load, and
+    the model cannot tell.
     """
+    verdict, reasons = _verdict_of_numbers(requirement, nominal_sf, held_out, refused)
+    weak = [c for c in corners if c.radius_mm > requirement.corner_radius_mm]
+    if verdict == "REFUSED" or peak is None or nominal_sf is None:
+        return verdict, reasons
+    if verdict != "PASS":
+        return verdict, (*reasons, *(_corner_text(c, requirement) for c in weak))
+    if weak:
+        return "UNPROVEN", (
+            *(_corner_text(c, requirement) for c in weak),
+            f"away from {'these corners' if len(weak) > 1 else 'this corner'}, the "
+            f"{reasons[0]}",
+        )
+    if peak.status == "NOT_CHECKED":
+        return verdict, (
+            *reasons,
+            "the peak stress was not followed onto finer meshes, so the margin holds for "
+            f"this mesh only ({peak.stopped})",
+        )
+    if corners:
+        most = max(corners, key=lambda c: c.radius_mm)
+        reasons = (
+            *reasons,
+            f"the sharp inner corners carry the load with a radius of {_mm(most.radius_mm)} "
+            f"or more, and {requirement.corner_radius_mm:g} mm is assumed",
+        )
+    rise = peak.may_still_rise_by
+    lowest = nominal_sf / (1.0 + rise)
+    enough = lowest >= requirement.safety_factor_target
+    last = peak.on_meshes[-1].stress_mpa if peak.on_meshes else math.nan
+    if peak.status == "HOLDS":
+        text = (
+            f"the peak stress of {last:.4g} MPa holds: it changed by "
+            f"{100.0 * abs(peak.change or 0.0):.1f}% on the last finer mesh"
+        )
+        if enough:
+            return verdict, (*reasons, text)
+        return "NEAR_MISS", (
+            reasons[0],
+            f"{text}, and with as much again the safety factor is {lowest:.2f}",
+        )
+    if enough and len(peak.on_meshes) > 2:
+        return verdict, (
+            *reasons,
+            f"the peak stress still rises ({peak.stopped}); with what it may still gain, "
+            f"the safety factor is {lowest:.2f}",
+        )
+    return "UNPROVEN", (
+        reasons[0],
+        "but the peak stress behind it does not hold yet: "
+        + " to ".join(f"{m.stress_mpa:.4g}" for m in peak.on_meshes)
+        + f" MPa on finer meshes, and the study ended there because {peak.stopped}",
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CornerNeed:
+    """An inner corner that is drawn without a radius, and the one it needs."""
+
+    faces: tuple[str, str]
+    angle_deg: float
+    xyz_mm: tuple[float, float, float]
+    #: Highest stress there under each load, on elements of this size.
+    element_size_mm: float
+    stress_mpa: Mapping[str, float]
+    #: The radius with which it keeps the margin of the requirement under every load.
+    radius_mm: float
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "faces": list(self.faces),
+            "angle_deg": round(self.angle_deg, 1),
+            "xyz_mm": list(self.xyz_mm),
+            "element_size_mm": self.element_size_mm,
+            "stress_mpa": dict(self.stress_mpa),
+            "radius_mm": self.radius_mm,
+        }
+
+
+def _mm(radius: float) -> str:
+    """A radius rounded up to two digits, and none smaller than a hundredth."""
+    if radius <= 0.01:
+        return "0.01 mm"
+    step = 10.0 ** (math.floor(math.log10(radius)) - 1)
+    return f"{math.ceil(radius / step - 1e-9) * step:.3g} mm"
+
+
+def _corner_text(corner: CornerNeed, requirement: PartRequirement) -> str:
+    a, b = corner.faces
+    return (
+        f"the inner corner of {corner.angle_deg:.0f} degrees between {a} and {b} is drawn "
+        f"without a radius. It needs about {_mm(corner.radius_mm)} to carry the load, and "
+        f"{requirement.corner_radius_mm:g} mm is assumed. Draw the radius of the real part "
+        "and check again, or state the smallest one it has (corner_radius_mm)"
+    )
+
+
+def corner_needs(
+    corners: Mapping[str, Sequence[SharpCorner]], requirement: PartRequirement
+) -> tuple[CornerNeed, ...]:
+    """The radius that each sharp inner corner needs, the largest first.
+
+    ``corners`` has those of each solved load, by its name.
+    """
+
+    target = requirement.safety_factor_target
+    out: list[CornerNeed] = []
+    for first in corners.get("nominal", ()):
+        stress: dict[str, float] = {}
+        radius = 0.0
+        for load, all_of_them in corners.items():
+            one = next((c for c in all_of_them if c.faces == first.faces), None)
+            if one is None:
+                continue
+            margin = 1.0 if load == "nominal" else requirement.held_out_margin
+            radius = max(
+                radius,
+                radius_needed_mm(
+                    angle_deg=one.angle_deg,
+                    stress_mpa=one.stress_mpa,
+                    element_size_mm=one.element_size_mm,
+                    allowed_mpa=requirement.allowable_von_mises_mpa / (margin * target),
+                ),
+            )
+            # Its highest stress may lie at another place, with elements of another size.
+            stress[load] = one.stress_mpa * (
+                one.element_size_mm / first.element_size_mm
+            ) ** corner_exponent(one.angle_deg)
+        out.append(
+            CornerNeed(
+                faces=first.faces,
+                angle_deg=first.angle_deg,
+                xyz_mm=first.xyz_mm,
+                element_size_mm=first.element_size_mm,
+                stress_mpa=stress,
+                radius_mm=radius,
+            )
+        )
+    return tuple(sorted(out, key=lambda c: -c.radius_mm))
+
+
+def _verdict_of_numbers(
+    requirement: PartRequirement,
+    nominal_sf: float | None,
+    held_out: Sequence[tuple[str, float | None, bool]],
+    refused: bool,
+) -> tuple[Verdict, tuple[str, ...]]:
     target = float(requirement.safety_factor_target)
     if refused or nominal_sf is None or not math.isfinite(nominal_sf):
         return "REFUSED", ("a Tier 0 check failed, so no safety factor is claimed",)
@@ -482,13 +659,17 @@ def _outcome(
     load_factor: float = 1.0,
     shift_deg: float = 0.0,
     shift_axis: FloatArray | None = None,
+    counted: CountedPeak | None = None,
 ) -> ScenarioOutcome:
+    """``counted``: the peak without the places that are set aside, on a finer mesh."""
     nodal = float(res.peak_von_mises_mpa)
     gauss = (
         None
         if res.quadrature_peak_von_mises_mpa is None
         else float(res.quadrature_peak_von_mises_mpa)
     )
+    if counted is not None and res.converged:
+        nodal, gauss = counted.nodal_mpa, counted.quadrature_mpa
     if stress_basis == "conservative" and gauss is not None and math.isfinite(gauss):
         used = max(nodal, gauss) if math.isfinite(nodal) else gauss
     else:
@@ -545,6 +726,71 @@ def _clamp_error_mm(
     return worst
 
 
+def _same_forces(
+    tractions: Sequence[TractionBC3D],
+    areas_mm2: Mapping[str, float],
+    mesh: CanonicalMesh3D,
+) -> tuple[TractionBC3D, ...]:
+    """The tractions on another mesh of the part that give each load the same force.
+
+    A round face has a little more area on a finer mesh.
+    """
+    there = face_areas_mm2(mesh)
+    out: list[TractionBC3D] = []
+    for bc in tractions:
+        was = sum(float(areas_mm2.get(tag, 0.0)) for tag in bc.face_tags)
+        now = sum(float(there.get(tag, 0.0)) for tag in bc.face_tags)
+        out.extend(scale_tractions((bc,), was / now if now > 0.0 else 1.0))
+    return tuple(out)
+
+
+def _face_at(mesh: CanonicalMesh3D, xyz: Sequence[float]) -> str:
+    """The face of the part that is nearest to a place."""
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    facets = np.asarray(mesh.surface_triangles, dtype=np.int64)
+    middle = nodes[facets].mean(axis=1)
+    nearest = int(np.argmin(np.linalg.norm(middle - np.asarray(xyz), axis=1)))
+    return next(
+        (tag for tag, ids in mesh.semantic_face_tags.items() if nearest in ids),
+        "interior",
+    )
+
+
+def _peak_warnings(peak: PeakStudy, hotspot: Mapping[str, Any]) -> list[str]:
+    """What the reader has to know about the stress behind the safety factor."""
+    out: list[str] = []
+    if peak.status == "NOT_CHECKED":
+        for role, why in (
+            (
+                "clamped",
+                "A rigid clamp makes stress at its edge grow as the mesh is refined, so "
+                "this number belongs to this mesh.",
+            ),
+            (
+                "loaded",
+                "A uniform traction over a face makes stress at its edge depend on the "
+                "mesh.",
+            ),
+        ):
+            if hotspot[f"on_{role}_face"]:
+                out.append(
+                    f"The peak stress sits on the {role} face '{hotspot['face_tag']}'. "
+                    f"{why} Check it with the peak followed onto finer meshes."
+                )
+                break
+    for aside in peak.set_aside:
+        if aside.kind == "sharp_corner":
+            continue  # see sharp_corners, and the reasons of the verdict
+        what = "support" if aside.kind == "support_edge" else "load"
+        out.append(
+            f"Stress within {aside.within_mm:.2g} mm of the edge of the {what} "
+            f"({', '.join(aside.faces)}) is not counted. There the stress of the model has "
+            f"no highest value, because an ideal {what} ends at once. Look at that edge "
+            "yourself when the part may break there."
+        )
+    return out
+
+
 def run_part_check(
     mesh: CanonicalMesh3D,
     *,
@@ -564,12 +810,21 @@ def run_part_check(
     provenance: Mapping[str, str] | None = None,
     charge: Callable[[int], None] | None = None,
     backend: Solver3D | None = None,
+    peak_check: PeakCheckMode = "auto",
+    finer: FinerMesh | None = None,
+    max_nodes: int = 50_000,
+    deadline: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> PartCheckReport:
     """Run the full check on one meshed part and return a hashed, receipt-bound report.
 
     ``charge(n)`` is called before ``n`` further exact solves are spent. For the
-    nominal and held-out solves a refusal from it stops the check. For the optional
-    sensitivities it only skips them, and the report says so.
+    nominal and held-out solves a refusal from it stops the check. For the finer meshes
+    and the optional sensitivities it only ends or skips them, and the report says so.
+
+    ``peak_check``: ``auto`` follows the peak stress onto finer meshes, ``never`` keeps to
+    the mesh of the part. ``finer``, ``max_nodes``, ``deadline`` and ``clock`` are
+    those of :func:`piginot.certify.peak_stress_3d.follow_peak`.
     """
     from piginot.certify.hypercircle_3d_bridge import certify_3d_elasticity_cre
     from piginot.certify.passport import (
@@ -578,6 +833,7 @@ def run_part_check(
         DecisionConsequence,
         ModelInfluence,
     )
+    from piginot.certify.peak_stress_3d import follow_peak, not_checked
     from piginot.certify.receipt import VerificationTier
     from piginot.harness.circuit_breaker import audit_mesh_3d_pathology
     from piginot.mcp.brep_sensitivity import (
@@ -618,6 +874,7 @@ def run_part_check(
         refused_reasons.append(locking_reason)
 
     outcomes: list[ScenarioOutcome] = []
+    nom_out: ScenarioOutcome | None = None
     nominal: FemResult3D | None = None
     cre_doc: dict[str, Any] | None = None
     cre_passed = False
@@ -628,6 +885,9 @@ def run_part_check(
     sens_doc: dict[str, Any] | None = None
     warnings: list[str] = []
     n_held = 2 if held_out else 0
+    peak = not_checked("the check was refused before")
+    corners: tuple[CornerNeed, ...] = ()
+    cre_energy: float | None = None
 
     face_map = _face_normals_and_nodes(mesh)
     volume_mm3 = _mesh_volume_mm3(mesh)
@@ -649,7 +909,6 @@ def run_part_check(
         nom_out = _outcome(
             "nominal", nominal, requirement=requirement, stress_basis=stress_basis
         )
-        outcomes.append(nom_out)
         clamp_err = _clamp_error_mm(mesh, nominal, dirichlet_bcs)
         tier0["converged"] = {"ok": bool(nominal.converged), "reason": nominal.reason}
         tier0["positive_jacobian"] = {
@@ -688,11 +947,71 @@ def run_part_check(
         cre_evidence = cre.to_cre_evidence()
         cre_admissibility = cre.static_admissibility.document()
 
+        # ---- the peak stress on finer meshes ---------------------------------
+        def solve_on(other: CanonicalMesh3D, start: FloatArray) -> FemResult3D:
+            spend(1)
+            return _solve(
+                be,
+                request_id="part-check-finer-mesh",
+                mesh=other,
+                material=material,
+                dirichlet_bcs=dirichlet_bcs,
+                traction_bcs=_same_forces(traction_bcs, areas, other),
+                load_steps=1,
+                e_mpa=float(youngs_modulus_mpa),
+                initial=start,
+            )
+
+        def unhealthy(other: CanonicalMesh3D) -> str | None:
+            found = audit_mesh_3d_pathology(
+                other.nodes, other.cells, raise_on_failure=False
+            )
+            return None if found.passed else str(found.reason)
+
+        loaded_tags = {t for bc in traction_bcs for t in bc.face_tags}
+        if peak_check == "never":
+            peak = not_checked("the call asked for that")
+        else:
+            peak = follow_peak(
+                mesh,
+                nominal,
+                dirichlet_bcs=dirichlet_bcs,
+                loaded_faces=sorted(loaded_tags),
+                solve=solve_on,
+                finer=finer,
+                nodal_only=stress_basis == "nodal_peak",
+                max_nodes=max_nodes,
+                refuse=unhealthy,
+                deadline=deadline,
+                solves_after=n_held,
+                clock=clock,
+            )
+            solves += peak.solves
+        if peak.solves == 0 and peak.status != "NOT_CHECKED":
+            peak = not_checked(peak.stopped or "no finer mesh was solved")
+        checked = peak.finest_mesh or mesh
+        solution = peak.finest_result or nominal
+        loads = _same_forces(traction_bcs, areas, checked)
+        counted = None if peak.finest is None else peak.peak_of(solution)
+        nom_out = _outcome(
+            "nominal",
+            solution,
+            requirement=requirement,
+            stress_basis=stress_basis,
+            counted=counted,
+        )
+        cre_energy = float(nominal.total_strain_energy_n_mm)
+
         hot_tag, hot_node, hot_xyz = _locate_hotspot_face(
             mesh, nominal.nodal_von_mises_mpa, face_map
         )
+        if peak.on_meshes:
+            hot_xyz = peak.on_meshes[-1].xyz_mm
+            hot_tag = _face_at(checked, hot_xyz)
+            hot_node = int(
+                np.argmin(np.linalg.norm(np.asarray(mesh.nodes) - hot_xyz, axis=1))
+            )
         clamped_tags = {t for bc in dirichlet_bcs for t in bc.face_tags}
-        loaded_tags = {t for bc in traction_bcs for t in bc.face_tags}
         hotspot = {
             "face_tag": hot_tag,
             "node_index": int(hot_node),
@@ -700,18 +1019,7 @@ def run_part_check(
             "on_clamped_face": hot_tag in clamped_tags,
             "on_loaded_face": hot_tag in loaded_tags,
         }
-        if hot_tag in clamped_tags:
-            warnings.append(
-                f"The peak stress sits on the clamped face '{hot_tag}'. A rigid clamp "
-                "makes stress at its edge grow as the mesh is refined, so treat this "
-                "number as an upper estimate and check it with a smaller mesh size."
-            )
-        elif hot_tag in loaded_tags:
-            warnings.append(
-                f"The peak stress sits on the loaded face '{hot_tag}'. A uniform "
-                "traction over a face makes stress at its edge depend on the mesh; "
-                "check it with a smaller mesh size."
-            )
+        warnings.extend(_peak_warnings(peak, hotspot))
         cre_dual = cre.dual_stress_document()
         if not cre_passed and cre.dual_stress_method == "recovered":
             why = cre.dual_stress_note or "no balanced stress was built"
@@ -736,20 +1044,36 @@ def run_part_check(
             )
 
         # ---- held-out loads --------------------------------------------------
+        def peak_under(res: FemResult3D, when: str) -> CountedPeak | None:
+            if peak.finest is None or not res.converged:
+                return None
+            found = peak.peak_of(res)
+            if found.quadrature_xyz_mm and not peak.followed(found.quadrature_xyz_mm):
+                x, y, z = found.quadrature_xyz_mm
+                warnings.append(
+                    f"The peak stress {when} is at another place, ({x:.4g}, {y:.4g}, "
+                    f"{z:.4g}) mm, where the mesh was not made finer. It may be higher there."
+                )
+            return found
+
+        at_corners = {"nominal": peak.corners(solution)}
         if held_out:
-            over = scale_tractions(traction_bcs, requirement.overload_factor)
+            over = scale_tractions(loads, requirement.overload_factor)
             res_o = _solve(
                 be,
                 request_id="part-check-overload",
-                mesh=mesh,
+                mesh=checked,
                 material=material,
                 dirichlet_bcs=dirichlet_bcs,
                 traction_bcs=over,
                 load_steps=load_steps,
                 e_mpa=float(youngs_modulus_mpa),
-                initial=nominal.nodal_displacement,
+                initial=solution.nodal_displacement,
             )
             solves += 1
+            counted_o = peak_under(res_o, "with the load turned up")
+            if res_o.converged:
+                at_corners["overload"] = peak.corners(res_o)
             outcomes.append(
                 _outcome(
                     "overload",
@@ -757,24 +1081,26 @@ def run_part_check(
                     requirement=requirement,
                     stress_basis=stress_basis,
                     load_factor=requirement.overload_factor,
+                    counted=counted_o,
                 )
             )
             axis = shift_axis_for(traction_bcs, areas)
-            shifted = rotate_tractions(
-                traction_bcs, axis, requirement.direction_shift_deg
-            )
+            shifted = rotate_tractions(loads, axis, requirement.direction_shift_deg)
             res_s = _solve(
                 be,
                 request_id="part-check-direction-shift",
-                mesh=mesh,
+                mesh=checked,
                 material=material,
                 dirichlet_bcs=dirichlet_bcs,
                 traction_bcs=shifted,
                 load_steps=load_steps,
                 e_mpa=float(youngs_modulus_mpa),
-                initial=nominal.nodal_displacement,
+                initial=solution.nodal_displacement,
             )
             solves += 1
+            counted_s = peak_under(res_s, "with the load turned")
+            if res_s.converged:
+                at_corners["direction_shift"] = peak.corners(res_s)
             outcomes.append(
                 _outcome(
                     "direction_shift",
@@ -783,9 +1109,14 @@ def run_part_check(
                     stress_basis=stress_basis,
                     shift_deg=requirement.direction_shift_deg,
                     shift_axis=axis,
+                    counted=counted_s,
                 )
             )
 
+        corners = corner_needs(at_corners, requirement)
+
+    if nom_out is not None:
+        outcomes.insert(0, nom_out)
     nominal_sf = next((o.safety_factor for o in outcomes if o.name == "nominal"), None)
     verdict, reasons = classify_verdict(
         requirement=requirement,
@@ -796,6 +1127,8 @@ def run_part_check(
             if o.name != "nominal"
         ],
         refused=bool(refused_reasons),
+        peak=peak,
+        corners=corners,
     )
     if refused_reasons:
         reasons = tuple(refused_reasons)
@@ -833,6 +1166,7 @@ def run_part_check(
                     candidate_face_tags=cand,
                     load_steps=load_steps,
                     baseline_result=nominal,
+                    counted_nodes=peak.counted_nodes(mesh) if peak.set_aside else None,
                 )
                 solves += report.fem_solves_executed
                 sens_doc = {
@@ -883,7 +1217,7 @@ def run_part_check(
             numerical_claim_level="NOT_VERIFIED",
             verification_tier=tier,
             experimental_validation_tier=ExperimentalValidationTier.UNVALIDATED,
-            limitations=(SCOPE_STATEMENT,),
+            limitations=(SCOPE_STATEMENT, *reasons),
             provenance_digests={
                 "mesh_id": mesh.mesh_id,
                 "fem_result_hash": nominal.result_hash,
@@ -924,11 +1258,16 @@ def run_part_check(
         if cre_doc is None
         else {
             "passed_tolerance": cre_passed,
+            # Of the solve on the part's own mesh, which the interval belongs to.
+            "solved_energy_mj": cre_energy,
             "bound": cre_doc,
             "static_admissibility": cre_admissibility,
             "dual_stress": cre_dual,
         },
         "scenarios": [o.document() for o in outcomes],
+        "peak_stress": peak.document(),
+        # The ones that need the largest radius first.
+        "sharp_corners": [c.document() for c in corners[:MOST_CORNERS_LISTED]],
         "hotspot": hotspot,
         "sensitivities": sens_doc,
         "claim": {
