@@ -46,6 +46,7 @@ const OTHER_TITLES: Record<string, string> = {
   "control.steer_tendon_arm_clik": "Steer a tendon arm",
   "control.tactile_slip_sweep": "Tactile slip sweep",
   "design.adopt_candidate_3d": "Adopt a design candidate",
+  "design.round_corners_3d": "Round the corners of a part",
   "design.rank_candidates_3d": "Rank design candidates",
   "export.c99_edge_runtime": "Put the surrogate on a controller (C99)",
   "export.fmu": "Export the surrogate as FMU",

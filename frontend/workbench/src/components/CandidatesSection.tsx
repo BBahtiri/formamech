@@ -117,9 +117,10 @@ export function CandidatesSection() {
           <div className="stack">
             <p className="muted">
               Checks several parts against the one brief you stated on Geometry and ranks them: parts that pass first,
-              then by the criterion you pick. A candidate is matched by the side of its bounding box where your clamped
-              and loaded faces are; if it has no face there it is listed as having no matching face, never guessed.
-              Every row is the same certified check as on the Certify page. <Link to="/p/geometry">Change the brief</Link>
+              then by the criterion you pick. A changed version of your part, such as a new STEP file from your CAD tool,
+              is held and loaded at the same places as your part. Any other candidate is matched by the side of its
+              bounding box where your clamped and loaded faces are; if it has no face there it is listed as having no
+              matching face, never guessed. Every row is the same certified check as on the Certify page. <Link to="/p/geometry">Change the brief</Link>
             </p>
             <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
               <legend className="eyebrow">Variants to draw</legend>

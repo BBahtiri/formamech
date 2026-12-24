@@ -34,8 +34,13 @@ A brief names:
 - **Safety factor to reach** (default 1.5, between 1 and 20).
 
 Every face you do not name is free. Faces are referred to by tag (`face-0004`), and a brief that names a face the
-part does not have is refused rather than guessed. The brief is tied to the geometry it was written for: change the
-part and it is reported as stale instead of being applied to different faces.
+part does not have is refused rather than guessed.
+
+**A changed version of the part keeps its brief.** Change the part in your CAD tool and import it again into the same
+workspace (`cad.import_3d`, or *Import* on the Geometry page). The numbers of the faces are usually different then, so
+every face of the brief is looked up by its place. When each one is still where it was, also if it is a bit
+larger or smaller or was cut in two, the supports, loads and material are kept. When one of them moved, the brief is not
+applied, and the answer names the face.
 
 Saving a brief also sets the supports and loads of the workspace. `fem.solve_3d_solid` then solves the same
 problem, and when the call names no material of its own, with the brief's material (the ledger records that as a
@@ -127,7 +132,10 @@ There are two places where the stress of a model never settles, because it has n
 A corner that needs more than 0.05 mm makes the verdict `UNPROVEN`. That is what ISO 13715 allows for an edge that a
 drawing calls sharp, so any real corner has about that much. You then have two ways on:
 
-- Draw the radius of the real part, import the file again and check again. This is the exact answer.
+- Give the corner a radius and check again. This is the exact answer. `design.round_corners_3d` (*Round it in the CAD
+  file* below the result on the Certify page) does it for you: it writes the radius into a copy of your STEP file,
+  meshes it and keeps your supports and loads. Without a radius of your own it takes what the corner needs, rounded up to
+  the next radius of DIN 250. You can also draw the radius in your CAD tool and import the file again.
 - If the real part has a radius there that the file leaves out, state the smallest one it has (`corner_radius_mm`, on
   the Certify page under *More options*).
 
@@ -198,17 +206,21 @@ than cut, so the table never silently shows less than you asked for.
 
 ### How the brief is carried to another part
 
-Face names mean nothing on another solid (`face-0004` is a different face of every STEP file). The brief is
-therefore turned into **selectors**: the side of the bounding box each briefed face lies on (`x_min` ... `z_max`).
-A candidate is matched by those sides:
+Face names mean nothing on another solid (`face-0004` is a different face of every STEP file).
+
+**A STEP file with a changed version of your part** is matched **by place**: when every briefed face, also one in a bore
+or on a slope, is still where it was, the candidate is held and loaded there (`matched_by: "place"`).
+
+For any other part the brief is turned into **selectors**: the side of the bounding box each briefed face lies on
+(`x_min` ... `z_max`). A candidate is then matched by those sides:
 
 - A **force** keeps its total. It is spread over every matched face, so a wider loaded face carries the same load
   at a lower stress. A **pressure** pushes into each matched face along its outward normal.
 - A candidate with **no face on a needed side** is reported `UNMATCHED` and is **not solved**. The same goes for a
   candidate that would need one face to be both clamped and loaded. A face is never guessed.
 - A brief that cannot be written as selectors (a face on a cylinder or a slanted face, or a side of which the brief
-  covers only some faces) is refused for the whole call, before any solve, with the face named. Compare such parts
-  one at a time with `certify.check_part_3d`.
+  covers only some faces) cannot get to a part of another shape. Such a STEP file is reported `UNMATCHED` with the face
+  named, and a call that asks for variants of the built-in families is refused before any solve.
 
 ### What each row is
 
@@ -247,7 +259,7 @@ is the SHA-256 of its canonical JSON, which holds no wall time, so the same call
 receipt; `piginot.certify.candidate_ranking.ranking_receipt(doc)` recomputes it from the file.
 
 `design.adopt_candidate_3d` imports one ranked candidate into a workspace of its own (`study_3d_<id>` by default)
-and applies the brief of the ranking to it, by the same selectors. It refuses a ranking file whose receipt no longer
+and applies the brief of the ranking to it, matched in the same way. It refuses a ranking file whose receipt no longer
 matches, a candidate that was not checked and the current part. The new workspace reads like any other: Analysis,
 Certify and export work on it. `certify.check_part_3d` there gives the ranked safety factor again when the peak of
 that part was followed in the ranking (`peak_status`). For the others it follows the peak now, so the number is often

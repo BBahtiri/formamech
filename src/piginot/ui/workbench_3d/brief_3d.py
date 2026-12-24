@@ -18,15 +18,18 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
 import numpy.typing as npt
 
 from piginot.certify.material_presets import MATERIAL_PRESETS
-from piginot.certify.part_check import face_outward_normals
+from piginot.certify.part_check import face_areas_mm2, face_outward_normals
+from piginot.certify.same_place import NotAtSamePlace, faces_at_same_place
 from piginot.contracts import canonical_json_bytes
+from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.ui.workbench_3d.state_3d import (
     FaceAssignment3D,
     Workbench3DWorkspace,
@@ -429,6 +432,58 @@ def apply_design_brief(
     return doc
 
 
+def brief_at_same_place(
+    brief: DesignBrief3D, before: CanonicalMesh3D, after: CanonicalMesh3D
+) -> tuple[DesignBrief3D, dict[str, list[str]]]:
+    """The brief of a part for the same part after its shape was changed.
+
+    Every clamped, supported and loaded face is found again by where it lies, and a force
+    keeps its total. Also returns which new faces each old one became. Raises
+    :class:`BriefError` with the face that is not there any more.
+    """
+    try:
+        found = faces_at_same_place(before, [f.face_tag for f in brief.faces], after)
+    except NotAtSamePlace as exc:
+        raise BriefError(f"the brief does not fit the changed part: {exc}") from exc
+    areas = face_areas_mm2(after)
+    faces: list[FaceRole] = []
+    for role in brief.faces:
+        tags = found[role.face_tag]
+        total = sum(areas[t] for t in tags)
+        for tag in tags:
+            force = role.force_n
+            if force is not None and len(tags) > 1:
+                share = areas[tag] / total
+                force = (force[0] * share, force[1] * share, force[2] * share)
+            faces.append(replace(role, face_tag=tag, force_n=force))
+    changed = replace(brief, geometry_id=after.mesh_id, faces=tuple(faces))
+    return changed, {tag: list(tags) for tag, tags in found.items()}
+
+
+def import_with_brief(
+    ws: Workbench3DWorkspace, step: Path, **import_options: Any
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Imports a STEP file and keeps the brief of the part that was there before.
+
+    Returns the preview, and what became of the brief: ``status`` is ``none`` when there
+    was none, ``carried`` with the brief that is applied now, or ``lost`` with the reason.
+    """
+    before = ws.load_mesh()
+    had = load_design_brief(ws)
+    if had is not None and not brief_in_sync(ws, had[1]):
+        had = None
+    preview = ws.import_step_path(step, **import_options)
+    after = ws.load_mesh()
+    if had is None or before is None or after is None:
+        return preview, {"status": "none"}
+    try:
+        brief, faces = brief_at_same_place(had[0], before, after)
+        doc = apply_design_brief(ws, brief)
+    except BriefError as exc:
+        return preview, {"status": "lost", "reason": str(exc)}
+    return preview, {"status": "carried", "faces": faces, "brief": doc}
+
+
 def load_design_brief(
     ws: Workbench3DWorkspace,
 ) -> tuple[DesignBrief3D, dict[str, Any]] | None:
@@ -516,9 +571,11 @@ __all__ = (
     "FaceRole",
     "MaterialBrief",
     "apply_design_brief",
+    "brief_at_same_place",
     "brief_in_sync",
     "brief_status",
     "derive_tractions_mpa",
     "describe_faces",
+    "import_with_brief",
     "load_design_brief",
 )

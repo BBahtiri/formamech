@@ -157,6 +157,50 @@ def _sanitize_face_label(raw: str, fallback: str) -> str:
     return cleaned if cleaned else fallback
 
 
+def named_faces(
+    gmsh: Any, boundary_faces: Sequence[int]
+) -> list[tuple[int, str, str, str]]:
+    """Tag, name, kind and own label of each face of the solid in the current model.
+
+    The names are those that every import of the same file gives.
+    """
+    used_names: set[str] = set()
+    face_records: list[tuple[int, str, str, str]] = []
+    for idx, f_tag in enumerate(boundary_faces, start=1):
+        raw_label = str(gmsh.model.getEntityName(2, f_tag) or "")
+        fallback = f"face-{idx:04d}"
+        candidate = _sanitize_face_label(raw_label, fallback)
+        if candidate in used_names:
+            candidate = f"{candidate}_{idx:04d}"
+        used_names.add(candidate)
+        kind = _face_kind_name(str(gmsh.model.getType(2, f_tag)))
+        face_records.append((f_tag, candidate, kind, raw_label))
+    return face_records
+
+
+def solid_of_step(gmsh: Any, path: Path) -> tuple[int, list[int]]:
+    """Reads the one solid of a STEP file into the current model: its tag and its faces."""
+    gmsh.option.setString("Geometry.OCCTargetUnit", "MM")
+    gmsh.model.occ.importShapes(str(path), highestDimOnly=False, format="step")
+    gmsh.model.occ.synchronize()
+
+    volumes = gmsh.model.getEntities(3)
+    if len(volumes) != 1:
+        raise CadImportError(
+            "topology",
+            f"3D STEP import requires exactly 1 solid volume, found {len(volumes)}",
+        )
+    vol_tag = int(volumes[0][1])
+    boundary_faces = sorted(
+        abs(int(tag))
+        for dim, tag in gmsh.model.getBoundary([(3, vol_tag)], oriented=False)
+        if dim == 2
+    )
+    if not boundary_faces:
+        raise CadImportError("topology", "3D solid has no boundary faces")
+    return vol_tag, boundary_faces
+
+
 def import_cad_3d(
     source: Path | str,
     *,
@@ -210,39 +254,9 @@ def import_cad_3d(
     gmsh.initialize([], readConfigFiles=False, interruptible=False)
     try:
         gmsh.option.setNumber("General.Terminal", 0)
-        gmsh.option.setString("Geometry.OCCTargetUnit", "MM")
         gmsh.model.add("formamech-3d-import")
-        gmsh.model.occ.importShapes(str(path), highestDimOnly=False, format="step")
-        gmsh.model.occ.synchronize()
-
-        volumes = gmsh.model.getEntities(3)
-        if len(volumes) != 1:
-            raise CadImportError(
-                "topology",
-                f"3D STEP import requires exactly 1 solid volume, found {len(volumes)}",
-            )
-        vol_tag = int(volumes[0][1])
-
-        boundary_faces = sorted(
-            abs(int(tag))
-            for dim, tag in gmsh.model.getBoundary([(3, vol_tag)], oriented=False)
-            if dim == 2
-        )
-        if not boundary_faces:
-            raise CadImportError("topology", "3D solid has no boundary faces")
-
-        # Assign unique deterministic semantic face names
-        used_names: set[str] = set()
-        face_records: list[tuple[int, str, str, str]] = []
-        for idx, f_tag in enumerate(boundary_faces, start=1):
-            raw_label = str(gmsh.model.getEntityName(2, f_tag) or "")
-            fallback = f"face-{idx:04d}"
-            candidate = _sanitize_face_label(raw_label, fallback)
-            if candidate in used_names:
-                candidate = f"{candidate}_{idx:04d}"
-            used_names.add(candidate)
-            kind = _face_kind_name(str(gmsh.model.getType(2, f_tag)))
-            face_records.append((f_tag, candidate, kind, raw_label))
+        vol_tag, boundary_faces = solid_of_step(gmsh, path)
+        face_records = named_faces(gmsh, boundary_faces)
 
         smallest = min((float(mesh_size_mm), *(float(s[3]) for s in finer_at)))
         gmsh.option.setNumber("Mesh.CharacteristicLengthMin", 0.35 * smallest)

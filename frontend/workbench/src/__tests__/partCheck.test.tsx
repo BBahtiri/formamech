@@ -531,6 +531,36 @@ describe("PartCheckSection and BriefNotice", () => {
     });
   });
 
+  it("rounds the corner of an earlier check and checks the changed part again", async () => {
+    const brief = { path: "b/design_brief_3d.json", workspace: "b", status: "present" as const, face_count: 2, material: "x", safety_factor_target: 1.5, mtime: 2 };
+    const row = { path: "b/certification_3d/part_check.json", workspace: "b", verdict: "UNPROVEN" as const, receipt_sha256: "ab", mtime: 3 };
+    const sharp = { faces: ["face-0008", "face-0009"], angle_deg: 270, xyz_mm: [6, 3, 6], element_size_mm: 0.6, stress_mpa: { nominal: 292 }, radius_mm: 0.9 };
+    const started: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith("/project")) return json(project({ briefs: [{ ...brief, path: "a/design_brief_3d.json", workspace: "a" }, brief], part_checks: [row] }));
+        if (url.includes("design.round_corners_3d/invoke")) {
+          return json(envelope({ step_file: "b/geometry_3d/x-rounded.step", corners: [{ faces: sharp.faces, radius_mm: 1 }], brief: { status: "carried", faces: {} } }));
+        }
+        if (url.endsWith("/jobs") && init?.method === "POST") {
+          started.push(JSON.parse(String(init.body)).arguments);
+          return json({ id: "j1", capability: "certify.check_part_3d", state: "PENDING" });
+        }
+        if (url.includes("/jobs/j1")) return json({ id: "j1", capability: "certify.check_part_3d", state: "RUNNING", dry_run: false, created_at: "", started_at: null, finished_at: null, exit_code: null, error: null, ok: null });
+        if (url.includes("/jobs")) return json([]);
+        if (url.includes("part_check.json")) return json(DOC({ verdict: "UNPROVEN", requirement: { ...DOC({}).requirement, corner_radius_mm: 0.05 }, sharp_corners: [sharp] as SharpCornerDoc[] }));
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+    wrap(<PartCheckSection />);
+    await userEvent.click(await screen.findByRole("button", { name: "b · unproven" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Round it in the CAD file" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Check it again" }));
+    await waitFor(() => expect(started).toEqual([{ workspace_dir: "b", held_out: true }]));
+    expect(screen.queryByText("Inner corners without a radius")).not.toBeInTheDocument();
+  });
+
   it("asks for the brief to be saved again when the faces were changed elsewhere", async () => {
     const drifted = { path: "study_3d/design_brief_3d.json", workspace: "study_3d", status: "drifted" as const, face_count: 2, material: "x", safety_factor_target: 1.5, mtime: 2 };
     vi.stubGlobal("fetch", withProject(project({ briefs: [drifted] })));

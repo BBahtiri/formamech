@@ -89,9 +89,10 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     from piginot.cad.parametric_3d import sample_parametric_cad_3d_doe
     from piginot.certify.candidate_ranking import (
         CandidateInput,
-        CandidateSetup,
+        SelectorError,
         rank_candidates,
         selectors_from_roles,
+        setup_from_roles,
     )
     from piginot.certify.part_check import PartRequirement
     from piginot.certify.peak_stress_3d import finer_from_step
@@ -99,6 +100,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     from piginot.mcp.brep_sensitivity import _mesh_volume_mm3
     from piginot.ui.workbench_3d.brief_3d import (
         BriefError,
+        brief_at_same_place,
         brief_in_sync,
         load_design_brief,
     )
@@ -169,10 +171,6 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
 
     candidates: list[CandidateInput] = []
     if include_current:
-        dirichlet, tractions = ws.boundary_conditions()
-        roles = tuple(
-            f.document() for f in brief.faces
-        )  # the brief's faces, in its own order
         step_name = preview.get("step_file")
         candidates.append(
             CandidateInput(
@@ -186,26 +184,22 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
                 step_file=None
                 if not step_name
                 else ctx.relative_path(ws.geometry_dir / str(step_name)),
-                setup=CandidateSetup(
-                    dirichlet_bcs=dirichlet,
-                    traction_bcs=tractions,
-                    clamped_faces=tuple(
-                        f.face_tag for f in brief.faces if f.role == "clamped"
-                    ),
-                    loaded_faces=tuple(
-                        f.face_tag for f in brief.faces if f.role == "loaded"
-                    ),
-                    roles=roles,
-                ),
+                setup=setup_from_roles(mesh, [f.document() for f in brief.faces]),
+                matched_by="place",
                 finer=partial(finer_mesh_of, ctx, ws, mesh),
             )
         )
 
-    selectors = None
+    selectors, no_selectors = None, None
     if len(candidates) < wanted:
-        selectors = selectors_from_roles(
-            [f.document() for f in brief.faces], bbox_ref, kinds_ref
-        )
+        try:
+            selectors = selectors_from_roles(
+                [f.document() for f in brief.faces], bbox_ref, kinds_ref
+            )
+        except SelectorError as exc:
+            if families:
+                raise
+            no_selectors = str(exc)
 
     taken: set[str] = {c.candidate_id for c in candidates}
     for family_entry in families:
@@ -259,6 +253,11 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
             imp = import_cad_3d(path, mesh_size_mm=mesh_size)
         except Exception as exc:  # the file is the caller's input, so say which one
             raise ValueError(f"could not import {raw}: {exc}") from exc
+        try:
+            there = brief_at_same_place(brief, mesh, imp.mesh)[0]
+            setup = setup_from_roles(imp.mesh, [f.document() for f in there.faces])
+        except BriefError:
+            setup = None  # another part, which is matched by its sides
         candidates.append(
             CandidateInput(
                 candidate_id=cid,
@@ -269,6 +268,8 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
                 face_kinds={f.name: f.kind for f in imp.faces},
                 volume_mm3=float(imp.volume_mm3),
                 step_file=ctx.relative_path(path),
+                setup=setup,
+                matched_by="side" if setup is None else "place",
                 finer=partial(finer_from_step, path, imp.mesh, mesh_size_mm=mesh_size),
             )
         )
@@ -302,6 +303,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     report = rank_candidates(
         candidates,
         selectors=selectors,
+        no_selectors=no_selectors,
         youngs_modulus_mpa=material.youngs_modulus_mpa,
         poisson_ratio=material.poisson_ratio,
         density_g_per_cm3=material.density_g_per_cm3,
@@ -362,6 +364,8 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         FaceRole,
         MaterialBrief,
         apply_design_brief,
+        brief_at_same_place,
+        load_design_brief,
     )
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
@@ -407,9 +411,17 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         raise FileNotFoundError(
             f"the STEP file of candidate {cid!r} is gone: {step_file}"
         )
-    if doc.get("selectors") is None:
-        raise ValueError(
-            "the ranking holds no selectors, so the brief cannot be carried over"
+    by_place = cand.get("matched_by") == "place"
+    had = load_design_brief(ref) if by_place else None
+    part = ref.load_mesh() if by_place else None
+    if by_place and (
+        had is None
+        or part is None
+        or str(had[1].get("brief_sha256")) != str(doc.get("brief_sha256"))
+    ):
+        raise BriefError(
+            "the part or its brief changed after this ranking, so the brief cannot be "
+            "carried over; call design.rank_candidates_3d again"
         )
 
     ctx.record_input(step, ArtifactKind.CAD_FILE)
@@ -419,21 +431,24 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     mesh = ws.load_mesh()
     if preview is None or mesh is None:
         raise FileNotFoundError("the candidate could not be imported")
-    selectors = FaceSelectors.from_document(doc["selectors"])
-    try:
-        setup = build_candidate_setup(
-            mesh,
-            {
-                str(k): [str(t) for t in v]
-                for k, v in preview["bbox_classification"].items()
-            },
-            selectors,
-        )
-    except CandidateMismatch as exc:
-        raise BriefError(f"the brief does not fit this candidate: {exc}") from exc
+    if by_place and had is not None and part is not None:
+        faces = brief_at_same_place(had[0], part, mesh)[0].faces
+    else:
+        try:
+            setup = build_candidate_setup(
+                mesh,
+                {
+                    str(k): [str(t) for t in v]
+                    for k, v in preview["bbox_classification"].items()
+                },
+                FaceSelectors.from_document(doc["selectors"]),
+            )
+        except CandidateMismatch as exc:
+            raise BriefError(f"the brief does not fit this candidate: {exc}") from exc
+        faces = tuple(FaceRole.from_document(r) for r in setup.roles)
     brief = DesignBrief3D(
         geometry_id=str(preview["geometry_id"]),
-        faces=tuple(FaceRole.from_document(r) for r in setup.roles),
+        faces=faces,
         material=MaterialBrief.from_document(doc["material_brief"]),
         safety_factor_target=float(doc["requirement"]["safety_factor_target"]),
     )
@@ -449,8 +464,8 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         "candidate_id": cid,
         "geometry_id": preview["geometry_id"],
         "mesh_matches_ranking": bool(same_mesh),
-        "clamped_faces": list(setup.clamped_faces),
-        "loaded_faces": list(setup.loaded_faces),
+        "clamped_faces": [f.face_tag for f in faces if f.role != "loaded"],
+        "loaded_faces": [f.face_tag for f in faces if f.role == "loaded"],
         "ranked_safety_factor": cand.get("safety_factor"),
         "ranked_verdict": cand.get("verdict"),
         "ranking_receipt_sha256": doc.get("receipt_sha256"),
@@ -472,9 +487,10 @@ def _register(reg: CapabilityRegistry) -> None:
             description=(
                 "Takes the design brief of the current part and checks candidates against "
                 "it: variants drawn from the built-in parametric families, STEP files in "
-                "the project and, optionally, the current part. A candidate is matched by "
-                "the bounding-box side of each briefed face (x_min ... z_max); a candidate "
-                "with no face there is reported UNMATCHED and not solved, never guessed. "
+                "the project and, optionally, the current part. A changed version of the "
+                "part is matched by the place of each briefed face, any other one by the "
+                "bounding-box side it is on (x_min ... z_max); a candidate with no face "
+                "there is reported UNMATCHED and not solved, never guessed. "
                 "Each matched candidate gets the same certified check as "
                 "certify.check_part_3d (1 exact solve, or 3 with the held-out loads), with "
                 "the brief's material, allowable stress and safety-factor target. The "
@@ -589,7 +605,7 @@ def _register(reg: CapabilityRegistry) -> None:
             description=(
                 "Imports the STEP file of a ranked candidate into a new 3D workspace and "
                 "applies the brief of the ranking to it (clamped and loaded faces matched "
-                "by bounding-box side, same material), so the Analysis, Certify and "
+                "as in the ranking, same material), so the Analysis, Certify and "
                 "export capabilities work on it. Refuses a ranking file whose receipt no "
                 "longer matches and a candidate that was not checked."
             ),
