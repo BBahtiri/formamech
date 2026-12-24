@@ -384,6 +384,7 @@ def _finer_mesh_note(ctx: HarnessContext, ws: Workbench3DWorkspace) -> str | Non
     path = ws.root / "certification_3d" / "part_check.json"
     if not path.is_file():
         return None
+    ctx.record_input(path, ArtifactKind.PART_CHECK)
     try:
         report = json.loads(path.read_text(encoding="utf-8"))
         study, of = report["peak_stress"], report["part"]["mesh_id"]
@@ -394,7 +395,6 @@ def _finer_mesh_note(ctx: HarnessContext, ws: Workbench3DWorkspace) -> str | Non
         return None  # a check from before the peak was followed, or not a check
     if of != (ws.load_preview() or {}).get("geometry_id") or len(stress) < 2:
         return None
-    ctx.record_input(path, ArtifactKind.PART_CHECK)
     if weak:
         return (
             f"The inner corner between {' and '.join(weak[0]['faces'])} is drawn without a "
