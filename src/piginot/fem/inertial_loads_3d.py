@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 import numpy as np
@@ -383,17 +383,73 @@ def inertial_stress_basis(
     (default: the tool faces' centroid). With ``modal``, the lowest natural frequency of the held
     part (with the carried mass spread over the tool nodes) is computed on the same factorisation.
     """
-    part = _held_part(
+    return inertial_stress_bases(
         mesh,
         mount_faces=mount_faces,
         tool_faces=tool_faces,
         youngs_modulus_mpa=youngs_modulus_mpa,
         poisson_ratio=poisson_ratio,
         density_t_per_mm3=density_t_per_mm3,
-        payload_t=payload_t,
+        payloads_t=(payload_t,),
+        payload_point_mm=payload_point_mm,
+        modal=modal,
+        operators=operators,
+    )[0]
+
+
+def inertial_stress_bases(
+    mesh: CanonicalMesh3D,
+    *,
+    mount_faces: Sequence[str],
+    tool_faces: Sequence[str] = (),
+    youngs_modulus_mpa: float,
+    poisson_ratio: float,
+    density_t_per_mm3: float,
+    payloads_t: Sequence[float],
+    payload_point_mm: Sequence[float] | None = None,
+    modal: bool = True,
+    operators: ElasticOperators3D | None = None,
+) -> tuple[InertialStressBasis, ...]:
+    """:func:`inertial_stress_basis` for each carried mass, all on the same factorisation."""
+    if not payloads_t or not all(math.isfinite(m) and m >= 0.0 for m in payloads_t):
+        raise ValueError("the carried mass must be zero or positive")
+    heaviest = _held_part(
+        mesh,
+        mount_faces=mount_faces,
+        tool_faces=tool_faces,
+        youngs_modulus_mpa=youngs_modulus_mpa,
+        poisson_ratio=poisson_ratio,
+        density_t_per_mm3=density_t_per_mm3,
+        payload_t=max(float(m) for m in payloads_t),
         payload_point_mm=payload_point_mm,
         operators=operators,
     )
+    return tuple(
+        _basis(
+            replace(
+                heaviest,
+                payload_t=float(m),
+                payload_point_mm=heaviest.payload_point_mm if m > 0.0 else None,
+            ),
+            tuple(mount_faces),
+            tuple(tool_faces),
+            youngs_modulus_mpa,
+            poisson_ratio,
+            modal,
+        )
+        for m in payloads_t
+    )
+
+
+def _basis(
+    part: _HeldPart,
+    mount_faces: tuple[str, ...],
+    tool_faces: tuple[str, ...],
+    youngs_modulus_mpa: float,
+    poisson_ratio: float,
+    modal: bool,
+) -> InertialStressBasis:
+    mesh = part.mesh
     u = _solve(part, _loads(part, np.eye(12)))
     ids, stress = _corner_stress(mesh, u, youngs_modulus_mpa, poisson_ratio)
     interface = np.zeros(len(part.nodes_mm), dtype=bool)
@@ -406,10 +462,10 @@ def inertial_stress_basis(
         stress=stress,
         displacement_mm=u,
         on_interface=interface[ids],
-        mount_faces=tuple(mount_faces),
-        tool_faces=tuple(tool_faces),
+        mount_faces=mount_faces,
+        tool_faces=tool_faces,
         mass_t=total_mass,
-        payload_t=float(payload_t),
+        payload_t=part.payload_t,
         payload_point_mm=None
         if part.payload_point_mm is None
         else (
@@ -462,6 +518,7 @@ __all__ = (
     "VOIGT_LABELS",
     "InertialStressBasis",
     "acceleration_field_mm_s2",
+    "inertial_stress_bases",
     "inertial_stress_basis",
     "load_coefficients",
     "solve_inertial_load",

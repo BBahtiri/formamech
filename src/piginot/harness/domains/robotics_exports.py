@@ -154,6 +154,23 @@ def load_part_flexible(ctx: HarnessContext, mesh_sha256: str) -> dict[str, Any]:
 _NEW_GUARD_ARGS = ("margin_fraction", "velocity_limits", "acceleration_limits")
 
 
+def _brief_changed(ctx: HarnessContext, provenance: Mapping[str, Any]) -> bool:
+    """Whether the brief a part's stress limit came from is no longer the one in its workspace."""
+    from piginot.harness.artifacts import ArtifactKind
+    from piginot.ui.workbench_3d.brief_3d import BRIEF_FILENAME, load_design_brief
+    from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
+
+    ws = Workbench3DWorkspace(ctx.resolve_path(str(provenance["workspace_dir"])))
+    for file, kind in (
+        (ws.root / BRIEF_FILENAME, ArtifactKind.DESIGN_BRIEF),
+        (ws.preview_path, ArtifactKind.PART_MESH),
+    ):
+        if file.is_file():
+            ctx.record_input(file, kind)
+    loaded = load_design_brief(ws)
+    return loaded is None or str(loaded[0].brief_sha256) != provenance["brief_sha256"]
+
+
 def _node_guard(
     ctx: HarnessContext, args: Mapping[str, Any], model: Any, path: Path
 ) -> dict[str, Any]:
@@ -175,6 +192,28 @@ def _node_guard(
             raise ValueError(
                 "the robot touched something in the run that tested its filter: raise "
                 "safety_margin_mm and run control.robot_mpc_track again" + off
+            )
+        part, peak = guard.get("part"), guard["tested_in"].get("part_peak_utilisation")
+        rest = guard["tested_in"].get("part_rest_utilisation")
+        if part and rest is not None and rest > 1.0:
+            raise ValueError(
+                f"the weight alone takes the carried part to {100.0 * rest:.0f}% of its stress "
+                "limit at the start or the target of the run that tested the filter, so no filter "
+                "can keep it there: carry less, stiffen the part or choose other poses, and run "
+                "control.robot_mpc_track again" + off
+            )
+        if part and peak is not None and peak > 1.0:
+            raise ValueError(
+                f"the carried part reached {100.0 * peak:.0f}% of its stress limit in the run "
+                "that tested the filter: give lower acceleration_limits or a larger "
+                "filter_margin and run "
+                "control.robot_mpc_track again" + off
+            )
+        if part and _brief_changed(ctx, part["provenance"]):
+            raise ValueError(
+                "the design brief of the carried part changed after the filter was tested with "
+                "its stress limit: run control.robot_mpc_track with filter_type fast and "
+                "part_health again" + off
             )
         given = [k for k in _NEW_GUARD_ARGS if args.get(k) is not None]
         if rate is not None and float(rate) != float(guard["rate_hz"]):
@@ -650,7 +689,8 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
                 "joint's position, speed and acceleration limits and from which the robot can "
                 "always still stop. When control.robot_mpc_track ran with filter_type fast, the "
                 "node runs that same filter from the same file, so it also keeps clear of the "
-                "floor, the keep-out sphere and the robot's own links as tested; without such a "
+                "floor, the keep-out sphere and the robot's own links as tested, and, if the run "
+                "had part_health, keeps the mounted part below its stress limit; without such a "
                 "run it knows the joint limits and the links only. It brakes when commands or "
                 "joint states are bad or late, and publishes how close it runs. Not a certified "
                 "safety function."

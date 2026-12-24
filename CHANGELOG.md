@@ -6,6 +6,19 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (the arm knows what your part survives)
+
+- **The stress limit of your own part is a limit of the robot.** `control.robot_mpc_track` takes `part_health` for arms: the fast filter then keeps the part that you mounted below the limit from its design brief, at any payload in the range, and stops the robot only as hard as the part takes ([The part on an arm](docs/bring-your-own-robot.md#the-part-on-an-arm)). In 80 random moves of the demo arm, 46 took a bracket over its limit without the filter and none with it.
+- **The fastest move that the part survives.** The controller plans the straight move time-optimally for the part and the joints, and says how long it takes for each.
+- **The same limit in the ROS 2 node.** `export.ros2_robot_safety_package` ships it with the tested filter and publishes the part's stress as a share of its limit. It refuses a filter behind which the part went over its limit, or whose design brief changed since.
+- **Life over the moves.** The part's fatigue damage over the number of moves it has to last, with the move there and back as one cycle, and how much the weight alone loads it.
+- **Workbench.** Step 10 on Robotics shows the part's stress with and without the filter, the time the part takes and its life. The robot card names the part's peak.
+- **A check that anyone can repeat** (`scripts/verify_part_limit_filter.py`).
+
+### Changed (the arm knows what your part survives)
+
+- **The part check counts what the part's own vibration adds.** A walk or a move was refused a verdict whenever the part's first frequency was below five times that of its load. Now the ringing of its first mode is estimated: the verdict is refused when it adds more than 15 % or takes the part over its limit, and the fatigue damage counts it.
+
 ### Added (a peak stress that holds)
 
 - **The part check follows the peak stress onto finer meshes until it holds.** `certify.check_part_3d` meshes your CAD file again with smaller elements where the stress is high, and takes the safety factor from the finest mesh ([A peak stress that holds](docs/design-brief-and-part-check.md#a-peak-stress-that-holds)). A plate with a hole settles at 34.1 MPa, where its 5 mm mesh shows 31.3 MPa and the handbook has 34.6 MPa.

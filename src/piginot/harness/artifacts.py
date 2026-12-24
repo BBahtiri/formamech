@@ -847,6 +847,12 @@ def _motor_heat_inputs(session_key: str) -> tuple[ArtifactNeed, ...]:
     )
 
 
+#: The mounted part's mesh and brief, for a run that checks the part.
+_PART_CHECK: Final = tuple(
+    ArtifactNeed(kind, when=_given("part_health"), find=_mounted_part(kind))
+    for kind in (K.PART_MESH, K.DESIGN_BRIEF)
+)
+
 #: What the robotics capabilities read and write. The saved robot is the hub: a part mounted on
 #: it or a drive fitted to it changes that one file, and every later step reads it.
 ROBOT_ARTIFACT_IO: Final[
@@ -926,7 +932,7 @@ ROBOT_ARTIFACT_IO: Final[
     ),
     # Runs of the robot
     "control.robot_mpc_track": (
-        needs(_ROBOT),
+        needs(_ROBOT, *_PART_CHECK),
         produces(
             K.ROBOT_RUN,
             ArtifactOutput(
@@ -982,16 +988,7 @@ ROBOT_ARTIFACT_IO: Final[
         needs(
             _ROBOT,
             ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles")),
-            ArtifactNeed(
-                K.PART_MESH,
-                when=_given("part_health"),
-                find=_mounted_part(K.PART_MESH),
-            ),
-            ArtifactNeed(
-                K.DESIGN_BRIEF,
-                when=_given("part_health"),
-                find=_mounted_part(K.DESIGN_BRIEF),
-            ),
+            *_PART_CHECK,
         ),
         produces(K.ROBOT_RUN, K.HUMANOID_CONTROLLER),
     ),

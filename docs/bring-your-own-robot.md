@@ -17,7 +17,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.robot_pose` | At given joint positions: tool position and orientation, joint limits, singular values of the position Jacobian, the torque each joint needs to hold the arm and a payload against gravity, and the heaviest payload the arm can hold there. |
 | `robotics.mount_part_on_robot` | Takes the tetrahedral mesh of the Geometry page, computes its exact volume, mass, centre of mass and inertia at the density of the design brief's material (or one you give), and fixes it to a link (default: the tool). The robot file is saved again with the part. With `compliant`, the part's springs from `robotics.part_interface_stiffness` are recorded for the exports. |
 | `control.robot_reach_clik` | Moves the tool to a target position with damped least-squares CLIK on the robot's exact Jacobian, inside its joint limits, around an optional sphere obstacle. |
-| `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. `filter_type: "fast"` runs the filter of the generated ROS 2 node instead and saves it for that node ([below](#the-fast-filter-the-one-that-goes-on-the-robot)). |
+| `control.robot_mpc_track` | Torque MPC on the robot's rigid-body dynamics, within the effort limits, with the true payload in the plant and an assumed one in the planner. With `safety_filter` on, each torque passes the rollout safety filter, which keeps the moving links above `floor_z_mm` and outside a keep-out sphere for the lowest, middle and highest payload of `payload_range_kg`. The unfiltered run is returned alongside. `filter_type: "fast"` runs the filter of the generated ROS 2 node instead and saves it for that node ([below](#the-fast-filter-the-one-that-goes-on-the-robot)). With `part_health` it keeps the part you mounted below its stress limit and says how long it lasts. See [The part on an arm](#the-part-on-an-arm). |
 | `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
 | `robotics.fingertip_pad` | Measures the part on your Geometry page as the robot's soft fingertip with the contact FEM, and saves the result beside the robot for the grip check (`own_fingertip`). See [Your own fingertip](#your-own-fingertip). |
 | `robotics.contact_log_check` | Reads a contact-force log from a test of the robot and says where the contact slipped and where the tool jammed. See [Did the contact slip or jam?](contact-log-check.md). |
@@ -654,9 +654,12 @@ with Goodman's mean-stress correction and Miner's rule, gives the damage over `s
 The verdict is `FAIL` when the peak is over the limit or the damage over `max_damage` (default 0.5),
 `REFUSED` when the evidence for the stress is too weak, and `PASS` otherwise. It is refused when:
 
-- the part's first natural frequency, with the carried mass, is less than five times the frequency
-  below which 95% of its load varies: it would vibrate, and a quasi-static stress is not valid
-  (reduce it as a flexible body with `robotics.reduce_flexible_part`, or stiffen it);
+- the part would ring too much: its first natural frequency, with the carried mass, is less than five
+  times the frequency below which 95% of its load varies, and an estimate with that first mode (2%
+  damping, driven by the run's own load) adds more than 15% to the peak; or the ringing takes a peak
+  that was below the limit over it. Then a quasi-static stress is not valid: move more smoothly,
+  stiffen the part, or reduce it as a flexible body with `robotics.reduce_flexible_part`. The share
+  the ringing adds is in the result (`vibration_adds`), and the fatigue damage is counted with it;
 - the stress at the hotspot jumps by more than 15% between the cells that meet there: the mesh is
   too coarse or the point is a singular corner;
 - the walk completed no step, so its damage cannot be scaled to a service life.
@@ -673,10 +676,56 @@ the second step at 2.07 s, the robot stands, and the verdict is `FAIL`. In the W
 *The part on pelvis* under *Walk a humanoid* shows the peak against the limit, the life, the
 evidence and the stress at the hotspot over the walk.
 
+### The part on an arm
+
+An arm that swings a gripper finger, a camera arm or a bracket with a load on it bends that part each
+time it speeds up and brakes. With `part_health: true` and `filter_type: "fast"`,
+`control.robot_mpc_track` makes the part's stress limit one of the robot's limits, next to its joint
+limits, the floor and its own links:
+
+```bash
+formamech agent invoke control.robot_mpc_track --workspace ./study --args-json '{
+  "start_joint_positions": [-60, 45, -100, 0, -35, 0], "target_joint_positions": [60, 45, -100, 0, -35, 0],
+  "payload_range_kg": [0, 2], "filter_type": "fast", "part_health": true}'
+```
+
+It takes the same things from the project as the walk. The payload hangs on the part, at the middle
+of the faces the brief loads, unless you name another `tool_link`.
+
+- **The filter keeps the part below its limit**, at any payload in `payload_range_kg`. The stress is
+  linear in the joints' accelerations and in the carried mass, so a small set of nodes, checked for
+  the lightest and the heaviest payload, covers what is in between. A command that would overload
+  the part is changed as little as needed, and a target is sent only if the robot can still stop
+  from it without overloading the part. An emergency stop is as hard as the part takes, not as hard
+  as the motors can.
+- **The controller plans the fastest straight move that the part survives**
+  (`piginot.robotics.part_paced_move`: time-optimal along the line in joint space, by reachability).
+  The result says how long it takes, beside the time the joints alone would allow.
+- **The filter leaves 15% of the limit unused** (`filter_margin`), because the robot follows its
+  targets with small errors and the part rings a little.
+- **The verdict is that of the walk**, with the run there and back as one cycle of `service_cycles`
+  (default 10 million). The result also says how much the weight alone loads the part at the start
+  and the target: no pace changes that. A part that is over its limit standing still is told so.
+
+On the demo arm with a drive inertia, an 80 x 10 x 6 mm bracket on the tool and 2 kg on the bracket,
+80 random moves were run with a limit of 30 MPa (`scripts/verify_part_limit_filter.py`). Without the
+filter 46 of them took the bracket over its limit, by up to 61%. With it none did, at 2 kg or empty:
+the largest peak was 90% of the limit. Every move got to its target, none swung past it by more than
+0.3 degrees, and the moves took 8% longer in the middle case and 64% in the worst. Three of the 80
+were refused a verdict, because the bracket's vibration was estimated to add 15 to 18%. A filter step
+took 3.3 ms (median; 6.3 ms at worst, in Python on a shared machine). This is a simulation with a
+simulated servo, not a test on a robot.
+
+The saved filter goes into [the ROS 2 node](robot-exports.md#the-ros-2-safety-package) with the
+part's limit in it. With `hold_in_filter: false`, or with the rollout filter, the part is only
+watched, and the verdict says what the move does to it.
+
+### What the stress is worth
+
 There is no energy bound on this stress. FormaMech's Prager-Synge certificate balances surface
 loads only, and the part's inertia is a body force, so the result is a discrete FEM verification:
 the peak and the life are values of this model, not bounds. The run's loads come from the rigid-body
-walk, so a part flexible enough to change the robot's motion is outside it.
+run, so a part flexible enough to change the robot's motion is outside it.
 
 ## How it is computed
 
@@ -730,6 +779,8 @@ on the torques, so it needs no mass or payload at run time (`piginot.robotics.co
    acceleration, and the smallest change that meets every bound is taken.
 3. That target is sent only if the robot could still stop from it, all joints together, clear of
    everything and inside its limits. If not, it brakes along the stop checked the step before.
+4. If the robot carries a part whose stress limit it knows, steps 2 and 3 hold for that part too
+   ([The part on an arm](#the-part-on-an-arm)).
 
 What the measured robot has less than its target (sag, lag) is added to the margin. The run is
 repeated with the lightest and the heaviest payload of the range (`payload_checks`), and the filter
