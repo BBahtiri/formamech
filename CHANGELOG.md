@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (the fracture study)
+
+- **Study 4 no longer claims a speed-up that does not hold.** It said that an operator's first guess makes a 3D fracture solve 1.33 times faster with the same end state. With the present solver the guess saves nothing on one mesh and 59 % of the solves on another, and once the crack has run through, the two starts end in different cracks. The page now says so, with new numbers and a new figure ([Study 4](docs/open-source-3d-studies.md#study-4-3d-phase-field-fracture-with-a-predicted-start-carpiuc)).
+- **The study's script runs to the end again.** It allowed fewer passes for each load step than the step in which the crack runs through can need. It also reports up to which step both starts give the same crack.
+
 ### Fixed (the robot card after a part is mounted)
 
 - **A part you just mounted counts as done.** The robot card and `robotics.robot_status` said "the part was meshed again since" right after mounting, because the mesh was compared with its preview file. The step now goes out of date only when the part is meshed again, and mounting is no longer offered as the next step for a part that is already on the robot.

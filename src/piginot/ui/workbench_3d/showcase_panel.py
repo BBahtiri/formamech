@@ -175,20 +175,25 @@ def load_committed_credibility_scorecard(
         )
 
     if s4 is not None:
-        ws = s4.get("unseen_warmstart_benchmark", {})
-        mc = s4.get("monte_carlo_uq", {})
+        ws = s4["unseen_warmstart_benchmark"]
+        mc = s4["monte_carlo_uq"]
         entries.append(
             {
                 "id": "3D-4",
-                "study": "CARPIUC 3D Phase-Field Fracture Warm-Start",
+                "study": "CARPIUC 3D Phase-Field Fracture With a Predicted Start",
                 "domain": "3D Fracture",
                 "license": "CC-BY-4.0 (Tier A)",
-                "holdout_accuracy": f"Zero-approx parity (u diff {ws.get('u_rel_diff', 4.82e-5):.1e})",
+                "holdout_accuracy": (
+                    f"Same crack up to step {ws['steps_with_the_same_crack']} of 16"
+                ),
                 "bc_or_invariant": "monotone_irreversible=True (AT2)",
                 "ood_refusal": "Transparent physical AT2 gap disclosed",
-                "as6983_or_vv10": "SINGLE_POINT_VERIFIED exact FEM",
-                "lab_or_nstar": f"{ws.get('newton_reduction_pct', -22.3):.1f}% Newton (-67.2% snap)",
-                "speed_cpu": f"1.33x exact wall · {mc.get('speedup', 901):.0f}x MC UQ",
+                "as6983_or_vv10": "Two converged FEM solves compared",
+                "lab_or_nstar": (
+                    f"{ws['std_total_newton']} to "
+                    f"{ws['warm_total_newton']} solves, no reliable gain"
+                ),
+                "speed_cpu": f"{mc['wall_time_s']:.1f} s for 50 toughness values",
                 "epistemic_tier": "NUMERICAL_ONLY",
             }
         )
