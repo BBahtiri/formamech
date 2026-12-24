@@ -9,7 +9,7 @@ import { useQueryClient } from "@tanstack/react-query";
 const HINTS: Record<string, { suffixes: string[]; bundle?: boolean }> = {
   operator_path: { suffixes: [".safetensors"] },
   observation_path: { suffixes: [".npz"] },
-  step_path: { suffixes: [".step", ".stp"] },
+  step_path: { suffixes: [".step", ".stp", ".stl"] },
   observations_path: { suffixes: [".npz", ".csv", ".json"] },
   dataset_json: { suffixes: [".json"] },
   dataset_path: { suffixes: [".json"] },

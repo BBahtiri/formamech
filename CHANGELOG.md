@@ -10,6 +10,12 @@ All notable changes to this project are recorded here. The format follows
 
 - **A part you just mounted counts as done.** The robot card and `robotics.robot_status` said "the part was meshed again since" right after mounting, because the mesh was compared with its preview file. The step now goes out of date only when the part is meshed again, and mounting is no longer offered as the next step for a part that is already on the robot.
 
+### Added (parts that are only a skin)
+
+- **STL files, and STEP files that hold faces but no solid, open like any other part.** Shapes from topology optimisation, scans and shape databases used to be refused with "requires exactly 1 solid volume, found 0". With `formamech[cad-skin]` they are filled, on the Geometry page, in `cad.import_3d`, over MCP and with `formamech cad import-3d` ([Parts that are only a skin](docs/workflow_3d.md#parts-that-are-only-a-skin)).
+- **Holes, pins and flat faces are found on the skin and named,** with the diameter of the round ones, so that supports and loads can refer to them.
+- A skin that does not close, several parts in one file, and a mesh that would lose more than 3 % of the skin are refused, each with what to do.
+
 ### Added (how many load cycles does your part take?)
 
 - **The life of the part in your project under a load that repeats.** `multiphysics.solve_fatigue_life_3d` says after how many cycles a crack starts, where, how it grows through the part and when the part breaks ([How many load cycles does your part take?](docs/load-cycles.md)). It takes the S-N curve, the growth law of the crack and the toughness of the metal in the design brief, or your own, and says which it used.

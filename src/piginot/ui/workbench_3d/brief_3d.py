@@ -495,6 +495,7 @@ def describe_faces(ws: Workbench3DWorkspace) -> list[dict[str, Any]]:
             {
                 "face_tag": tag,
                 "kind": str(g.get("kind", "unknown")),
+                **({"label": str(g["label"])} if g.get("label") else {}),
                 "area_mm2": float(g["area_mm2"]),
                 "centroid_mm": [
                     float(v) for v in g.get("centroid_mm", [0.0, 0.0, 0.0])

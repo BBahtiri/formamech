@@ -228,6 +228,7 @@ formamech doctor --check-mesher
 | `formamech[runtime]` | Lightweight bundle prediction (`numpy`, `torch`, `safetensors`) — no CAD/FEM stack | Permissive |
 | `formamech[all-mit]` | Full permissive stack: DXF/mesh I/O, dual CPU/GPU `TET10` FEM, CANTO/PANN/GSM/EUCLID, `L0/L1/L2` Precision Dial, C99/FMI 3.0/eFMI, HOCBF, FormaHub, MCP, ONNX/WebGPU export, `FormaBench` | Permissive |
 | `formamech[cad-occ]` | OpenCASCADE STEP B-Rep CAD & Canonical Region Graph NURBS extraction (`build123d` / OCP) | Apache-2.0 / LGPL |
+| `formamech[cad-skin]` | Fills parts of which a file holds only the skin: STL, and STEP faces without a solid ([guide](docs/workflow_3d.md#parts-that-are-only-a-skin), `pytetwild` / fTetWild) | MPL-2.0 |
 | `formamech[gpu-fem]` | Optional `torch-sla` CUDA/AMG sparse acceleration for device-resident `torch-sla-3d` backend ([GPU FEM guide](docs/gpu-fem-backend.md)) | Apache-2.0 |
 | `formamech[trust-sign]` | Optional Sigstore OIDC keyless DSSE bundle signing (`model-signing>=1.1.1`) | Apache-2.0 |
 | `formamech[realtime]` | Compiles the humanoid's control step so that it keeps up with a 2 ms loop (`numba`); see [How it runs in real time](docs/bring-your-own-robot.md#how-it-runs-in-real-time) | Permissive |

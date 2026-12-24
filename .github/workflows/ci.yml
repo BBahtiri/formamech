@@ -38,7 +38,7 @@ jobs:
       - name: Install development environment
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev,geometry,physics,fem,ml,verify,cad-gpl,plot,ui,mcp,workbench,sim-mujoco,realtime,scale]"
+          python -m pip install -e ".[dev,geometry,physics,fem,ml,verify,cad-gpl,cad-skin,plot,ui,mcp,workbench,sim-mujoco,realtime,scale]"
       - name: Lint
         run: python -m ruff check .
       - name: Check formatting
