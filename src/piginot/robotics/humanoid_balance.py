@@ -544,6 +544,20 @@ class Push:
         return self.start_s <= t < self.start_s + self.duration_s
 
 
+def push_doc(push: Push | None) -> dict[str, Any] | None:
+    """A push as the reports of a stand and a walk say it."""
+    if push is None:
+        return None
+    return {
+        "link": push.link,
+        "force_n": list(push.force_n),
+        "point_mm": [MM_PER_M * v for v in push.point_m],
+        "start_s": push.start_s,
+        "duration_s": push.duration_s,
+        "impulse_n_s": round(float(np.linalg.norm(push.force_n)) * push.duration_s, 6),
+    }
+
+
 HOLD_KP: Final = 300.0
 HOLD_KD: Final = 10.0
 DRIVE_KD: Final = 5.0
@@ -1254,18 +1268,7 @@ def stand_run(
         ],
         "duration_s": duration_s,
         "dt_s": dt_s,
-        "push": None
-        if push is None
-        else {
-            "link": push.link,
-            "force_n": list(push.force_n),
-            "point_mm": [MM_PER_M * v for v in push.point_m],
-            "start_s": push.start_s,
-            "duration_s": push.duration_s,
-            "impulse_n_s": round(
-                float(np.linalg.norm(push.force_n)) * push.duration_s, 6
-            ),
-        },
+        "push": push_doc(push),
         "floor": {
             "stiffness_n_per_m": ground.stiffness_n_per_m,
             "damping_n_s_per_m": ground.damping_n_s_per_m,

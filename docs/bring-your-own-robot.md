@@ -21,6 +21,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.robot_grasp_check` | Two or more contacts on the robot's links (two fingertips, or both hands around a box) hold an object: friction at each contact, the smallest squeeze that holds, and the joint torques for that grip. With `tactile`, the worst contact is solved as a soft pad with the contact FEM. See [Checking a grip](#checking-a-grip). |
 | `robotics.fingertip_pad` | Measures the part on your Geometry page as the robot's soft fingertip with the contact FEM, and saves the result beside the robot for the grip check (`own_fingertip`). See [Your own fingertip](#your-own-fingertip). |
 | `robotics.contact_log_check` | Reads a contact-force log from a test of the robot and says where the contact slipped and where the tool jammed. See [Did the contact slip or jam?](contact-log-check.md). |
+| `robotics.part_life` | Walks the humanoid many times, each time with its own payload, steps, pace and push, and says how many steps the part mounted on it lasts, what wears it most and which walk was the hardest. See [Many walks instead of one](#many-walks-instead-of-one). |
 | `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
 | `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
 | `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. With `part_health`, the part mounted on the robot is checked through the walk: its stress at every control step, its fatigue life, and a gate that stands the robot before the part goes over its limit. See [Walking a humanoid](#walking-a-humanoid), [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it) and [The part on a walking robot](#the-part-on-a-walking-robot). |
@@ -677,6 +678,60 @@ There is no energy bound on this stress. FormaMech's Prager-Synge certificate ba
 loads only, and the part's inertia is a body force, so the result is a discrete FEM verification:
 the peak and the life are values of this model, not bounds. The run's loads come from the rigid-body
 walk, so a part flexible enough to change the robot's motion is outside it.
+
+### Many walks instead of one
+
+The life above repeats one and the same walk. A robot in use carries more one time and less the
+next, takes longer and shorter steps, and gets pushed. `robotics.part_life` walks it many times (24
+by default, up to 200) and gives each walk its own
+
+- payload, between the lightest and the heaviest of `payload_kg` (0 to 1 kg). It sits on the part's
+  loaded faces when the brief has any, otherwise on the robot's base, or where `payload` says;
+- step length (`step_length_mm`, 40 to 80 mm) and time on one foot (`single_support_s`, 0.5 to 0.7 s);
+- one horizontal push (`push`: up to 50 N for 0.1 s) from any side and at any time of the walk.
+
+```bash
+formamech agent invoke robotics.part_life --workspace ./study --args-json \
+  '{"payload_kg": [0, 0.5], "step_length_mm": [40, 80], "push": {"force_n": 50}}'
+```
+
+The draws are spread evenly over the ranges (a shifted Halton sequence), and the same `seed` draws
+the same walks. The rest of the arguments are those of the walk: feet, soft soles, friction, joints
+held still. The stress of the part is linear in the payload it carries, so two FEM solves cover all
+walks, and each walk takes about two seconds.
+
+Fatigue damage adds up only at one place and on one plane. Every place that is the worst in one of
+the walks is therefore followed through all of them, and the damage is summed there on each of the
+13 planes before the worst is picked. The cycles that run from one walk into the next count as well
+(module `piginot.robotics.part_life`). The result says
+
+- **how many steps the part lasts**, with a range that holds for 90% of other sets of walks like
+  these (bootstrap over the walks). Lives are counted up to 10^12 steps;
+- **what one walk repeated would have said**, for the walk in the middle of all ranges, without a push;
+- **what wears the part**: how closely the damage of a step goes with the payload, the step length,
+  the pace and the push, and whether that could be chance with so few walks;
+- **the hardest walk**, as arguments of `control.humanoid_walk`, to look at it on its own.
+
+It is `FAIL` when one walk takes the part over its stress limit, or the damage over `service_steps`
+is above `max_damage`. It is `REFUSED` when the evidence of a walk does not hold (the two reasons
+above), when fewer than two thirds of the walks got there, or when the range of the damage lies on
+both sides of the budget. In the last case more walks help.
+
+The bracket from above, with 0 to 0.5 kg at its end, lasts more than 10^12 steps in 24 such walks,
+and its highest stress is 7.2 MPa, 4% of the limit. The payload decides (rank correlation 0.98), but
+two of the walks do 95% of the damage, both with a push. A step of the varied walks does 60 million
+times the damage of a step of the middle walk, which is why one walk repeated says little about the
+life, also when both are far from a crack. A 30 x 12 x 4 mm bracket that holds 1 to 4 kg is
+`REFUSED`: in 5 of 24 walks it would vibrate, and the answer is to stiffen it.
+
+What it does not cover: stairs, falls, running and other motions, and the scatter of the material,
+which alone is a factor of two and more on the life. A smooth metal part far below its limit will
+show a life beyond the count. Where there is a weld, a cast skin or a printed layer, give the S-N
+curve of that detail, in the design brief or in `part_health_settings`.
+
+In the Workbench this is *Walk many times, never twice the same* on the Robotics page. It draws the
+highest stress of every walk against what differed between them, lists the hardest walks, and puts
+the hardest one into *Walk a humanoid* with one click. The robot card shows the last life.
 
 ## How it is computed
 

@@ -52,6 +52,7 @@ from piginot.robotics.humanoid_balance import (
     FreeRobot,
     JointTrace,
     MotionReference,
+    Push,
     StandPlant,
     StepClock,
     _convex_hull,
@@ -63,6 +64,7 @@ from piginot.robotics.humanoid_balance import (
     finite,
     footprint_margin_m,
     free_robot,
+    push_doc,
     rounded,
     steady_steps,
     support_margin_m,
@@ -815,9 +817,11 @@ def simulate_walk(
     trace: list[tuple[float, FloatArray, FloatArray, FloatArray, FloatArray]]
     | None = None,
     part_gate: PartStressGate | None = None,
+    push: Push | None = None,
 ) -> dict[str, Any]:
     """Walk ``plan`` on ``plant`` from ``q0`` and return the time series and the verdict.
 
+    With ``push``, a force acts on one link for its time; the controller does not know of it.
     With ``trace`` (a list), every step appends ``(t, q, qd, applied torque, contact forces)``
     for the robot's sensors to read afterwards (:mod:`piginot.robotics.state_estimation`).
     With ``part_gate``, every step's motion loads the mounted part, and the step gate also keeps
@@ -848,6 +852,9 @@ def simulate_walk(
     )
     kp, kd = drive_gains(n, "balance")
     drive = (kp, kd, q.copy())
+    pushed = (
+        None if push is None else TreeStateEvaluator(tree, ((push.link, push.point_m),))
+    )
     effort_act = effort_np[6:]
     base_height0 = float(q[2])
     steps = max(1, int(round(plan.duration_s / dt_s)))
@@ -882,8 +889,17 @@ def simulate_walk(
         solve_ms.append(out.solve_ms)
         not_converged += 0 if out.converged else 1
         before = state
+        external = None
+        if push is not None and pushed is not None and push.active(t):
+            at_push = pushed(before.q, before.qd).points_jacobian
+            external = at_push.T @ np.array(push.force_n, dtype=np.float64)
         q, qd, contact = plant.step(
-            before, out.tau, dt_s, drive=drive, drive_velocity=drive_velocity
+            before,
+            out.tau,
+            dt_s,
+            external=external,
+            drive=drive,
+            drive_velocity=drive_velocity,
         )
         t_next = t + dt_s
         fell = broke_down(qd, t_next, first=k == 0)
@@ -1175,6 +1191,7 @@ def walk_run(
     ros2_bag_dir: Path | None = None,
     part_health: PartHealthModel | None = None,
     joint_trace: JointTrace | None = None,
+    push: Push | None = None,
 ) -> dict[str, Any]:
     """Walk ``model`` (its base pinned, as imported) ``gait.steps`` steps on a flat floor.
 
@@ -1185,12 +1202,15 @@ def walk_run(
     ``part_health`` (the part mounted with ``robotics.mount_part_on_robot``), the step gate also
     watches the part's stress, and the report gains the part's peak stress, fatigue and verdict.
     ``joint_trace`` (a list) receives the native walk's joint positions and torques at every step.
+    ``push`` shoves a link on the way.
     """
     from piginot.robotics.impulse_contact import impulse_plant_info
     from piginot.robotics.robot_runs import to_display
 
     if part_health is not None:
         _check_part_payload(model, part_health, payload)
+    if push is not None:
+        model.link(push.link)
     setup = set_up_walk(
         model,
         feet=feet,
@@ -1229,6 +1249,7 @@ def walk_run(
         fall=fall,
         trace=samples,
         part_gate=part_gate,
+        push=push,
     )
     native_info = impulse_plant_info(plant)
     free = robot.free
@@ -1290,6 +1311,7 @@ def walk_run(
             "mass_kg": payload.mass_kg,
             "offset_mm": [MM_PER_M * v for v in payload.offset_m],
         },
+        "push": push_doc(push),
         "dt_s": dt_s,
         "floor": {"friction_mu": ground.friction_mu, "native": native_info},
         "sole": None if sole is None else _sole_summary(sole, sole_law_),
@@ -1337,6 +1359,7 @@ def walk_run(
             dt_s,
             gate_m,
             fall,
+            push,
         )
     if part_gate is not None and part_health is not None:
         doc["part_health"] = _part_health_doc(part_health, part_gate, run, dt_s)
@@ -1417,6 +1440,7 @@ def _mujoco_walk(
     dt_s: float,
     gate_m: float,
     fall: FallLimits,
+    push: Push | None,
 ) -> dict[str, Any]:
     """The same walk with MuJoCo as the plant, and how far it lands from the native one."""
     from piginot.robotics.humanoid_mujoco import MujocoContactPlant, plant_info
@@ -1426,7 +1450,14 @@ def _mujoco_walk(
         model, tree, points, ground, dt_s=dt_s, drive_kp=kp, drive_kd=kd
     )
     run = simulate_walk(
-        plant, q0, plan, effort_limits=effort, dt_s=dt_s, gate_m=gate_m, fall=fall
+        plant,
+        q0,
+        plan,
+        effort_limits=effort,
+        dt_s=dt_s,
+        gate_m=gate_m,
+        fall=fall,
+        push=push,
     )
     native = doc["walk"]
     a = np.asarray(native["series"]["base_position_m"], dtype=np.float64)

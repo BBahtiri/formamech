@@ -167,6 +167,34 @@ _NU_RE: Final = re.compile(
     re.IGNORECASE,
 )
 
+# "1 million load cycles", "2e6 cycles", "500,000 repetitions".
+_CYCLES_RE: Final = re.compile(
+    r"(?<![\w.,])(?:10\s*\^\s*(?P<power>\d{1,2})|(?P<num>\d{1,3}(?:[, ]\d{3})+|"
+    r"\d+(?:[.,]\d+)?(?:e\+?\d+)?))"
+    r"\s*(?P<size>thousand|k|million|mio\.?|m|billion|bn)?\s*"
+    r"(?:(?:load|stress|fatigue|duty|loading)\s+)?(?:cycles|repetitions|load\s+changes)\b",
+    re.IGNORECASE,
+)
+_CYCLES_SIZE: Final[dict[str, float]] = {
+    "": 1.0,
+    "thousand": 1.0e3,
+    "k": 1.0e3,
+    "million": 1.0e6,
+    "mio": 1.0e6,
+    "m": 1.0e6,
+    "billion": 1.0e9,
+    "bn": 1.0e9,
+}
+_TURNS_AROUND_RE: Final = re.compile(
+    r"\b(?:fully\s+revers(?:ed|ing)|alternating|back\s+and\s+forth|turns?\s+around)\b",
+    re.IGNORECASE,
+)
+# Not "R = 5 mm", which is a radius.
+_LOAD_RATIO_RE: Final = re.compile(
+    rf"\b(?:load\s+ratio|stress\s+ratio|R)\s*(?:=|:|of|is)\s*(?P<num>{_NUM})"
+    r"(?![\w/]|[.,]\d|\s*(?:mm|cm|m|um|µm|in|inch|inches)\b)"
+)
+
 # Material names, most specific first.
 _MATERIAL_PATTERNS: Final[tuple[tuple[re.Pattern[str], str, str | None], ...]] = (
     (re.compile(r"\bs\s?355\b", re.IGNORECASE), "steel-s355", None),
@@ -946,6 +974,7 @@ class _Reader:
 
         material = self.material(material_stress, missing)
         safety = self.safety_factor()
+        cycles = self.load_cycles()
         unused = [
             q.text
             for q in quantities
@@ -968,6 +997,8 @@ class _Reader:
             proposed["material"] = material
         if safety is not None:
             proposed["safety_factor_target"] = safety
+        if cycles is not None:
+            proposed["load_cycles"] = cycles
         return {
             "reader": STATEMENT_READER_VERSION,
             "status": status,
@@ -1049,6 +1080,39 @@ class _Reader:
             return None
         self.find("safety_factor_target", val, m.start(), m.end())
         return val
+
+    def load_cycles(self) -> dict[str, float] | None:
+        """How often the load comes, and how low it goes between two of them."""
+        m = _CYCLES_RE.search(self.text)
+        if not m:
+            return None
+        if m["power"]:
+            count = 10.0 ** int(m["power"])
+        else:
+            raw = m["num"]
+            grouped = re.fullmatch(r"\d{1,3}(?:[, ]\d{3})+", raw)
+            count = float(
+                re.sub(r"[, ]", "", raw) if grouped else raw.replace(",", ".")
+            )
+        count *= _CYCLES_SIZE[(m["size"] or "").lower().rstrip(".")]
+        if count < 1.0:
+            return None
+        out = {"planned_cycles": count}
+        self.find("load_cycles.planned_cycles", count, m.start(), m.end())
+        ratio = _LOAD_RATIO_RE.search(self.text)
+        turned = _TURNS_AROUND_RE.search(self.text)
+        if ratio is not None and -1.0 <= (value := _number(ratio["num"])[0]) < 1.0:
+            out["load_ratio"] = value
+            self.find("load_cycles.load_ratio", value, ratio.start(), ratio.end())
+        elif turned is not None:
+            out["load_ratio"] = -1.0
+            self.find("load_cycles.load_ratio", -1.0, turned.start(), turned.end())
+        else:
+            self.assumptions.append(
+                "the load was read as coming and going between zero and its full size in "
+                "every cycle"
+            )
+        return out
 
 
 _DIR_WORDS: Final[tuple[tuple[str, tuple[float, float, float]], ...]] = (
@@ -1157,6 +1221,8 @@ def brief_matches(
     if extra - {"poisson_ratio"} or (
         "poisson_ratio" in extra and "preset" in expected["material"]
     ):
+        return False
+    if proposed.get("load_cycles") != expected.get("load_cycles"):
         return False
     sf = expected.get("safety_factor_target")
     got_sf = proposed.get("safety_factor_target")

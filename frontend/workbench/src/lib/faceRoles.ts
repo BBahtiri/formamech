@@ -1,4 +1,5 @@
 import type { Axis, BriefFaceDoc, DesignBriefDoc, FaceGroup, MaterialPreset, PreviewMesh } from "../api/types";
+import { cyclesArguments, type CyclesDraft } from "./loadCycles";
 
 /** What a face is for in the design brief. Faces not named are free. */
 export type Role = "free" | "clamped" | "supported" | "loaded";
@@ -25,6 +26,19 @@ export const ROLE_COLOR: Record<Role, Rgb> = {
   supported: [0.2, 0.75, 0.65],
   loaded: [0.95, 0.55, 0.2],
 };
+
+/** Everything a face can be painted as: its role in the brief, or what a new version of the part does with it. */
+export type FacePaint = Role | "kept" | "outwards" | "inwards";
+
+export const FACE_COLOR: Record<FacePaint, Rgb> = {
+  ...ROLE_COLOR,
+  kept: [0.85, 0.75, 0.3],
+  outwards: [0.85, 0.35, 0.6],
+  inwards: [0.35, 0.75, 0.85],
+};
+
+/** The colour of a face as CSS, for a key beside the picture. */
+export const faceColorCss = (paint: FacePaint): string => `rgb(${FACE_COLOR[paint].map((c) => Math.round(c * 255)).join(",")})`;
 
 export const ROLE_LABEL: Record<Role, string> = {
   free: "free",
@@ -193,6 +207,8 @@ export function briefArguments(input: {
   drafts: Record<string, FaceDraft>;
   material: MaterialDraft;
   safetyFactor: number;
+  /** Null when the load comes a few times only. */
+  cycles?: CyclesDraft | null;
 }): BriefArgs {
   const { drafts, material, safetyFactor } = input;
   const faces: Record<string, unknown>[] = [];
@@ -235,6 +251,8 @@ export function briefArguments(input: {
   if (!(safetyFactor >= 1 && safetyFactor <= 20)) {
     return { ok: false, error: "The safety factor target must be between 1 and 20." };
   }
+  const cycles = input.cycles ? cyclesArguments(input.cycles) : null;
+  if (cycles && !cycles.ok) return cycles;
   const mat: Record<string, unknown> =
     material.preset !== "custom"
       ? { preset: material.preset, allowable_von_mises_mpa: material.allowable_von_mises_mpa }
@@ -252,6 +270,7 @@ export function briefArguments(input: {
       faces,
       material: mat,
       safety_factor_target: safetyFactor,
+      ...(cycles ? { load_cycles: cycles.args } : {}),
     },
   };
 }

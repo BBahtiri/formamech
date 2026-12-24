@@ -17,6 +17,7 @@ from piginot.contracts import Unit
 from piginot.geometry.mesh3d import CellType3D
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
 from piginot.mcp_server import FormaMechMcpServer
+from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
 FloatArray = NDArray[np.float64]
 
@@ -203,6 +204,14 @@ def test_a_step_file_with_faces_but_no_solid_is_filled(tmp_path: Path) -> None:
     kinds = sorted(f.kind for f in part.faces)
     assert kinds == ["cylindrical"] + ["planar"] * 6
     assert part.notes
+
+
+def test_a_filled_part_has_no_cad_file_to_change(tmp_path: Path) -> None:
+    pytest.importorskip("pytetwild")
+    ws = Workbench3DWorkspace(tmp_path / "part")
+    ws.import_step_path(shell_step(tmp_path), mesh_size_mm=4.0)
+    assert (ws.geometry_dir / "shell.step").is_file()
+    assert ws.step_file() is None
 
 
 def test_a_filled_part_is_never_said_to_be_meshed_finer(tmp_path: Path) -> None:
