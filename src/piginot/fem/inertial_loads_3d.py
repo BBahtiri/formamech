@@ -20,8 +20,14 @@ faces' centroid are spread over the tool-face nodes as a rigid-body-consistent d
 with equal weights), which is statically exact but makes stress right at the tool faces depend on
 the mesh.
 
-Scope: small-strain linear elasticity, the mount faces rigidly held, quasi-static response (the
-part's own vibration is not in the stress). Numerical verification of the discrete model only.
+Under each of the twelve loads the part also has a frequency at which it swings back from the shape
+that load gives it (:attr:`InertialStressBasis.load_frequencies_hz`), from Rayleigh's quotient
+``f u / (u M u)`` of that shape ``u``. For a load that bends the part as its first mode does, it is
+the first natural frequency within about a percent.
+
+Scope: small-strain linear elasticity, the mount faces rigidly held, quasi-static stress fields (a
+caller that wants the part's own vibration passes the loads through oscillators at these
+frequencies). Numerical verification of the discrete model only.
 """
 
 from __future__ import annotations
@@ -128,6 +134,9 @@ class InertialStressBasis:
     payload_t: float
     payload_point_mm: tuple[float, float, float] | None
     first_frequency_hz: float | None
+    load_frequencies_hz: (
+        FloatArray  # (12,) at which the part rings after each unit load
+    )
     n_dofs: int
     cell_type: str
 
@@ -344,6 +353,27 @@ def _solve(part: _HeldPart, loads: FloatArray) -> FloatArray:
     return u.reshape(-1, n, 3)
 
 
+def _load_frequencies_hz(
+    part: _HeldPart, loads: FloatArray, u: FloatArray
+) -> FloatArray:
+    """Rayleigh's frequency (Hz) of the held part in the shape that each load gives it."""
+    flat = u.reshape(len(u), -1)
+    work = np.einsum("kn,kn->k", loads, flat)
+    moving = np.array([float(row @ (part.mass @ row)) for row in flat])
+    if part.payload_t > 0.0 and part.payload_point_mm is not None:
+        # How far the carried mass moves is what unit forces on it work against.
+        unit = np.stack(
+            [
+                _carried_mass_forces(part.nodes_mm, part.tool, e, part.payload_point_mm)
+                for e in np.eye(3)
+            ]
+        )
+        moved = np.einsum("jna,kna->kj", unit, u[:, part.tool])
+        moving += part.payload_t * np.sum(moved**2, axis=1)
+    out: FloatArray = np.sqrt(np.maximum(work, 0.0) / moving) / (2.0 * math.pi)
+    return out
+
+
 def _first_frequency_hz(part: _HeldPart) -> float:
     """Lowest natural frequency (Hz) with the mount held, the carried mass on the tool nodes."""
     m = part.mass
@@ -450,7 +480,8 @@ def _basis(
     modal: bool,
 ) -> InertialStressBasis:
     mesh = part.mesh
-    u = _solve(part, _loads(part, np.eye(12)))
+    loads = _loads(part, np.eye(12))
+    u = _solve(part, loads)
     ids, stress = _corner_stress(mesh, u, youngs_modulus_mpa, poisson_ratio)
     interface = np.zeros(len(part.nodes_mm), dtype=bool)
     interface[part.mount] = True
@@ -474,6 +505,7 @@ def _basis(
             float(part.payload_point_mm[2]),
         ),
         first_frequency_hz=_first_frequency_hz(part) if modal else None,
+        load_frequencies_hz=_load_frequencies_hz(part, loads, u),
         n_dofs=3 * len(part.nodes_mm),
         cell_type=mesh.cell_type.value,
     )

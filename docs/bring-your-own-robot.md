@@ -22,8 +22,8 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.fingertip_pad` | Measures the part on your Geometry page as the robot's soft fingertip with the contact FEM, and saves the result beside the robot for the grip check (`own_fingertip`). See [Your own fingertip](#your-own-fingertip). |
 | `robotics.contact_log_check` | Reads a contact-force log from a test of the robot and says where the contact slipped and where the tool jammed. See [Did the contact slip or jam?](contact-log-check.md). |
 | `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
-| `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
-| `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. With `part_health`, the part mounted on the robot is checked through the walk: its stress at every control step, its fatigue life, and a gate that stands the robot before the part goes over its limit. See [Walking a humanoid](#walking-a-humanoid), [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it) and [The part on a walking robot](#the-part-on-a-walking-robot). |
+| `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. With `part_health` it also keeps the part you mounted below its stress limit. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
+| `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. With `part_health`, the walk slows down until the part mounted on the robot stays below its stress limit, the controller keeps its motion from overloading it, and the result says how long the part lasts. See [Walking a humanoid](#walking-a-humanoid), [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it) and [The part on a walking robot](#the-part-on-a-walking-robot). |
 
 To hand the robot and the part on to MuJoCo, Isaac Sim, Newton or ROS 2 (URDF, MJCF and USD with
 the part's stiffness, and a generated ROS 2 safety node), or to get the humanoid's controller as C
@@ -620,10 +620,17 @@ rosbag2 reader (`rosbags`, not a FormaMech dependency) reads every topic back.
 ## The part on a walking robot
 
 A bracket, a sensor mount or a tool that you designed in FormaMech and mounted with
-`robotics.mount_part_on_robot` is shaken by every step the robot takes. With `part_health: true`,
-`control.humanoid_walk` follows that part through the walk and answers three questions: is the
-stress within the brief's limit, how many steps does the part last at these loads, and should the
-robot stop before it breaks the part. It spends one FEM solve.
+`robotics.mount_part_on_robot` is shaken by every step the robot takes, and by every push it
+catches. With `part_health: true`, `control.humanoid_walk` and `control.humanoid_stand` make the
+part's stress limit one of the robot's limits, and answer three questions: did the part stay within
+the brief's limit, how fast can the robot walk so that it does, and how long does the part last at
+these loads. It spends one FEM solve.
+
+```bash
+formamech agent invoke control.humanoid_walk --workspace ./study --args-json '{
+  "steps": 6, "part_health": true,
+  "payload": {"link": "formamech_part", "mass_kg": 0.5, "offset_mm": [80, 5, 3]}}'
+```
 
 What it takes from the project:
 
@@ -633,7 +640,7 @@ What it takes from the project:
   loaded faces are where a carried mass hangs (the brief's own forces are not applied, the motion
   loads the part); the material and the safety factor give the stress limit, allowable von Mises
   over the safety factor;
-- the walk's `payload`, when it is on the part (`"link": "formamech_part"`), as a mass spread over
+- the run's `payload`, when it is on the part (`"link": "formamech_part"`), as a mass spread over
   the loaded faces;
 - a fatigue law: for the brief's material presets a median S-N estimate from the tensile strength
   (the uniform material law of Bäumel and Seeger), or your own Basquin coefficients in
@@ -644,37 +651,75 @@ the load on a rigid body in a moving frame is linear in twelve numbers of its li
 specific force `a - g` at the link origin and the matrix `S(alpha) + S(omega)^2`
 (`piginot.robotics.tree_state.LinkMotion`, from the state the controller already has). The part is solved once for each of the
 twelve unit loads with its mount held (a TET4 mesh is raised to quadratic TET10 on the same corners),
-so the stress at every control step is a sum of twelve fields, cheap enough to check before each
-lift-off. If the part's limit is reached, the walk's step gate keeps the feet down and the robot
-stands, as it does when a step would not be safe (`stop_when_overstressed`, on by default). After
-the walk, a rainflow count (ASTM E1049) of the normal stress on 13 planes at the most loaded nodes,
+so the stress at every control step is a sum of twelve fields.
+
+**The part's own vibration is in the stress.** A foot that lands changes the robot's speed at once,
+and the part swings after it. Every load passes one damped oscillator at the frequency that the part
+has in the shape this load gives it, with 2% damping. So a landing loads the part by its change of
+speed, and the result does not depend on the time step of the simulation.
+
+What keeps the part whole, in this order:
+
+1. **The pace.** Landings load a part more than the rest of the walk, and no controller plans them
+   away. When the steps you ask for take the part over its limit, the robot takes the same steps more
+   slowly, 1.25, 1.5 and then 2 times as long, until the part survives them (`slow_down`, on by
+   default). The result says what the part would have seen at the pace you asked for.
+2. **The controller** (`piginot.robotics.part_bound`). The stress is linear in the joints'
+   accelerations, which the balance controller chooses at every control step. It chooses them so that
+   the motion keeps the part below its limit, less 15% for what it cannot plan
+   (`controller_margin`). Balance comes first: when the robot can only stay up by loading the part
+   more, it does, and the result says in how many steps that happened (`gave_way_share`). With
+   `hold_in_controller: false` the part is only watched.
+3. **The step gate.** If the part goes over its limit all the same, the robot takes no further step
+   and stands (`stop_when_overstressed`, on by default).
+
+No motion takes the weight off the part. Its stress standing still is in the result, and if that
+alone is near the limit you are told to carry less or to stiffen the part. When the controller had to
+change the motion, the same run is made without the part's limit as well, so you see what it is worth.
+
+After the run, a rainflow count (ASTM E1049) of the normal stress on 13 planes at the most loaded nodes,
 with Goodman's mean-stress correction and Miner's rule, gives the damage over `service_steps`
-(default 10 million), with the walk repeated as a block.
+(default 10 million), with the walk repeated as a block. A stand is counted in runs like the one you
+made, push and all (`service_runs`, default 1 million).
 
 The verdict is `FAIL` when the peak is over the limit or the damage over `max_damage` (default 0.5),
 `REFUSED` when the evidence for the stress is too weak, and `PASS` otherwise. It is refused when:
 
-- the part would ring too much: its first natural frequency, with the carried mass, is less than five
-  times the frequency below which 95% of its load varies, and an estimate with that first mode (2%
-  damping, driven by the run's own load) adds more than 15% to the peak; or the ringing takes a peak
-  that was below the limit over it. Then a quasi-static stress is not valid: move more smoothly,
-  stiffen the part, or reduce it as a flexible body with `robotics.reduce_flexible_part`. The share
-  the ringing adds is in the result (`vibration_adds`), and the fatigue damage is counted with it;
+- the stress hangs on numbers that nobody measured. A real joint gives a little where the model holds
+  the part rigidly, and its damping is assumed. So the peak is worked out again with frequencies 10%
+  lower and half the damping (`on_a_softer_mount_mpa`). When that changes it by more than 15%, as near
+  a resonance, or takes it over the limit, there is no verdict: move more smoothly, stiffen the part,
+  or reduce it as a flexible body with `robotics.reduce_flexible_part`;
 - the stress at the hotspot jumps by more than 15% between the cells that meet there: the mesh is
   too coarse or the point is a singular corner;
-- the walk completed no step, so its damage cannot be scaled to a service life.
+- the walk completed no step, or the robot fell, so the damage cannot be scaled to a service life.
 
 Within one smallest dimension of the part from its mount and tool faces (`interface_band_mm`), the
 rigid hold makes the stress depend on the mesh, so those nodes are left out of the verdict and the
 result says how high they read: check the real joint, its bolts or its fillet, on its own.
 
-On the demo biped, an 80 x 10 x 6 mm bracket of 6061-T6 clamped by one end to the pelvis, with 0.5
-kg at its free end, peaks at 6.9 MPa during two 50 mm steps, 4% of its 184 MPa limit; its first
-frequency of 61 Hz is about ten times the 6.4 Hz band of its load, and the fatigue damage is
-negligible. With the allowable set to 10 MPa (a limit of 6.7 MPa), the gate stops the walk before
-the second step at 2.07 s, the robot stands, and the verdict is `FAIL`. In the Workbench the card
-*The part on pelvis* under *Walk a humanoid* shows the peak against the limit, the life, the
-evidence and the stress at the hotspot over the walk.
+What that is worth, on the demo biped with an 80 x 10 x 6 mm bracket on its pelvis, 0.5 kg on the
+bracket's free end and a limit of 7 MPa (`scripts/verify_part_limit_walking.py`). Standing still, the
+weight alone takes the bracket to 83% of that limit.
+
+| | Over the limit without it in the controller | With it | Highest peak without | With |
+|---|---|---|---|---|
+| 20 random walks | 20 | 0 | 111% | 99.8% |
+| 20 random pushes while standing | 14 | 14 | 211% | 227% |
+
+- **Walks.** All 20 got to their last step and none fell. The controller alone brought 6 of them below
+  the limit, since most of the peak comes from landings. For the other 14 the robot took its steps 1.25
+  to 2 times as long. In the C code all 20 give the same joint torques to within 1e-5 N m.
+- **Pushes.** A push shakes the part itself, and the controller only reacts to it. It changed the peak by
+  between 17% less and 8% more, and by nothing in the middle case. So take a push test as a check of the
+  part, and make the part stronger if it fails.
+
+This is a simulation, not a test on a robot.
+
+In the Workbench the card *The part on pelvis* under *Stand a humanoid* and *Walk a humanoid* shows the
+peak against the limit, with and without the limit in the controller, the pace that the part survives,
+its life, the evidence and the stress at the hotspot over the run. The limit goes with the controller
+into [its C code](robot-exports.md#the-humanoids-controller-as-c-code), at the pace that was tested.
 
 ### The part on an arm
 
@@ -709,11 +754,10 @@ of the faces the brief loads, unless you name another `tool_link`.
 
 On the demo arm with a drive inertia, an 80 x 10 x 6 mm bracket on the tool and 2 kg on the bracket,
 80 random moves were run with a limit of 30 MPa (`scripts/verify_part_limit_filter.py`). Without the
-filter 46 of them took the bracket over its limit, by up to 61%. With it none did, at 2 kg or empty:
-the largest peak was 90% of the limit. Every move got to its target, none swung past it by more than
-0.3 degrees, and the moves took 8% longer in the middle case and 64% in the worst. Three of the 80
-were refused a verdict, because the bracket's vibration was estimated to add 15 to 18%. A filter step
-took 3.3 ms (median; 6.3 ms at worst, in Python on a shared machine). This is a simulation with a
+filter 48 of them took the bracket over its limit, by up to 68%. With it none did, at 2 kg or empty:
+the largest peak was 97% of the limit. Every move got to its target, none swung past it by more than
+0.3 degrees, and the moves took 8% longer in the middle case and 64% in the worst. A filter step took
+2.2 ms (median; 7.9 ms at worst, in Python on a shared machine). This is a simulation with a
 simulated servo, not a test on a robot.
 
 The saved filter goes into [the ROS 2 node](robot-exports.md#the-ros-2-safety-package) with the

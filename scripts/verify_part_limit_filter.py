@@ -133,7 +133,7 @@ def one_move(seed: int) -> dict[str, Any]:
         "planned_s": health["gate"]["move_time_for_part_s"],
         "planned_without_s": doc["move_time_s"],
         "eased_share": health["gate"]["eased_share"],
-        "vibration_adds": health["evidence"]["vibration_adds"],
+        "softer_mount_changes": health["evidence"]["softer_mount_changes"],
         "verdict": health["verdict"],
         "touched_itself": bool(loop["self_collided"] or loop["violated"]),
         "filter_ms_median": float(np.median(loop["filter_time_ms"])),
@@ -166,7 +166,9 @@ def main() -> None:
         ),
         "worst_time_ratio": max(r["planned_s"] / r["planned_without_s"] for r in rows),
         "moves_the_filter_eased": sum(r["eased_share"] > 0.0 for r in rows),
-        "worst_vibration_adds": max(r["vibration_adds"] for r in rows),
+        "most_a_softer_mount_changes": max(
+            abs(r["softer_mount_changes"]) for r in rows
+        ),
         "verdicts": {
             v: sum(r["verdict"] == v for r in rows) for v in ("PASS", "REFUSED", "FAIL")
         },

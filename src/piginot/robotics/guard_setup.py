@@ -26,6 +26,11 @@ from piginot.robotics.command_guard import (
     PartStress,
     RobotGeometry,
 )
+from piginot.robotics.part_bound import (
+    PART_MARGIN_SHARE,
+    pick_nodes,
+    scaled_deviator,
+)
 from piginot.robotics.rigid_body import DynamicsUnavailableError, KinematicTree
 from piginot.robotics.robot_model import RobotModel
 
@@ -49,14 +54,7 @@ SPEED_SHARE: Final = 0.95
 DEFAULT_ACCELERATION: Final = 5.0
 MAX_ACCELERATION: Final = 50.0
 _POSES: Final = 128
-#: Kept clear of the carried part's stress limit: a servo that catches up with its target
-#: accelerates the part more than the target asks for, and the part rings a little on top.
-PART_MARGIN_SHARE: Final = 0.15
-#: The nodes kept in the guard file reach at least this share of the part's peak stress in every
-#: load tried; the limit is lowered by what is missing.
-_PEAK_SHARE: Final = 0.99
 _LOADS: Final = 4096
-_MOST_NODES: Final = 160
 
 
 def watched_links(
@@ -265,23 +263,6 @@ def guard_document(
     }
 
 
-def _scaled_deviator(stress: FloatArray) -> FloatArray:
-    """Voigt stresses ``(..., 6)`` as five numbers whose length is the von Mises stress."""
-    xx, yy, zz, yz, xz, xy = np.moveaxis(stress, -1, 0)
-    root3 = math.sqrt(3.0)
-    out: FloatArray = np.stack(
-        [
-            xx - 0.5 * (yy + zz),
-            0.5 * root3 * (yy - zz),
-            root3 * yz,
-            root3 * xz,
-            root3 * xy,
-        ],
-        axis=-1,
-    )
-    return out
-
-
 def _motions(
     config: GuardConfig, seed: int
 ) -> tuple[FloatArray, FloatArray, FloatArray]:
@@ -331,7 +312,7 @@ def with_part_limit(
         raise ValueError("the part is fixed to the robot's base, so no motion loads it")
     limit = min(p.spec.stress_limit_mpa for p in parts)
     every = np.concatenate(
-        [_scaled_deviator(p.basis.stress[:, p.evaluated]) for p in parts], axis=1
+        [scaled_deviator(p.basis.stress[:, p.evaluated]) for p in parts], axis=1
     )
     places = np.concatenate([p.basis.positions_mm[p.evaluated] for p in parts])
     config = GuardConfig.from_document({**doc, "part": None})
@@ -346,36 +327,7 @@ def with_part_limit(
     )
     motion = PartStress(config, placed, RobotGeometry(config))
 
-    def peaks(seed: int) -> tuple[FloatArray, FloatArray, NDArray[np.int64]]:
-        """Loads, the part's peak stress under each, and the node where it sits."""
-        loads = motion.loads(*_motions(config, seed))
-        top, where = np.empty(len(loads)), np.empty(len(loads), dtype=np.int64)
-        for start in range(0, len(loads), 64):
-            size = np.linalg.norm(motion.nodes(loads[start : start + 64]), axis=2)
-            node = np.argmax(size, axis=1)
-            where[start : start + 64] = node
-            top[start : start + 64] = size[np.arange(len(size)), node]
-        return loads, top, where
-
-    def reached(loads: FloatArray, nodes: Sequence[int]) -> FloatArray:
-        field = np.tensordot(loads, every[:, list(nodes)], axes=1)
-        out: FloatArray = np.linalg.norm(field, axis=2).max(axis=1)
-        return out
-
-    loads, top, where = peaks(0)
-    kept = [int(where[int(np.argmax(top))])]
-    found = reached(loads, kept)
-    while len(kept) < _MOST_NODES:
-        worst = int(np.argmin(found / top))
-        if found[worst] >= _PEAK_SHARE * top[worst]:
-            break
-        kept.append(int(where[worst]))
-        found = np.maximum(found, reached(loads, kept[-1:]))
-    # Judged on motions that did not choose the nodes, too.
-    fresh, fresh_top, _ = peaks(1)
-    share = min(
-        float(np.min(found / top)), float(np.min(reached(fresh, kept) / fresh_top))
-    )
+    kept, share = pick_nodes(every, lambda seed: motion.loads(*_motions(config, seed)))
     carried = [round(1000.0 * p.basis.payload_t, 9) for p in parts]
     return {
         **doc,

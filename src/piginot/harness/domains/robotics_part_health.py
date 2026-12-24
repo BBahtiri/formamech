@@ -1,9 +1,9 @@
-"""The part you mounted on the robot, in a run: its stress, its life and its limit in the filter.
+"""The part you mounted on the robot, in a run: its stress, its life and its limit in the controller.
 
-``control.humanoid_walk`` and ``control.robot_mpc_track`` both take ``part_health``. This module
-reads what they need from the project (the mounted part's mesh and its design brief) and builds the
-part's stress model for them (:mod:`piginot.robotics.part_health`), so both judge the same part by
-the same limits.
+``control.humanoid_stand``, ``control.humanoid_walk`` and ``control.robot_mpc_track`` all take
+``part_health``. This module reads what they need from the project (the mounted part's mesh and its
+design brief) and builds the part's stress model for them (:mod:`piginot.robotics.part_health`), so
+all of them judge the same part by the same limits.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from piginot.harness.session import HarnessContext
 
@@ -80,22 +80,78 @@ _FATIGUE_KEYS = (
 )
 
 
-def part_health_settings_arg(counted: Literal["step", "cycle"]) -> dict[str, Any]:
-    """The ``part_health_settings`` argument of a walk (steps) or an arm run (moves)."""
+Counted = Literal["step", "cycle", "run"]
+"""What a part's service life counts: a walk's steps, an arm's moves, or stands like this one."""
+
+_DEFAULT_SERVICE: Final[Mapping[str, float]] = {
+    "step": 1.0e7,
+    "cycle": 1.0e7,
+    "run": 1.0e6,
+}
+
+_HOLD_IN_CONTROLLER: Final[dict[str, Any]] = {
+    "hold_in_controller": {
+        "type": "boolean",
+        "default": True,
+        "title": "Let the balance controller keep the part within its stress limit",
+        "description": (
+            "The controller then moves the joints so that they do not overload the part, also in "
+            "the C code that export.humanoid_controller_c99 writes. The balance comes first. "
+            "Off: only check the part."
+        ),
+    },
+    "controller_margin": {
+        "type": "number",
+        "minimum": 0.0,
+        "maximum": 0.8,
+        "default": 0.15,
+        "title": "Share of the stress limit the controller leaves unused",
+        "description": (
+            "A foot that lands and a push from outside load the part more than the controller "
+            "can plan for, and the part's own vibration comes on top."
+        ),
+    },
+}
+
+
+def part_health_settings_arg(counted: Counted) -> dict[str, Any]:
+    """The ``part_health_settings`` argument of a walk (steps), a stand (runs) or an arm (moves)."""
     if counted == "step":
         own: dict[str, Any] = {
             "service_steps": {
                 "type": "number",
                 "minimum": 1.0,
-                "default": 1.0e7,
+                "default": _DEFAULT_SERVICE["step"],
                 "title": "Steps over the part's service life",
                 "description": "About 1.25 years of 4 hours' walking a day at 1.5 steps per second.",
+            },
+            **_HOLD_IN_CONTROLLER,
+            "slow_down": {
+                "type": "boolean",
+                "default": True,
+                "title": "Walk slower if the part needs it",
+                "description": (
+                    "When the steps you ask for take the part over its limit, take the same steps "
+                    "more slowly, up to twice as long, until it survives them. The controller is "
+                    "kept with that pace. Needs hold_in_controller."
+                ),
             },
             "stop_when_overstressed": {
                 "type": "boolean",
                 "default": True,
                 "title": "Stop the walk when the part is overstressed",
             },
+        }
+    elif counted == "run":
+        own = {
+            "service_runs": {
+                "type": "number",
+                "minimum": 1.0,
+                "default": _DEFAULT_SERVICE["run"],
+                "title": "Runs like this one over the part's service life",
+                "description": "With a push: how often the robot is pushed like that.",
+            },
+            **_HOLD_IN_CONTROLLER,
         }
     else:
         own = {
@@ -226,7 +282,7 @@ def part_health_models(
     ctx: HarnessContext,
     part: MountedPartFiles,
     *,
-    counted: Literal["step", "cycle"],
+    counted: Counted,
     payloads_kg: Sequence[float],
     payload_point_mm: Sequence[float] | None,
 ) -> tuple[Any, ...]:
@@ -252,9 +308,7 @@ def part_health_models(
     if part.carries:
         notes.append(
             "The brief's loads on the loaded faces are not applied: in a run the part is loaded "
-            "by its motion, and by a payload the "
-            + ("walk" if counted == "step" else "arm")
-            + " carries on the part."
+            "by its motion, and by a payload the robot carries on the part."
         )
     material = brief.material
     spec = PartHealthSpec(
@@ -265,7 +319,7 @@ def part_health_models(
         fatigue=fatigue_spec_for(
             material.name, {k: opts[k] for k in _FATIGUE_KEYS if k in opts}
         ),
-        service_steps=float(opts.get(f"service_{counted}s", 1.0e7)),
+        service_steps=float(opts.get(f"service_{counted}s", _DEFAULT_SERVICE[counted])),
         max_damage=float(opts.get("max_damage", 0.5)),
         stop_when_overstressed=bool(opts.get("stop_when_overstressed", True)),
     )
@@ -298,8 +352,41 @@ def part_health_models(
     )
 
 
+def humanoid_part(
+    ctx: HarnessContext,
+    saved: Any,
+    args: Mapping[str, Any],
+    payload: Any,
+    counted: Literal["step", "run"],
+) -> tuple[Any, Any]:
+    """The mounted part of a stand or a walk with ``part_health``: its stress model, and its limit
+    for the balance controller unless the settings keep it out. ``payload`` is what the robot
+    carries; it loads the part only when it hangs on the part.
+    """
+    from piginot.robotics.part_bound import PART_MARGIN_SHARE, build_part_bound
+    from piginot.robotics.robot_runs import PART_LINK_NAME
+
+    if not args.get("part_health"):
+        return None, None
+    part = mounted_part(ctx, saved, args.get("part_health_settings"))
+    on_part = payload is not None and payload.link == PART_LINK_NAME
+    (model,) = part_health_models(
+        ctx,
+        part,
+        counted=counted,
+        payloads_kg=(float(payload.mass_kg) if on_part else 0.0,),
+        payload_point_mm=[1000.0 * v for v in payload.offset_m] if on_part else None,
+    )
+    if not part.settings.get("hold_in_controller", True):
+        return model, None
+    margin = float(part.settings.get("controller_margin", PART_MARGIN_SHARE))
+    return model, build_part_bound(model, PART_LINK_NAME, margin_share=margin)
+
+
 __all__ = (
+    "Counted",
     "MountedPartFiles",
+    "humanoid_part",
     "mounted_part",
     "part_health_models",
     "part_health_settings_arg",

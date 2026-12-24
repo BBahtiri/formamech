@@ -853,6 +853,7 @@ export interface HumanoidStand {
   joint_units: string[];
   effort_limits: number[];
   start_joint_positions: number[];
+  payload: { link: string; mass_kg: number; offset_mm: number[] } | null;
   duration_s: number;
   dt_s: number;
   push: { link: string; force_n: number[]; point_mm: number[]; start_s: number; duration_s: number; impulse_n_s: number } | null;
@@ -878,6 +879,8 @@ export interface HumanoidStand {
   stiff_hold?: HumanoidStandRun;
   stiff_hold_gains?: { kp_n_m_per_rad: number; kd_n_m_s_per_rad: number };
   mujoco?: HumanoidStandRun;
+  /** The stress and fatigue of the mounted part over the run (part_health), if asked. */
+  part_health?: PartHealth;
   locked_joints?: { joint: string; position: number; unit: string }[];
   wall_time_s: number;
   scope: string;
@@ -1001,12 +1004,50 @@ export interface HumanoidWalk {
   scope: string;
 }
 
-/** What a walk does when the part it carries goes over its limit: it stands before the next lift-off. */
-export interface WalkPartGate {
+/** What the balance controller of a stand or a walk did for the part; utilisations are shares of its limit. */
+export interface PartInController {
+  limit_mpa: number;
+  held_mpa: number;
+  held_utilisation: number;
+  margin_share: number;
+  nodes_in_controller: number;
+  planned_peak_utilisation: number;
+  largest_allowed_utilisation: number;
+  /** Share of the control steps in which the limit changed the motion, or had to give way to the balance. */
+  held_back_share: number;
+  gave_way_share: number;
+  largest_excess: number;
+  /** The same run by a controller that does not know the part, made when the limit acted. */
+  without: { peak_utilisation: number; completed: boolean; steps_completed?: number } | null;
+}
+
+/** The part on a humanoid: in a walk it also stops the robot before the next lift-off when it went over its limit. */
+/** Walks with steps that take longer, until the part survives one: `times_longer` is that one's, or null. */
+export interface PartPace {
+  times_longer: number | null;
+  tried: {
+    times_longer: number;
+    single_support_s: number;
+    double_support_s: number;
+    /** Of the walk as planned, from the first lift-off to the last landing. */
+    speed_mm_s: number;
+    peak_utilisation: number;
+    completed: boolean;
+  }[];
+}
+
+export interface HumanoidPartGate {
+  kind: "stand" | "walk";
+  /** Null when the controller does not know the part and it was only checked. */
+  controller: PartInController | null;
   stop_when_overstressed: boolean;
   stopped_the_walk: boolean;
   stopped_at: { time_s: number; utilisation: number; reason: string } | null;
   peak_utilisation: number;
+  /** What shook the robot when the part saw its peak: "the landing of step 3", "the push". */
+  peak_during: string | null;
+  /** The slower walks that were tried because the part went over its limit in the one asked for. */
+  pace: PartPace | null;
   nodes_watched: number;
   steps_observed: number;
 }
@@ -1064,13 +1105,12 @@ export interface PartHealth {
     stress_jump_rel: number;
     stress_jump_tolerance: number;
     cells_at_hotspot: number;
-    quasi_static_ratio: number | null;
-    quasi_static_required: number;
-    /** Peak stress with the part's first mode ringing, and the share that adds. */
-    with_vibration_mpa: number;
-    vibration_adds: number;
-    vibration_tolerance: number;
+    /** Assumed damping ratio of the part's own vibration, which the stress counts. */
     vibration_damping: number;
+    /** The peak on a mount that gives a little, with half that damping, and how much it changes. */
+    on_a_softer_mount_mpa: number;
+    softer_mount_changes: number;
+    softer_mount_tolerance: number;
     load_energy_fraction: number;
     certificate: string;
   };
@@ -1082,16 +1122,19 @@ export interface PartHealth {
       endurance_limit_mpa: number;
       source: string;
     };
-    /** On an arm: what one cycle is (the run there and back). A walk counts its steps instead. */
+    /** On an arm: what one cycle is (the run there and back). A walk counts its steps, a stand runs like it. */
     cycle?: string;
     service_steps?: number;
     service_cycles?: number;
+    service_runs?: number;
     max_damage?: number;
     damage?: number | null;
     damage_per_step?: number | null;
     damage_per_cycle?: number | null;
+    damage_per_run?: number | null;
     steps_to_crack?: number | null;
     cycles_to_crack?: number | null;
+    runs_to_crack?: number | null;
     below_endurance?: boolean;
     largest_range_mpa?: number;
     cycles_in_run?: number;
@@ -1105,10 +1148,10 @@ export interface PartHealth {
     load_band_hz: number;
     frames: number;
   };
-  gate: WalkPartGate | ArmPartGate | null;
+  gate: HumanoidPartGate | ArmPartGate | null;
   /** The part's peak in runs that differ as their names say, as a share of its limit. */
   other_runs?: Record<string, number>;
-  /** The part's stress at rest at the start and the target, as a share of its limit. */
+  /** The part's stress at rest at the start and, on an arm, at the target, as a share of its limit. */
   standing?: Record<string, number>;
   provenance: { mesh_sha256?: string; brief_sha256?: string; workspace_dir?: string; mounted_on?: string };
   claim_level: string;

@@ -532,8 +532,9 @@ function YourRobotSteps() {
             boxes. A whole-body balance controller keeps the centre of mass over the feet within the joints&apos; effort
             limits while a push of 100 N for 0.1 s hits the pelvis; the same robot with every joint held stiff runs
             alongside, so you see what the controller buys. Only the legs move unless you hold or free joints. Switch on
-            the MuJoCo check to run the controller on MuJoCo&apos;s floor too. It runs faster than real time, as a
-            background job of a few seconds.
+            the MuJoCo check to run the controller on MuJoCo&apos;s floor too. Switch on the part check to see what the push
+            does to the part you mounted in step 8, and to give the controller the part&apos;s stress limit. It runs faster
+            than real time, as a background job of a few seconds.
           </>
         }
         initial={{
@@ -542,6 +543,7 @@ function YourRobotSteps() {
           friction_mu: 0.8,
           compare_stiff_hold: true,
           mujoco_check: false,
+          part_health: false,
         }}
         runLabel="Stand it up"
         view={(r) => (isHumanoidStand(r) ? <HumanoidStandView stand={r} /> : null)}
@@ -559,10 +561,11 @@ function YourRobotSteps() {
             falling. Add a payload to walk with a load in the hand. Switch on the MuJoCo check to walk on MuJoCo&apos;s floor
             too and compare. Switch on sensors to see what the robot&apos;s own IMU, encoders and ankle force sensors tell it
             about where it is, and to save them as a ROS 2 bag. Switch on the part check to follow the part you mounted in
-            step 8 through the walk: its stress at every control step from its own motion, its fatigue life over the
-            service steps you give, and a gate that makes the robot stand before the part goes over its limit. It takes the
-            faces that hold the part and its material from the part&apos;s design brief and spends one FEM solve. The walk
-            runs faster than real time, as a background job of a few seconds, plus the time of that solve.
+            step 8 through the walk: its stress at every control step from its own motion and its fatigue life over the
+            service steps you give. When landings would take the part over its stress limit, the robot takes the same steps
+            more slowly until the part survives them. The check takes the faces that hold the part and its material from the
+            part&apos;s design brief and spends one FEM solve. The walk runs faster than real time, as a background job of a
+            few seconds, plus the time of that solve.
           </>
         }
         initial={{
@@ -619,8 +622,9 @@ function YourRobotSteps() {
             Takes the last stand or walk of step 14 or 15 that got there and writes its controller as C code for the
             robot&apos;s computer: joint positions, speeds and the base&apos;s motion in, a torque for every motor out. The C
             code is compared with the tested controller at every control step, then drives the simulated robot through the
-            same run by itself. The folder builds with CMake or in a ROS 2 workspace. Your robot has to supply the
-            base&apos;s position, tilt and speed from its own estimator.
+            same run by itself. If the run had the part check on, the C code keeps your part below its stress limit too.
+            The folder builds with CMake or in a ROS 2 workspace. Your robot has to supply the base&apos;s position, tilt
+            and speed from its own estimator.
           </>
         }
         initial={{ mujoco_check: false }}

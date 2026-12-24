@@ -109,12 +109,10 @@
   "stress_jump_rel": 0.027928,
   "stress_jump_tolerance": 0.15,
   "cells_at_hotspot": 12,
-  "quasi_static_ratio": 30.4245,
-  "quasi_static_required": 5.0,
-  "with_vibration_mpa": 7.564236,
-  "vibration_adds": 0.003028,
-  "vibration_tolerance": 0.15,
   "vibration_damping": 0.02,
+  "on_a_softer_mount_mpa": 7.69223,
+  "softer_mount_changes": 0.02,
+  "softer_mount_tolerance": 0.15,
   "load_energy_fraction": 0.95,
   "certificate": "none: FormaMech's Prager-Synge certificate balances surface loads only, and the part's inertia is a body force, so no energy bound is claimed"
  },
@@ -185,12 +183,31 @@
   ]
  },
  "gate": {
+  "kind": "walk",
   "stop_when_overstressed": true,
   "stopped_the_walk": false,
   "stopped_at": null,
   "peak_utilisation": 0.04,
+  "peak_during": "the landing of step 1",
+  "pace": null,
   "nodes_watched": 100,
-  "steps_observed": 1000
+  "steps_observed": 1000,
+  "controller": {
+   "limit_mpa": 184.0,
+   "held_mpa": 155.8,
+   "held_utilisation": 0.846739,
+   "margin_share": 0.15,
+   "nodes_in_controller": 4,
+   "planned_peak_utilisation": 0.04,
+   "largest_allowed_utilisation": 0.846739,
+   "held_back_share": 0.0,
+   "gave_way_share": 0.0,
+   "largest_excess": 0.0,
+   "without": null
+  }
+ },
+ "standing": {
+  "at the start": 0.031
  },
  "provenance": {
   "mesh_sha256": "abababababababababababababababababababababababababababababababab",

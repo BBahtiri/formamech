@@ -108,6 +108,7 @@
   "left_ankle_roll_link",
   "right_ankle_roll_link"
  ],
+ "part": null,
  "files": [
   {
    "path": "formamech_demo_biped_walk/CMakeLists.txt",
@@ -198,6 +199,7 @@
  "tested_in": {
   "capability": "control.humanoid_walk",
   "part_checked": false,
+  "part_peak_utilisation": null,
   "text": "2 of 2 steps, 60 mm"
  },
  "output_dir": "exports/controller",

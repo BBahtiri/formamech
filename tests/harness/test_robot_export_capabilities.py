@@ -235,7 +235,10 @@ def test_the_parts_stress_limit_goes_from_its_brief_through_the_run_to_the_node(
         "control.robot_mpc_track"
     ]
     assert step["state"] == "done"
-    assert "your part at 85% of its stress limit" in step["detail"]
+    reached = (
+        f"your part at {100.0 * gate['peak_utilisation']:.0f}% of its stress limit"
+    )
+    assert reached in step["detail"]
     shown = json.loads(
         FIXTURE.with_name("partHealthArm.fixture.json").read_text(encoding="utf-8")
     )

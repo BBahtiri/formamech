@@ -147,11 +147,9 @@ def _sole(r: Mapping[str, Any]) -> tuple[bool | None, str]:
 def _stand(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     run = r["balance"]
     seconds = _num(r["duration_s"], 2)
-    return (
-        (True, f"stood for {seconds} s")
-        if run["stood"]
-        else (False, f"fell within {seconds} s")
-    )
+    part_ok, part = _part(r)
+    text = f"stood for {seconds} s" if run["stood"] else f"fell within {seconds} s"
+    return bool(run["stood"]) and part_ok, text + part
 
 
 def _walk(r: Mapping[str, Any]) -> tuple[bool | None, str]:
@@ -216,8 +214,10 @@ def _controller(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     if other is not None and not other["passed"]:
         return False, f"the C code does not get there in MuJoCo: {other['text']}"
     took = checks["step_time_ms"]
+    part = r.get("part")
+    keeps = f", keeps your part below {_num(part['held_mpa'], 2)} MPa" if part else ""
     return True, (
-        f"C code {where}: {checks['native']['text']}, {_num(took['mean'], 2)} ms per step"
+        f"C code {where}: {checks['native']['text']}, {_num(took['mean'], 2)} ms per step{keeps}"
     )
 
 

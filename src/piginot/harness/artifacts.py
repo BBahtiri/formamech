@@ -981,7 +981,11 @@ ROBOT_ARTIFACT_IO: Final[
         produces(K.SOLE_PAD),
     ),
     "control.humanoid_stand": (
-        needs(_ROBOT, ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles"))),
+        needs(
+            _ROBOT,
+            ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles")),
+            *_PART_CHECK,
+        ),
         produces(K.ROBOT_RUN, K.HUMANOID_CONTROLLER),
     ),
     "control.humanoid_walk": (

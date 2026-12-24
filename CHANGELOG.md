@@ -6,9 +6,18 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (a humanoid keeps your part below its limit)
+
+- **The pace that your part survives.** With `part_health`, `control.humanoid_walk` takes the steps you ask for more slowly when they would take the part you mounted over the limit from its design brief, until the part survives them, and says how fast that is ([The part on a walking robot](docs/bring-your-own-robot.md#the-part-on-a-walking-robot)). In 20 random walks of the demo biped with a loaded bracket on its pelvis, all 20 took the bracket over its limit before and none does now; the steps took 1.25 times as long in the middle case, twice at most.
+- **The limit in the balance controller.** `control.humanoid_walk` and `control.humanoid_stand` choose the joints' motion so that it does not overload the part, and give way only when the robot would fall otherwise. When that changed the motion, the same run is made without it, and the result shows both.
+- **A stand checks the part too.** `control.humanoid_stand` takes a `payload` and `part_health`, and says how many runs like that one, push and all, the part lasts.
+- **The same limit in the C code.** `export.humanoid_controller_c99` writes the controller with the part's limit in it, reports the part's stress at every step, and refuses when the design brief changed since the test.
+- **Workbench.** Steps 14 and 15 on Robotics show the part with and without the limit, the pace it survives, the stress over the run and its life, and step 18 says what the C code keeps.
+- **A check that anyone can repeat** (`scripts/verify_part_limit_walking.py`).
+
 ### Added (the arm knows what your part survives)
 
-- **The stress limit of your own part is a limit of the robot.** `control.robot_mpc_track` takes `part_health` for arms: the fast filter then keeps the part that you mounted below the limit from its design brief, at any payload in the range, and stops the robot only as hard as the part takes ([The part on an arm](docs/bring-your-own-robot.md#the-part-on-an-arm)). In 80 random moves of the demo arm, 46 took a bracket over its limit without the filter and none with it.
+- **The stress limit of your own part is a limit of the robot.** `control.robot_mpc_track` takes `part_health` for arms: the fast filter then keeps the part that you mounted below the limit from its design brief, at any payload in the range, and stops the robot only as hard as the part takes ([The part on an arm](docs/bring-your-own-robot.md#the-part-on-an-arm)). In 80 random moves of the demo arm, 48 took a bracket over its limit without the filter and none with it.
 - **The fastest move that the part survives.** The controller plans the straight move time-optimally for the part and the joints, and says how long it takes for each.
 - **The same limit in the ROS 2 node.** `export.ros2_robot_safety_package` ships it with the tested filter and publishes the part's stress as a share of its limit. It refuses a filter behind which the part went over its limit, or whose design brief changed since.
 - **Life over the moves.** The part's fatigue damage over the number of moves it has to last, with the move there and back as one cycle, and how much the weight alone loads it.
@@ -17,7 +26,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed (the arm knows what your part survives)
 
-- **The part check counts what the part's own vibration adds.** A walk or a move was refused a verdict whenever the part's first frequency was below five times that of its load. Now the ringing of its first mode is estimated: the verdict is refused when it adds more than 15 % or takes the part over its limit, and the fatigue damage counts it.
+- **The part's own vibration is in its stress, and in its life.** A walk or a move was refused a verdict whenever the part's first frequency was below five times that of its load. Now the part swings with its load at its own frequencies, and there is no verdict only when the peak hangs on how soft the real joint is and how much it damps.
+- **The stress of a landing no longer depends on the time step of the simulation.** It was the robot's change of speed over one step, so half the step gave twice the stress.
+- **A walk on soft soles starts with the soles pressed in by the robot's weight.** It started a little too deep and threw the robot up, which was the hardest jolt a part on it saw.
+- **A label in the Workbench belongs to its own form.** On a page with several forms, a click on a label could move to the same field of another step.
 
 ### Fixed (the robot card after a part is mounted)
 

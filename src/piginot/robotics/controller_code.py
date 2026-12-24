@@ -43,6 +43,14 @@ from piginot.robotics.humanoid_walk import (
     WALK_GAINS,
     WalkPlan,
 )
+from piginot.robotics.part_bound import (
+    REST_ROOM,
+    SECOND_SOLVE,
+    SLACK_CURVATURE,
+    SLACK_PRICE,
+    PartBound,
+    PartRows,
+)
 from piginot.robotics.rigid_body import STANDARD_GRAVITY_M_S2
 
 if TYPE_CHECKING:
@@ -79,6 +87,7 @@ class ControllerSpec:
     plan: WalkPlan | None = None  # None: stand
     gate_m: float = 0.02
     fall: FallLimits = FallLimits()
+    part: PartBound | None = None  # the mounted part it keeps below its stress limit
     # How far from q0 the first state may be, wherever on the floor the robot stands. Flat soles
     # matter most: of 70 random starts of the demo biped and the Unitree G1, all 36 with every sole
     # point within 3.9 mm of the floor walked, 16 of the other 34 fell. All 77 random starts within
@@ -164,6 +173,11 @@ def robot_config(spec: ControllerSpec, *, header: str) -> str:
                 ("FMC_FEET", len(robot.feet), "feet"),
                 ("FMC_STEPS", steps, "footsteps of the walk, 0 to stand"),
                 ("FMC_STEP_SLOTS", max(steps, 1), "the same, at least 1"),
+                (
+                    "FMC_PART_NODES",
+                    0 if spec.part is None else len(spec.part.nodes_mm),
+                    "nodes of the mounted part it looks after, 0 without one",
+                ),
                 ("FMC_DT_S", spec.dt_s, "time between two calls of fmc_step, s"),
                 (
                     "FMC_MAX_NEWTON_STEPS",
@@ -186,6 +200,36 @@ def _plan_rows(plan: WalkPlan) -> FloatArray:
     )
     return np.concatenate(
         [np.stack([p[:, axis] for p in parts], axis=1) for axis in (0, 1)], axis=1
+    )
+
+
+def _part_data(spec: ControllerSpec) -> str:
+    """The mounted part: where it is and the stress each of its twelve loads makes."""
+    if spec.part is None:
+        return ""
+    part = PartRows(spec.part, spec.robot.tree)
+    return (
+        "\n/* The part mounted on the robot. The five numbers per node are the stress over the\n"
+        " * part's limit for one unit of each load: the acceleration of its origin less gravity\n"
+        " * (m/s^2), then the 3 x 3 matrix of its turning (rad/s^2). Their length is von Mises. */\n"
+        + _array("double", "fmc_part_rotation", part.rotation)
+        + _array("double", "fmc_part_position", part.position)
+        + _array("double", "fmc_part_load", part.per_load)
+        + _defines(
+            (
+                ("FMC_PART_BODY", part.body, "the body that carries it"),
+                ("FMC_PART_LIMIT_MPA", spec.part.limit_mpa, "von Mises"),
+                ("FMC_PART_HELD", part.held, "share of it that the controller keeps"),
+                (
+                    "FMC_PART_REST_ROOM",
+                    REST_ROOM,
+                    "beyond the stress at rest, whatever the limit",
+                ),
+                ("FMC_PART_SLACK_PRICE", SLACK_PRICE, "of going over it"),
+                ("FMC_PART_SLACK_CURVATURE", SLACK_CURVATURE, ""),
+                ("FMC_PART_SECOND_SOLVE", SECOND_SOLVE, "excess that asks for one"),
+            )
+        )
     )
 
 
@@ -315,6 +359,7 @@ def robot_data(spec: ControllerSpec, *, header: str) -> str:
                 ("FMC_FORCE_SCALE_N", weight / len(robot.points), "one point's share"),
             )
         ),
+        _part_data(spec),
         "\n/* The drives. */\n",
         _defines(
             (
@@ -402,6 +447,8 @@ class CCommand:
     steps_landed: int
     solver_steps: int
     converged: bool
+    part_stress: float  # shares of the mounted part's limit, 0 without one
+    part_allowed: float
 
 
 _BRIDGE: Final = """
@@ -416,6 +463,8 @@ void bridge_step(const double *q, const double *qd, double *joints, int *status)
         joints[FMC_JOINTS + j] = command.velocity[j];
         joints[2 * FMC_JOINTS + j] = command.damping[j];
     }
+    joints[3 * FMC_JOINTS] = command.part_stress;
+    joints[3 * FMC_JOINTS + 1] = command.part_allowed;
     status[0] = (int)command.mode;
     status[1] = (int)command.stop;
     status[2] = (int)command.fault;
@@ -492,7 +541,7 @@ class CompiledController:
         self._lib.bridge_memory.restype = ctypes.c_ulong
         self.memory_bytes = int(self._lib.bridge_memory())
         self.joints = spec.robot.tree.n - 6
-        self._out: FloatArray = np.zeros(3 * self.joints)
+        self._out: FloatArray = np.zeros(3 * self.joints + 2)
         self._status = (ctypes.c_int * 7)()
         self.restart()
 
@@ -525,7 +574,7 @@ class CompiledController:
         if a.shape != (size,) or b.shape != (size,):
             raise ValueError(f"the controller needs {size} coordinates and rates")
         self._call(a, b)
-        torque, velocity, damping = self._out.reshape(3, self.joints).copy()
+        torque, velocity, damping = self._out[:-2].reshape(3, self.joints).copy()
         mode, stop, fault, swing, landed, solves, converged = self._status
         return CCommand(
             torque=torque,
@@ -538,6 +587,8 @@ class CompiledController:
             steps_landed=landed,
             solver_steps=solves,
             converged=bool(converged),
+            part_stress=float(self._out[-2]),
+            part_allowed=float(self._out[-1]),
         )
 
     def _call(self, q: FloatArray, qd: FloatArray) -> None:
