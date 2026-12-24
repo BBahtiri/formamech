@@ -121,6 +121,7 @@ class _Loaded:
     loads: Sequence[TractionBC3D]
     intact_faces: Sequence[str]
     max_nodes: int
+    intact_within_mm: float | None = None
 
     def setup(self, length_scale_mm: float) -> CrackSetup:
         return _LifeSetup(
@@ -129,6 +130,7 @@ class _Loaded:
             self.loads,
             self.intact_faces,
             self.max_nodes,
+            intact_within_mm=self.intact_within_mm,
         )
 
     def uncracked(self) -> CrackSetup:
@@ -150,7 +152,7 @@ class _Loaded:
         held = {
             t for bc in self.supports if len(bc.components) > 1 for t in bc.face_tags
         }
-        setup = replace(setup, intact_faces=sorted(held | set(self.intact_faces)))
+        setup = replace(setup, untrue_edges=sorted(held))
         return WholeStress.of(fine_where_it_starts(self.mesh, setup, None).mesh, setup)
 
     def affordable_mm(self, crack: FlatCrack | None) -> float:
@@ -167,6 +169,7 @@ class _Loaded:
             self.intact_faces,
             crack,
             self.max_nodes,
+            self.intact_within_mm,
         )
         whatever = replace(self.material, tensile_strength_mpa=None)
         chosen = choose_length(whatever, area, self.max_nodes, share=_SHARE_TO_FOLLOW)
@@ -205,6 +208,7 @@ def fatigue_part(
     crack: FlatCrack | None = None,
     starting_crack_mm: float = STARTING_CRACK_MM,
     intact_faces: Sequence[str] = (),
+    intact_within_mm: float | None = None,
     length_scale_mm: float | None = None,
     max_nodes: int = 12_000,
     follow_until: float = 0.8,
@@ -240,7 +244,14 @@ def fatigue_part(
     # does not carry any stress when it is open.
     material = replace(material, model=CrackModel.AT1)
     part = _Loaded(
-        mesh, material, cycles, dirichlet_bcs, traction_bcs, intact_faces, max_nodes
+        mesh,
+        material,
+        cycles,
+        dirichlet_bcs,
+        traction_bcs,
+        intact_faces,
+        max_nodes,
+        intact_within_mm,
     )
     life = _Life(crack=crack)
     whole = part.whole(crack)

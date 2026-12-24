@@ -153,11 +153,16 @@ project, so `export.vtu_or_glb_3d` and `export.usd_3d` take the files as `fields
 
 - **The crack starts at a support.** A clamped face in the model does not give way at all, so its edge has
   more stress than the real part. The result warns you. Name the face in `intact_faces` to see where the
-  part breaks otherwise.
+  part breaks otherwise. `intact_within_mm` says how near to it no crack comes. Around a bolt hole, give the
+  width that the tightened bolt presses on. Without it the width is the length scale of the crack, which is
+  another one on every mesh: a jet engine bracket broke at 1.29 times its load with 17 mm around the holes and
+  at 1.05 times with 8 mm. So give it when you compare meshes or parts. The result warns you where more than a
+  third of the part stays whole that way, and refuses where it is more than three quarters.
 - **"Followed with 224 MPa".** A brittle material needs very small elements. Where `max_nodes` does not
   allow them, the crack is followed with less strength than you gave, the result says with how much, and
   the breaking load comes out too low. The bracket above breaks at 0.48 times its load with 5,000 nodes and
-  at 0.495 times with 20,000.
+  at 0.495 times with 20,000. A jet engine bracket with arms of 10 to 20 mm, in the same iron, broke at 1.05
+  times its load with 12,000 nodes and 104 MPa, and at 1.36 times with 60,000 nodes and its full 250 MPa.
 - **Leave a margin.** The model has the same strength everywhere. Real cast iron, concrete and ceramics
   break at their worst flaw, and their strength scatters.
 
