@@ -50,6 +50,7 @@ or PSF-compatible licenses. Zero GPL or AGPL packages are permitted in these ext
 | Extra / Plugin | Dependency & License (SPDX) | Scope & Migration Status |
 | :--- | :--- | :--- |
 | `formamech[cad-occ]` | `build123d` (`Apache-2.0`) + `cadquery-ocp` (`LGPL-2.1-only` with OCCT exception) | Primary GPL-free B-Rep STEP inspection & solid synthesis kernel behind `CadKernelProtocol` (`Build123dOcpKernel`, ADR-201). Audited in CI for zero GPL/AGPL transitive wheels (`license-audit.yml`). |
+| `formamech[cad-skin]` | `pytetwild` (`MPL-2.0`, bundles fTetWild and dynamically linked GMP, `LGPL-3.0-or-later`) | Opt-in mesher for STL files and STEP faces without a solid (`piginot.cad.skin_3d`). Used unmodified, in a process of its own; never installed by default or by `[all-mit]`. |
 | `formamech[cad-gpl]` | `gmsh` (`GPL-2.0-or-later`) | Explicit opt-in legacy fallback for in-process `gmsh.model.occ` workflows (`GmshOccOptInKernel`). Never installed by default or by `[all-mit]` / `[cad-occ]`. |
 | `plugins/formamech-dolfinx` | `dolfinx` (`LGPL-3.0-or-later`) | Strictly isolated out-of-core optional reference oracle plugin; never imported by core `formamech` or `piginot`. |
 | User-installed NVIDIA `cuDSS` (optional) | Proprietary NVIDIA EULA | Never declared, vendored, or bundled in FormaMech wheels; dynamically detected at runtime only if explicitly installed by the end user. |

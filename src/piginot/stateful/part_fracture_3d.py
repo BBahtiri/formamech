@@ -13,7 +13,7 @@ import math
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Generic
+from typing import Any, Final, Generic
 
 import numpy as np
 from numpy.typing import NDArray
@@ -26,6 +26,7 @@ from piginot.fem.backend_3d import (
 from piginot.geometry.level_surface_3d import LevelSurface, level_surface
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.geometry.refinement_3d import carry_over
+from piginot.stateful.crack_damage_3d import DamagedMesh3D
 from piginot.stateful.crack_growth_3d import CrackPath3D
 from piginot.stateful.crack_mesh_3d import (
     TIP_AHEAD,
@@ -60,6 +61,10 @@ IntArray = NDArray[np.int64]
 DAMAGE_FIELD = "nodal_damage"
 #: Name of the share of the tensile strength that each place has seen.
 STRENGTH_FIELD = "nodal_strength_used"
+#: Shares of a part, kept free of cracks around the faces that stay intact, from which on
+#: the answer gets a warning, and from which on there is none.
+_MUCH_INTACT: Final = 1.0 / 3.0
+_ALL_INTACT: Final = 0.75
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -223,6 +228,7 @@ def section_mm2(
     intact_faces: Sequence[str],
     crack: FlatCrack | None,
     max_nodes: int,
+    intact_within_mm: float | None = None,
 ) -> float:
     """Area (mm^2) that a crack has to go through."""
     linear, _ = corner_mesh(mesh)
@@ -241,7 +247,14 @@ def section_mm2(
     corners = np.asarray(linear.nodes, dtype=np.float64)[np.asarray(linear.cells)]
     volume = float(np.sum(np.linalg.det(corners[:, 1:] - corners[:, :1]))) / 6.0
     law = replace(material, model=CrackModel.AT2).law(0.1 * volume ** (1.0 / 3.0))
-    setup = CrackSetup(law, supports, loads, intact_faces, max_nodes // 3)
+    setup = CrackSetup(
+        law,
+        supports,
+        loads,
+        intact_faces,
+        max_nodes // 3,
+        intact_within_mm=intact_within_mm,
+    )
     linear = fine_where_it_starts(mesh, setup, None).mesh
     body = setup.body(linear)
     nodes, cells = body.nodes, body.cells
@@ -271,6 +284,29 @@ def section_mm2(
         )
         for at in hot
     )
+
+
+def _room_to_crack(body: DamagedMesh3D, setup: MeshSetup[Any]) -> tuple[str, ...]:
+    """A warning, or a refusal, when much of the part is kept free of cracks."""
+    if not setup.intact_faces:
+        return ()
+    space = body.at_nodes(body.volumes)
+    share = float(space[body.intact].sum() / space.sum())
+    if share <= _MUCH_INTACT:
+        return ()
+    says = (
+        f"No crack can come within {setup.kept_within_mm:.3g} mm of the faces that stay "
+        f"intact, and that is {share:.0%} of the part"
+    )
+    instead = (
+        "Give the width that is held together there as intact_within_mm, such as that "
+        "under the head of a bolt, or allow more nodes."
+        if setup.intact_within_mm is None
+        else "Give a smaller intact_within_mm, or fewer intact_faces."
+    )
+    if share > _ALL_INTACT:
+        raise ValueError(f"{says}. Too little is left that could break. {instead}")
+    return (f"{says}. The breaking load may come out too high. {instead}",)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -305,9 +341,9 @@ class CrackStart(Generic[BodyT]):
             )
             if not np.any(cracked):
                 raise ValueError("the crack given does not cut the part")
-        warnings: tuple[str, ...] = ()
+        warnings = _room_to_crack(body, setup)
         if start.elastic_share < 0.9:
-            warnings = (
+            warnings += (
                 f"The mesh is coarse away from the crack: the part moves by "
                 f"{start.elastic_share:.0%} of what it should before it cracks. Movements "
                 "come out too small, and where a part is held in more than one way, so "
@@ -392,6 +428,7 @@ def break_part(
     traction_bcs: Sequence[TractionBC3D],
     crack: FlatCrack | None = None,
     intact_faces: Sequence[str] = (),
+    intact_within_mm: float | None = None,
     length_scale_mm: float | None = None,
     max_nodes: int = 12_000,
     config: CrackGrowthConfig | None = None,
@@ -400,6 +437,8 @@ def break_part(
 
     ``crack``: one that the part has already. ``intact_faces``: no crack comes near these,
     such as a clamped edge where the model has more stress than the real part.
+    ``intact_within_mm``: how near, such as the width that a tightened bolt presses on.
+    Default: the length scale, so give it where answers on several meshes are compared.
     ``length_scale_mm``: over which the crack is smeared. Default: small beside the part,
     as far as ``max_nodes`` allows. The mesh starts within that number and may grow to
     twice as many nodes on the way.
@@ -420,7 +459,14 @@ def break_part(
     followed = material
     if length_scale_mm is None:
         area = section_mm2(
-            mesh, material, dirichlet_bcs, traction_bcs, intact_faces, crack, max_nodes
+            mesh,
+            material,
+            dirichlet_bcs,
+            traction_bcs,
+            intact_faces,
+            crack,
+            max_nodes,
+            intact_within_mm,
         )
         chosen = choose_length(
             material, area, max_nodes, crack_depth_mm=depth_mm(crack, mesh)
@@ -428,7 +474,14 @@ def break_part(
         length_scale_mm, followed = chosen.length_scale_mm, chosen.material
         warnings.extend(chosen.warnings)
     law = followed.law(length_scale_mm)
-    setup = CrackSetup(law, dirichlet_bcs, traction_bcs, intact_faces, max_nodes)
+    setup = CrackSetup(
+        law,
+        dirichlet_bcs,
+        traction_bcs,
+        intact_faces,
+        max_nodes,
+        intact_within_mm=intact_within_mm,
+    )
     start = CrackStart.of(
         mesh,
         fine_where_it_starts(mesh, setup, crack),
@@ -437,9 +490,15 @@ def break_part(
         tip_ahead=TIP_AHEAD_TO_BREAK[law.model],
     )
     warnings.extend(start.warnings)
-    path = CrackPath3D(start.body, cfg, cracked=start.cracked)
-    record = PathRecord(path, material.tensile_strength_mpa)
-    shots, begins = follow(record, setup)
+    # A crack that is there runs as soon as it sets off, so its first step is short.
+    for long_first_step in (True, False) if crack is None else (False,):
+        path = CrackPath3D(
+            start.body, cfg, cracked=start.cracked, long_first_step=long_first_step
+        )
+        record = PathRecord(path, material.tensile_strength_mpa)
+        shots, begins = follow(record, setup)
+        if not path.began_past_peak:
+            break
     findings = findings_of(path, setup, begins)
     warnings.extend(starts_at_support(dirichlet_bcs, begins))
     warnings.extend(ended_early(path))
@@ -479,7 +538,10 @@ def ended_early(path: EnergyPath3D[BodyT]) -> tuple[str, ...]:
 
 
 def follow(record: PathRecord, setup: MeshSetup[Any]) -> tuple[list[Shot], CrackBegins]:
-    """Take the path to its end, and keep the states worth looking at."""
+    """Take the path to its end, and keep the states worth looking at.
+
+    A path that began past its highest load is left at once: it takes a new one.
+    """
     path = record.path
     begins = CrackBegins()
     peak: Shot | None = None
@@ -497,7 +559,7 @@ def follow(record: PathRecord, setup: MeshSetup[Any]) -> tuple[list[Shot], Crack
                 f"{setup.most_nodes} nodes were not enough to make it finer"
             )
             break
-        if not path.advance():
+        if not path.advance() or path.began_past_peak:
             break
         record.add()
         begins = begins.seen(path, setup)
@@ -535,6 +597,7 @@ def findings_of(
         "crack_area_mm2": None,
         "energy_taken_n_mm": None,
         "length_scale_mm": law.length_scale_mm,
+        "intact_within_mm": (setup.kept_within_mm if setup.intact_faces else None),
         "open_damage": law.open_damage,
         "element_size_at_crack_mm": law.length_scale_mm / setup.elements_to_length,
         "nodes": len(path.body.nodes),

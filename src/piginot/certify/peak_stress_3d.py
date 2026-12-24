@@ -770,27 +770,30 @@ def finer_from_step(
 ) -> FinerMesh | None:
     """A :data:`FinerMesh` that meshes the CAD file of a part again.
 
-    ``None`` when that cannot be done here: without the mesher, or when the file does not
-    give the part that ``own`` is a mesh of. ``mesh_size_mm``: the size ``own`` was meshed
-    with, read from its elements when it is not known.
+    ``None`` when that cannot be done here: without the mesher, when the file holds only the
+    skin of the part, or when it does not give the part that ``own`` is a mesh of.
+    ``mesh_size_mm``: the size ``own`` was meshed with, read from its elements when it is
+    not known.
     """
-    from piginot.cad.importing_3d import import_cad_3d
+    from piginot.cad.importing_3d import ImportedCad3D, import_cad_3d
 
     size = mesh_size_mm or float(np.quantile(longest_edges(own)[1], 0.5))
 
-    def finer(spots: Sequence[FinerSpot]) -> CanonicalMesh3D:
+    def read(spots: Sequence[FinerSpot]) -> ImportedCad3D:
         try:
             return import_cad_3d(
                 step, mesh_size_mm=size, second_order_linear=False, finer_at=spots
-            ).mesh
+            )
         except Exception as exc:  # the mesher raises nothing more exact than this
             raise ValueError(str(exc) or type(exc).__name__) from exc
 
     try:
-        again = finer(())
+        again = read(())
     except ValueError:
         return None
-    return finer if same_part(own, again) else None
+    if again.is_filled_skin or not same_part(own, again.mesh):
+        return None
+    return lambda spots: read(spots).mesh
 
 
 def same_part(own: CanonicalMesh3D, other: CanonicalMesh3D) -> bool:

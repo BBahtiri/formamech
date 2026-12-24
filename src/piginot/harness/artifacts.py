@@ -163,7 +163,7 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ArtifactKind.PART_MESH: KindInfo(
         "meshed part", "geometry_3d/preview_3d.json", with_files=("mesh_3d.json",)
     ),
-    ArtifactKind.CAD_FILE: KindInfo("CAD file (STEP)", None),
+    ArtifactKind.CAD_FILE: KindInfo("CAD file (STEP or STL)", None),
     ArtifactKind.DESIGN_BRIEF: KindInfo(
         "design brief", "design_brief_3d.json", follows_geometry=True
     ),

@@ -383,12 +383,12 @@ describe("provenance graph on Certify", () => {
 
   it("brings a run into the picture when it is named but not drawn", async () => {
     open(`/p/certify?ledger=graph&trace=${sha("a")}&dir=used_in`);
-    expect(within(await graph()).queryByRole("button", { name: /Import a STEP file/ })).not.toBeInTheDocument();
+    expect(within(await graph()).queryByRole("button", { name: /Import a CAD file/ })).not.toBeInTheDocument();
     const details = within(screen.getByRole("region", { name: "Selected step" }));
-    await userEvent.click(details.getByRole("button", { name: /Import a STEP file/ }));
+    await userEvent.click(details.getByRole("button", { name: /Import a CAD file/ }));
     expect(address).toBe(`/p/certify?ledger=graph&trace=${sha("a")}`);
-    expect(step(await graph(), /Import a STEP file/)).toHaveAttribute("aria-pressed", "true");
-    expect(step(await graph(), /Import a STEP file/)).toHaveFocus();
+    expect(step(await graph(), /Import a CAD file/)).toHaveAttribute("aria-pressed", "true");
+    expect(step(await graph(), /Import a CAD file/)).toHaveFocus();
   });
 
   it("says when an input could not be compared, instead of calling it unchanged", async () => {
