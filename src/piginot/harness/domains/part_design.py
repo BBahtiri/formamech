@@ -3,23 +3,32 @@
 ``design.round_corners_3d`` gives sharp inner corners the radius that the part check says
 they need. The result is a new STEP file in the same workspace, meshed and with the brief of
 the part, so the check can run again at once. The old file stays beside it.
+
+``design.lighten_part_3d`` cuts pockets into the flat walls of the part where the material
+carries the least. It makes several versions, each lighter than the one before, checks them
+all against the brief and ranks them like any other candidates.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
-from piginot.harness.domains.part_brief import _workspace
+from piginot.harness.domains.candidates import MadeVersion, rank_versions
+from piginot.harness.domains.part_brief import CORNER_RADIUS, PEAK_CHECK, _workspace
+from piginot.harness.domains.part_learning import TRAINED_START
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
+    from piginot.geometry.mesh3d import CanonicalMesh3D
+    from piginot.optimization.pocket_layout_3d import Wall
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
 
@@ -142,6 +151,248 @@ def _round(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     }
 
 
+#: Nodes of the mesh on which the search for pockets solves the part.
+_SEARCH_NODES = 7_000
+#: Share of the time of a call for the search. The checks take most of the rest.
+_SEARCH_SHARE = 0.35
+_AXES = ("x", "y", "z")
+_REDUCTIONS_PCT = (10.0, 20.0, 30.0, 40.0)
+
+
+def _search_mesh(step: Path) -> tuple[CanonicalMesh3D, float]:
+    """The part with about as many nodes as the search has time for, and their distance."""
+    from piginot.cad.importing_3d import import_cad_3d
+
+    size = 6.0
+    imported = import_cad_3d(step, mesh_size_mm=size)
+    for _ in range(3):
+        off = len(imported.mesh.nodes) / _SEARCH_NODES
+        if 0.5 <= off <= 1.6:
+            break
+        # Between a sheet (squared) and a block (cubed), and no finer than is any use.
+        size *= min(max(off ** (1.0 / 2.5), 0.4), 2.5)
+        imported = import_cad_3d(step, mesh_size_mm=size)
+    return imported.mesh, size
+
+
+def _wall_outline(mesh: CanonicalMesh3D, wall: Wall) -> list[list[list[float]]]:
+    """The edges of the face of a wall in the plane across it, as closed lines."""
+    import numpy as np
+
+    triangles = np.asarray(mesh.surface_triangles, dtype=np.int64)[
+        np.asarray(mesh.semantic_face_tags[wall.faces[1]], dtype=np.int64)
+    ][:, :3]
+    sides = {(int(t[i]), int(t[(i + 1) % 3])) for t in triangles for i in range(3)}
+    after = {a: b for a, b in sides if (b, a) not in sides}
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    plane = [(wall.axis + 1) % 3, (wall.axis + 2) % 3]
+    lines: list[list[list[float]]] = []
+    while after:
+        start, at = after.popitem()
+        line = [start]
+        while at != start and at in after:
+            line.append(at)
+            at = after.pop(at)
+        lines.append([[round(float(v), 3) for v in nodes[n][plane]] for n in line])
+    return sorted(lines, key=len, reverse=True)
+
+
+def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+    from piginot.cad.part_edits import cut_pockets, standard_radius_mm
+    from piginot.certify.candidate_ranking import setup_from_roles
+    from piginot.certify.part_check import (
+        face_areas_mm2,
+        rotate_tractions,
+        shift_axis_for,
+    )
+    from piginot.optimization.lighten_3d import NothingToRemove, lighten
+    from piginot.optimization.pocket_layout_3d import walls_of
+    from piginot.ui.workbench_3d.brief_3d import load_design_brief
+
+    started = time.monotonic()
+    ws = _workspace(ctx, args)
+    preview, step = ws.load_preview(), ws.step_file()
+    if preview is None:
+        raise FileNotFoundError(
+            "no 3D part in this workspace; call cad.import_3d or cad.generate_sample_3d first"
+        )
+    if step is None:
+        raise ValueError(
+            "this part has no CAD file to change; import it from a STEP file"
+        )
+    loaded = load_design_brief(ws)
+    if loaded is None:
+        raise FileNotFoundError(
+            "no design brief for the imported part; call cad.set_design_brief_3d "
+            "to state the clamped faces, the loads and the material"
+        )
+    brief, _ = loaded
+    tags = {str(g["face_tag"]) for g in preview["face_groups"]}
+    keep = {str(t) for t in args.get("keep_faces") or ()}
+    if not keep <= tags:
+        raise ValueError(f"the part has no face {sorted(keep - tags)[0]}")
+    keep |= {f.face_tag for f in brief.faces}
+    axes = [_AXES.index(str(a)) for a in args.get("directions") or _AXES]
+    asked = sorted({float(p) for p in args.get("reductions_pct") or _REDUCTIONS_PCT})
+
+    ctx.record_input(step, ArtifactKind.CAD_FILE)
+    mesh, element = _search_mesh(step)
+    ctx.check_dofs(3 * len(mesh.nodes))
+    size = sorted(
+        max(float(n[i]) for n in mesh.nodes) - min(float(n[i]) for n in mesh.nodes)
+        for i in range(3)
+    )
+    min_wall = float(args.get("min_wall_mm") or max(round(0.06 * size[1], 1), 0.5))
+    own = args.get("cutter_radius_mm")
+    radius = standard_radius_mm(min_wall) if own is None else float(own)
+    walls = walls_of(mesh, axes=axes, keep=keep, min_wall_mm=min_wall, radius_mm=radius)
+    if own is None and walls:
+        # A cutter much longer than it is thick bends away.
+        deepest = max(w.thickness_mm for w in walls)
+        if radius < 0.1 * deepest:
+            radius = standard_radius_mm(0.1 * deepest)
+            walls = walls_of(
+                mesh, axes=axes, keep=keep, min_wall_mm=min_wall, radius_mm=radius
+            )
+    if not walls:
+        raise NothingToRemove(
+            "no flat wall of this part has room for a pocket: beside its rim of "
+            f"{min_wall:g} mm it needs {2.0 * radius:g} mm for the cutter, on faces "
+            "without a support or a load. A smaller min_wall_mm or cutter_radius_mm may "
+            "help"
+        )
+    ctx.record_resolved_argument("min_wall_mm", min_wall)
+    ctx.record_resolved_argument("cutter_radius_mm", radius)
+
+    ctx.consume_fem_solves(1)
+    setup = setup_from_roles(mesh, [f.document() for f in brief.faces])
+    loads = setup.traction_bcs
+    turned = rotate_tractions(
+        loads,
+        shift_axis_for(loads, face_areas_mm2(mesh)),
+        float(args.get("direction_shift_deg", 10.0)),
+    )
+    plan = lighten(
+        mesh,
+        walls,
+        youngs_modulus_mpa=brief.material.youngs_modulus_mpa,
+        poisson_ratio=brief.material.poisson_ratio,
+        dirichlet_bcs=setup.dirichlet_bcs,
+        load_cases=(loads, turned),
+        reductions=[p / 100.0 for p in asked],
+        min_wall_mm=min_wall,
+        radius_mm=radius,
+        element_mm=element,
+        deadline=started + _SEARCH_SHARE * ctx.harness.seconds_per_call,
+    )
+
+    out_raw = args.get("output_dir")
+    out_dir = (
+        ctx.resolve_path(str(out_raw))
+        if isinstance(out_raw, str) and out_raw.strip()
+        else ws.root / "candidates_3d"
+    )
+    made: list[MadeVersion] = []
+    versions: list[dict[str, Any]] = []
+    notes = [
+        f"The search for pockets ran out of time before {100.0 * r:g}% less"
+        for r in plan.not_reached
+    ]
+    for part in plan.parts:
+        share = 100.0 * part.asked
+        if not part.pockets:
+            notes.append(f"No pocket that is worth making takes {share:g}%")
+            continue
+        if made and part.removed <= versions[-1]["removed_pct"] / 100.0 + 0.005:
+            notes.append(
+                f"{share:g}% less is more than pockets with these walls can take"
+            )
+            continue
+        cid = f"lighter-{share:g}".replace(".", "p")
+        path = out_dir / "steps" / "lighter" / f"{step.stem}-{cid}.step"
+        before, after = cut_pockets(step, path, part.pockets)
+        removed = 100.0 * (1.0 - after / before)
+        made.append(
+            MadeVersion(
+                candidate_id=cid,
+                label=f"{removed:.0f}% lighter",
+                step=path,
+                parameters={"pockets": float(len(part.pockets))},
+            )
+        )
+        versions.append(
+            {
+                "candidate_id": cid,
+                "asked_pct": share,
+                "removed_pct": removed,
+                "times_softer": part.softer,
+                "pockets": [
+                    {
+                        "wall": next(k for k, w in enumerate(walls) if w is wall),
+                        "depth_mm": round(p.high_mm - p.low_mm, 3),
+                        "area_mm2": round(p.area_mm2, 2),
+                        "outline_mm": [
+                            {
+                                "to": [round(float(v), 3) for v in end],
+                                "arc": middle is not None,
+                            }
+                            for _, end, middle in p.outline()
+                        ],
+                    }
+                    for wall, p in zip(part.walls, part.pockets, strict=True)
+                ],
+            }
+        )
+    if not made:
+        raise NothingToRemove(
+            "; ".join(notes) + ". Ask for more, or allow thinner walls"
+        )
+    return rank_versions(
+        ctx,
+        {
+            "mesh_size_mm": float(preview.get("mesh_size_mm") or 6.0),
+            "load_steps": 1,
+            **{k: args[k] for k in _FOR_THE_RANKING if k in args},
+        },
+        started=started,
+        made=made,
+        more={
+            "lighten": {
+                "min_wall_mm": min_wall,
+                "cutter_radius_mm": radius,
+                "removable_pct": 100.0 * plan.removable,
+                "search_solves": plan.steps,
+                "notes": notes,
+                "walls": [
+                    {
+                        "axis": _AXES[w.axis],
+                        "faces": list(w.faces),
+                        "thickness_mm": round(w.thickness_mm, 3),
+                        "outline_mm": _wall_outline(mesh, w),
+                    }
+                    for w in walls
+                ],
+                "versions": versions,
+            }
+        },
+    )
+
+
+#: What a call says about the checks and the ranking.
+_FOR_THE_RANKING = (
+    "workspace_dir",
+    "output_dir",
+    "mesh_size_mm",
+    "held_out",
+    "rank_by",
+    "overload_factor",
+    "direction_shift_deg",
+    "peak_check",
+    "corner_radius_mm",
+    "trained_start",
+)
+
+
 def _register(reg: CapabilityRegistry) -> None:
     reg.register(
         CapabilitySpec(
@@ -208,6 +459,114 @@ def _register(reg: CapabilityRegistry) -> None:
             ),
         ),
         _round,
+    )
+    reg.register(
+        CapabilitySpec(
+            name="design.lighten_part_3d",
+            domain=CapabilityDomain.OPTIMIZE,
+            summary="Cut pockets into your part where it needs the least material, and check every version.",
+            description=(
+                "Finds the flat walls of the part and cuts pockets through them where the "
+                "material carries the least under the design brief (topology optimisation "
+                "with one density for the whole depth of a wall, so a milling cutter can "
+                "make every pocket: straight sides, round corners of the cutter radius). "
+                "Clamped, supported and loaded faces, holes, steps and the rim of each "
+                "wall stay as they are. It writes one STEP file for each reduction asked "
+                "for and checks all of them and the part itself like "
+                "design.rank_candidates_3d: exact solves with the held-out loads, the "
+                "lightest version that passes first, and its peak stress followed onto "
+                "finer meshes. Take one over with design.adopt_candidate_3d."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "workspace_dir": {"type": "string"},
+                    "reductions_pct": {
+                        "type": "array",
+                        "items": {"type": "number", "minimum": 1.0, "maximum": 80.0},
+                        "minItems": 1,
+                        "maxItems": 8,
+                        "default": list(_REDUCTIONS_PCT),
+                        "description": "How much lighter the versions are to be, in percent.",
+                    },
+                    "min_wall_mm": {
+                        "type": "number",
+                        "minimum": 0.2,
+                        "maximum": 200.0,
+                        "description": (
+                            "Thinnest wall that stays beside a pocket. Without it, 6% of "
+                            "the second largest dimension of the part."
+                        ),
+                    },
+                    "cutter_radius_mm": {
+                        "type": "number",
+                        "minimum": 0.1,
+                        "maximum": 200.0,
+                        "description": (
+                            "Radius of the corners of the pockets. Without it, that of "
+                            "DIN 250 above the thinnest wall."
+                        ),
+                    },
+                    "keep_faces": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 200,
+                        "description": "More faces that no pocket may go through.",
+                    },
+                    "directions": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": list(_AXES)},
+                        "minItems": 1,
+                        "maxItems": 3,
+                        "description": "Along which axes pockets may go. Without it, all.",
+                    },
+                    "mesh_size_mm": {
+                        "type": "number",
+                        "minimum": 0.1,
+                        "maximum": 100.0,
+                        "description": "For the checks. Without it, that of the part.",
+                    },
+                    "held_out": {"type": "boolean", "default": True},
+                    "rank_by": {
+                        "type": "string",
+                        "enum": ["lightest", "safety_factor", "sf_per_volume"],
+                        "default": "lightest",
+                    },
+                    "overload_factor": {
+                        "type": "number",
+                        "minimum": 1.0,
+                        "maximum": 3.0,
+                        "default": 1.10,
+                    },
+                    "direction_shift_deg": {
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 45.0,
+                        "default": 10.0,
+                    },
+                    "peak_check": PEAK_CHECK,
+                    "corner_radius_mm": CORNER_RADIUS,
+                    "trained_start": TRAINED_START,
+                    "output_dir": {
+                        "type": "string",
+                        "description": "Defaults to candidates_3d inside the 3D workspace.",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            cost_class=CostClass.SOLVER_ORACLE,
+            default_fem_solves=16,
+            tags=(
+                *("design", "3d", "lighter", "mass", "weight", "pockets", "milling"),
+                *("topology-optimization", "simp", "step", "brief"),
+            ),
+            epistemic_scope=(
+                "The search says where material is worth the least, on a coarse mesh and "
+                "for stiffness. What each version carries comes from its own exact check, "
+                "which is numerical agreement with the FEM model and not an experiment."
+            ),
+        ),
+        _lighten,
     )
 
 

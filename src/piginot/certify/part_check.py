@@ -811,6 +811,7 @@ def run_part_check(
     charge: Callable[[int], None] | None = None,
     backend: Solver3D | None = None,
     peak_check: PeakCheckMode = "auto",
+    energy_bound: bool = True,
     finer: FinerMesh | None = None,
     max_nodes: int = 50_000,
     deadline: float | None = None,
@@ -821,6 +822,9 @@ def run_part_check(
     ``charge(n)`` is called before ``n`` further exact solves are spent. For the
     nominal and held-out solves a refusal from it stops the check. For the finer meshes
     and the optional sensitivities it only ends or skips them, and the report says so.
+
+    ``energy_bound``: whether to certify the energy of the nominal solve (Tier 1.25), which
+    takes longer than the solves on a large mesh. Without it the claim is that of a solve.
 
     ``peak_check``: ``auto`` follows the peak stress onto finer meshes, ``never`` keeps to
     the mesh of the part. ``finer``, ``max_nodes``, ``deadline`` and ``clock`` are
@@ -932,20 +936,23 @@ def run_part_check(
 
     if nominal is not None and not refused_reasons:
         # ---- Tier 1.25 on the nominal field ---------------------------------
-        cre = certify_3d_elasticity_cre(
-            mesh,
-            nominal.nodal_displacement,
-            youngs_modulus_mpa=float(youngs_modulus_mpa),
-            poisson_ratio=float(poisson_ratio),
-            traction_bcs=traction_bcs,
-            dirichlet_bcs=dirichlet_bcs,
-            qoi_name="total_strain_energy",
-            qoi_unit="mJ",
-        )
-        cre_passed = bool(cre.bound.passed_tolerance)
-        cre_doc = cre.bound.document()
-        cre_evidence = cre.to_cre_evidence()
-        cre_admissibility = cre.static_admissibility.document()
+        cre = None
+        if energy_bound:
+            cre = certify_3d_elasticity_cre(
+                mesh,
+                nominal.nodal_displacement,
+                youngs_modulus_mpa=float(youngs_modulus_mpa),
+                poisson_ratio=float(poisson_ratio),
+                traction_bcs=traction_bcs,
+                dirichlet_bcs=dirichlet_bcs,
+                qoi_name="total_strain_energy",
+                qoi_unit="mJ",
+            )
+            cre_passed = bool(cre.bound.passed_tolerance)
+            cre_doc = cre.bound.document()
+            cre_evidence = cre.to_cre_evidence()
+            cre_admissibility = cre.static_admissibility.document()
+            cre_dual = cre.dual_stress_document()
 
         # ---- the peak stress on finer meshes ---------------------------------
         def solve_on(other: CanonicalMesh3D, start: FloatArray) -> FemResult3D:
@@ -1020,8 +1027,9 @@ def run_part_check(
             "on_loaded_face": hot_tag in loaded_tags,
         }
         warnings.extend(_peak_warnings(peak, hotspot))
-        cre_dual = cre.dual_stress_document()
-        if not cre_passed and cre.dual_stress_method == "recovered":
+        if cre is None:
+            pass
+        elif not cre_passed and cre.dual_stress_method == "recovered":
             why = cre.dual_stress_note or "no balanced stress was built"
             warnings.append(
                 "The Tier 1.25 energy interval is an estimate, not a bound: a stress "
@@ -1068,7 +1076,7 @@ def run_part_check(
                 traction_bcs=over,
                 load_steps=load_steps,
                 e_mpa=float(youngs_modulus_mpa),
-                initial=solution.nodal_displacement,
+                initial=requirement.overload_factor * solution.nodal_displacement,
             )
             solves += 1
             counted_o = peak_under(res_o, "with the load turned up")

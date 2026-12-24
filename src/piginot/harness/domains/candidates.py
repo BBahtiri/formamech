@@ -2,7 +2,7 @@
 
 ``design.rank_candidates_3d`` checks several candidates (variants drawn from the built-in
 parametric families, STEP files from the project, and the current part) against one
-brief, each by the same certified check as ``certify.check_part_3d``, and ranks them.
+brief, each solved as in ``certify.check_part_3d``, and ranks them.
 ``design.adopt_candidate_3d`` turns one ranked candidate into a workspace of its own with
 the brief applied, so the Analysis, Certify and export pages work on it at once.
 """
@@ -12,8 +12,10 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from piginot.certify.sharp_corners import SMALLEST_REAL_RADIUS_MM
@@ -36,7 +38,7 @@ FAMILIES: tuple[str, ...] = (
 MAX_CANDIDATES = 24
 # A call may use this share of the per-call wall-time ceiling before the run stops
 # starting new candidates and reports the rest as skipped.
-_TIME_SHARE = 0.85
+TIME_SHARE = 0.85
 
 
 def _slug(text: str) -> str:
@@ -84,7 +86,30 @@ def _family_spec(family: str, mesh_size_mm: float) -> Any:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class MadeVersion:
+    """A version of the part of the workspace that the calling step has made."""
+
+    candidate_id: str
+    label: str
+    step: Path
+    parameters: Mapping[str, float]
+
+
 def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+    return rank_versions(ctx, args, started=time.monotonic())
+
+
+def rank_versions(
+    ctx: HarnessContext,
+    args: Mapping[str, Any],
+    *,
+    started: float,
+    made: Sequence[MadeVersion] = (),
+    more: Mapping[str, Any] | None = None,
+) -> Mapping[str, Any]:
+    """Checks and ranks candidates, for ``design.rank_candidates_3d`` and the steps that
+    make versions of the part. ``more`` is written into the ranking as well."""
     from piginot.cad.importing_3d import classify_faces_by_bbox, import_cad_3d
     from piginot.cad.parametric_3d import sample_parametric_cad_3d_doe
     from piginot.certify.candidate_ranking import (
@@ -105,7 +130,6 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         load_design_brief,
     )
 
-    started = time.monotonic()
     ws = _workspace(ctx, args)
     mesh = ws.load_mesh()
     preview = ws.load_preview()
@@ -141,6 +165,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
 
     wanted = (
         int(include_current)
+        + len(made)
         + len(step_paths)
         + sum(int(f.get("count", 2)) for f in families)
     )
@@ -238,6 +263,8 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
                     ),
                 )
             )
+    versions = list(made)
+    taken.update(v.candidate_id for v in made)
     for raw in step_paths:
         path = ctx.resolve_path(raw)
         if not path.is_file():
@@ -249,10 +276,15 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
             cid = f"step-{_slug(path.stem)}-{n}"
             n += 1
         taken.add(cid)
+        versions.append(MadeVersion(cid, path.stem, path, {}))
+    for version in versions:
+        path = version.step
         try:
             imp = import_cad_3d(path, mesh_size_mm=mesh_size)
         except Exception as exc:  # the file is the caller's input, so say which one
-            raise ValueError(f"could not import {raw}: {exc}") from exc
+            raise ValueError(
+                f"could not import {ctx.relative_path(path)}: {exc}"
+            ) from exc
         try:
             there = brief_at_same_place(brief, mesh, imp.mesh)[0]
             setup = setup_from_roles(imp.mesh, [f.document() for f in there.faces])
@@ -260,13 +292,14 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
             setup = None  # another part, which is matched by its sides
         candidates.append(
             CandidateInput(
-                candidate_id=cid,
-                label=path.stem,
+                candidate_id=version.candidate_id,
+                label=version.label,
                 source="step",
                 mesh=imp.mesh,
                 bbox_classification=classify_faces_by_bbox(imp),
                 face_kinds={f.name: f.kind for f in imp.faces},
                 volume_mm3=float(imp.volume_mm3),
+                parameters=dict(version.parameters),
                 step_file=ctx.relative_path(path),
                 setup=setup,
                 matched_by="side" if setup is None else "place",
@@ -314,7 +347,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         charge=ctx.consume_fem_solves,
         backend=taught_solver(ctx, ws, args),
         precheck=precheck,
-        deadline=started + _TIME_SHARE * ctx.harness.budget.max_call_wall_time_s,
+        deadline=started + TIME_SHARE * ctx.harness.seconds_per_call,
         provenance={
             "brief_sha256": str(brief_doc["brief_sha256"]),
             "geometry_id": brief.geometry_id,
@@ -324,6 +357,7 @@ def _rank(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
             "mesh_size_mm": mesh_size,
             "material_brief": material.document(),
             "brief_sha256": str(brief_doc["brief_sha256"]),
+            **(more or {}),
         },
         peak_check=str(args.get("peak_check", "auto")),  # type: ignore[arg-type]
         max_nodes=ctx.max_dofs // 3,
@@ -491,17 +525,17 @@ def _register(reg: CapabilityRegistry) -> None:
                 "part is matched by the place of each briefed face, any other one by the "
                 "bounding-box side it is on (x_min ... z_max); a candidate with no face "
                 "there is reported UNMATCHED and not solved, never guessed. "
-                "Each matched candidate gets the same certified check as "
+                "Each matched candidate is solved as in "
                 "certify.check_part_3d (1 exact solve, or 3 with the held-out loads), with "
                 "the brief's material, allowable stress and safety-factor target. The "
                 "result ranks PASS before NEAR_MISS, UNPROVEN and FAIL, then by the chosen "
                 "criterion, reports the safety factor, the held-out minimum, the volume, "
                 "the safety factor per cm3, the face count and the share of planar, "
                 "cylindrical and conical faces, and writes ranking.json (with a receipt) "
-                "and ranking.csv. The peak stress of the leading part is then followed onto "
-                "finer meshes as in the part check (2 to 6 more solves), and when that "
-                "costs it the lead, so is that of the next one. It also reports how many certified parts the run found "
-                "per exact solve."
+                "and ranking.csv. The leading part then gets the full check, with its peak "
+                "stress followed onto finer meshes (2 to 6 more solves) and the certificate "
+                "of its energy, and when that costs it the lead, so does the next one. It "
+                "also reports how many certified parts the run found per exact solve."
             ),
             input_schema={
                 "type": "object",

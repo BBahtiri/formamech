@@ -10,6 +10,7 @@ import math
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Final
 
@@ -52,6 +53,84 @@ class CornerRadius:
             raise ValueError("a corner lies between two different faces")
 
 
+@dataclass(frozen=True, slots=True)
+class Pocket:
+    """A pocket through a wall: everywhere a cutter gets whose middle stays in a polygon.
+
+    ``path`` holds the corners of that polygon in the plane across the axis, anticlockwise:
+    one for a round hole, two for a slot. The coordinates are those of the two axes that
+    follow ``axis``, so (y, z) for x, (z, x) for y and (x, y) for z.
+    """
+
+    axis: int
+    path: FloatArray
+    radius_mm: float
+    low_mm: float
+    high_mm: float
+
+    def __post_init__(self) -> None:
+        if self.axis not in (0, 1, 2) or np.ndim(self.path) != 2 or not len(self.path):
+            raise ValueError("a pocket needs an axis and at least one point")
+        if not self.radius_mm > 0.0 or not self.high_mm > self.low_mm:
+            raise ValueError("a pocket needs a radius and a depth")
+
+    def outline(self) -> list[tuple[FloatArray, FloatArray, FloatArray | None]]:
+        """Its sides and corners in order: start, end, and the middle if it is an arc."""
+        r, n = self.radius_mm, len(self.path)
+        ways = np.roll(self.path, -1, axis=0) - self.path if n > 1 else np.eye(1, 2)
+        ways = ways / np.linalg.norm(ways, axis=1)[:, None]
+        outward = np.stack([ways[:, 1], -ways[:, 0]], axis=1)
+        corners: list[list[FloatArray]] = []
+        for i, (at, turn) in enumerate(
+            zip(self.path, turns_of(self.path), strict=True)
+        ):
+            before = outward[i - 1]
+            if turn <= 1e-9:  # bends inwards: the two sides meet there
+                share = (before + outward[i]) / (1.0 + float(before @ outward[i]))
+                corners.append([at + r * share])
+                continue
+            pieces = max(int(math.ceil(turn / (0.6 * math.pi))), 1)
+            angles = math.atan2(before[1], before[0]) + turn * np.linspace(
+                0.0, 1.0, pieces + 1
+            )
+            corners.append(
+                [at + r * np.array([math.cos(t), math.sin(t)]) for t in angles]
+            )
+        out: list[tuple[FloatArray, FloatArray, FloatArray | None]] = []
+        for i, corner in enumerate(corners):
+            out += [(a, b, self.path[i]) for a, b in pairwise(corner)]
+            if n > 1:
+                out.append((corner[-1], corners[(i + 1) % n][0], None))
+        return out
+
+    @property
+    def area_mm2(self) -> float:
+        """Area across the axis."""
+        x, y = self.path[:, 0], self.path[:, 1]
+        inner = 0.5 * float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))
+        way = np.roll(self.path, -1, axis=0) - self.path
+        around = float(np.sum(np.linalg.norm(way, axis=1)))
+        area = inner + self.radius_mm * around + math.pi * self.radius_mm**2
+        for turn in turns_of(self.path):
+            if turn < 0.0:  # the sides meet before they are that far out
+                area -= self.radius_mm**2 * (math.tan(-turn / 2.0) + turn / 2.0)
+        return area
+
+    @property
+    def volume_mm3(self) -> float:
+        return self.area_mm2 * (self.high_mm - self.low_mm)
+
+
+def turns_of(path: FloatArray) -> FloatArray:
+    """By which angle a polygon turns at every corner. Negative where it bends inwards."""
+    if len(path) < 3:
+        return np.full(len(path), 2.0 * math.pi / max(len(path), 1))
+    into = path - np.roll(path, 1, axis=0)
+    out = np.roll(path, -1, axis=0) - path
+    cross = into[:, 0] * out[:, 1] - into[:, 1] * out[:, 0]
+    return np.asarray(np.arctan2(cross, np.sum(into * out, axis=1)), dtype=np.float64)
+
+
 @contextmanager
 def _solid(step: Path) -> Iterator[tuple[Any, int, dict[str, int]]]:
     """The mesher with the solid of a STEP file, its tag, and those of its faces by name."""
@@ -68,8 +147,10 @@ def _solid(step: Path) -> Iterator[tuple[Any, int, dict[str, int]]]:
         gmsh.finalize()
 
 
-def _write(gmsh: Any, solids: Sequence[tuple[int, int]], out: Path) -> float:
-    """Writes the changed solid and returns its volume in mm³."""
+def _write(
+    gmsh: Any, solids: Sequence[tuple[int, int]], out: Path, *, below: float = math.inf
+) -> float:
+    """Writes the changed solid and returns its volume in mm³, which has to be below one."""
     gmsh.model.occ.synchronize()
     solid = [tag for dim, tag in solids if dim == 3]
     if len(solid) != 1:
@@ -81,6 +162,8 @@ def _write(gmsh: Any, solids: Sequence[tuple[int, int]], out: Path) -> float:
     volume = float(gmsh.model.occ.getMass(3, solid[0]))
     if not math.isfinite(volume) or volume <= 0.0:
         raise CadEditError("the changed part has no volume")
+    if volume >= below * (1.0 - 1e-9):
+        raise CadEditError("the change takes nothing of the part")
     out.parent.mkdir(parents=True, exist_ok=True)
     gmsh.write(str(out))
     return volume
@@ -130,6 +213,48 @@ def round_corners(
         return before, _write(gmsh, made, out)
 
 
+def cut_pockets(
+    step: Path, out: Path, pockets: Sequence[Pocket]
+) -> tuple[float, float]:
+    """Cuts pockets into the part. Returns the volume before and after, in mm³."""
+    if not pockets:
+        raise ValueError("name at least one pocket")
+    with _solid(step) as (gmsh, solid, _):
+        occ = gmsh.model.occ
+        before = float(occ.getMass(3, solid))
+        tools = [_tool(occ, pocket) for pocket in pockets]
+        try:
+            left, _ = occ.cut([(3, solid)], tools)
+        except Exception as exc:  # the CAD kernel says no more than that it failed
+            raise CadEditError("the pockets could not be cut into this part") from exc
+        return before, _write(gmsh, left, out, below=before)
+
+
+def _tool(occ: Any, pocket: Pocket) -> tuple[int, int]:
+    """The solid that a pocket takes away, a little longer than the wall is thick."""
+    beyond = 0.02 * (pocket.high_mm - pocket.low_mm)
+    low, high = pocket.low_mm - beyond, pocket.high_mm + beyond
+
+    def point(at: FloatArray) -> int:
+        place = np.roll([float(at[0]), float(at[1]), low], pocket.axis - 2)
+        return int(occ.addPoint(*(float(c) for c in place)))
+
+    outline = pocket.outline()
+    corners = [point(start) for start, _, _ in outline]
+    curves = []
+    for k, (_, _, middle) in enumerate(outline):
+        ends = corners[k], corners[(k + 1) % len(corners)]
+        curves.append(
+            occ.addLine(*ends)
+            if middle is None
+            else occ.addCircleArc(ends[0], point(middle), ends[1])
+        )
+    face = occ.addPlaneSurface([occ.addCurveLoop(curves)])
+    way = np.roll([0.0, 0.0, high - low], pocket.axis - 2)
+    made = occ.extrude([(2, face)], *(float(c) for c in way))
+    return next((dim, tag) for dim, tag in made if dim == 3)
+
+
 def _edges_of(gmsh: Any, face: int) -> set[int]:
     found = gmsh.model.getBoundary([(2, face)], oriented=False)
     return {abs(int(tag)) for dim, tag in found if dim == 1}
@@ -152,6 +277,9 @@ __all__ = (
     "STANDARD_RADII_MM",
     "CadEditError",
     "CornerRadius",
+    "Pocket",
+    "cut_pockets",
     "round_corners",
     "standard_radius_mm",
+    "turns_of",
 )

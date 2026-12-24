@@ -10,14 +10,15 @@ is not solved: a face is never guessed.
 
 Every matched candidate then goes through :func:`piginot.certify.part_check.run_part_check`
 with the material, allowable stress and safety-factor target of the brief, so a row in the
-ranking is the same certified check a person gets for a single part, with its own receipt.
+ranking is the check a person gets for a single part, with its own receipt.
 The ranking adds the comparison: verdict first (PASS, then NEAR_MISS, UNPROVEN and FAIL),
 then the chosen criterion, and the yield of the run (certified parts per exact solve), which
 is the number a cheaper screening step has to beat.
 
 All candidates are first compared on the mesh they came with. The peak stress of the one that
 leads is then followed onto finer meshes, and when that costs it the lead, so is that of the
-next one. The part that comes out on top has a safety factor that holds.
+next one. The part that comes out on top has a safety factor that holds, and the certificate
+of its energy (Tier 1.25), which takes longer than the solves and is left out for the others.
 
 Everything here is numerical agreement with the discrete FEM model of each part. The
 ranking orders candidates by those numbers; it does not say that the best one will behave
@@ -688,7 +689,8 @@ def rank_candidates(
     that needs that is then UNMATCHED.
 
     With ``peak_check="auto"`` the leader is checked again with its peak stress followed onto
-    finer meshes, until one keeps the lead or :data:`MOST_LEADERS_FOLLOWED` were checked.
+    finer meshes, until one keeps the lead or :data:`MOST_LEADERS_FOLLOWED` were checked. Only
+    these get the certificate of the energy as well, which would take most of the time.
     """
     if not candidates:
         raise ValueError("no candidates to rank")
@@ -734,6 +736,8 @@ def rank_candidates(
             charge=spend,
             backend=be,
             peak_check=peak,
+            # The leaders get it when they are checked again.
+            energy_bound=peak == "auto" or peak_check == "never",
             finer=cand.finer() if peak == "auto" and cand.finer is not None else None,
             max_nodes=max_nodes,
             deadline=deadline,

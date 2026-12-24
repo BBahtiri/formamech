@@ -376,6 +376,29 @@ export interface RankingSummary {
   time_limited: boolean;
 }
 
+/** One side of a pocket, or one of its round corners, up to where it ends. */
+export interface PocketEdge {
+  to: [number, number];
+  arc: boolean;
+}
+
+/** What design.lighten_part_3d cut into the part, in the plane across each wall. */
+export interface LightenDoc {
+  min_wall_mm: number;
+  cutter_radius_mm: number;
+  removable_pct: number;
+  search_solves: number;
+  notes: string[];
+  walls: { axis: Axis; faces: [string, string]; thickness_mm: number; outline_mm: [number, number][][] }[];
+  versions: {
+    candidate_id: string;
+    asked_pct: number;
+    removed_pct: number;
+    times_softer: number;
+    pockets: { wall: number; depth_mm: number; area_mm2: number; outline_mm: PocketEdge[] }[];
+  }[];
+}
+
 export interface RankingDoc {
   schema: string;
   rank_by: CandidateRankBy;
@@ -391,6 +414,7 @@ export interface RankingDoc {
   summary: RankingSummary;
   warnings: string[];
   receipt_sha256: string;
+  lighten?: LightenDoc;
   ranking_path?: string;
   csv_path?: string;
   workspace_dir?: string;

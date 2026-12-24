@@ -1202,6 +1202,10 @@ BUILTIN_ARTIFACT_IO: Final[
         needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _TAUGHT_SOLVER),
         produces(K.CANDIDATE_RANKING),
     ),
+    "design.lighten_part_3d": (
+        needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _TAUGHT_SOLVER),
+        produces(K.CANDIDATE_RANKING),
+    ),
     "design.round_corners_3d": (
         needs(
             K.PART_MESH,

@@ -224,12 +224,13 @@ For any other part the brief is turned into **selectors**: the side of the bound
 
 ### What each row is
 
-Every matched candidate gets the same certified check as a single part, with the material, the allowable stress and
-the safety-factor target **of the brief** (1 exact solve, or 3 with the held-out loads; the face sensitivities are
-not run), first on the mesh it came with. The peak stress of the part that leads is then followed onto finer meshes,
-and when that costs it the lead, so is that of the next one, for up to three parts. So the part on top has a safety
-factor that holds, and `peak_status` says for each row whether it was followed. A row reports the verdict, the safety factor, the lowest held-out safety factor, the peak stress, the
-mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
+Every matched candidate is solved like a single part, with the material, the allowable stress and the safety-factor
+target **of the brief** (1 exact solve, or 3 with the held-out loads; the face sensitivities are not run), first on the
+mesh it came with. The part that leads then gets the full check: its peak stress is followed onto finer meshes and its
+energy gets the Tier 1.25 certificate. When that costs it the lead, so does the next one, for up to three parts. So the
+part on top has a safety factor that holds, and `peak_status` says for each row whether it was followed. With
+`peak_check: "never"` nothing is followed, and every row has the certificate of its own mesh. A row reports the verdict,
+the safety factor, the lowest held-out safety factor, the peak stress, the mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
 cones, as against B-splines and other freeform faces), whether the stress peaks on a clamped or loaded face, and the
 receipt of its own check.
 
@@ -283,7 +284,52 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
     the ranking says so in its warnings. Without
     the held-out loads a PASS only means the nominal load is carried with the margin.
 
-## 4. What the verdict does not say
+## 4. Make your own part lighter
+
+`design.lighten_part_3d` answers the question the other way round: not which of these parts is the lightest, but **how
+light can mine get and still carry its loads?** It cuts pockets into your CAD file where your brief needs the least
+material, and compares the versions as in section 3. On the Design page it is the card **Lighten a part**.
+
+1. **Which walls can have pockets.** Rays along x, y and z find every flat wall of the part, from one flat face to the
+   flat face behind it. A pocket may go through it, but not through a face of the brief or one of `keep_faces`, and a
+   rim of `min_wall_mm` stays around the wall, around every hole in it and beside every step.
+2. **Where the material carries the least.** The part is solved about 20 to 60 times on a coarse mesh while the walls
+   get thinner where that costs the least stiffness (topology optimisation, SIMP). The density is one number for the
+   whole depth of a wall, so all it can make are pockets that go straight through. It counts your load and the same load
+   turned by 10°, so the part is not made for one direction only.
+3. **What a cutter can make.** The empty regions become pockets with straight sides and round corners of
+   `cutter_radius_mm`, with at least `min_wall_mm` between them. They are cut in the CAD kernel, so the STEP file has
+   exact planes and cylinders and no faceted surface.
+4. **Which version is good enough.** The part and each version (`reductions_pct`, by default 10, 20, 30 and 40 %
+   lighter) go through the check and the ranking of section 3. The lightest one that passes is on top, and **Use this
+   part** takes it over with your brief. Nothing says that a version passes except its own exact solves.
+
+Without `min_wall_mm` 6 % of the second largest dimension of the part stays. Without `cutter_radius_mm` the corners get
+the radius of DIN 250 that is not below that wall and not below a tenth of the depth of the pocket.
+
+An example: a plate of aluminium 6061-T6, 120 × 60 × 8 mm, screwed down at one end and loaded with 2000 N in a bore at
+the other, with a safety factor of 1.5 to reach. The whole call took 8 minutes on four processor cores.
+
+| Version | Mass | Safety factor | Verdict |
+| --- | --- | --- | --- |
+| **29 % lighter**, 4 pockets | 105.8 g | 2.72, holds on finer meshes | `PASS` |
+| 20 % lighter, 3 pockets | 119.6 g | 3.05 on its own mesh | `PASS` |
+| 4 % lighter, 1 pocket | 142.8 g | 3.64 on its own mesh | `PASS` |
+| The part as it was | 149.2 g | 3.75 on its own mesh | `PASS` |
+| 39 % lighter, 4 pockets | 91.3 g | 1.44, holds on finer meshes | `NEAR_MISS` |
+
+The version that is 39 % lighter passed on its own mesh. The finer meshes showed that it does not.
+
+A part without a flat wall that has room for a pocket is refused, and the message names the rim and the cutter that did
+not fit. So is one without a CAD file. When the walls cannot give as much as you ask for, the notes of the result say so,
+and the version is named by what was really taken.
+
+What the search leaves out is for you to judge: it goes by stiffness, not by stress, buckling or vibration of the thin
+walls that are left. The stress is checked afterwards. For thin walls also run
+[Buckling and snap-through](buckling-and-snap-through.md), and for a load that repeats
+[How many load cycles does your part take?](load-cycles.md)
+
+## 5. What the verdict does not say
 
 !!! warning "Numerical verification, not experimental validation"
     A PASS means: *the discrete FEM model of this part, under this brief, meets the margin.* The claim reads
@@ -306,7 +352,7 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
     - It is **not a regulatory certificate** and not a substitute for the sign-off your process requires. The
       Certify page's engineer sign-off is the place where a person takes that responsibility.
 
-## 5. Related
+## 6. Related
 
 - [Workbench](workbench.md): the pages these capabilities appear on.
 - [Advanced workflows](advanced-workflows.md): the parametric 3D families the variants come from (`cad.parametric_3d_sample` draws the same ones).
