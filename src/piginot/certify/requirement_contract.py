@@ -750,7 +750,8 @@ def _no_peak(
         return (
             "the peak stress was not followed onto finer meshes"
             + (f" ({why})" if why else ""),
-            "Run certify.check_part_3d with peak_check auto.",
+            "Run certify.check_part_3d with peak_check auto. Where its finer meshes are too "
+            "large, mesh the part coarser or allow more (--max-dofs).",
             _RECHECK,
         )
     limits = report.get("requirement") or {}

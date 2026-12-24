@@ -33,7 +33,7 @@ import io
 import math
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
@@ -703,7 +703,9 @@ def rank_candidates(
 
     With ``peak_check="auto"`` the leader is checked again with its peak stress followed onto
     finer meshes, until one keeps the lead or :data:`MOST_LEADERS_FOLLOWED` were checked. Only
-    these get the certificate of the energy as well, which would take most of the time.
+    these get the certificate of the energy as well, which would take most of the time. A
+    leader whose peak cannot be followed keeps its place, with a warning: on its own it is
+    UNPROVEN, and the ones behind it are known no better.
     """
     if not candidates:
         raise ValueError("no candidates to rank")
@@ -834,13 +836,17 @@ def rank_candidates(
             break
         followed.add(lead.index)
         solves_total += report.fem_solves_executed
-        results[lead.index] = _evaluated(
+        found = _evaluated(
             lead.index,
             cand,
             setup,
             report.document,
             lead.fem_solves + report.fem_solves_executed,
         )
+        if _only_not_followed(found, report.document, requirement):
+            found = replace(found, verdict=lead.verdict, reasons=lead.reasons)
+            not_followed = str(report.document["peak_stress"]["stopped"])
+        results[lead.index] = found
 
     ordered = sorted(results, key=lambda r: _sort_key(r, rank_by))
     ranked: list[CandidateResult] = []
@@ -882,9 +888,21 @@ def rank_candidates(
     )
 
 
-def _with_rank(res: CandidateResult, rank: int) -> CandidateResult:
-    from dataclasses import replace
+def _only_not_followed(
+    res: CandidateResult, check: Mapping[str, Any], requirement: PartRequirement
+) -> bool:
+    """Whether a check is UNPROVEN only because its peak could not be followed."""
+    return (
+        res.verdict == "UNPROVEN"
+        and res.peak_status == "NOT_CHECKED"
+        and not any(
+            c["radius_mm"] > requirement.corner_radius_mm
+            for c in check.get("sharp_corners") or ()
+        )
+    )
 
+
+def _with_rank(res: CandidateResult, rank: int) -> CandidateResult:
     return replace(res, rank=rank)
 
 
@@ -1007,7 +1025,8 @@ def _warnings(
     if best is not None and best.peak_status == "NOT_CHECKED":
         out.append(
             f"The peak stress of {best.candidate_id} was not followed onto finer meshes "
-            f"({not_followed}), so its safety factor holds for its own mesh only."
+            f"({not_followed}), so its safety factor holds for its own mesh only. "
+            "certify.check_part_3d calls such a part UNPROVEN."
         )
     on_support = [
         r.candidate_id

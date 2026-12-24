@@ -32,7 +32,7 @@ const OTHER_TITLES: Record<string, string> = {
   "cad.connector_generate": "Generate a part from a CAD connector",
   "cad.generate_sample_2d": "Generate the 2D sample bracket",
   "cad.generate_sample_3d": "Generate a sample part",
-  "cad.import_3d": "Import a STEP file",
+  "cad.import_3d": "Import a CAD file",
   "cad.list_faces_3d": "List the faces of the part",
   "cad.parametric_3d_sample": "Sample a parametric part family",
   "cad.set_design_brief_3d": "State supports, loads and material",

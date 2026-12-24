@@ -262,6 +262,8 @@ export interface FaceGroup {
   centroid_mm?: number[];
   normal_mm?: number[];
   kind?: string;
+  /** What a face found on a skin is, such as "hole 10.15 mm". */
+  label?: string;
 }
 
 export interface PreviewMesh {
@@ -273,6 +275,8 @@ export interface PreviewMesh {
   geometry_id?: string;
   node_count: number;
   cell_count: number;
+  /** What to know about how the file was read, such as that it held only a skin. */
+  notes?: string[];
 }
 
 /** A surface inside a part, such as the one around its crack. */

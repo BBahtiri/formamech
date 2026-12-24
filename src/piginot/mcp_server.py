@@ -977,7 +977,7 @@ class FormaMechMcpServer:
             McpToolSpec(
                 name="import_cad_part",
                 description=(
-                    "Import and mesh a 3D STEP part (or generate a sample 3D solid) "
+                    "Import and mesh a 3D part from a STEP or STL file (or generate a sample 3D solid) "
                     "inside a sandboxed workspace directory, advancing the copilot FSM to CAD_IMPORTED."
                 ),
                 input_schema={
@@ -985,7 +985,16 @@ class FormaMechMcpServer:
                     "required": ["workspace_dir"],
                     "properties": {
                         "workspace_dir": {"type": "string"},
-                        "step_path": {"type": "string"},
+                        "step_path": {
+                            "type": "string",
+                            "description": "A .step, .stp or .stl file.",
+                        },
+                        "stl_unit": {
+                            "type": "string",
+                            "enum": ["mm", "cm", "m"],
+                            "default": "mm",
+                            "description": "Unit of an STL file, which does not say it.",
+                        },
                         "sample_3d_box": {"type": "boolean", "default": False},
                         "mesh_size_mm": {"type": "number"},
                     },
@@ -1436,6 +1445,7 @@ class FormaMechMcpServer:
         self._workflow.last_receipt_sha256 = None
 
     def _tool_import_cad_part(self, args: Mapping[str, Any]) -> dict[str, Any]:
+        from piginot.contracts import Unit
         from piginot.geometry.mesh3d import CellType3D
         from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
@@ -1463,7 +1473,10 @@ class FormaMechMcpServer:
                 )
             step_path = self.resolve_path(str(raw_step))
             preview = ws.import_step_path(
-                step_path, mesh_size_mm=mesh_size, element_type=CellType3D.TET10
+                step_path,
+                mesh_size_mm=mesh_size,
+                element_type=CellType3D.TET10,
+                unit=Unit(str(args.get("stl_unit", "mm"))),
             )
 
         n_dofs = int(preview["node_count"]) * 3
@@ -1483,6 +1496,7 @@ class FormaMechMcpServer:
             "cell_count": preview["cell_count"],
             "dof_count": n_dofs,
             "face_tags": [fg["face_tag"] for fg in preview["face_groups"]],
+            **({"notes": preview["notes"]} if "notes" in preview else {}),
             "workflow_state": self._workflow.snapshot().document(),
         }
 
