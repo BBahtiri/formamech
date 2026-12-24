@@ -26,6 +26,9 @@ Every external and internal qualification dossier explicitly separates:
    beta-binomial acceptance tests. This is a statistical marginal guarantee,
    *not* a worst-case deterministic bound; out-of-distribution (OOD) inputs
    trigger an explicit exchangeability warning and fail-closed FEM escalation.
+   For answers about your own part, `surrogate.recheck_bands_3d` goes on checking the
+   coverage with new solves, in a way that allows any number of looks
+   ([Do the bands still hold?](quick-answers.md#do-the-bands-still-hold)).
 4. **Physical Admissibility:** Structural invariants checked on predicted
    states ($\det F > 0$, exact Dirichlet compliance, non-negative dissipation
    $\dot{\mathcal{D}} \ge 0$, zero contact interpenetration).

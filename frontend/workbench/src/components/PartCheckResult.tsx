@@ -9,6 +9,7 @@ import { traceHref } from "../lib/lineage";
 import { cyclesText, forCycles, untilCrackText } from "../lib/loadCycles";
 import { capabilityHref } from "../lib/labels";
 import { formatNumber } from "../lib/run";
+import { CredibilityTable } from "./CredibilityTable";
 import { PartFields } from "./PartFields";
 import { PeakStress, SharpCorners } from "./PeakStress";
 import { downloadJson } from "./ReceiptVerify";
@@ -339,19 +340,13 @@ export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCh
         <PartFields workspace={doc.workspace_dir} file={doc.fields_npz} />
       ) : null}
 
+        <CredibilityTable check={doc} />
+
         <div className="row">
           {doc.passport_path ? <PassportVerify path={doc.passport_path} /> : null}
           <Button variant="tertiary" onClick={() => downloadJson(`part-check-${doc.receipt_sha256.slice(0, 12)}.json`, doc)}>
             Download report
           </Button>
-          {doc.credibility_passport ? (
-            <Button
-              variant="tertiary"
-              onClick={() => downloadJson(`credibility-passport-${doc.passport_sha256.slice(0, 12)}.json`, doc.credibility_passport)}
-            >
-              Download passport
-            </Button>
-          ) : null}
           {doc.report_path ? <Link to={traceHref(doc.report_path)}>See what it was made from</Link> : null}
         </div>
         <EpistemicBanner>{doc.claim.scope}</EpistemicBanner>

@@ -25,6 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from piginot import __version__
 from piginot._filelock import LockTimeoutError
 from piginot.harness import FormaMechAgentHarness, HarnessBudget, HarnessSessionState
+from piginot.harness.domains.banded_answers import checks_in_ledger
 from piginot.workbench_api import doctor as doctor_mod
 from piginot.workbench_api.jobs import TERMINAL, JobStore
 from piginot.workbench_api.measurements import measure_costs
@@ -645,6 +646,7 @@ def create_app(
             "ok": ok,
             "errors": list(errors),
             "restarts": list(harness.ledger_restarts()),
+            "band_checks": checks_in_ledger(harness.read_ledger()),
         }
 
     @app.get(f"{API_PREFIX}/session", dependencies=[api])
