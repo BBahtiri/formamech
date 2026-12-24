@@ -5,16 +5,20 @@ import { ApiError, api } from "../api/client";
 import { Button, Card, CostChip, EmptyState, EpistemicBanner, ReceiptChip, Spinner, StatusBadge, WindowBar } from "../kit";
 import {
   CONTRACT_LABEL,
+  LOAD_CYCLES,
   STATUS_LABEL,
   contractTone,
   formatValue,
   requirementTone,
+  valueText,
   windowDomain,
   type ContractCloseResult,
   type ContractEvaluateResult,
   type ContractRequirementResult,
 } from "../lib/contract";
+import { workspaceOfResult } from "../lib/brief";
 import { designLinks } from "../lib/designLinks";
+import { capabilityHref, capabilityLabel } from "../lib/labels";
 import { refreshProjectViews, useProject } from "../lib/queries";
 
 const SCENARIO_LABEL: Record<string, string> = {
@@ -27,8 +31,14 @@ const SCENARIO_LABEL: Record<string, string> = {
 function evidenceText(r: ContractRequirementResult): string {
   const unit = r.unit ? ` ${r.unit}` : "";
   if (r.interval) return `${formatValue(r.interval[0])} to ${formatValue(r.interval[1])}${unit}`;
+  if (r.unit === LOAD_CYCLES) {
+    // The fewest count, and a scenario without a limit has the most.
+    const vs = r.scenarios.map((s) => s.value ?? Number.POSITIVE_INFINITY);
+    const least = Math.min(...vs);
+    return `${vs.length > 1 && Number.isFinite(least) ? "at least " : ""}${valueText(Number.isFinite(least) ? least : null, r.unit)}`;
+  }
   if (r.scenarios.length > 1) {
-    const vs = r.scenarios.map((s) => s.value);
+    const vs = r.scenarios.flatMap((s) => (s.value === null ? [] : [s.value]));
     return `${formatValue(Math.min(...vs))} to ${formatValue(Math.max(...vs))}${unit}`;
   }
   if (r.value !== null) return `${formatValue(r.value)}${unit}`;
@@ -36,7 +46,8 @@ function evidenceText(r: ContractRequirementResult): string {
 }
 
 function RequirementRow({ r, workspace }: { r: ContractRequirementResult; workspace: string }) {
-  const hasValue = r.interval !== null || r.value !== null;
+  const isCycles = r.unit === LOAD_CYCLES;
+  const hasValue = !isCycles && (r.interval !== null || r.value !== null);
   return (
     <li className="stack" style={{ gap: 6, paddingBottom: 12, borderBottom: "1px solid var(--hairline)" }}>
       <div className="row spread">
@@ -53,20 +64,22 @@ function RequirementRow({ r, workspace }: { r: ContractRequirementResult; worksp
           min={r.min}
           max={r.max}
           interval={r.interval}
-          points={r.interval ? [] : r.scenarios.length > 0 ? r.scenarios.map((s) => s.value) : r.value !== null ? [r.value] : []}
+          points={r.interval ? [] : r.scenarios.length > 0 ? r.scenarios.flatMap((s) => (s.value === null ? [] : [s.value])) : r.value !== null ? [r.value] : []}
           display={evidenceText(r)}
         />
       ) : null}
+      {/* Lives differ by powers of ten, which a straight bar cannot show. */}
+      {isCycles && r.scenarios.length > 0 ? <span className="mono">{evidenceText(r)}</span> : null}
       <span className="muted">
         {r.reason}
         {r.scenarios.length > 1
-          ? ` (${r.scenarios.map((s) => `${SCENARIO_LABEL[s.name] ?? s.name} ${formatValue(s.value)}`).join(", ")})`
+          ? ` (${r.scenarios.map((s) => `${SCENARIO_LABEL[s.name] ?? s.name} ${valueText(s.value, isCycles ? r.unit : "")}`).join(", ")})`
           : ""}
       </span>
       {r.status !== "MET" && r.next_step ? (
         <span>
           <span className="eyebrow">Next</span> {r.next_step}
-          {designLinks(r.next_capabilities, workspace).map((l) => (
+          {[...designLinks(r.next_capabilities, workspace), ...solveLinks(r.next_capabilities)].map((l) => (
             <span key={l.to}>
               {" "}
               <Link to={l.to}>{l.label}</Link>
@@ -77,6 +90,10 @@ function RequirementRow({ r, workspace }: { r: ContractRequirementResult; worksp
     </li>
   );
 }
+
+/** Solves of their own that a window waits for, on the page that runs them. */
+const solveLinks = (capabilities: readonly string[]) =>
+  capabilities.filter((c) => c.startsWith("multiphysics.")).map((c) => ({ to: capabilityHref(c), label: capabilityLabel(c) }));
 
 /**
  * Certify: is every requirement of the contract proven by the receipts in the project? Shows each window against the
@@ -94,9 +111,12 @@ export function ContractSection() {
   const check = project?.part_checks?.find((c) => c.workspace === chosen?.workspace);
   const brief = project?.briefs?.find((b) => b.workspace === chosen?.workspace);
 
+  // The life and the breaking load are solved on Analysis, and leave their fields here.
+  const solved = Math.max(0, ...(project?.results ?? []).filter((r) => workspaceOfResult(r.path) === chosen?.workspace).map((r) => r.mtime));
+
   const evaluation = useQuery({
-    // Re-judged whenever the contract, the brief or the check changes; otherwise read once.
-    queryKey: ["contract-evaluation", chosen?.workspace, chosen?.mtime, check?.mtime ?? 0, brief?.mtime ?? 0],
+    // Re-judged whenever the contract, the brief, the check or a result changes; otherwise read once.
+    queryKey: ["contract-evaluation", chosen?.workspace, chosen?.mtime, check?.mtime ?? 0, brief?.mtime ?? 0, solved],
     queryFn: async () => {
       const env = await api.invoke("certify.evaluate_contract_3d", { workspace_dir: chosen?.workspace }, false);
       if (!env.ok || !env.result) throw new Error([env.error_message, env.recovery_hint].filter(Boolean).join(" "));
@@ -114,7 +134,7 @@ export function ContractSection() {
         <h2 style={{ margin: 0 }}>Requirements</h2>
         <EmptyState
           title="No requirement contract yet"
-          detail="State what the part must achieve (stiffness, displacement, stress, safety factor or mass) and the evidence each needs. Then the task can only be closed once every window is proven."
+          detail="State what the part must achieve (stiffness, displacement, stress, safety factor, mass, life or breaking load) and the evidence each needs. Then the task can only be closed once every window is proven."
           action={<Link to="/p/geometry">State the requirements</Link>}
         />
       </section>
@@ -167,7 +187,7 @@ export function ContractSection() {
       <Card>
         <div className="stack">
           <p className="muted" style={{ margin: 0 }}>
-            Every window of the contract, judged against the last check of this part
+            Every window of the contract, judged against the last results for this part
             {data?.contract.revision && data.contract.revision > 1 ? ` (contract revision ${data.contract.revision}: ${data.contract.change_reason})` : ""}.
             {" "}
             <Link to="/p/geometry">Change the requirements</Link>

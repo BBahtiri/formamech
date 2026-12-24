@@ -267,6 +267,44 @@ describe("ContractSection", () => {
     expect(within(list).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/p/design?goal=design.reshape_part_3d&part=study_3d"]);
   });
 
+  it("shows lives as people say them, and links the solve that a window waits for", async () => {
+    const open = evaluation("OPEN");
+    const first = open.evaluation.requirements[0];
+    if (!first) throw new Error("no requirement");
+    const life = { ...first, unit: "load cycles", min: 1e6, max: null, window: "at least 1 million load cycles", interval: null };
+    open.evaluation.requirements = [
+      {
+        ...life,
+        id: "life-to-crack",
+        label: "Load cycles until a crack starts",
+        status: "MET",
+        reason: "every scenario lies inside",
+        scenarios: [
+          { name: "nominal", value: null, inside: true },
+          { name: "overload", value: 3.2e6, inside: true },
+        ],
+      },
+      { ...life, id: "life", label: "Load cycles until the part breaks", value: null, status: "MET", reason: "no end", scenarios: [{ name: "nominal", value: null, inside: true }] },
+      {
+        ...life,
+        id: "breaking-load",
+        label: "Breaking load",
+        unit: "times the load",
+        status: "MISSING",
+        reason: "not solved yet",
+        next_step: "Run it.",
+        next_capabilities: ["multiphysics.solve_phase_field_fracture_3d"],
+      },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("/api/v1/project") ? json(withContract) : json(envelope(open)))));
+    wrap(<ContractSection />);
+    const list = await screen.findByRole("list", { name: "Requirements and their evidence" });
+    expect(within(list).getByText("at least 3.2 million load cycles")).toBeInTheDocument();
+    expect(within(list).getByText(/your load No limit found, load turned up 3.2 million load cycles/)).toBeInTheDocument();
+    expect(within(list).getByText("No limit found")).toBeInTheDocument();
+    expect(within(list).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/p/analysis?physics=multiphysics.solve_phase_field_fracture_3d"]);
+  });
+
   it("shows an unproven window, the next step and keeps the task open", async () => {
     vi.stubGlobal(
       "fetch",

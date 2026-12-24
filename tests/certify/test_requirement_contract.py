@@ -7,7 +7,9 @@ from typing import Any
 
 import pytest
 
+from piginot.certify.load_cycles import LoadCycles
 from piginot.certify.part_check import part_check_receipt
+from piginot.certify.part_histories import history_receipt
 from piginot.certify.requirement_contract import (
     CONTRACT_CLOSURE_SCHEMA,
     QOIS,
@@ -280,6 +282,144 @@ def test_a_sharp_corner_is_judged_by_the_radius_it_needs_for_the_window() -> Non
     assert _safety_factor(2.0, report)["status"] == "MET"
     held_out = _safety_factor(2.0, report, Evidence.FEM_HELD_OUT)
     assert held_out["status"] == "UNPROVEN"
+
+
+CYCLES = LoadCycles.of({"planned_cycles": 1.0e5}, "Structural steel S355")
+
+
+def _worn(sf: float, **study: Any) -> dict[str, Any]:
+    """A check of a load that comes again. The safety factor is against 355 MPa here."""
+    doc = _report(held_out=False, peak=HOLDS | study)
+    doc["requirement"] |= {
+        "limit_mpa": min(355.0, CYCLES.bearable_mpa),
+        "load_cycles": CYCLES.document(),
+    }
+    peak = 355.0 / sf
+    count = CYCLES.until_a_crack(peak)
+    doc["scenarios"][0] |= {
+        "safety_factor": sf,
+        "stress_for_sf_mpa": peak,
+        "cycles_until_crack": count if count < float("inf") else None,
+        "never_cracks": count == float("inf"),
+    }
+    doc["receipt_sha256"] = part_check_receipt(doc)
+    return doc
+
+
+def _life_row(report: dict[str, Any], least: float) -> dict[str, Any]:
+    c = _contract(Requirement("life", "cycles_until_crack", min=least))
+    return _row(evaluate_contract(c, brief_doc=BRIEF, report=report), "life")
+
+
+def test_a_life_window_reads_the_load_cycles_of_the_check() -> None:
+    lasts = CYCLES.until_a_crack(355.0 / 1.4)
+    met = _life_row(_worn(1.4), 0.5 * lasts)
+    assert met["status"] == "MET" and met["value"] == pytest.approx(lasts)
+    assert "load cycles lies inside at least" in met["reason"]
+    broken = _life_row(_worn(1.4), 2.0 * lasts)
+    assert broken["status"] == "VIOLATED"
+    assert broken["next_capabilities"][0] == "design.reshape_part_3d"
+    # 5 % more stress is about half the life.
+    close = _life_row(_worn(1.4, may_still_rise_by=0.05), 0.9 * lasts)
+    assert close["status"] == "UNPROVEN"
+    assert "may still rise by 5%" in close["reason"]
+    assert _life_row(_worn(1.4, may_still_rise_by=0.05), 0.3 * lasts)["status"] == "MET"
+
+
+def test_a_life_window_needs_a_brief_that_says_how_often() -> None:
+    row = _life_row(_report(held_out=False), 1.0e5)
+    assert row["status"] == "MISSING"
+    assert row["next_capabilities"][0] == "cad.set_design_brief_3d"
+
+
+def test_a_part_that_never_cracks_meets_every_life_window() -> None:
+    report = _worn(1.4, may_still_rise_by=0.0)
+    report["scenarios"][0] |= {"cycles_until_crack": None, "never_cracks": True}
+    report["receipt_sha256"] = part_check_receipt(report)
+    row = _life_row(report, 1.0e12)
+    assert (row["status"], row["value"]) == ("MET", None)
+    assert row["reason"].startswith("any number of load cycles")
+
+
+def test_a_life_window_judges_a_sharp_corner_by_the_stress_it_allows() -> None:
+    corner = {
+        "faces": ["face-0003", "face-0004"],
+        "angle_deg": 270.0,
+        "element_size_mm": 1.0,
+        "stress_mpa": {"nominal": 300.0},
+    }
+    report = _worn(3.0)
+    report["sharp_corners"] = [corner]
+    report["receipt_sha256"] = part_check_receipt(report)
+    row = _life_row(report, 1.0e5)
+    assert row["status"] == "UNPROVEN" and "drawn without a radius" in row["reason"]
+
+
+def _solved(findings: dict[str, Any], **settings: Any) -> dict[str, Any]:
+    doc = {
+        "design_brief_sha256": BRIEF["brief_sha256"],
+        "findings": findings,
+        "settings": settings,
+    }
+    return doc | {"receipt_sha256": history_receipt(doc)}
+
+
+def test_a_solved_life_and_breaking_load_close_a_contract_on_their_own() -> None:
+    c = _contract(
+        Requirement("life", "cycles_to_break", min=1.0e6),
+        Requirement("most", "breaking_load_factor", min=3.0),
+    )
+    results = {
+        "fatigue_life": _solved({"never_breaks": True}),
+        "breaking_load": _solved(
+            {"highest_load_factor": 3.5, "highest_load_known": False}
+        ),
+    }
+    # No part check is needed for these two.
+    ev = evaluate_contract(c, brief_doc=BRIEF, report=None, results=results)
+    assert ev["status"] == "SATISFIED"
+    assert _row(ev, "life")["value"] is None
+    assert _row(ev, "most")["reason"].startswith("at least 3.5 times the load")
+    assert "S-N curve" in ev["claim"]["scope"]
+    record = closure_document(c, ev)
+    assert record["result_receipts"] == {
+        name: doc["receipt_sha256"] for name, doc in results.items()
+    }
+    assert verify_closure_document(record)[0]
+
+
+def test_a_solve_that_ended_early_leaves_a_window_open() -> None:
+    def most(limits: dict[str, float], known: bool) -> dict[str, Any]:
+        c = _contract(Requirement("most", "breaking_load_factor", **limits))
+        found = {"highest_load_factor": 2.0, "highest_load_known": known}
+        return _row(
+            evaluate_contract(
+                c,
+                brief_doc=BRIEF,
+                report=None,
+                results={"breaking_load": _solved(found)},
+            ),
+            "most",
+        )
+
+    assert most({"min": 3.0}, True)["status"] == "VIOLATED"
+    early = most({"min": 3.0}, False)
+    assert early["status"] == "UNPROVEN"
+    assert early["next_capabilities"] == ["multiphysics.solve_phase_field_fracture_3d"]
+    assert most({"max": 1.5}, False)["status"] == "VIOLATED"
+    assert most({"max": 2.5}, False)["status"] == "UNPROVEN"
+
+
+def test_a_missing_solve_names_the_capability_that_makes_it() -> None:
+    c = _contract(Requirement("life", "cycles_to_break", min=1.0e6))
+    row = _row(evaluate_contract(c, brief_doc=BRIEF, report=None), "life")
+    assert row["status"] == "MISSING"
+    assert row["next_capabilities"] == ["multiphysics.solve_fatigue_life_3d"]
+
+
+def test_how_often_the_load_comes_is_part_of_the_load_case() -> None:
+    often = BRIEF | {"load_cycles": CYCLES.document()}
+    assert load_case_digest(often) != load_case_digest(BRIEF)
 
 
 def test_held_out_window_fails_on_the_held_out_scenario() -> None:

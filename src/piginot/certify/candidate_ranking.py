@@ -482,6 +482,8 @@ class CandidateResult:
     #: Whether the peak stress holds on finer meshes, as in the part check.
     peak_status: str = "NOT_CHECKED"
     matched_by: str = "side"
+    #: Load cycles until a crack starts, when the brief says how often the load comes.
+    cycles_until_crack: float | None = None
     rank: int | None = None
 
     @property
@@ -515,6 +517,14 @@ class CandidateResult:
             "peak_von_mises_mpa": _finite(self.peak_von_mises_mpa),
             "peak_status": self.peak_status,
             "sf_per_cm3": _finite(self.sf_per_cm3),
+            **(
+                {}
+                if self.cycles_until_crack is None
+                else {
+                    "cycles_until_crack": _finite(self.cycles_until_crack),
+                    "never_cracks": math.isinf(self.cycles_until_crack),
+                }
+            ),
             "hotspot_face": self.hotspot_face,
             "hotspot_on_support": self.hotspot_on_support,
             "certificate_passed": self.certificate_passed,
@@ -617,6 +627,7 @@ CSV_COLUMNS: Final[tuple[str, ...]] = (
     "held_out_min_sf",
     "peak_von_mises_mpa",
     "peak_status",
+    "cycles_until_crack",
     "volume_mm3",
     "mass_g",
     "sf_per_cm3",
@@ -643,6 +654,8 @@ def ranking_csv(results: Sequence[CandidateResult]) -> str:
             value = doc.get(col)
             if col == "reasons":
                 row.append(" | ".join(str(r) for r in res.reasons))
+            elif col == "cycles_until_crack" and doc.get("never_cracks"):
+                row.append("never")
             elif value is None:
                 row.append("")
             elif isinstance(value, float):
@@ -930,6 +943,17 @@ def _evaluated(
         warnings=tuple(str(w) for w in doc.get("warnings") or ()),
         peak_status=str((doc.get("peak_stress") or {}).get("status", "NOT_CHECKED")),
         matched_by=cand.matched_by,
+        cycles_until_crack=_cycles_in(nominal),
+    )
+
+
+def _cycles_in(nominal: Mapping[str, Any] | None) -> float | None:
+    if nominal is None:
+        return None
+    return (
+        math.inf
+        if nominal.get("never_cracks")
+        else _finite(nominal.get("cycles_until_crack"))
     )
 
 

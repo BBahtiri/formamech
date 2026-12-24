@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import type { Envelope, Project } from "../api/types";
 import { Bar, Stat } from "../kit";
 import { useBrief, workspaceOfResult } from "../lib/brief";
+import { forCycles, limitOf } from "../lib/loadCycles";
 import { formatNumber } from "../lib/run";
 
 /**
@@ -27,7 +28,7 @@ export function Utilisation({ env, project }: { env: Envelope; project: Project 
     );
   }
 
-  const allowable = brief.data.material.allowable_von_mises_mpa;
+  const allowable = limitOf(brief.data);
   const target = brief.data.safety_factor_target;
   const limit = allowable / target;
   const achieved = peak > 0 ? allowable / peak : Number.POSITIVE_INFINITY;
@@ -47,7 +48,7 @@ export function Utilisation({ env, project }: { env: Envelope; project: Project 
           label={`Achieved safety factor (target ${formatNumber(target)})`}
           value={Number.isFinite(achieved) ? formatNumber(achieved) : "–"}
         />
-        <Stat label={`Allowable von Mises (MPa), ${brief.data.material.name}`} value={formatNumber(allowable)} />
+        <Stat label={`Allowable von Mises (MPa)${forCycles(brief.data.load_cycles)}, ${brief.data.material.name}`} value={formatNumber(allowable)} />
       </div>
       <Bar
         label="Peak von Mises"

@@ -71,7 +71,10 @@ const CAP = {
   version: "1",
   input_schema: {
     type: "object",
-    properties: { material: { type: "object", properties: { preset: { type: "string", "x-presets": { "aluminium-6061-t6": ALU, "steel-s355": STEEL } } } } },
+    properties: {
+      material: { type: "object", properties: { preset: { type: "string", "x-presets": { "aluminium-6061-t6": ALU, "steel-s355": STEEL } } } },
+      load_cycles: { type: "object", "x-presets-with-curve": ["aluminium-6061-t6", "steel-s355"] },
+    },
   },
 };
 
@@ -231,6 +234,38 @@ describe("BriefEditor", () => {
     expect(screen.getByLabelText("Safety factor to reach")).toHaveValue(2.5);
   });
 
+  it("keeps how often the load comes, and asks for the curve of a material that has none", async () => {
+    const fetchMock = server({
+      saved: {
+        schema: "s",
+        geometry_id: "geo-1",
+        faces: [
+          { face_tag: "face-0001", role: "clamped", force_n: null, pressure_mpa: null },
+          { face_tag: "face-0002", role: "loaded", force_n: null, pressure_mpa: 4 },
+        ],
+        material: STEEL,
+        safety_factor_target: 2,
+        load_cycles: { planned_cycles: 2e6, load_ratio: -1, bearable_mpa: 188.4, sn_curve: { ultimate_tensile_mpa: 470, source: "estimate" }, given: {} },
+        brief_sha256: "ab",
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    wrap(<BriefEditor project={project({ briefs: [briefRow("present")] })} />);
+    await waitFor(() => expect(screen.getByLabelText("Load cycles it has to take")).toHaveValue(2e6));
+    expect(screen.getByText(/takes 188.4 MPa for 2 million load cycles/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save brief" }));
+    await screen.findByText(/Saved: 1 clamped/);
+    const call = (fetchMock.mock.calls as unknown as [string, RequestInit][]).find(([u]) => u.includes("cad.set_design_brief_3d/invoke"));
+    expect(JSON.parse(String(call?.[1].body)).arguments.load_cycles).toEqual({ planned_cycles: 2e6, load_ratio: -1 });
+
+    // The curve of steel says nothing about another material.
+    await userEvent.selectOptions(screen.getByLabelText("Material"), "custom");
+    expect(screen.getByLabelText("S-N curve of the material")).toHaveValue("tensile");
+    expect(screen.queryByText(/takes 188.4 MPa/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Save brief" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("needs the tensile strength");
+  });
+
   it("does not reuse a brief written for another geometry", async () => {
     vi.stubGlobal(
       "fetch",
@@ -286,6 +321,30 @@ describe("PartCheckResult", () => {
     expect(screen.getByText("Load direction turned 10°")).toBeInTheDocument();
     expect(screen.getByText(/SF 2.92/)).toBeInTheDocument();
     expect(screen.getByText("3 exact solves")).toBeInTheDocument();
+  });
+
+  it("counts load cycles when the load comes again, and leads on to the breaking part", () => {
+    const load_cycles = { planned_cycles: 2e6, load_ratio: 0, bearable_mpa: 268.4, sn_curve: { ultimate_tensile_mpa: 470, source: "estimate" }, given: {} };
+    const doc = DOC();
+    const { container, unmount } = wrap(<PartCheckResult doc={doc} />);
+    expect(container).not.toHaveTextContent("load cycles");
+    unmount();
+    wrap(
+      <PartCheckResult
+        doc={{
+          ...doc,
+          requirement: { ...doc.requirement, limit_mpa: 268.4, load_cycles },
+          scenarios: doc.scenarios.map((s) => ({ ...s, cycles_until_crack: 4.1e6, never_cracks: false })),
+        }}
+      />,
+    );
+    expect(screen.getByText("4.1 million")).toBeInTheDocument();
+    expect(screen.getByText("2 million planned")).toBeInTheDocument();
+    expect(screen.getByText("allowable 268.4 for 2 million load cycles")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Follow the crack until the part breaks" })).toHaveAttribute(
+      "href",
+      "/p/analysis?physics=multiphysics.solve_fatigue_life_3d",
+    );
   });
 
   it("offers to change a part that is too weak, or far stronger than asked for", () => {

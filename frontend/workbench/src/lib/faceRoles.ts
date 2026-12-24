@@ -1,4 +1,5 @@
 import type { Axis, BriefFaceDoc, DesignBriefDoc, FaceGroup, MaterialPreset, PreviewMesh } from "../api/types";
+import { cyclesArguments, type CyclesDraft } from "./loadCycles";
 
 /** What a face is for in the design brief. Faces not named are free. */
 export type Role = "free" | "clamped" | "supported" | "loaded";
@@ -206,6 +207,8 @@ export function briefArguments(input: {
   drafts: Record<string, FaceDraft>;
   material: MaterialDraft;
   safetyFactor: number;
+  /** Null when the load comes a few times only. */
+  cycles?: CyclesDraft | null;
 }): BriefArgs {
   const { drafts, material, safetyFactor } = input;
   const faces: Record<string, unknown>[] = [];
@@ -248,6 +251,8 @@ export function briefArguments(input: {
   if (!(safetyFactor >= 1 && safetyFactor <= 20)) {
     return { ok: false, error: "The safety factor target must be between 1 and 20." };
   }
+  const cycles = input.cycles ? cyclesArguments(input.cycles) : null;
+  if (cycles && !cycles.ok) return cycles;
   const mat: Record<string, unknown> =
     material.preset !== "custom"
       ? { preset: material.preset, allowable_von_mises_mpa: material.allowable_von_mises_mpa }
@@ -265,6 +270,7 @@ export function briefArguments(input: {
       faces,
       material: mat,
       safety_factor_target: safetyFactor,
+      ...(cycles ? { load_cycles: cycles.args } : {}),
     },
   };
 }

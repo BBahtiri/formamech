@@ -22,7 +22,9 @@ import {
   type MaterialDraft,
   type Role,
 } from "../lib/faceRoles";
+import { cyclesFromBrief, presetsWithCurve, type CyclesDraft } from "../lib/loadCycles";
 import { refreshProjectViews, useCapability } from "../lib/queries";
+import { LoadCyclesFields } from "./LoadCyclesFields";
 import { RequirementsEditor } from "./RequirementsEditor";
 import { StatementProposal } from "./StatementProposal";
 
@@ -91,6 +93,7 @@ export function BriefEditor({ project }: { project: Project }) {
   });
   const { data: cap } = useCapability("cad.set_design_brief_3d");
   const presets = useMemo(() => presetsFromSchema(cap?.input_schema), [cap]);
+  const withCurve = useMemo(() => presetsWithCurve(cap?.input_schema), [cap]);
 
   const faces = useMemo(() => (preview.data ? facesFromPreview(preview.data) : []), [preview.data]);
   const savedUsable =
@@ -100,6 +103,8 @@ export function BriefEditor({ project }: { project: Project }) {
   const [drafts, setDrafts] = useState<Record<string, FaceDraft>>({});
   const [material, setMaterial] = useState<MaterialDraft>(CUSTOM);
   const [safety, setSafety] = useState(1.5);
+  const [cycles, setCycles] = useState<CyclesDraft | null>(null);
+  const [cyclesTouched, setCyclesTouched] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,6 +117,8 @@ export function BriefEditor({ project }: { project: Project }) {
     setDrafts(draftsFromBrief(faces, savedUsable));
     setSelected(null);
     setError(null);
+    setCycles(cyclesFromBrief(savedUsable));
+    setCyclesTouched(false);
     if (savedUsable) {
       const m = savedUsable.material;
       setMaterial({
@@ -140,6 +147,13 @@ export function BriefEditor({ project }: { project: Project }) {
     setDone(null);
     setDrafts((d) => ({ ...d, [tag]: { ...(d[tag] ?? emptyDraft()), ...patch } }));
   };
+  /** Another material may bring no S-N curve of its own, or bring one where numbers were typed for the last one. */
+  const chooseMaterial = (next: MaterialDraft) => {
+    setDone(null);
+    setMaterial(next);
+    setCyclesTouched(true);
+    setCycles((c) => c && { ...c, curve: withCurve.includes(next.preset) ? "typical" : c.curve === "typical" ? "tensile" : c.curve });
+  };
   const setRole = (tag: string, role: Role) => {
     const current = drafts[tag] ?? emptyDraft();
     if (role === "supported" && current.fixed.length === 0) {
@@ -153,7 +167,7 @@ export function BriefEditor({ project }: { project: Project }) {
   };
 
   const save = async () => {
-    const built = briefArguments({ workspace, drafts, material, safetyFactor: safety });
+    const built = briefArguments({ workspace, drafts, material, safetyFactor: safety, cycles });
     if (!built.ok) {
       setError(built.error);
       setDone(null);
@@ -359,10 +373,8 @@ export function BriefEditor({ project }: { project: Project }) {
                 aria-label="Material"
                 value={material.preset}
                 onChange={(e) => {
-                  setDone(null);
                   const p = presets[e.target.value];
-                  if (p) setMaterial(materialFromPreset(e.target.value, p));
-                  else setMaterial((m) => ({ ...m, preset: "custom" }));
+                  chooseMaterial(p ? materialFromPreset(e.target.value, p) : { ...material, preset: "custom" });
                 }}
               >
                 {Object.entries(presets).map(([id, p]) => (
@@ -380,7 +392,7 @@ export function BriefEditor({ project }: { project: Project }) {
                 aria-label="Young's modulus (MPa)"
                 min={1}
                 value={Number.isFinite(material.youngs_modulus_mpa) ? material.youngs_modulus_mpa : ""}
-                onChange={(e) => setMaterial((m) => ({ ...m, preset: "custom", youngs_modulus_mpa: num(e.target.value) }))}
+                onChange={(e) => chooseMaterial({ ...material, preset: "custom", youngs_modulus_mpa: num(e.target.value) })}
               />
             </label>
             <label className="stack" style={{ gap: 4 }}>
@@ -392,7 +404,7 @@ export function BriefEditor({ project }: { project: Project }) {
                 max={0.49}
                 step={0.01}
                 value={Number.isFinite(material.poisson_ratio) ? material.poisson_ratio : ""}
-                onChange={(e) => setMaterial((m) => ({ ...m, preset: "custom", poisson_ratio: num(e.target.value) }))}
+                onChange={(e) => chooseMaterial({ ...material, preset: "custom", poisson_ratio: num(e.target.value) })}
               />
             </label>
             <label className="stack" style={{ gap: 4 }}>
@@ -421,6 +433,16 @@ export function BriefEditor({ project }: { project: Project }) {
               />
             </label>
           </div>
+          <LoadCyclesFields
+            value={cycles}
+            onChange={(next) => {
+              setDone(null);
+              setCyclesTouched(true);
+              setCycles(next);
+            }}
+            typical={withCurve.includes(material.preset)}
+            saved={cyclesTouched ? undefined : savedUsable?.load_cycles}
+          />
           <span className="muted">
             Preset values are typical handbook numbers, not a material certificate. The allowable stress is your
             decision; the preset only suggests yield. This is the project&apos;s material: Analysis, the utilisation

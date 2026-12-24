@@ -18,13 +18,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from piginot.certify.sharp_corners import SMALLEST_REAL_RADIUS_MM
 from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.part_brief import (
     CORNER_RADIUS,
     PEAK_CHECK,
     finer_mesh_of,
+    requirement_in,
 )
 from piginot.harness.domains.part_learning import TRAINED_START, taught_solver
 from piginot.harness.registry import CapabilityRegistry
@@ -119,7 +119,6 @@ def rank_versions(
         selectors_from_roles,
         setup_from_roles,
     )
-    from piginot.certify.part_check import PartRequirement
     from piginot.certify.peak_stress_3d import finer_from_step
     from piginot.contracts import canonical_json_bytes
     from piginot.mcp.brep_sensitivity import _mesh_volume_mm3
@@ -307,22 +306,8 @@ def rank_versions(
             )
         )
 
-    target = float(args.get("safety_factor_target", brief.safety_factor_target))
-    allowable = float(
-        args.get("allowable_von_mises_mpa", brief.material.allowable_von_mises_mpa)
-    )
-    if "safety_factor_target" not in args:
-        ctx.record_resolved_argument("safety_factor_target", target)
-    if "allowable_von_mises_mpa" not in args:
-        ctx.record_resolved_argument("allowable_von_mises_mpa", allowable)
+    requirement = requirement_in(ctx, args, brief)
     ctx.record_resolved_argument("brief_sha256", str(brief_doc["brief_sha256"]))
-    requirement = PartRequirement(
-        allowable_von_mises_mpa=allowable,
-        safety_factor_target=target,
-        overload_factor=float(args.get("overload_factor", 1.10)),
-        direction_shift_deg=float(args.get("direction_shift_deg", 10.0)),
-        corner_radius_mm=float(args.get("corner_radius_mm", SMALLEST_REAL_RADIUS_MM)),
-    )
 
     def precheck(candidate_mesh: Any) -> str | None:
         try:
@@ -399,6 +384,7 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         MaterialBrief,
         apply_design_brief,
         brief_at_same_place,
+        cycles_from,
         load_design_brief,
     )
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
@@ -480,11 +466,13 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         except CandidateMismatch as exc:
             raise BriefError(f"the brief does not fit this candidate: {exc}") from exc
         faces = tuple(FaceRole.from_document(r) for r in setup.roles)
+    material = MaterialBrief.from_document(doc["material_brief"])
     brief = DesignBrief3D(
         geometry_id=str(preview["geometry_id"]),
         faces=faces,
-        material=MaterialBrief.from_document(doc["material_brief"]),
+        material=material,
         safety_factor_target=float(doc["requirement"]["safety_factor_target"]),
+        load_cycles=cycles_from(doc["requirement"].get("load_cycles"), material),
     )
     brief_doc = apply_design_brief(ws, brief)
     ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)

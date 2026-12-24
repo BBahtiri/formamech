@@ -32,6 +32,9 @@ A brief names:
   requires. Cast iron and concrete crack before they yield, so theirs is the tensile strength, and
   [the load at which the part breaks](breaking-load.md) says more about them.
 - **Safety factor to reach** (default 1.5, between 1 and 20).
+- **How often the load comes** (`load_cycles`, only when it comes again and again): the load cycles that the part has
+  to take, and whether the load goes away in between or turns around. See [a load that comes again and
+  again](#a-load-that-comes-again-and-again).
 
 Every face you do not name is free. Faces are referred to by tag (`face-0004`), and a brief that names a face the
 part does not have is refused rather than guessed.
@@ -149,6 +152,30 @@ of 1.5.
 `peak_check: "never"` keeps to the mesh of the part, as the check did before. A PASS then says that it holds for this
 mesh only.
 
+### A load that comes again and again
+
+A part that carries its load once can crack after a million times of it. When the brief says how often the load comes,
+the check compares the peak stress with the **lower of two stresses**: the allowable one, and the one that the S-N curve
+of the material gives for that many cycles, with Goodman's correction for the mean stress.
+
+```json
+"load_cycles": {"planned_cycles": 2000000, "load_ratio": 0}
+```
+
+`load_ratio` is the lowest load of a cycle over the highest: 0 when the load goes away and comes back, -1 when it turns
+around. For steel S355 and two million cycles of a load that comes and goes, the limit is 268 MPa instead of 355 MPa.
+Everything that rests on the limit follows: the safety factor, the verdict, the ranking of candidates, the radius that a
+sharp corner needs, and *Lighten a part* and *Reshape a part*. The report also says after how many cycles a crack starts,
+for your load and for each changed one (`cycles_until_crack`).
+
+The metals of the brief bring a typical S-N curve. For another material give its tensile strength and `alloy_family`, or
+the curve of its datasheet (`ultimate_tensile_mpa`, `fatigue_strength_coeff_mpa`, `fatigue_strength_exp` and
+`endurance_limit_mpa`). Without them the brief is refused, because a guessed curve would decide the verdict.
+
+This is the time until a crack starts. How long the part lasts from there until it breaks is a solve of its own,
+[How many load cycles does your part take?](load-cycles.md), which takes the cycles, the load ratio and the curve from
+the brief. A brief without `load_cycles` is checked as before.
+
 ### The verdict
 
 | Verdict | Meaning |
@@ -159,7 +186,7 @@ mesh only.
 | **FAIL** | The nominal safety factor is more than 15% below the target. |
 | **REFUSED** | A Tier 0 check failed, so no safety factor is claimed. |
 
-The safety factor is the allowable stress divided by the *larger* of the nodal peak and the Gauss-point peak von
+The safety factor is the allowable stress, or the lower stress of a load that comes again and again, divided by the *larger* of the nodal peak and the Gauss-point peak von
 Mises stress, so it errs on the safe side of the two, and it is that of the part away from the places above. With
 `held_out` switched off the check solves once and says
 that the margin to a changed load was not checked.
@@ -232,7 +259,8 @@ part on top has a safety factor that holds, and `peak_status` says for each row 
 `peak_check: "never"` nothing is followed, and every row has the certificate of its own mesh. A row reports the verdict,
 the safety factor, the lowest held-out safety factor, the peak stress, the mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
 cones, as against B-splines and other freeform faces), whether the stress peaks on a clamped or loaded face, and the
-receipt of its own check.
+receipt of its own check. When the brief says how often the load comes, it also reports the load cycles until a crack
+starts.
 
 Ranking: parts that **PASS** come first, then **NEAR_MISS**, **UNPROVEN** and **FAIL**, then the ones that were refused,
 unmatched or not run, which carry no rank. Within PASS the order is the criterion you pick (`rank_by`): the
@@ -381,12 +409,15 @@ that matter to another part as `keep_faces`. For thin walls also run [Buckling a
       peak stress of the FEM solution, which was seen to settle on finer meshes. That is strong evidence and no bound.
     - **Stress at the edge of a rigid clamp or of a loaded face is left out** where it rises without end. How the
       part is held and loaded there is for you to judge.
-    - **The radius a sharp corner needs is an estimate**, for static loads. Under a load that comes again and again a
-      corner needs more.
+    - **The radius a sharp corner needs is an estimate.** It follows the limit of the check, so it only counts a load
+      that comes again and again when the brief says so.
+    - **Load cycles are counted on the peak von Mises stress and a median S-N curve** of smooth bars. Half of such bars
+      crack earlier, and a rough, welded or rusty surface much earlier. The safety factor is there for that. Every cycle
+      is the same, without overloads.
     - The model is finite-strain hyperelastic, equal to linear elasticity at small strain. There is **no plasticity,
-      fatigue, buckling, contact or thermal** assessment, and no welded or bolted joint model. For a slender or
-      thin part, also run [Buckling and snap-through](buckling-and-snap-through.md) on the same brief, and for a load
-      that comes again and again [How many load cycles does your part take?](load-cycles.md)
+      buckling, contact or thermal** assessment, no fatigue unless the brief says how often the load comes, and no welded
+      or bolted joint model. For a slender or thin part, also run
+      [Buckling and snap-through](buckling-and-snap-through.md) on the same brief.
     - The allowable stress and the material numbers are inputs you chose. FormaMech does not check them against a
       standard.
     - It is **not a regulatory certificate** and not a substitute for the sign-off your process requires. The

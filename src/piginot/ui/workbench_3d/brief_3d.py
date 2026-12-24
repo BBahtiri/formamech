@@ -9,7 +9,8 @@ any later design tool read the same supports and loads from one place.
 Only clamped and loaded faces are listed. Every other face is free. Loads are given
 the way an engineer states them, as a force in newton spread evenly over the face or
 a pressure in MPa pushing into it, and the traction the solver needs is derived from
-the face area and recorded next to the input.
+the face area and recorded next to the input. A load that comes again and again says how
+often, and the highest stress the part may have goes down with that.
 """
 
 from __future__ import annotations
@@ -25,8 +26,13 @@ from typing import Any, Final
 import numpy as np
 import numpy.typing as npt
 
+from piginot.certify.load_cycles import LoadCycles
 from piginot.certify.material_presets import MATERIAL_PRESETS
-from piginot.certify.part_check import face_areas_mm2, face_outward_normals
+from piginot.certify.part_check import (
+    PartRequirement,
+    face_areas_mm2,
+    face_outward_normals,
+)
 from piginot.certify.same_place import NotAtSamePlace, faces_at_same_place
 from piginot.contracts import canonical_json_bytes
 from piginot.geometry.mesh3d import CanonicalMesh3D
@@ -249,6 +255,8 @@ class DesignBrief3D:
     faces: tuple[FaceRole, ...]
     material: MaterialBrief
     safety_factor_target: float = 1.5
+    #: How often the load comes. None: a few times, so it counts once.
+    load_cycles: LoadCycles | None = None
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.safety_factor_target) or not (
@@ -274,6 +282,9 @@ class DesignBrief3D:
             "material": self.material.document(),
             "safety_factor_target": float(self.safety_factor_target),
         }
+        # Only a load that comes again adds the key, so other briefs keep their hash.
+        if self.load_cycles is not None:
+            doc["load_cycles"] = self.load_cycles.document()
         if tractions_mpa is not None:
             doc["derived_tractions_mpa"] = {
                 k: [float(x) for x in v] for k, v in sorted(tractions_mpa.items())
@@ -283,6 +294,26 @@ class DesignBrief3D:
     @property
     def brief_sha256(self) -> str:
         return _sha256_doc(self.document())
+
+    def requirement(self, args: Mapping[str, Any]) -> PartRequirement:
+        """What a check compares the part with. A call may state other limits."""
+        asked = {
+            name: float(args[name])
+            for name in ("overload_factor", "direction_shift_deg", "corner_radius_mm")
+            if args.get(name) is not None
+        }
+        return PartRequirement(
+            allowable_von_mises_mpa=float(
+                args.get(
+                    "allowable_von_mises_mpa", self.material.allowable_von_mises_mpa
+                )
+            ),
+            safety_factor_target=float(
+                args.get("safety_factor_target", self.safety_factor_target)
+            ),
+            cycles=self.load_cycles,
+            **asked,
+        )
 
     @classmethod
     def from_document(
@@ -301,12 +332,26 @@ class DesignBrief3D:
             target = float(doc.get("safety_factor_target", 1.5))
         except (TypeError, ValueError) as exc:
             raise BriefError("safety_factor_target must be a number") from exc
+        material = MaterialBrief.from_document(mat)
         return cls(
             geometry_id=gid,
             faces=tuple(FaceRole.from_document(f) for f in raw_faces),
-            material=MaterialBrief.from_document(mat),
+            material=material,
             safety_factor_target=target,
+            load_cycles=cycles_from(doc.get("load_cycles"), material),
         )
+
+
+def cycles_from(stated: object, material: MaterialBrief) -> LoadCycles | None:
+    """How often the load comes, as a person states it or as a brief has saved it."""
+    if stated is None:
+        return None
+    if not isinstance(stated, Mapping):
+        raise BriefError("load_cycles must be an object with planned_cycles")
+    try:
+        return LoadCycles.of(stated, material.name)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise BriefError(f"load_cycles: {exc}") from exc
 
 
 def _bc_name(prefix: str, tag: str) -> str:

@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (load cycles as a requirement)
+
+- **"It has to take 1 million load cycles" is part of the design brief.** The part check then compares the peak stress with what the S-N curve of the material gives for that many cycles, and says after how many a crack starts ([A load that comes again and again](docs/design-brief-and-part-check.md#a-load-that-comes-again-and-again)). For steel S355 and two million cycles that is 268 MPa instead of 355 MPa. The ranking of candidates, *Lighten a part*, *Reshape a part* and the radius of a sharp corner go by the same limit. A brief that does not say it is checked as before.
+- **Three more windows for a requirement contract:** the load cycles until a crack starts, the load cycles until the part breaks, and the breaking load ([Until it cracks, until it breaks](docs/requirement-contracts.md#until-it-cracks-until-it-breaks)). The last two rest on the saved solve of your part, and only while it fits the part, the brief and its receipt.
+- **In words.** "Has to take 2 million load cycles, fully reversed" goes into the brief and into the contract.
+- **The same cycles everywhere.** The solve of the load cycles and the part health check of the humanoid's walk take the S-N curve of the brief, unless you give another.
+- **Workbench.** The brief on Geometry asks how often the load comes. Certify and *Compare candidates* show the load cycles, and a requirement that waits for a solve links to it.
+
 ### Added (lighter versions of your own part)
 
 - **Pockets where your loads need the least material.** `design.lighten_part_3d` cuts them into your STEP file with straight sides and the corner radius of your cutter, for each reduction you ask for, and checks every version against your design brief. The lightest one that passes is on top, and one click takes it over with your supports and loads ([Make your own part lighter](docs/design-brief-and-part-check.md#4-make-your-own-part-lighter)).

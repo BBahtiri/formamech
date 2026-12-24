@@ -450,7 +450,6 @@ def _reshape(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     from piginot.cad.part_edits import move_faces
     from piginot.certify.candidate_ranking import setup_from_roles
     from piginot.certify.part_check import (
-        PartRequirement,
         face_areas_mm2,
         rotate_tractions,
         shift_axis_for,
@@ -473,12 +472,7 @@ def _reshape(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         may_thin=bool(args.get("may_thin", True)),
         max_move_mm=None if own_limit is None else float(own_limit),
     )
-    wanted = PartRequirement(
-        allowable_von_mises_mpa=brief.material.allowable_von_mises_mpa,
-        safety_factor_target=brief.safety_factor_target,
-        overload_factor=float(args.get("overload_factor", 1.10)),
-        direction_shift_deg=float(args.get("direction_shift_deg", 10.0)),
-    )
+    wanted = brief.requirement(args)
     shift = wanted.direction_shift_deg
     margin = wanted.held_out_margin if args.get("held_out", True) else 0.0
 
@@ -501,7 +495,7 @@ def _reshape(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         load=loaded,
         youngs_modulus_mpa=brief.material.youngs_modulus_mpa,
         poisson_ratio=brief.material.poisson_ratio,
-        may_bear_mpa=float(wanted.allowable_von_mises_mpa) / target,
+        may_bear_mpa=wanted.limit_mpa / target,
         used_now=_share_used(ctx, ws, str(preview["geometry_id"]), wanted),
         aims=aims,
         deadline=started + _SEARCH_SHARE * ctx.harness.seconds_per_call,

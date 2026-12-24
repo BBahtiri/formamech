@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { Card, Stat } from "../kit";
 import { useBrief } from "../lib/brief";
+import { forCycles, limitOf } from "../lib/loadCycles";
 import { useProject } from "../lib/queries";
 import { formatNumber } from "../lib/run";
 
@@ -26,7 +27,7 @@ export function BriefMaterial() {
             <div className="grid grid-4">
               <Stat label="Young's modulus (MPa)" value={formatNumber(m.youngs_modulus_mpa)} />
               <Stat label="Poisson's ratio" value={formatNumber(m.poisson_ratio)} />
-              <Stat label="allowable von Mises (MPa)" value={formatNumber(m.allowable_von_mises_mpa)} />
+              <Stat label={`allowable von Mises (MPa)${forCycles(brief.load_cycles)}`} value={formatNumber(limitOf(brief))} />
               <Stat label="target safety factor" value={formatNumber(brief.safety_factor_target)} />
             </div>
             <span className="muted">

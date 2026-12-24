@@ -6,6 +6,8 @@ import type { FaceSensitivityRow, PartCheckDoc, PartCheckScenario, PartVerdict }
 import { Bar, Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
 import { designLinks } from "../lib/designLinks";
 import { traceHref } from "../lib/lineage";
+import { cyclesText, forCycles, untilCrackText } from "../lib/loadCycles";
+import { capabilityHref } from "../lib/labels";
 import { formatNumber } from "../lib/run";
 import { PartFields } from "./PartFields";
 import { PeakStress, SharpCorners } from "./PeakStress";
@@ -202,9 +204,11 @@ export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCh
   const tone = verdictTone(doc.verdict, doc.claim.verification_tier);
   const req = doc.requirement;
   const nominal = doc.scenarios.find((s) => s.name === "nominal");
-  const limit = req.allowable_von_mises_mpa / req.safety_factor_target;
+  const allowed = req.limit_mpa ?? req.allowable_von_mises_mpa;
+  const limit = allowed / req.safety_factor_target;
   const stresses = doc.scenarios.map((s) => s.stress_for_sf_mpa ?? 0);
-  const max = Math.max(req.allowable_von_mises_mpa, ...stresses) * 1.1;
+  const max = Math.max(allowed, ...stresses) * 1.1;
+  const untilCrack = nominal ? untilCrackText(nominal) : null;
   const tier0 = Object.entries(doc.tier0);
   const taught = doc.scenarios.filter((s) => s.start && s.start.from !== "undeformed_part").length;
   return (
@@ -231,7 +235,7 @@ export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCh
         ))}
 
         {nominal ? (
-          <div className="grid grid-3">
+          <div className={untilCrack === null ? "grid grid-3" : "grid grid-4"}>
             <Card>
               <Stat
                 label="Safety factor (target)"
@@ -243,13 +247,29 @@ export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCh
               <Stat
                 label="Peak von Mises (MPa)"
                 value={nominal.stress_for_sf_mpa !== null ? formatNumber(nominal.stress_for_sf_mpa) : "none"}
-                hint={`allowable ${formatNumber(req.allowable_von_mises_mpa)}`}
+                hint={`allowable ${formatNumber(allowed)}${forCycles(req.load_cycles)}`}
               />
             </Card>
+            {untilCrack !== null ? (
+              <Card>
+                <Stat
+                  label="Load cycles until a crack starts"
+                  value={untilCrack}
+                  hint={req.load_cycles ? `${cyclesText(req.load_cycles.planned_cycles, 4)} planned` : undefined}
+                />
+              </Card>
+            ) : null}
             <Card>
               <Stat label="Mass (g)" value={formatNumber(doc.part.mass_g)} hint={`${formatNumber(doc.part.volume_mm3)} mm³`} />
             </Card>
           </div>
+        ) : null}
+
+        {untilCrack !== null ? (
+          <p className="muted" style={{ margin: 0 }}>
+            A part often lasts longer than that, while the crack grows.{" "}
+            <Link to={capabilityHref("multiphysics.solve_fatigue_life_3d")}>Follow the crack until the part breaks</Link>
+          </p>
         ) : null}
 
         <ChangeThePart doc={doc} />
@@ -260,7 +280,7 @@ export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCh
             {doc.scenarios.map((s) => {
               const stress = s.stress_for_sf_mpa;
               const sf = s.safety_factor;
-              const barTone = stress === null || !s.converged ? "bad" : stress <= limit ? "ok" : stress <= req.allowable_von_mises_mpa ? "warn" : "bad";
+              const barTone = stress === null || !s.converged ? "bad" : stress <= limit ? "ok" : stress <= allowed ? "warn" : "bad";
               return (
                 <Bar
                   key={s.name}

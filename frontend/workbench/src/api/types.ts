@@ -352,6 +352,9 @@ export interface CandidateRow {
   peak_von_mises_mpa: number | null;
   /** Absent in rankings made before the peak was followed. */
   peak_status?: PeakStatus;
+  /** Only when the brief says how often the load comes. Null beside `never_cracks`: no limit. */
+  cycles_until_crack?: number | null;
+  never_cracks?: boolean;
   /** Whether the supports and loads were found where they are on your part, or by the side they are on. */
   matched_by?: "place" | "side";
   sf_per_cm3: number | null;
@@ -464,12 +467,32 @@ export interface BriefFaceDoc {
 
 export type Axis = "x" | "y" | "z";
 
+/** How often the load of a brief comes, and what the material takes that often. */
+export interface LoadCyclesDoc {
+  planned_cycles: number;
+  /** Lowest load of a cycle over the highest. */
+  load_ratio: number;
+  /** The peak stress with which a crack starts after the planned cycles. */
+  bearable_mpa: number;
+  sn_curve: { ultimate_tensile_mpa: number; source: string };
+  /** What was stated about the material. The rest of the curve follows from it. */
+  given: {
+    alloy_family?: "steel" | "aluminium" | "titanium";
+    ultimate_tensile_mpa?: number;
+    fatigue_strength_coeff_mpa?: number;
+    fatigue_strength_exp?: number;
+    endurance_limit_mpa?: number;
+  };
+}
+
 export interface DesignBriefDoc {
   schema: string;
   geometry_id: string;
   faces: BriefFaceDoc[];
   material: MaterialPreset;
   safety_factor_target: number;
+  /** Absent when the load comes a few times only. */
+  load_cycles?: LoadCyclesDoc;
   derived_tractions_mpa?: Record<string, number[]>;
   brief_sha256: string;
 }
@@ -499,6 +522,9 @@ export interface PartCheckScenario {
   max_displacement_mm: number | null;
   /** Only when the solver had been taught the part. */
   start?: SolveStart | null;
+  /** Only when the brief says how often the load comes. Null beside `never_cracks`: no limit. */
+  cycles_until_crack?: number | null;
+  never_cracks?: boolean;
 }
 
 /** Edges of the part where the stress of the model rises without end, left out of the peak. */
@@ -564,6 +590,9 @@ export interface PartCheckDoc {
     near_miss_floor: number;
     /** Smallest radius the real part has where the file draws a sharp inner corner. Absent in older reports. */
     corner_radius_mm?: number;
+    /** The peak stress at which the safety factor is 1, when the load comes again and again. */
+    limit_mpa?: number;
+    load_cycles?: LoadCyclesDoc;
   };
   material: { youngs_modulus_mpa: number; poisson_ratio: number; model: string; stress_basis: string };
   part: {

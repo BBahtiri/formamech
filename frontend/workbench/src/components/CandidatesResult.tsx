@@ -5,6 +5,7 @@ import { ApiError, api } from "../api/client";
 import type { CandidateRow, CandidateVerdict, RankingDoc } from "../api/types";
 import { Button, Card, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
 import { CANDIDATE_VERDICT_LABEL, analyticPercent, isChecked, parameterText, peakText, yieldText } from "../lib/candidates";
+import { cyclesText, untilCrackText } from "../lib/loadCycles";
 import { refreshProjectViews } from "../lib/queries";
 import { formatNumber } from "../lib/run";
 import { MovedFaces } from "./MovedFaces";
@@ -57,6 +58,8 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
   const s = doc.summary;
   const checked = doc.candidates.filter(isChecked).length;
   const best = doc.candidates.find((c) => c.candidate_id === s.best_candidate_id);
+  const planned = doc.requirement.load_cycles?.planned_cycles;
+  const columns = planned === undefined ? 8 : 9;
 
   const adopt = async (c: CandidateRow) => {
     setBusy(c.candidate_id);
@@ -121,6 +124,9 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                 <th>Result</th>
                 <th title="Nominal load. The target is the safety factor of the brief.">Safety factor</th>
                 <th title="The lower of the two held-out solves: the load turned up, the load direction turned.">Held-out</th>
+                {planned !== undefined ? (
+                  <th title={`Until a crack starts under your load. The brief asks for ${cyclesText(planned, 4)}.`}>Load cycles</th>
+                ) : null}
                 <th>Mass (g)</th>
                 <th title="Safety factor per cubic centimetre of material">SF per cm³</th>
                 <th title="Faces, and the share that are planes, cylinders or cones">Faces</th>
@@ -157,6 +163,7 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                         </div>
                       </td>
                       <td className="mono">{num(c.held_out_min_sf)}</td>
+                      {planned !== undefined ? <td className="mono">{untilCrackText(c) ?? "-"}</td> : null}
                       <td className="mono">{num(c.mass_g)}</td>
                       <td className="mono">{num(c.sf_per_cm3)}</td>
                       <td className="mono" title={Object.entries(c.face_kind_counts).map(([k, n]) => `${n} ${k}`).join(", ")}>
@@ -178,7 +185,7 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                     {done ? (
                       <tr>
                         <td />
-                        <td colSpan={8}>
+                        <td colSpan={columns}>
                           <span role="status">
                             {done.note} <Link to="/p/certify">Check it on Certify</Link>
                           </span>
@@ -188,7 +195,7 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                     {isOpen ? (
                       <tr>
                         <td />
-                        <td colSpan={8}>
+                        <td colSpan={columns}>
                           <div className="stack" style={{ gap: 4 }}>
                             <ul className="stack" style={{ gap: 2, margin: 0, paddingLeft: 18 }} aria-label={`Why ${c.label}`}>
                               {c.reasons.map((r) => (
