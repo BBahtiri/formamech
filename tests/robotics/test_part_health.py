@@ -12,11 +12,13 @@ from piginot.robotics.humanoid_walk import GaitSpec, Payload, walk_run
 from piginot.robotics.newton_scenarios import part_arrays_from_mesh
 from piginot.robotics.part_health import (
     PART_HEALTH_SCHEMA,
+    VIBRATION_DAMPING,
     FatigueSpec,
     PartHealthModel,
     PartHealthSpec,
     PartMaterial,
     PartStressGate,
+    _with_vibration,
     build_part_health_model,
     fatigue_spec_for,
     part_health_report,
@@ -116,7 +118,7 @@ def test_the_verdict_is_refused_without_evidence(bracket: PartHealthModel) -> No
     # A load that varies near the part's own frequency: quasi-static stress is not valid.
     f1 = bracket.basis.first_frequency_hz
     assert f1 is not None
-    c, t = _bounce(hz=f1 / 2.0)
+    c, t = _bounce(hz=f1 / 1.3, seconds=1.0, dt=0.0005)
     doc = part_health_report(bracket, c, t, dt_s=0.0005, steps_completed=4)
     assert doc["verdict"] == "REFUSED"
     assert any("rings at" in r for r in doc["reasons"])
@@ -130,6 +132,68 @@ def test_the_verdict_is_refused_without_evidence(bracket: PartHealthModel) -> No
     doc = part_health_report(at_clamp, c, t, dt_s=0.002, steps_completed=4)
     assert doc["verdict"] == "REFUSED"
     assert any("not resolved" in r for r in doc["reasons"])
+
+
+def test_the_parts_own_vibration_is_that_of_a_damped_oscillator() -> None:
+    dt, f1 = 0.002, 40.0
+    loads = np.zeros((1000, 12))
+    loads[:, 2] = G
+    loads[500:, 0] = 1.0  # a jump from one step to the next
+    rung = _with_vibration(loads, dt, f1)
+    # What does not change does not ring; a jump overshoots by exp(-pi zeta / sqrt(1 - zeta^2)).
+    np.testing.assert_allclose(rung[:, 2], G, rtol=1e-9)
+    over = math.exp(-math.pi * VIBRATION_DAMPING / math.sqrt(1 - VIBRATION_DAMPING**2))
+    assert rung[:, 0].max() == pytest.approx(1.0 + over, rel=0.02)
+    # A slow sine passes, amplified by 1 / (1 - r^2) once the start has died out.
+    t = dt * np.arange(3000)
+    loads = np.zeros((3000, 12))
+    loads[:, 0] = np.sin(2.0 * math.pi * 10.0 * t)
+    late = _with_vibration(loads, dt, f1)[:, 0]
+    late = late[late.size // 2 :]
+    assert late.max() == pytest.approx(1.0 / (1.0 - (10.0 / f1) ** 2), rel=0.01)
+
+
+def test_vibration_that_takes_the_part_over_its_limit_is_not_passed(
+    bracket: PartHealthModel,
+) -> None:
+    f1 = bracket.basis.first_frequency_hz
+    assert f1 is not None
+    c, t = _bounce(hz=f1 / 6.0, seconds=1.0, dt=0.0005)
+    calm = part_health_report(bracket, c, t, dt_s=0.0005, steps_completed=4)
+    assert calm["verdict"] == "PASS", calm["reasons"]
+    adds = calm["evidence"]["vibration_adds"]
+    assert 0.0 < adds < 0.05
+    shaken = calm["evidence"]["with_vibration_mpa"]
+    assert shaken == pytest.approx(
+        (1.0 + adds) * calm["peak"]["von_mises_mpa"], rel=1e-5
+    )
+    between = 1.5 * 0.5 * (shaken + calm["peak"]["von_mises_mpa"])
+    near = PartHealthModel(**{**_fields(bracket), "spec": _spec(allowable=between)})
+    doc = part_health_report(near, c, t, dt_s=0.0005, steps_completed=4)
+    assert doc["peak"]["utilisation"] < 1.0
+    assert doc["verdict"] == "REFUSED" and "over the limit" in doc["reasons"][0]
+
+
+def test_an_arms_move_counts_there_and_back(bracket: PartHealthModel) -> None:
+    """The way back is the way there in reverse, so a one-way ramp makes one full cycle."""
+    t = np.linspace(0.0, 1.0, 501)
+    c = np.zeros((t.size, 12))
+    c[:, 2] = G * (1.0 + t)
+    doc = part_health_report(
+        bracket, c, t, dt_s=0.002, steps_completed=1, counted="cycle"
+    )
+    fatigue = doc["fatigue"]
+    assert fatigue["cycles_in_run"] == 1
+    # The most tensile plane goes from its stress at 1 g to that at 2 g and back.
+    assert fatigue["largest_range_mpa"] == pytest.approx(
+        0.5 * doc["evidence"]["with_vibration_mpa"], rel=0.25
+    )
+    assert fatigue["damage"] == pytest.approx(1.0e7 * fatigue["damage_per_cycle"])
+    away = part_health_report(
+        bracket, c, t, dt_s=0.002, steps_completed=0, counted="cycle"
+    )
+    assert away["verdict"] == "REFUSED"
+    assert any("did not get to its target" in r for r in away["reasons"])
 
 
 def test_the_gate_trips_once_the_part_goes_over_its_limit() -> None:

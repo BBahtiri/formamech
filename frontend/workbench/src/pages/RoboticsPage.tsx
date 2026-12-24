@@ -412,7 +412,11 @@ function YourRobotSteps() {
             controller pushes against it unless you switch the compensation off. The fast filter
             needs about 2 ms a step: it is the one you can put on the robot, and the run saves it for the ROS 2 node.
             The rollout filter simulates the robot ahead for every candidate torque, payload and friction: more careful,
-            but far too slow for a real controller. Runs as a background job of 10 to 60 seconds.
+            but far too slow for a real controller. Switch on the part check to keep the part you mounted in step 8 within
+            its own stress limit, whatever payload of the range it carries: the robot takes the fastest move that the part
+            survives, the fast filter holds back anything harder and brakes only as hard as the part takes, and you get the
+            part&apos;s peak stress and its life over the moves you give. That uses the part&apos;s design brief and one FEM
+            solve. Runs as a background job of 10 to 60 seconds.
           </>
         }
         initial={{
@@ -427,6 +431,7 @@ function YourRobotSteps() {
           safety_filter: true,
           filter_type: "fast",
           safety_margin_mm: 5,
+          part_health: false,
         }}
         runLabel="Run the controller"
         view={(r) => (isRobotMpc(r) ? <RobotMpcView run={r} /> : null)}
@@ -596,7 +601,8 @@ function YourRobotSteps() {
         intro={
           <>
             A ROS 2 package with a node between your controller and the robot driver. It runs the fast filter you tested
-            in step 10, from the same file: joint limits, floor, keep-out sphere and the robot&apos;s own links. Without
+            in step 10, from the same file: joint limits, floor, keep-out sphere, the robot&apos;s own links and, if the
+            run had the part check on, your part&apos;s stress limit. Without
             such a run it knows the joint limits and the links only. It brakes when commands or joint states stop. It is
             not a certified safety function.
           </>

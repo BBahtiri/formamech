@@ -20,7 +20,7 @@ import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
 import torch
@@ -34,16 +34,24 @@ from piginot.robotics.collision import (
 )
 from piginot.robotics.command_guard import (
     STATUS_FILTERED,
+    STATUS_PART,
     STOPPED,
     CommandGuard,
     GuardConfig,
+    PartStress,
+    RobotGeometry,
 )
-from piginot.robotics.guard_setup import guard_document
+from piginot.robotics.guard_setup import (
+    PART_MARGIN_SHARE,
+    guard_document,
+    with_part_limit,
+)
 from piginot.robotics.joint_friction import (
     FrictionCompensator,
     friction_power,
     friction_summary,
 )
+from piginot.robotics.part_paced_move import PartPacedMove
 from piginot.robotics.rigid_body import (
     DynamicsUnavailableError,
     KinematicTree,
@@ -64,6 +72,9 @@ from piginot.robotics.robot_model import (
     tetra_mesh_mass_properties,
 )
 
+if TYPE_CHECKING:
+    from piginot.robotics.part_health import PartHealthModel, PartStressGate
+
 FloatArray = NDArray[np.float64]
 MM_PER_M: Final = 1000.0
 _CONTINUOUS_RANGE_RAD: Final = 2.0 * math.pi
@@ -82,6 +93,7 @@ _LONGEST_ROLLOUT: Final = 4
 # What the fast filter's statuses are in the terms of the other filters.
 _GUARD_STATE: Final = {
     STATUS_FILTERED: "CBF_MODIFIED",
+    STATUS_PART: "CBF_MODIFIED",
     **dict.fromkeys(STOPPED, "SAFE_HOLD_OOD"),
 }
 # Share of the joints' speed and acceleration limits a move for the fast filter is planned with:
@@ -98,7 +110,15 @@ _PAYLOAD_CHECK_KEYS: Final = (
     "self_collided",
     "max_joint_error_final",
     "following_error",
+    "part_peak_utilisation",
+    "arrived",
 )
+# Longest run while the filter eases the move for the part it carries (more if the plan needs it),
+# and how close to the target counts as there (rad, m).
+_LONGEST_EASED_RUN: Final = 1000
+_STALLED_S: Final = 0.3
+_THERE_RAD: Final = 0.05
+_THERE_M: Final = 0.01
 
 
 def _sha(doc: object) -> str:
@@ -922,6 +942,131 @@ def _steady_move(
     return np.concatenate([q0 + share * way, rate * way]), end
 
 
+def _carried_parts(
+    model: RobotModel,
+    parts: Sequence[PartHealthModel],
+    tool: str,
+    payloads_kg: Sequence[float],
+) -> dict[float, PartHealthModel]:
+    """The mounted part's stress model for each payload of the runs.
+
+    A payload hangs on the part, on the faces its brief loads, only when the part is the tool;
+    otherwise the part carries nothing but itself.
+    """
+    if not parts:
+        return {}
+    if not any(p.link == PART_LINK_NAME for p in model.mounted_parts):
+        raise ValueError(
+            "the part check needs a part on the robot: mount the meshed part with "
+            "robotics.mount_part_on_robot first"
+        )
+    found: dict[float, PartHealthModel] = {}
+    for kg in payloads_kg:
+        carried = kg if tool == PART_LINK_NAME else 0.0
+        match = next(
+            (
+                p
+                for p in parts
+                if math.isclose(1000.0 * p.basis.payload_t, carried, abs_tol=1.0e-9)
+            ),
+            None,
+        )
+        if match is None:
+            raise ValueError(
+                f"the part's stress model is missing for a carried mass of {carried:g} kg"
+            )
+        found[kg] = match
+    return found
+
+
+def _part_report(
+    model: RobotModel,
+    tree: KinematicTree,
+    part: PartHealthModel,
+    rides: PartStressGate,
+    run: Mapping[str, Any],
+    held: bool,
+    q0: FloatArray,
+    q_ref: FloatArray,
+    times: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The part-health report of an arm run: the run there and back is one cycle of its life."""
+    from piginot.fem.inertial_loads_3d import load_coefficients, von_mises
+    from piginot.robotics.part_health import part_health_report
+
+    loop = run["closed_loop"]
+    still = np.zeros((2, model.dof))
+    omega, alpha, force = tree.link_motion(
+        np.stack([q0, q_ref]), still, still, PART_LINK_NAME
+    )
+    at_rest = part.basis.stress_at(
+        load_coefficients(omega.numpy(), alpha.numpy(), force.numpy())
+    )[:, part.evaluated]
+    share = von_mises(at_rest).max(axis=1) / part.spec.stress_limit_mpa
+    eased = loop.get("guard_status_share", {}).get(STATUS_PART, 0.0)
+    carried = run["guard"]["part"] if held else None
+    remarks = []
+    if carried is not None:
+        keeps = carried["held_mpa"] / carried["limit_mpa"]
+        for where, at in zip(("start", "target"), share, strict=True):
+            if at > keeps:
+                remarks.append(
+                    f"Standing still at the {where} the part is at {100 * at:.0f}% of its limit, "
+                    f"and the filter keeps it below {100 * keeps:.0f}%: "
+                    + (
+                        "it lets the robot move only where the stress does not grow."
+                        if where == "start"
+                        else "it stops the robot short of that pose."
+                    )
+                )
+        joints_s, part_s = run["move_time_s"], times["move_time_for_part_s"]
+        if part_s is None:
+            remarks.append(
+                "Somewhere on the straight way the part is over the stress the filter keeps even "
+                "when it stands still, so the robot cannot get there this way at any pace."
+            )
+        elif part_s > 1.02 * joints_s:
+            remarks.append(
+                f"The part sets the pace: the move takes {part_s:.2f} s so that the part survives "
+                f"it, and {joints_s:.2f} s if only the joints counted. The controller in this "
+                "run planned it that way. One that does not know the part is held back by the "
+                "filter instead, brakes too late and can go past its target."
+            )
+    return part_health_report(
+        part,
+        rides.coefficients(),
+        rides.times_s,
+        dt_s=float(run["dt_s"]),
+        steps_completed=int(loop["arrived"]),
+        counted="cycle",
+        gate={
+            "kind": "filter" if held else "none",
+            "peak_utilisation": round(rides.peak_utilisation, 6),
+            "unfiltered_peak_utilisation": None
+            if "unfiltered" not in run
+            else round(run["unfiltered"]["part_peak_utilisation"], 6),
+            "held_mpa": None if carried is None else round(carried["held_mpa"], 6),
+            "eased_share": round(eased, 6),
+            **times,
+            "nodes_watched": int(part.evaluated.sum())
+            if carried is None
+            else len(carried["nodes_mm"]),
+            "steps_observed": len(rides.history),
+        },
+        other_runs={
+            f"with a payload of {check['payload_kg']:g} kg": round(
+                check["part_peak_utilisation"], 6
+            )
+            for check in run.get("payload_checks", ())
+        },
+        standing={
+            "at the start": round(float(share[0]), 6),
+            "at the target": round(float(share[1]), 6),
+        },
+        remarks=remarks,
+    )
+
+
 def track_with_mpc(
     model: RobotModel,
     *,
@@ -950,6 +1095,9 @@ def track_with_mpc(
     friction_compensation: bool = True,
     friction_range: tuple[float, float] = (0.7, 1.3),
     mujoco_check: bool = False,
+    part_health: Sequence[PartHealthModel] = (),
+    hold_part: bool = True,
+    part_margin: float = PART_MARGIN_SHARE,
 ) -> dict[str, Any]:
     """Drive the robot to target joint positions with torque MPC, optionally behind the filter.
 
@@ -977,16 +1125,26 @@ def track_with_mpc(
     (deg/s, deg/s^2; mm/s, mm/s^2 for sliders) are for this filter only; they default to the
     robot file and to what the effort limits allow with the heaviest payload.
 
+    ``part_health`` is the stress model of the part mounted on the robot
+    (:func:`~piginot.robotics.part_health.build_part_health_models`), for every payload the runs
+    carry on it: the ends of the range and the true one when ``tool_link`` is the part, else for
+    none. Its stress is then followed through every run, and with ``hold_part`` the fast filter
+    keeps it below its limit, less the share ``part_margin`` of it. The controller then plans the
+    fastest straight move that the part survives (:mod:`piginot.robotics.part_paced_move`), and the
+    run goes on until the robot is there, because such a move takes longer.
+
     With ``mujoco_check`` both runs are replayed in MuJoCo (see
     :mod:`piginot.robotics.mujoco_replay`) and the result says how far the paths drift apart.
     """
     from piginot.robotics.cbf import CbfFilterResult
     from piginot.robotics.mpc import CondensedQpMpcConfig, CondensedQpMpcController
+    from piginot.robotics.part_health import PartStressGate
     from piginot.robotics.rollout_cbf import (
         RolloutBarrierSpec,
         RolloutCbfSafetyFilter,
         make_stepwise_rollout,
     )
+    from piginot.robotics.tree_state import TreeStateEvaluator
 
     n = model.dof
     if n == 0:
@@ -1036,16 +1194,19 @@ def track_with_mpc(
     checker = SelfCollision(model, tree, start=q0) if self_collision else None
     if checker is not None and checker.pair_count == 0:
         checker = None
+    parts = _carried_parts(model, part_health, tool, (low, high, true_m))
+    holds_part = bool(parts) and hold_part and safety_filter and filter_type == "fast"
     if (
-        floor_z_mm is None
+        not holds_part
+        and floor_z_mm is None
         and keep_out_center_mm is None
         and checker is None
         and safety_filter
     ):
         raise ValueError(
             "the safety filter needs something to keep the robot from: give floor_z_mm or "
-            "keep_out_center_mm, or turn safety_filter off (the robot has no collision shapes "
-            "for a self-collision check)"
+            "keep_out_center_mm, let the fast filter hold the part (part_health), or turn "
+            "safety_filter off (the robot has no collision shapes for a self-collision check)"
         )
     # Monitor the chain links whose origin can move; a link origin on the first joint axis
     # never moves, so a floor or sphere constraint on it could never be met or broken.
@@ -1173,6 +1334,13 @@ def track_with_mpc(
             if acceleration_limits is None
             else speeds_to_internal(model, "acceleration_limits", acceleration_limits),
         )
+        if holds_part:
+            ends = (
+                [parts[low]] if parts[low] is parts[high] else [parts[low], parts[high]]
+            )
+            guard_doc = with_part_limit(
+                guard_doc, model, ends, margin_share=part_margin
+            )
     elif safety_filter:
         filt = RolloutCbfSafetyFilter(
             u_min=-lim,
@@ -1294,6 +1462,8 @@ def track_with_mpc(
         if guard_doc is None
         else _steady_move(q0, q_ref, top_speed, top_accel, 0.0)[1]
     )
+    # Not cut short while the filter eases the move for the part, unless a length was asked for.
+    until_there = steps is None and holds_part
     if steps is None:
         steps = (
             _DEFAULT_STEPS
@@ -1302,7 +1472,36 @@ def track_with_mpc(
         )
     lo_d, hi_d = to_display(model, lo), to_display(model, hi)
 
-    def run(filtered: bool, plant_kg: float = true_m) -> dict[str, Any]:
+    there = np.array(
+        [_THERE_M if j.kind == "prismatic" else _THERE_RAD for j in model.moving_joints]
+    )
+    moving_state = TreeStateEvaluator(tree) if parts else None
+
+    def part_move() -> PartPacedMove:
+        """The fastest straight move that keeps the carried part below what the filter keeps."""
+        config = GuardConfig.from_document(guard_doc or {})
+        assert config.part is not None
+        return PartPacedMove(
+            q0,
+            q_ref,
+            top_speed,
+            top_accel,
+            PartStress(config, config.part, RobotGeometry(config)),
+            config.part.held,
+        )
+
+    def servo_is_there(servo: JointServo) -> bool:
+        return bool(
+            np.all(np.abs(servo.sent - q_ref) <= 0.2 * there)
+            and np.all(np.abs(servo.speed) <= 0.2 * there)
+        )
+
+    def servo_moves(servo: JointServo) -> bool:
+        return bool(np.any(np.abs(servo.speed) > 0.01 * there))
+
+    def run(
+        filtered: bool, plant_kg: float = true_m
+    ) -> tuple[dict[str, Any], PartStressGate | None]:
         guard = (
             CommandGuard(GuardConfig.from_document(guard_doc))
             if filtered and guard_doc is not None
@@ -1316,6 +1515,14 @@ def track_with_mpc(
             )
         )
         guard_states: Counter[str] = Counter()
+        rides = (
+            PartStressGate(model=parts[plant_kg], tree=tree, link=PART_LINK_NAME)
+            if parts
+            else None
+        )
+        part_share: list[float] = []
+        still_for = 0
+        paced = part_move() if guard is not None and guard.part is not None else None
         following = np.zeros(n)
         ctrl.reset()
         x = np.concatenate([q0, np.zeros(n)])
@@ -1336,7 +1543,17 @@ def track_with_mpc(
             if tree.has_friction and friction_compensation
             else None
         )
-        for k in range(steps):
+        longest = steps
+        if until_there and paced is not None:
+            enough = 1.5 * (paced.duration_s or 0.0) + _SETTLE_S
+            longest = max(_LONGEST_EASED_RUN, steps, math.ceil(enough / dt_s))
+        for k in range(longest):
+            if servo is not None:
+                still_for = 0 if servo_moves(servo) else still_for + 1
+                if k >= steps and (
+                    servo_is_there(servo) or still_for * dt_s >= _STALLED_S
+                ):
+                    break
             # A robot that is sent positions is planned from the last position sent: planning
             # from where the servo has got to would count its lag twice.
             x_plan = x if servo is None else np.concatenate([servo.sent, servo.speed])
@@ -1344,7 +1561,14 @@ def track_with_mpc(
             g_a = lin["g"]
             ctrl.u_min = -lim - g_a
             ctrl.u_max = lim - g_a
-            mpc = ctrl.step(x_plan, x_ref if servo is None else reference(k))
+            mpc = ctrl.step(
+                x_plan,
+                x_ref
+                if servo is None
+                else reference(k)
+                if paced is None
+                else paced.ahead(servo.sent, int(horizon), dt_s),
+            )
             u_plan = g_a + mpc.u_optimal
             if compensator is not None:
                 planned = step_t(
@@ -1413,9 +1637,18 @@ def track_with_mpc(
             traj_q.append(to_display(model, x[:n]))
             traj_u.append([float(v) for v in u])
             traj_un.append([float(v) for v in u_cmd])
+            before = x
             x = step_t(torch.tensor(x[None, :]), torch.tensor(u[None, :]), plant_kg)[
                 0
             ].numpy()
+            if rides is not None and moving_state is not None:
+                part_share.append(
+                    rides.observe(
+                        k * dt_s,
+                        moving_state(before[:n], before[n:]),
+                        (x[n:] - before[n:]) / dt_s,
+                    )
+                )
             if servo is not None:
                 following = np.maximum(following, np.abs(x[:n] - servo.sent))
             max_speed = np.maximum(max_speed, np.abs(x[n:]))
@@ -1462,6 +1695,13 @@ def track_with_mpc(
                 self_clear is not None and float(np.min(self_clear)) < 0.0
             ),
             "final_joint_error": to_display(model, final_err),
+            # The farthest each joint went past its target, on the way it was moving.
+            "overshoot": to_display(
+                model,
+                np.maximum(
+                    (np.sign(q_ref - q0) * (states_arr[:, :n] - q_ref)).max(axis=0), 0.0
+                ),
+            ),
             "max_joint_error_final": float(max(to_display(model, final_err), key=abs)),
             "solve_time_ms": solve_ms,
             "max_solve_ms": max(solve_ms),
@@ -1480,7 +1720,7 @@ def track_with_mpc(
                     # How often the filter let the plan through, held it to a limit, bent it, or
                     # stopped the robot, and how far the joints were from the target they got.
                     "guard_status_share": {
-                        name: count / steps
+                        name: count / len(traj_q)
                         for name, count in sorted(guard_states.items())
                     },
                     "following_error": to_display(model, following),
@@ -1499,9 +1739,26 @@ def track_with_mpc(
                 for s, vl in zip(max_speed, vel_lim, strict=True)
             ],
             "final_drawing": robot_drawing(model, tree, x[:n]),
-        }
+            **(
+                {}
+                if rides is None
+                else {
+                    # Stress in the carried part over its limit, at every step.
+                    "part_utilisation": [round(v, 6) for v in part_share],
+                    "part_peak_utilisation": rides.peak_utilisation,
+                    # Where the joints were sent: a payload the servo does not know makes it sag.
+                    "arrived": bool(
+                        np.all(
+                            np.abs((x[:n] if servo is None else servo.sent) - q_ref)
+                            <= there
+                        )
+                    ),
+                }
+            ),
+        }, rides
 
     t0 = time.perf_counter()
+    closed_loop, rides = run(filtered=safety_filter)
     doc: dict[str, Any] = {
         "schema": MPC_SCHEMA,
         "robot": model.name,
@@ -1545,11 +1802,11 @@ def track_with_mpc(
             else None,
         },
         "initial_drawing": robot_drawing(model, tree, q0),
-        "closed_loop": run(filtered=safety_filter),
+        "closed_loop": closed_loop,
     }
     if safety_filter:
         # The same controller without the filter, so the filter's effect is visible.
-        doc["unfiltered"] = run(filtered=False)
+        doc["unfiltered"] = run(filtered=False)[0]
     if guard_doc is not None:
         doc["guard"] = guard_doc
         # How long the move takes at the joints' own pace; a shorter run ends on the way.
@@ -1557,11 +1814,16 @@ def track_with_mpc(
         doc["payload_checks"] = [
             {
                 "payload_kg": kg,
-                **{key: again[key] for key in _PAYLOAD_CHECK_KEYS},
+                **{key: again[key] for key in _PAYLOAD_CHECK_KEYS if key in again},
             }
             for kg in sorted({low, high} - {true_m})
-            for again in (run(filtered=True, plant_kg=kg),)
+            for again in (run(filtered=True, plant_kg=kg)[0],)
         ]
+    if rides is not None:
+        times = {"move_time_for_part_s": part_move().duration_s} if holds_part else {}
+        doc["part_health"] = _part_report(
+            model, tree, parts[true_m], rides, doc, holds_part, q0, q_ref, times
+        )
     if mujoco_check:
         from piginot.robotics.mujoco_replay import replay_report
 

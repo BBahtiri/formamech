@@ -86,7 +86,29 @@ def _mpc(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     elif too_fast:
         text = f"too fast to stop within the filter's look-ahead, {text}"
     hit = any(one["violated"] or one.get("self_collided") for one in runs)
-    return not (hit or unfiltered or too_fast or short), text
+    part_ok, part = _part(r)
+    good = not (hit or unfiltered or too_fast or short) and part_ok
+    return good, text + part
+
+
+def _part(r: Mapping[str, Any]) -> tuple[bool, str]:
+    """What a run with ``part_health`` says of the mounted part, to put after its headline."""
+    health = r.get("part_health")
+    if not health:
+        return True, ""
+    peak = 100.0 * max(
+        [health["peak"]["utilisation"], *(health.get("other_runs") or {}).values()]
+    )
+    if health["verdict"] == "REFUSED":
+        return (
+            False,
+            f", your part at {_num(peak, 0)}% of its stress limit (not judged)",
+        )
+    if health["verdict"] == "FAIL" and peak <= 100.0:
+        return False, ", your part does not last its service life"
+    return health[
+        "verdict"
+    ] == "PASS", f", your part at {_num(peak, 0)}% of its stress limit"
 
 
 def _fingertip(r: Mapping[str, Any]) -> tuple[bool | None, str]:
@@ -136,7 +158,9 @@ def _walk(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     run = r["walk"]
     count = f"{run['steps_completed']} of {run['steps_planned']} steps"
     good = bool(run["walked"]) and run["steps_completed"] == run["steps_planned"]
-    return good, f"{count}, {_num(1000.0 * float(run['distance_m']), 0)} mm"
+    part_ok, part = _part(r)
+    distance = _num(1000.0 * float(run["distance_m"]), 0)
+    return good and part_ok, f"{count}, {distance} mm{part}"
 
 
 def _heat(r: Mapping[str, Any]) -> tuple[bool | None, str]:

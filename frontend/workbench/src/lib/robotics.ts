@@ -526,6 +526,12 @@ export interface RobotLoop {
   /** Fast filter: how far each joint was behind the target it was sent, at most (deg, mm for sliders). */
   following_error?: number[];
   filter_modified_fraction: number;
+  /** How far each joint went past its target on the way (deg, mm for sliders). */
+  overshoot?: number[];
+  /** With part_health: the mounted part's peak stress over its limit, and whether the robot got to its target. */
+  part_utilisation?: number[];
+  part_peak_utilisation?: number;
+  arrived?: boolean;
   max_joint_speed: number[];
   /** Energy each joint's friction turned into heat over the run (J). */
   friction_loss_j?: number[];
@@ -572,6 +578,10 @@ export interface RobotGuard {
   acted: boolean;
   clear: boolean;
   closest_mm: number | null;
+  /** Largest stress in the carried part over its limit, when the filter holds that part. */
+  part_peak_utilisation?: number | null;
+  /** The same from the weight alone, standing still at the start or the target. */
+  part_rest_utilisation?: number | null;
 }
 
 /** The same move with another payload of the range, behind the same filter. */
@@ -583,6 +593,8 @@ export interface RobotPayloadCheck {
   self_collided: boolean;
   max_joint_error_final: number;
   following_error: number[];
+  part_peak_utilisation?: number;
+  arrived?: boolean;
 }
 
 export interface RobotMpc {
@@ -614,6 +626,8 @@ export interface RobotMpc {
   guard?: RobotGuard;
   move_time_s?: number;
   payload_checks?: RobotPayloadCheck[];
+  /** The stress and fatigue of the mounted part over the move (part_health), if asked. */
+  part_health?: PartHealth;
   joint_friction?: RobotJointFriction & { compensated: boolean; filter_range: number[] | null };
   initial_drawing: RobotDrawing;
   closed_loop: RobotLoop;
@@ -987,6 +1001,32 @@ export interface HumanoidWalk {
   scope: string;
 }
 
+/** What a walk does when the part it carries goes over its limit: it stands before the next lift-off. */
+export interface WalkPartGate {
+  stop_when_overstressed: boolean;
+  stopped_the_walk: boolean;
+  stopped_at: { time_s: number; utilisation: number; reason: string } | null;
+  peak_utilisation: number;
+  nodes_watched: number;
+  steps_observed: number;
+}
+
+/** What the filter in front of an arm did for the part: held it below its limit, or only watched it. */
+export interface ArmPartGate {
+  kind: "filter" | "none";
+  peak_utilisation: number;
+  unfiltered_peak_utilisation: number | null;
+  held_mpa: number | null;
+  eased_share: number;
+  /**
+   * With the filter: how long the fastest straight move takes that the part survives. Null when the part is over
+   * the held stress somewhere on the way even at rest.
+   */
+  move_time_for_part_s?: number | null;
+  nodes_watched: number;
+  steps_observed: number;
+}
+
 /** The stress and fatigue of the user's part mounted on the robot over a run (part_health). */
 export interface PartHealth {
   schema: "formamech.part-health-v1";
@@ -1026,6 +1066,11 @@ export interface PartHealth {
     cells_at_hotspot: number;
     quasi_static_ratio: number | null;
     quasi_static_required: number;
+    /** Peak stress with the part's first mode ringing, and the share that adds. */
+    with_vibration_mpa: number;
+    vibration_adds: number;
+    vibration_tolerance: number;
+    vibration_damping: number;
     load_energy_fraction: number;
     certificate: string;
   };
@@ -1037,11 +1082,16 @@ export interface PartHealth {
       endurance_limit_mpa: number;
       source: string;
     };
+    /** On an arm: what one cycle is (the run there and back). A walk counts its steps instead. */
+    cycle?: string;
     service_steps?: number;
+    service_cycles?: number;
     max_damage?: number;
     damage?: number | null;
     damage_per_step?: number | null;
+    damage_per_cycle?: number | null;
     steps_to_crack?: number | null;
+    cycles_to_crack?: number | null;
     below_endurance?: boolean;
     largest_range_mpa?: number;
     cycles_in_run?: number;
@@ -1055,14 +1105,11 @@ export interface PartHealth {
     load_band_hz: number;
     frames: number;
   };
-  gate: {
-    stop_when_overstressed: boolean;
-    stopped_the_walk: boolean;
-    stopped_at: { time_s: number; utilisation: number; reason: string } | null;
-    peak_utilisation: number;
-    nodes_watched: number;
-    steps_observed: number;
-  } | null;
+  gate: WalkPartGate | ArmPartGate | null;
+  /** The part's peak in runs that differ as their names say, as a share of its limit. */
+  other_runs?: Record<string, number>;
+  /** The part's stress at rest at the start and the target, as a share of its limit. */
+  standing?: Record<string, number>;
   provenance: { mesh_sha256?: string; brief_sha256?: string; workspace_dir?: string; mounted_on?: string };
   claim_level: string;
   scope: string;

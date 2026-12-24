@@ -1035,6 +1035,14 @@
     false,
     false
    ],
+   "overshoot": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
    "rollout_margin_mm": [
     null,
     null,
@@ -1396,6 +1404,8 @@
     "clear of a sphere of 90 mm radius"
    ],
    "pairs_left_out": [],
+   "part_peak_utilisation": null,
+   "part_rest_utilisation": null,
    "payload_range_kg": [
     0.0,
     4.0
@@ -2280,6 +2290,14 @@
     false,
     false
    ],
+   "overshoot": [
+    0.0862,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
    "rollout_margin_mm": [
     null,
     null,
@@ -2762,6 +2780,8 @@
    "capability": "control.robot_mpc_track",
    "clear": true,
    "closest_mm": 11.3844,
+   "part_peak_utilisation": null,
+   "part_rest_utilisation": null,
    "payload_range_kg": [
     0,
     4

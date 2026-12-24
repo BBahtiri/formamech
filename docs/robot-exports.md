@@ -128,7 +128,8 @@ clearance of the measured robot on `~/clearance_mm` and what the filter is doing
 **The node runs the filter you tested.** Drive the robot with `control.robot_mpc_track` and
 `filter_type: "fast"` first ([how that filter works](bring-your-own-robot.md#the-fast-filter-the-one-that-goes-on-the-robot)).
 The run saves the filter as `robots/<name>.guard.json`: the joint chain, the limits, the floor, the
-keep-out sphere and the links that must stay apart. The package ships that file and the same filter
+keep-out sphere, the links that must stay apart and, if the run had `part_health`, the stress limit of
+the part the robot carries ([how](bring-your-own-robot.md#the-part-on-an-arm)). The package ships that file and the same filter
 code, byte for byte, at the rate it was tested at.
 
 ```bash
@@ -138,8 +139,12 @@ formamech agent invoke control.robot_mpc_track --workspace ./study --args-json '
 formamech agent invoke export.ros2_robot_safety_package --workspace ./study
 ```
 
+- With a part in it, the node publishes the part's stress as a share of its limit on
+  `~/part_stress_share`. It is computed from the motion sent and the part's model, not measured: a
+  load heavier than the tested range, or a knock from outside, is not in it.
 - The export refuses when the robot changed after the test, when it touched something in the test,
-  or when you ask for another rate, margin or limit than the tested one: change it in the run and
+  when the part went over its limit in the test, when the part's design brief changed since, or when
+  you ask for another rate, margin or limit than the tested one: change it in the run and
   test it again.
 - Without such a run, or with `tested_filter: false`, the node knows the joint limits
   (`margin_fraction`, `velocity_limits`, `acceleration_limits`) and the robot's own links, but no floor

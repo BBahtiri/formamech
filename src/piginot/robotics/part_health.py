@@ -9,23 +9,27 @@ This module turns the link's motion into the part's stress, during the run and a
   every material point of the part, and of a mass it carries, through twelve coefficients
   (:func:`~piginot.fem.inertial_loads_3d.load_coefficients`).
 * **Stress.** Twelve unit stress fields of the part held at its mount faces, from one FEM
-  factorisation (:func:`~piginot.fem.inertial_loads_3d.inertial_stress_basis`), superpose to the
+  factorisation (:func:`~piginot.fem.inertial_loads_3d.inertial_stress_bases`), superpose to the
   stress at every node and every step. Superposition is exact for the linear model.
 * **Step gate.** :class:`PartStressGate` watches the part's peak von Mises stress during the
   walk. Before each lift-off the walk asks it whether the part stayed under its allowable stress
   divided by the safety factor since the last lift-off; if not, the robot does not take the next
-  step and stands on both feet instead.
+  step and stands on both feet instead. An arm run records the loads the same way, and the
+  command filter keeps the part's stress below its limit at every tick
+  (:func:`~piginot.robotics.guard_setup.with_part_limit`).
 * **After the run** (:func:`part_health_report`): the peak stress and where it sits, fatigue by
   ASTM E1049 rainflow counting of the normal stress on 13 planes at the most loaded nodes, with
   Basquin's S-N law, Goodman's mean-stress correction and Palmgren-Miner damage, scaled from the
-  steps walked to the service life, and a verdict.
+  steps walked, or an arm's move there and back, to the service life, and a verdict.
 
 The verdict is fail-closed. It is ``FAIL`` whenever the model puts the part over its allowable
-stress or its damage budget. Otherwise it is ``PASS`` only when the evidence holds: the part's
-first natural frequency is at least five times the frequency below which 95% of the load
-history's variation lies (so the quasi-static stress is valid), the FEM stress at the hotspot is
+stress or its damage budget. Otherwise it is ``PASS`` only when the evidence holds: the part's own
+vibration does not take it over its limit, by an estimate with its first mode, and changes the peak by
+at most 15% unless the part's first natural frequency is at least five times the frequency below
+which 95% of the load history's variation lies (so the quasi-static stress is valid), the FEM stress at the hotspot is
 continuous between the cells that meet there to within 15% (so the mesh resolves it and it is not
-a singularity), and the run completed at least one step for the fatigue scaling. Else ``REFUSED``.
+a singularity), and the run completed at least one step, or the arm's move, for the fatigue scaling.
+Else ``REFUSED``.
 
 Claim: numerical verification of the discrete FEM model of the part on the rigid-body model of
 the robot. Peak stress and fatigue life are values of that model, not bounds. FormaMech's
@@ -49,7 +53,7 @@ from numpy.typing import NDArray
 from piginot.fem.inertial_loads_3d import (
     COEFFICIENT_LABELS,
     InertialStressBasis,
-    inertial_stress_basis,
+    inertial_stress_bases,
     load_coefficients,
     von_mises,
 )
@@ -64,6 +68,12 @@ QUASI_STATIC_RATIO: Final = 5.0
 LOAD_ENERGY_FRACTION: Final = 0.95
 STRESS_JUMP_TOLERANCE: Final = 0.15
 """Largest relative jump of the cells' stresses at the hotspot node for a resolved peak."""
+VIBRATION_TOLERANCE: Final = 0.15
+"""Largest share the part's own vibration may add to the peak, by the first-mode estimate, while its
+first frequency is less than ``QUASI_STATIC_RATIO`` times the load's."""
+VIBRATION_DAMPING: Final = 0.02
+"""Damping ratio of that mode: a bolted metal part; more damping rings less."""
+_MOST_SUBSTEPS: Final = 200
 FATIGUE_CANDIDATES: Final = 12
 SERIES_POINTS: Final = 600
 _MM_PER_M: Final = 1000.0
@@ -162,7 +172,10 @@ class FatigueSpec:
 
 @dataclass(frozen=True, slots=True)
 class PartHealthSpec:
-    """What the part may take: allowable stress and safety factor, and its fatigue budget."""
+    """What the part may take: allowable stress and safety factor, and its fatigue budget.
+
+    ``service_steps`` counts what the run repeats: a robot's steps, or an arm's moves there and back.
+    """
 
     allowable_von_mises_mpa: float
     safety_factor: float
@@ -228,9 +241,37 @@ def build_part_health_model(
     provenance: Mapping[str, str] | None = None,
     notes: Sequence[str] = (),
 ) -> PartHealthModel:
-    """Solve the twelve unit load cases of the part with its mount held (one factorisation).
+    """:func:`build_part_health_models` for one carried mass."""
+    return build_part_health_models(
+        mesh,
+        material=material,
+        spec=spec,
+        mount_faces=mount_faces,
+        tool_faces=tool_faces,
+        payloads_kg=(payload_kg,),
+        payload_point_mm=payload_point_mm,
+        interface_band_mm=interface_band_mm,
+        provenance=provenance,
+        notes=notes,
+    )[0]
 
-    A TET4 mesh is raised to straight-sided TET10 on the same corners first: linear tetrahedra
+
+def build_part_health_models(
+    mesh: CanonicalMesh3D,
+    *,
+    material: PartMaterial,
+    spec: PartHealthSpec,
+    mount_faces: Sequence[str],
+    tool_faces: Sequence[str] = (),
+    payloads_kg: Sequence[float] = (0.0,),
+    payload_point_mm: Sequence[float] | None = None,
+    interface_band_mm: float | None = None,
+    provenance: Mapping[str, str] | None = None,
+    notes: Sequence[str] = (),
+) -> tuple[PartHealthModel, ...]:
+    """Solve the twelve unit load cases of the part with its mount held, for each carried mass.
+
+    One factorisation serves them all. A TET4 mesh is raised to straight-sided TET10 on the same corners first: linear tetrahedra
     are too stiff in bending to give a stress worth a fatigue estimate.
 
     The gate judges the stress outside a band of ``interface_band_mm`` around the mount and tool
@@ -246,17 +287,18 @@ def build_part_health_model(
             "The TET4 mesh was raised to quadratic TET10 on the same corners for the stress."
         )
     density_t = material.density_kg_m3 * 1.0e-12
-    payload_t = float(payload_kg) * 1.0e-3
-    basis = inertial_stress_basis(
+    bases = inertial_stress_bases(
         analysis,
         mount_faces=mount_faces,
         tool_faces=tool_faces,
         youngs_modulus_mpa=material.youngs_modulus_mpa,
         poisson_ratio=material.poisson_ratio,
         density_t_per_mm3=density_t,
-        payload_t=payload_t,
+        payloads_t=[float(kg) * 1.0e-3 for kg in payloads_kg],
         payload_point_mm=payload_point_mm,
     )
+    # The mesh and its interfaces, and so the nodes judged, are the same for every carried mass.
+    basis = bases[0]
     pos = basis.positions_mm
     band = (
         float(np.min(pos.max(axis=0) - pos.min(axis=0)))
@@ -276,16 +318,19 @@ def build_part_health_model(
             f"no node of the part lies outside the {band:g} mm band around its mount and tool "
             "faces: give a smaller interface_band_mm"
         )
-    return PartHealthModel(
-        mesh=mesh,
-        analysis_mesh=analysis,
-        material=material,
-        spec=spec,
-        basis=basis,
-        interface_band_mm=band,
-        evaluated=judged,
-        provenance=dict(provenance or {}),
-        notes=tuple(extra),
+    return tuple(
+        PartHealthModel(
+            mesh=mesh,
+            analysis_mesh=analysis,
+            material=material,
+            spec=spec,
+            basis=one,
+            interface_band_mm=band,
+            evaluated=judged,
+            provenance=dict(provenance or {}),
+            notes=tuple(extra),
+        )
+        for one in bases
     )
 
 
@@ -367,6 +412,36 @@ def _band_frequency(signal: FloatArray, dt_s: float, fraction: float) -> float:
     cum = np.cumsum(power)
     k = int(np.searchsorted(cum, fraction * cum[-1]))
     return float(freq[min(k, freq.size - 1)])
+
+
+def _with_vibration(
+    coefficients: FloatArray, dt_s: float, frequency_hz: float
+) -> FloatArray:
+    """The loads as the part feels them when it rings in its first mode.
+
+    Every load passes the response of one damped oscillator at the part's first frequency, which
+    starts at rest under the first load. Loads are joined by straight lines between the steps and
+    the response is exact for that, at twenty points or more per period.
+    """
+    from scipy.signal import (  # type: ignore[import-untyped]
+        cont2discrete,
+        lfilter,
+        lfilter_zi,
+    )
+
+    n = min(_MOST_SUBSTEPS, max(1, math.ceil(20.0 * frequency_hz * dt_s)))
+    steps = coefficients.shape[0]
+    fine = np.linspace(0.0, steps - 1.0, (steps - 1) * n + 1)
+    k = np.minimum(fine.astype(np.int64), steps - 2)
+    share = (fine - k)[:, None]
+    load = (1.0 - share) * coefficients[k] + share * coefficients[k + 1]
+    w = 2.0 * math.pi * frequency_hz
+    num, den, _ = cont2discrete(
+        ([w * w], [1.0, 2.0 * VIBRATION_DAMPING * w, w * w]), dt_s / n, method="foh"
+    )
+    start = lfilter_zi(num[0], den)[:, None] * load[0]
+    out: FloatArray = lfilter(num[0], den, load, axis=0, zi=start)[0]
+    return out
 
 
 def _stress_jump(
@@ -473,8 +548,21 @@ def part_health_report(
     dt_s: float,
     steps_completed: int,
     gate: Mapping[str, Any] | None = None,
+    counted: Literal["step", "cycle"] = "step",
+    other_runs: Mapping[str, float] | None = None,
+    standing: Mapping[str, float] | None = None,
+    remarks: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """The part's peak stress, fatigue damage and verdict over a run's load history."""
+    """The part's peak stress, fatigue damage and verdict over a run's load history.
+
+    ``counted`` is what the service life counts: a walk's steps, or an arm's cycles, each the run
+    there and back. The way back loads the part like the way there (reversing time changes no
+    acceleration), so the run played backwards completes the cycle.
+
+    ``other_runs`` are the peaks, as shares of the limit, that the part reached in runs that differ
+    as their names say (another payload); one over the limit fails the part too. ``standing`` are
+    such shares for the part at rest at named poses; they and ``remarks`` are reported.
+    """
     c = np.asarray(coefficients, dtype=np.float64).reshape(-1, 12)
     t = np.asarray(times_s, dtype=np.float64)
     spec = model.spec
@@ -483,7 +571,7 @@ def part_health_report(
     limit = spec.stress_limit_mpa
     refused: list[str] = []
     failed: list[str] = []
-    warnings: list[str] = list(model.notes)
+    warnings: list[str] = [*remarks, *model.notes]
     if c.shape[0] < 2 or not bool(np.all(np.isfinite(c))):
         raise ValueError("the run recorded no usable load history for the part")
 
@@ -524,6 +612,11 @@ def part_health_report(
             f"(allowable {spec.allowable_von_mises_mpa:g} MPa over safety factor "
             f"{spec.safety_factor:g})"
         )
+    for what, share in (other_runs or {}).items():
+        if not share <= 1.0:
+            failed.append(
+                f"{what} the part reaches {100.0 * share:.0f}% of its stress limit"
+            )
     if peak_all > peak_vm * (1.0 + 1.0e-9):
         warnings.append(
             f"Within {model.interface_band_mm:.3g} mm of the mount and tool faces the stress "
@@ -550,50 +643,79 @@ def part_health_report(
     f1 = basis.first_frequency_hz
     if f1 is None or not math.isfinite(f1):
         refused.append("the part's first natural frequency was not computed")
-        ratio = None
+        ratio, ringing_vm, adds = None, peak_vm, 0.0
     else:
         ratio = f1 / band_hz if band_hz > 0.0 else math.inf
-        if ratio < QUASI_STATIC_RATIO:
+        ringing = _with_vibration(c, dt_s, f1)
+        hottest = idx[np.argsort(-peak)[:FATIGUE_CANDIDATES]]
+        ringing_vm = float(
+            np.max(
+                von_mises(np.einsum("tk,knv->tnv", ringing, basis.stress[:, hottest]))
+            )
+        )
+        adds = max(ringing_vm / peak_vm - 1.0, 0.0) if peak_vm > 0.0 else 0.0
+        advice = (
+            "Stiffen the part, move more smoothly, or model it as a flexible body "
+            "(robotics.reduce_flexible_part)"
+        )
+        if ratio < QUASI_STATIC_RATIO and adds > VIBRATION_TOLERANCE:
             refused.append(
                 f"the part rings at {f1:.4g} Hz, only {ratio:.2g} times the {band_hz:.3g} Hz "
-                f"below which {100 * LOAD_ENERGY_FRACTION:.0f}% of its load varies (at least "
-                f"{QUASI_STATIC_RATIO:g} needed), so it would vibrate and the quasi-static stress "
-                "is not valid. Stiffen the part, or model it as a flexible body "
-                "(robotics.reduce_flexible_part)"
+                f"below which {100 * LOAD_ENERGY_FRACTION:.0f}% of its load varies, and its first "
+                f"mode adds about {100 * adds:.0f}% to the peak stress (at most "
+                f"{100 * VIBRATION_TOLERANCE:.0f}% for a quasi-static stress to be valid). {advice}"
+            )
+        elif peak_vm <= limit < ringing_vm:
+            refused.append(
+                f"the part rings at {f1:.4g} Hz, and its first mode may take the peak stress from "
+                f"{peak_vm:.4g} to about {ringing_vm:.4g} MPa, over the limit {limit:.4g} MPa. "
+                f"{advice}"
             )
 
     # ---- fatigue at the most loaded nodes -------------------------------------------------
     fatigue_doc: dict[str, Any] = {"material": spec.fatigue.document()}
+    if counted == "cycle":
+        fatigue_doc["cycle"] = "the run there and back"
     if steps_completed < 1:
         refused.append(
             "the run completed no step, so its damage cannot be scaled to the service life"
+            if counted == "step"
+            else "the robot did not get to its target, so this run is not the move it would "
+            "repeat and its damage cannot be scaled to the service life"
         )
-        fatigue_doc["skipped"] = "no completed step"
+        fatigue_doc["skipped"] = (
+            "no completed step" if counted == "step" else "the target was not reached"
+        )
     else:
+        block = c if counted == "step" else np.concatenate([c, c[-2:0:-1]])
         blocks = spec.service_steps / float(steps_completed)
         cand = set(np.argsort(-peak)[:FATIGUE_CANDIDATES].tolist())
         cand |= set(np.argsort(-rng_max)[:FATIGUE_CANDIDATES].tolist())
         worst: tuple[float, int, int, float, int] = (-1.0, 0, 0, 0.0, 0)
         for j in sorted(cand):
-            hist = np.einsum("tk,kv->tv", c, basis.stress[:, idx[j], :])
+            hist = (1.0 + adds) * np.einsum(
+                "tk,kv->tv", block, basis.stress[:, idx[j], :]
+            )
             dmg, plane, rng, cycles = _fatigue_at(hist, spec.fatigue, blocks)
             if dmg > worst[0]:
                 worst = (dmg, j, plane, rng, cycles)
         dmg, j, plane, rng, cycles = worst
         if not math.isfinite(dmg) or dmg > spec.max_damage:
             failed.append(
-                f"the fatigue damage over {spec.service_steps:.3g} steps is "
+                f"the fatigue damage over {spec.service_steps:.3g} {counted}s is "
                 f"{'beyond 1 (static rupture in a cycle)' if not math.isfinite(dmg) else f'{dmg:.3g}'}"
                 f", above the budget {spec.max_damage:g}"
             )
         per_step = dmg / spec.service_steps if math.isfinite(dmg) else math.inf
         fatigue_doc.update(
             {
-                "service_steps": spec.service_steps,
+                f"service_{counted}s": spec.service_steps,
                 "max_damage": spec.max_damage,
                 "damage": None if not math.isfinite(dmg) else dmg,
-                "damage_per_step": None if not math.isfinite(per_step) else per_step,
-                "steps_to_crack": (
+                f"damage_per_{counted}": None
+                if not math.isfinite(per_step)
+                else per_step,
+                f"{counted}s_to_crack": (
                     None
                     if not math.isfinite(per_step)
                     else (math.inf if per_step <= 0.0 else 1.0 / per_step)
@@ -607,14 +729,16 @@ def part_health_report(
                 "planes": int(PLANE_NORMALS.shape[0]),
                 "method": (
                     "ASTM E1049 rainflow of the normal stress on 13 planes per node, the run "
-                    "repeated as a block; Basquin S-N with Goodman mean-stress correction; "
-                    "Palmgren-Miner damage; the worst plane of the most loaded nodes"
+                    + ("" if counted == "step" else "there and back ")
+                    + "repeated as a block; Basquin S-N with Goodman mean-stress correction; "
+                    "Palmgren-Miner damage; the worst plane of the most loaded nodes; every stress "
+                    "raised by the share the part's vibration adds to the peak"
                 ),
             }
         )
-        steps_to_crack = fatigue_doc["steps_to_crack"]
-        if steps_to_crack is not None and math.isinf(steps_to_crack):
-            fatigue_doc["steps_to_crack"] = None
+        life = fatigue_doc[f"{counted}s_to_crack"]
+        if life is not None and math.isinf(life):
+            fatigue_doc[f"{counted}s_to_crack"] = None
             fatigue_doc["below_endurance"] = True
 
     # ---- the loads the part saw ---------------------------------------------------------
@@ -692,6 +816,10 @@ def part_health_report(
             if ratio is None
             else (None if math.isinf(ratio) else round(ratio, 4)),
             "quasi_static_required": QUASI_STATIC_RATIO,
+            "with_vibration_mpa": round(ringing_vm, 6),
+            "vibration_adds": round(adds, 6),
+            "vibration_tolerance": VIBRATION_TOLERANCE,
+            "vibration_damping": VIBRATION_DAMPING,
             "load_energy_fraction": LOAD_ENERGY_FRACTION,
             "certificate": (
                 "none: FormaMech's Prager-Synge certificate balances surface loads only, and "
@@ -701,12 +829,15 @@ def part_health_report(
         "fatigue": fatigue_doc,
         "loads": loads,
         "gate": dict(gate) if gate is not None else None,
+        **({} if other_runs is None else {"other_runs": dict(other_runs)}),
+        **({} if standing is None else {"standing": dict(standing)}),
         "provenance": dict(model.provenance),
         "claim_level": "discrete FEM verification",
         "scope": (
             "Quasi-static small-strain linear-elastic FEM of the part held rigidly at its mount "
             "faces, loaded by its own inertia and weight and by a mass on its tool faces, from "
-            "the motion of its link in the rigid-body run. Peak stress and fatigue life are "
+            "the motion of its link in the rigid-body run. The part's own vibration is an "
+            "estimate with its first mode. Peak stress and fatigue life are "
             "values of this model, not bounds, and the fatigue law is a median S-N estimate "
             "unless measured data was given. Not a validation against a physical test."
         ),
@@ -772,12 +903,15 @@ __all__ = (
     "PLANE_NORMALS",
     "QUASI_STATIC_RATIO",
     "STRESS_JUMP_TOLERANCE",
+    "VIBRATION_DAMPING",
+    "VIBRATION_TOLERANCE",
     "FatigueSpec",
     "PartHealthModel",
     "PartHealthSpec",
     "PartMaterial",
     "PartStressGate",
     "build_part_health_model",
+    "build_part_health_models",
     "fatigue_spec_for",
     "part_health_report",
 )
