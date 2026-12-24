@@ -3,6 +3,8 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CapabilityDoc } from "../api/types";
+import { CapabilityRunner } from "../components/CapabilityRunner";
 import CapabilityView from "../pages/CapabilityView";
 import { ResultView } from "../pages/ResultView";
 
@@ -67,6 +69,20 @@ describe("capability page", () => {
       dry_run: false,
     });
     expect(screen.getByText("Numerical verification only.")).toBeInTheDocument();
+  });
+
+  it("gives each of two forms on a page its own labels", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", { status: 200 })));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CapabilityRunner cap={DOC as unknown as CapabilityDoc} />
+        <CapabilityRunner cap={DOC as unknown as CapabilityDoc} />
+      </QueryClientProvider>,
+    );
+    const [first, second] = screen.getAllByLabelText(/Expected queries/);
+    await userEvent.click(screen.getAllByText(/Expected queries/)[1]!);
+    expect(second).toHaveFocus();
+    expect(first).not.toHaveFocus();
   });
 
   it("blocks a run with a missing required field and shows the error", async () => {
