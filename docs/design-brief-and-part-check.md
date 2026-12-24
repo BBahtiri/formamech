@@ -195,13 +195,46 @@ The held-out numbers are fixed in the request (`overload_factor`, `direction_shi
 recorded in the report. The direction shift is one deterministic axis, perpendicular to the resultant load, not a
 sweep of directions.
 
+### How credible the result is
+
+A safety factor is one number. Whoever has to rely on it asks what it rests on: is the mesh fine enough, did anybody
+check the inputs, was a real part ever tested? ASME V&V 40-2018 has 13 such questions, the credibility factors. Every
+part check puts what your project knows under each of them, for each statement that rests on it: the part check itself,
+and your [quick answers for other loads](quick-answers.md) if there are any.
+
+![The credibility table of a part check: the reading, the statements, and the evidence with the next step for each factor](assets/workbench/workbench-credibility-table.png)
+
+| In the table | Meaning |
+| --- | --- |
+| **answered** (`SHOWN`) | The evidence answers the question for this statement. |
+| **in part** (`PARTLY`) | There is evidence, and something is missing. |
+| **speaks against it** (`AGAINST`) | For example a peak stress that was still changing, a sharp corner that needs a larger radius, error bands that no longer hold, or a review that turned the report down. |
+| **no evidence yet** (`NONE`) | Nothing in the project says anything about it. The table names the step that would. |
+
+Six of the 13 factors are about tests. Only readings of a real part count for them: a [calibration of the sensor
+twin](identify-from-sensors-and-words.md) whose readings you give as measured, and never more than *in part*, because sensors do not
+measure the peak stress. Readings that FormaMech simulated do not count, and neither does the agreement of two
+computations.
+
+Evidence often comes after the check: more solves against the error bands, a proof load with strain gages, a colleague who
+signs the report off. *Update with the latest evidence* on Certify, or `governance.credibility_table_3d`, takes it in
+without a new solve. The report stays as it is, so a sign-off on it stays valid.
+
+```bash
+formamech agent invoke governance.credibility_table_3d --workspace ./study --args-json '{"workspace_dir": "box"}'
+```
+
+The table is part of the credibility passport and of its hash. It grades nothing and is no statement of conformity: how
+much evidence is enough depends on what a wrong decision would do, and that is for you to set.
+
 ### What it writes
 
 Under `<workspace>/certification_3d/`:
 
 - `part_check.json`: the report, with the numbers of every solve, the checks that ran, the verdict and its reasons.
-- `credibility_passport.json`: an ASME V&V 40 style credibility passport that
-  `governance.verify_credibility_passport` verifies as it is.
+- `credibility_passport.json`: a passport for the result, laid out after ASME V&V 40, with its context of use and the
+  credibility table. `governance.verify_credibility_passport` verifies it as it is.
+- `credibility_passport.html`: the same as a page to hand over, which checks its own hash in the browser.
 
 and under `<workspace>/results_3d/`: `part_check_fields.npz` (and `latest_fem_3d.npz`, so
 `export.vtu_or_glb_3d` and the surrogate capabilities can use the certified solution without a second solve).

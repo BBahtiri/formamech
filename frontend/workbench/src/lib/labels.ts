@@ -63,6 +63,7 @@ const OTHER_TITLES: Record<string, string> = {
   "governance.continual_query_fallbacks": "Review FEM fallbacks",
   "governance.continual_run_cycle": "Run a qualification cycle",
   "governance.continual_status": "Qualification status",
+  "governance.credibility_table_3d": "Show how credible the part check is",
   "governance.decide_reuse": "Decide: re-solve, retrain or adapt",
   "governance.fleet_submit_3d": "Submit a batch of solves",
   "governance.record_hitl_signoff": "Record an engineer sign-off",
@@ -106,6 +107,7 @@ const OTHER_TITLES: Record<string, string> = {
   "surrogate.calibrate_bands_3d": "Calibrate the surrogate's error bands",
   "surrogate.calibrate_part_3d": "Get your part ready for quick answers",
   "surrogate.check_discretization_3d": "Check surrogate mesh sensitivity",
+  "surrogate.recheck_bands_3d": "Check whether the error bands still hold",
   "surrogate.red_team_3d": "Try to break the surrogate (red team)",
   "surrogate.check_regime_guards_3d": "Check regime guards",
   "surrogate.estimate_archive_breakeven": "Estimate the break-even",
@@ -142,6 +144,8 @@ export function capabilityHref(name: string): string {
   if (name === "surrogate.teach_solver_3d") return "/p/surrogate#teach-solver";
   if (name === "surrogate.calibrate_part_3d" || name === "surrogate.predict_part_3d") return "/p/surrogate#part-loads";
   if (name === "surrogate.map_self_heating_3d" || name === "surrogate.predict_self_heating_3d") return "/p/surrogate#part-heating";
+  if (name === "surrogate.recheck_bands_3d") return "/p/surrogate#part-loads";
+  if (name === "governance.record_hitl_signoff") return "/p/certify#signoff";
   return `/c/${encodeURIComponent(name)}`;
 }
 

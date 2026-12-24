@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { Envelope } from "../api/types";
 import { Button, Card, StatusBadge } from "../kit";
 import { traceHref } from "../lib/lineage";
+import { useHashScroll } from "../lib/scroll";
 import { FilePathInput } from "./ProjectFileWidget";
 import { ResultView } from "../pages/ResultView";
 
@@ -59,7 +60,14 @@ export function signoffArguments(f: {
 /** Human-in-the-loop release sign-off. The ledger records who approved exactly which bytes. */
 export function SignoffForm() {
   const qc = useQueryClient();
-  const [path, setPath] = useState("");
+  // A link from a report names the file to sign.
+  const [params] = useSearchParams();
+  const asked = params.get("sign") ?? "";
+  const [path, setPath] = useState(asked);
+  useEffect(() => {
+    if (asked) setPath(asked);
+  }, [asked]);
+  useHashScroll("signoff", true);
   const [sha, setSha] = useState("");
   const [reviewer, setReviewer] = useState("");
   const [role, setRole] = useState<string>(ROLES[0][0]);
