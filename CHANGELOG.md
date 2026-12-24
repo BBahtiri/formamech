@@ -14,10 +14,6 @@ All notable changes to this project are recorded here. The format follows
 - **Only a measurement is a test.** A calibration of the sensor twin now records which of its readings were simulated.
 - **Workbench.** The table on Certify, with links to the next steps and a sign-off form that opens with the report filled in. The state of the error bands and new checks of them on Surrogate and in the audit trail.
 
-### Fixed (refused for memory that was free again)
-
-- **One large solve no longer blocks the calls after it.** On Linux and macOS a session compared its memory limit with the most memory it had ever used. After one call above 4 GB, every later call ended with `CALL_RESOURCE_LIMIT` until a restart. It now compares with the memory in use, as it did on Windows. A call that gave its memory back also keeps its result.
-
 ### Added (how long a part on a walking robot lasts)
 
 - **Many different walks instead of one repeated.** `robotics.part_life` walks your humanoid 24 times or more, each time with its own payload, steps, pace and push, and adds up what they do to the part on it. You get the steps until a crack starts with a likely range, what wears the part most, and the hardest walk to look at ([Many walks instead of one](docs/bring-your-own-robot.md#many-walks-instead-of-one)). In the example of the guide two walks with a push do 95% of the damage, which one walk repeated does not show.

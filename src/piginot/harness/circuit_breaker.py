@@ -22,16 +22,13 @@ adversarial or accidental failure in FEM/CAE toolchains:
 from __future__ import annotations
 
 import concurrent.futures
-import contextlib
 import ctypes
 import math
 import os
-import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Final, TypeVar
 
 import numpy as np
@@ -178,12 +175,7 @@ class MatrixConditioningAudit:
 
 
 def get_process_rss_mb() -> float:
-    """Return the memory (RSS) this process holds now, in MiB.
-
-    It is never the highest value since the start (``ru_maxrss``) as long as the
-    present one can be read: a server that once needed a lot of memory and gave it
-    back would refuse every later call until somebody restarts it.
-    """
+    """Return current process resident set size (RSS) in MiB cross-platform."""
     if sys.platform == "win32":
         try:
 
@@ -212,20 +204,7 @@ def get_process_rss_mb() -> float:
             return 0.0
         return 0.0
 
-    with contextlib.suppress(OSError, ValueError, IndexError):  # Linux
-        pages = int(Path("/proc/self/statm").read_text(encoding="ascii").split()[1])
-        return float(pages * os.sysconf("SC_PAGE_SIZE")) / (1024.0 * 1024.0)
-    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):  # macOS
-        listed = subprocess.run(
-            ["ps", "-o", "rss=", "-p", str(os.getpid())],
-            capture_output=True,
-            check=True,
-            text=True,
-            timeout=5.0,
-        )
-        return float(listed.stdout) / 1024.0
-
-    # Neither can be read: the highest value since the start is the safe side.
+    # POSIX (Linux / macOS)
     try:
         import resource
 
