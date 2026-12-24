@@ -7,6 +7,8 @@ import { Button, Card, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit"
 import { CANDIDATE_VERDICT_LABEL, analyticPercent, isChecked, parameterText, peakText, yieldText } from "../lib/candidates";
 import { refreshProjectViews } from "../lib/queries";
 import { formatNumber } from "../lib/run";
+import { MovedFaces } from "./MovedFaces";
+import { PocketPictures } from "./PocketPictures";
 import { downloadJson } from "./ReceiptVerify";
 
 const num = (v: number | null): string => (v === null ? "-" : formatNumber(v));
@@ -27,10 +29,14 @@ function verdictTone(c: CandidateRow): Tone {
   }
 }
 
-function sourceLabel(c: CandidateRow): string {
+function originText(c: CandidateRow): string {
   if (c.source === "current") return "your part";
-  if (c.source === "step") return "STEP file";
-  return "variant";
+  const pockets = c.parameters.pockets;
+  if (pockets !== undefined) return `your part with ${pockets} pocket${pockets === 1 ? "" : "s"}`;
+  const moved = c.parameters.moved_faces;
+  if (moved !== undefined) return `your part with ${moved} face${moved === 1 ? "" : "s"} moved`;
+  const drawn = parameterText(c);
+  return `${c.source === "step" ? "STEP file" : "variant"}${drawn ? ` · ${drawn}` : ""}`;
 }
 
 interface Adopted {
@@ -103,6 +109,9 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
           </div>
         ) : null}
 
+        {doc.lighten ? <PocketPictures doc={doc.lighten} candidates={doc.candidates} /> : null}
+        {doc.reshape ? <MovedFaces doc={doc.reshape} candidates={doc.candidates} /> : null}
+
         <div style={{ overflowX: "auto" }}>
           <table className="table" aria-label="Candidates ranked against the brief">
             <thead>
@@ -130,8 +139,7 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
                         <div className="stack" style={{ gap: 0 }}>
                           <span>{c.label}</span>
                           <span className="muted" style={{ fontSize: "0.85em" }}>
-                            {sourceLabel(c)}
-                            {parameterText(c) ? ` · ${parameterText(c)}` : ""}
+                            {originText(c)}
                           </span>
                         </div>
                       </td>

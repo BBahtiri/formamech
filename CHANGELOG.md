@@ -6,6 +6,23 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (lighter versions of your own part)
+
+- **Pockets where your loads need the least material.** `design.lighten_part_3d` cuts them into your STEP file with straight sides and the corner radius of your cutter, for each reduction you ask for, and checks every version against your design brief. The lightest one that passes is on top, and one click takes it over with your supports and loads ([Make your own part lighter](docs/design-brief-and-part-check.md#4-make-your-own-part-lighter)).
+- **Workbench.** *Lighten a part* on Design works on the part of your project and draws the pockets of every version. Before, it made a block of its own; `optimize.topology_simp_3d` still does.
+
+### Added (your own part, reshaped)
+
+- **A part that is too weak gets strong enough, with little material.** `design.reshape_part_3d` moves the flat faces of your STEP file, outwards where the part is too weak and inwards where it is stronger than it has to be. Held and loaded faces, holes and rounds keep their place. Each version is checked against your design brief like any other candidate ([Reshape your own part](docs/design-brief-and-part-check.md#5-reshape-your-own-part)). A plate that reached 1.16 of the 1.5 it was asked for passes with 24 % more mass.
+- **Workbench.** *Reshape a part* on Design works on the part of your project. You tick the faces that have to stay, in a list or in the picture, and see how far each face moved in every version. Before, it reshaped a sample block; `optimize.ffd_shape_3d` still does.
+- **From a result to the change.** A part check that comes out too weak, or far stronger than asked for, links to the step on Design that changes the part. So does a requirement that the part cannot meet, which used to name the sample block.
+- **A part is no longer refused for a single flat element.** The mesher leaves one now and then, in about one mesh of ten of a thin plate, and it is mended now, also when you import a part.
+- **Faces of the brief are found on coarse meshes as well.** How much of a face is left was judged by the middles of its triangles, which is too rough where it has only a few.
+
+### Changed (candidate ranking)
+
+- **A ranking takes about a third of the time.** Only the parts that lead get the certificate of their energy, together with the peak stress on finer meshes. The safety factors are the same as before.
+
 ### Fixed (the fracture study)
 
 - **Study 4 no longer claims a speed-up that does not hold.** It said that an operator's first guess makes a 3D fracture solve 1.33 times faster with the same end state. With the present solver the guess saves nothing on one mesh and 59 % of the solves on another, and once the crack has run through, the two starts end in different cracks. The page now says so, with new numbers and a new figure ([Study 4](docs/open-source-3d-studies.md#study-4-3d-phase-field-fracture-with-a-predicted-start-carpiuc)).
@@ -18,11 +35,13 @@ All notable changes to this project are recorded here. The format follows
 - **The same number everywhere.** The ranking of candidates follows the part that leads, a requirement contract accepts a safety factor or a peak stress only when it holds, and answers without a solve say when finer meshes read higher.
 - **Workbench.** The result of a check shows the peak on each mesh and a table of the sharp corners with the radius each one needs.
 - **A comparison that anyone can repeat** (`scripts/verify_corner_radius.py`).
+- **Round a sharp corner in your CAD file.** `design.round_corners_3d` writes the radius that the check asks for, or your own, into a copy of your STEP file and keeps your supports and loads, so the next check is one click away.
+- **A changed version of your part keeps its supports and loads.** Import it again, or rank it as a candidate, and every face of the brief is found by its place, also in a bore or on a slope. Before, the brief had to be written again, and only faces on the sides of the bounding box could be carried over.
 
 ### Changed (a peak stress that holds)
 
 - **Stress at the edge of a clamp or a load is left out of the safety factor** where it rises with every finer mesh, and the report names the edge. Before, it was counted and came with a warning.
-- **A part check costs 2 to 6 more solves.** `peak_check: "never"` keeps to the mesh of the part, as before.
+- **A part check costs 2 to 6 more solves.** `peak_check: "never"` keeps to the mesh of the part, as before. The check plans its time by the size of each finer mesh, so on a slow computer it ends with the meshes it got to instead of running over the limit of the call.
 - **Contracts with a window on the safety factor or the peak stress need a new part check,** because earlier reports do not say whether the peak holds.
 
 ### Fixed (jobs on Windows)

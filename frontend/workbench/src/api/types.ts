@@ -356,6 +356,8 @@ export interface CandidateRow {
   peak_von_mises_mpa: number | null;
   /** Absent in rankings made before the peak was followed. */
   peak_status?: PeakStatus;
+  /** Whether the supports and loads were found where they are on your part, or by the side they are on. */
+  matched_by?: "place" | "side";
   sf_per_cm3: number | null;
   hotspot_face: string | null;
   hotspot_on_support: boolean;
@@ -378,6 +380,49 @@ export interface RankingSummary {
   time_limited: boolean;
 }
 
+/** One side of a pocket, or one of its round corners, up to where it ends. */
+export interface PocketEdge {
+  to: [number, number];
+  arc: boolean;
+}
+
+/** What design.lighten_part_3d cut into the part, in the plane across each wall. */
+export interface LightenDoc {
+  min_wall_mm: number;
+  cutter_radius_mm: number;
+  removable_pct: number;
+  search_solves: number;
+  notes: string[];
+  walls: { axis: Axis; faces: [string, string]; thickness_mm: number; outline_mm: [number, number][][] }[];
+  versions: {
+    candidate_id: string;
+    asked_pct: number;
+    removed_pct: number;
+    times_softer: number;
+    pockets: { wall: number; depth_mm: number; area_mm2: number; outline_mm: PocketEdge[] }[];
+  }[];
+}
+
+/** How design.reshape_part_3d moved the flat faces of the part. Inwards is negative. */
+export interface ReshapeDoc {
+  workspace_dir: string;
+  geometry_id: string;
+  safety_factor_target: number;
+  safety_factor_found_now: number;
+  search_solves: number;
+  notes: string[];
+  faces: { face: string; normal: number[]; behind_mm: number; inwards_mm: number; outwards_mm: number }[];
+  /** Faces that could not move, each with the reason. */
+  left_out: Record<string, string>;
+  versions: {
+    candidate_id: string;
+    aim: number;
+    expected_safety_factor: number;
+    volume_change_pct: number;
+    moves: { face: string; by_mm: number }[];
+  }[];
+}
+
 export interface RankingDoc {
   schema: string;
   rank_by: CandidateRankBy;
@@ -393,6 +438,8 @@ export interface RankingDoc {
   summary: RankingSummary;
   warnings: string[];
   receipt_sha256: string;
+  lighten?: LightenDoc;
+  reshape?: ReshapeDoc;
   ranking_path?: string;
   csv_path?: string;
   workspace_dir?: string;
@@ -480,6 +527,12 @@ export interface SharpCornerDoc {
   stress_mpa: Record<string, number>;
   radius_mm: number;
 }
+
+/** What became of the design brief when a part was replaced by a changed version of it. */
+export type ImportedBrief =
+  | { status: "none" }
+  | { status: "carried"; faces: Record<string, string[]> }
+  | { status: "lost"; reason: string };
 
 /** The peak stress followed onto finer meshes. */
 export interface PeakStressDoc {

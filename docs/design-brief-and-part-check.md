@@ -34,8 +34,13 @@ A brief names:
 - **Safety factor to reach** (default 1.5, between 1 and 20).
 
 Every face you do not name is free. Faces are referred to by tag (`face-0004`), and a brief that names a face the
-part does not have is refused rather than guessed. The brief is tied to the geometry it was written for: change the
-part and it is reported as stale instead of being applied to different faces.
+part does not have is refused rather than guessed.
+
+**A changed version of the part keeps its brief.** Change the part in your CAD tool and import it again into the same
+workspace (`cad.import_3d`, or *Import* on the Geometry page). The numbers of the faces are usually different then, so
+every face of the brief is looked up by its place. When each one is still where it was, also if it is a bit
+larger or smaller or was cut in two, the supports, loads and material are kept. When one of them moved, the brief is not
+applied, and the answer names the face.
 
 Saving a brief also sets the supports and loads of the workspace. `fem.solve_3d_solid` then solves the same
 problem, and when the call names no material of its own, with the brief's material (the ledger records that as a
@@ -127,7 +132,10 @@ There are two places where the stress of a model never settles, because it has n
 A corner that needs more than 0.05 mm makes the verdict `UNPROVEN`. That is what ISO 13715 allows for an edge that a
 drawing calls sharp, so any real corner has about that much. You then have two ways on:
 
-- Draw the radius of the real part, import the file again and check again. This is the exact answer.
+- Give the corner a radius and check again. This is the exact answer. `design.round_corners_3d` (*Round it in the CAD
+  file* below the result on the Certify page) does it for you: it writes the radius into a copy of your STEP file,
+  meshes it and keeps your supports and loads. Without a radius of your own it takes what the corner needs, rounded up to
+  the next radius of DIN 250. You can also draw the radius in your CAD tool and import the file again.
 - If the real part has a radius there that the file leaves out, state the smallest one it has (`corner_radius_mm`, on
   the Certify page under *More options*).
 
@@ -198,26 +206,31 @@ than cut, so the table never silently shows less than you asked for.
 
 ### How the brief is carried to another part
 
-Face names mean nothing on another solid (`face-0004` is a different face of every STEP file). The brief is
-therefore turned into **selectors**: the side of the bounding box each briefed face lies on (`x_min` ... `z_max`).
-A candidate is matched by those sides:
+Face names mean nothing on another solid (`face-0004` is a different face of every STEP file).
+
+**A STEP file with a changed version of your part** is matched **by place**: when every briefed face, also one in a bore
+or on a slope, is still where it was, the candidate is held and loaded there (`matched_by: "place"`).
+
+For any other part the brief is turned into **selectors**: the side of the bounding box each briefed face lies on
+(`x_min` ... `z_max`). A candidate is then matched by those sides:
 
 - A **force** keeps its total. It is spread over every matched face, so a wider loaded face carries the same load
   at a lower stress. A **pressure** pushes into each matched face along its outward normal.
 - A candidate with **no face on a needed side** is reported `UNMATCHED` and is **not solved**. The same goes for a
   candidate that would need one face to be both clamped and loaded. A face is never guessed.
 - A brief that cannot be written as selectors (a face on a cylinder or a slanted face, or a side of which the brief
-  covers only some faces) is refused for the whole call, before any solve, with the face named. Compare such parts
-  one at a time with `certify.check_part_3d`.
+  covers only some faces) cannot get to a part of another shape. Such a STEP file is reported `UNMATCHED` with the face
+  named, and a call that asks for variants of the built-in families is refused before any solve.
 
 ### What each row is
 
-Every matched candidate gets the same certified check as a single part, with the material, the allowable stress and
-the safety-factor target **of the brief** (1 exact solve, or 3 with the held-out loads; the face sensitivities are
-not run), first on the mesh it came with. The peak stress of the part that leads is then followed onto finer meshes,
-and when that costs it the lead, so is that of the next one, for up to three parts. So the part on top has a safety
-factor that holds, and `peak_status` says for each row whether it was followed. A row reports the verdict, the safety factor, the lowest held-out safety factor, the peak stress, the
-mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
+Every matched candidate is solved like a single part, with the material, the allowable stress and the safety-factor
+target **of the brief** (1 exact solve, or 3 with the held-out loads; the face sensitivities are not run), first on the
+mesh it came with. The part that leads then gets the full check: its peak stress is followed onto finer meshes and its
+energy gets the Tier 1.25 certificate. When that costs it the lead, so does the next one, for up to three parts. So the
+part on top has a safety factor that holds, and `peak_status` says for each row whether it was followed. With
+`peak_check: "never"` nothing is followed, and every row has the certificate of its own mesh. A row reports the verdict,
+the safety factor, the lowest held-out safety factor, the peak stress, the mass, the **safety factor per cm3**, the number of faces, the **share of analytic faces** (planes, cylinders and
 cones, as against B-splines and other freeform faces), whether the stress peaks on a clamped or loaded face, and the
 receipt of its own check.
 
@@ -247,7 +260,7 @@ is the SHA-256 of its canonical JSON, which holds no wall time, so the same call
 receipt; `piginot.certify.candidate_ranking.ranking_receipt(doc)` recomputes it from the file.
 
 `design.adopt_candidate_3d` imports one ranked candidate into a workspace of its own (`study_3d_<id>` by default)
-and applies the brief of the ranking to it, by the same selectors. It refuses a ranking file whose receipt no longer
+and applies the brief of the ranking to it, matched in the same way. It refuses a ranking file whose receipt no longer
 matches, a candidate that was not checked and the current part. The new workspace reads like any other: Analysis,
 Certify and export work on it. `certify.check_part_3d` there gives the ranked safety factor again when the peak of
 that part was followed in the ranking (`peak_status`). For the others it follows the peak now, so the number is often
@@ -271,7 +284,92 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
     the ranking says so in its warnings. Without
     the held-out loads a PASS only means the nominal load is carried with the margin.
 
-## 4. What the verdict does not say
+## 4. Make your own part lighter
+
+`design.lighten_part_3d` answers the question the other way round: not which of these parts is the lightest, but **how
+light can mine get and still carry its loads?** It cuts pockets into your CAD file where your brief needs the least
+material, and compares the versions as in section 3. On the Design page it is the card **Lighten a part**.
+
+1. **Which walls can have pockets.** Rays along x, y and z find every flat wall of the part, from one flat face to the
+   flat face behind it. A pocket may go through it, but not through a face of the brief or one of `keep_faces`, and a
+   rim of `min_wall_mm` stays around the wall, around every hole in it and beside every step.
+2. **Where the material carries the least.** The part is solved about 20 to 60 times on a coarse mesh while the walls
+   get thinner where that costs the least stiffness (topology optimisation, SIMP). The density is one number for the
+   whole depth of a wall, so all it can make are pockets that go straight through. It counts your load and the same load
+   turned by 10°, so the part is not made for one direction only.
+3. **What a cutter can make.** The empty regions become pockets with straight sides and round corners of
+   `cutter_radius_mm`, with at least `min_wall_mm` between them. They are cut in the CAD kernel, so the STEP file has
+   exact planes and cylinders and no faceted surface.
+4. **Which version is good enough.** The part and each version (`reductions_pct`, by default 10, 20, 30 and 40 %
+   lighter) go through the check and the ranking of section 3. The lightest one that passes is on top, and **Use this
+   part** takes it over with your brief. Nothing says that a version passes except its own exact solves.
+
+Without `min_wall_mm` 6 % of the second largest dimension of the part stays. Without `cutter_radius_mm` the corners get
+the radius of DIN 250 that is not below that wall and not below a tenth of the depth of the pocket.
+
+An example: a plate of aluminium 6061-T6, 120 × 60 × 8 mm, screwed down at one end and loaded with 2000 N in a bore at
+the other, with a safety factor of 1.5 to reach. The whole call took 8 minutes on four processor cores.
+
+| Version | Mass | Safety factor | Verdict |
+| --- | --- | --- | --- |
+| **29 % lighter**, 4 pockets | 105.8 g | 2.72, holds on finer meshes | `PASS` |
+| 20 % lighter, 3 pockets | 119.6 g | 3.05 on its own mesh | `PASS` |
+| 4 % lighter, 1 pocket | 142.8 g | 3.64 on its own mesh | `PASS` |
+| The part as it was | 149.2 g | 3.75 on its own mesh | `PASS` |
+| 39 % lighter, 4 pockets | 91.3 g | 1.44, holds on finer meshes | `NEAR_MISS` |
+
+The version that is 39 % lighter passed on its own mesh. The finer meshes showed that it does not.
+
+A part without a flat wall that has room for a pocket is refused, and the message names the rim and the cutter that did
+not fit. So is one without a CAD file. When the walls cannot give as much as you ask for, the notes of the result say so,
+and the version is named by what was really taken.
+
+What the search leaves out is for you to judge: it goes by stiffness, not by stress, buckling or vibration of the thin
+walls that are left. The stress is checked afterwards. For thin walls also run
+[Buckling and snap-through](buckling-and-snap-through.md), and for a load that repeats
+[How many load cycles does your part take?](load-cycles.md)
+
+## 5. Reshape your own part
+
+`design.reshape_part_3d` is for a part that does not reach its safety factor, or has far more of it than it needs. It
+**moves the flat faces of your CAD file**: outwards where the part is too weak, inwards where it is stronger than it has
+to be. On the Design page it is the card **Reshape a part**, and a part check that comes out too weak links to it.
+
+1. **Which faces can move.** Flat faces whose neighbours all stand at right angles to them. When such a face moves, its
+   neighbours get longer or shorter and nothing else changes, so every hole keeps its place and its diameter. Faces of
+   the brief stay, and so do those in `keep_faces`: name what another part touches. Round and sloped faces stay as well,
+   and so do flat faces that end in a round or a slope. The result lists each of them with the reason.
+2. **How far.** A wall gets at most 45 % thinner or 90 % thicker where it is thinnest. `max_move_mm` sets a smaller limit,
+   `keep_outside` keeps the outer dimensions, and `may_thin: false` lets faces go outwards only.
+3. **What each move does.** The search tries about 20 versions of the CAD file, each meshed and solved on a coarse mesh
+   under your load, the load turned up and the load turned. From them it learns by which power the stress goes down when
+   a wall gets thicker, and puts material where it brings the most for its volume. When the part has a part check, the
+   search starts from the safety factor of that check, so it only has to find what changes.
+4. **Which version is good enough.** There is one STEP file for each of `aims`, by default for 1.05, 1.2 and 1.4 times the
+   safety factor of the brief. They go through the check and the ranking of section 3 together with the part as it is.
+   The lightest one that passes is on top, and **Use this part** takes it over with your brief.
+
+The plate of section 4 again, now with 6000 N. Its part check comes out as a `NEAR_MISS`: it reaches 1.16 of the 1.5 that
+are asked for when the load is turned up. The whole call took 3 minutes on four processor cores.
+
+| Version | What moved | Mass | Safety factor | Verdict |
+| --- | --- | --- | --- | --- |
+| **24 % heavier** | 2.8 mm thicker, 3.6 mm narrower, 2.6 mm shorter | 184.5 g | 1.69, holds on finer meshes | `PASS` |
+| 42 % heavier | 4.5 mm thicker, 3.6 mm narrower, 3.4 mm shorter | 212.0 g | 1.97 on its own mesh | `PASS` |
+| 71 % heavier | 7.0 mm thicker, 3.6 mm narrower, 3.4 mm shorter | 254.4 g | 2.30 on its own mesh | `PASS` |
+| The part as it was | | 149.2 g | 1.25 on its own mesh | `FAIL` |
+
+With 2000 N the same call takes material away instead. The plate gets half as heavy, 74.6 g, and has a safety factor of
+2.07 that holds on finer meshes. Its faces may not move further.
+
+When the faces have too little room for a safety factor, the notes say how far the part gets. A face of the brief stays
+where it is, but it gets larger or smaller with the walls around it. The search leaves out versions in which it would be
+less than half or more than twice as large.
+
+The search looks at the stress only. It does not know how the part is made or what stands next to it, so give the faces
+that matter to another part as `keep_faces`. For thin walls also run [Buckling and snap-through](buckling-and-snap-through.md).
+
+## 6. What the verdict does not say
 
 !!! warning "Numerical verification, not experimental validation"
     A PASS means: *the discrete FEM model of this part, under this brief, meets the margin.* The claim reads
@@ -294,7 +392,7 @@ formamech agent invoke design.adopt_candidate_3d --workspace ./study --args-json
     - It is **not a regulatory certificate** and not a substitute for the sign-off your process requires. The
       Certify page's engineer sign-off is the place where a person takes that responsibility.
 
-## 5. Related
+## 7. Related
 
 - [Workbench](workbench.md): the pages these capabilities appear on.
 - [Advanced workflows](advanced-workflows.md): the parametric 3D families the variants come from (`cad.parametric_3d_sample` draws the same ones).

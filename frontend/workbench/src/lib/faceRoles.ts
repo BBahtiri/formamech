@@ -26,6 +26,19 @@ export const ROLE_COLOR: Record<Role, Rgb> = {
   loaded: [0.95, 0.55, 0.2],
 };
 
+/** Everything a face can be painted as: its role in the brief, or what a new version of the part does with it. */
+export type FacePaint = Role | "kept" | "outwards" | "inwards";
+
+export const FACE_COLOR: Record<FacePaint, Rgb> = {
+  ...ROLE_COLOR,
+  kept: [0.85, 0.75, 0.3],
+  outwards: [0.85, 0.35, 0.6],
+  inwards: [0.35, 0.75, 0.85],
+};
+
+/** The colour of a face as CSS, for a key beside the picture. */
+export const faceColorCss = (paint: FacePaint): string => `rgb(${FACE_COLOR[paint].map((c) => Math.round(c * 255)).join(",")})`;
+
 export const ROLE_LABEL: Record<Role, string> = {
   free: "free",
   clamped: "clamped (fixed)",

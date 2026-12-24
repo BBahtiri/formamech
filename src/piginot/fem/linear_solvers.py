@@ -1326,9 +1326,20 @@ class FactoredTangent:
     ``config.direct_dof_threshold`` unknowns it is factored once. A larger one gets one
     multigrid, and the direct factor only where the iteration stalls, for instance
     within a hair of a limit point.
+
+    ``positive``: the matrix is positive definite, as that of a held part under small
+    loads is. It is then factored without a search for pivots, in a third of the time.
     """
 
-    __slots__ = ("_config", "_factor", "_matrix", "_multigrid", "_unknowns", "solves")
+    __slots__ = (
+        "_config",
+        "_factor",
+        "_matrix",
+        "_multigrid",
+        "_positive",
+        "_unknowns",
+        "solves",
+    )
 
     def __init__(
         self,
@@ -1336,8 +1347,10 @@ class FactoredTangent:
         *,
         config: LinearSolverConfig | None = None,
         unknowns: DisplacementUnknowns | None = None,
+        positive: bool = False,
     ) -> None:
         self._config = LinearSolverConfig() if config is None else config
+        self._positive = positive
         self._matrix = csr_matrix(matrix)
         self._unknowns = unknowns
         self._factor: Any | None = None
@@ -1358,7 +1371,8 @@ class FactoredTangent:
 
     def _factorize(self) -> None:
         try:
-            self._factor = splu(self._matrix.tocsc())
+            columns = self._matrix.tocsc()
+            self._factor = _quick_factor(columns) if self._positive else splu(columns)
         except RuntimeError as exc:  # SuperLU: "Factor is exactly singular"
             raise SingularTangentError(str(exc)) from exc
 

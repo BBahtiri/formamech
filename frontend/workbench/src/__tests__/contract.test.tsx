@@ -258,6 +258,15 @@ describe("ContractSection", () => {
     contracts: [{ path: "study_3d/requirement_contract_3d.json", workspace: "study_3d", title: "", revision: 1, requirement_count: 1, contract_sha256: CONTRACT.contract_sha256, closed: false, mtime: 3 }],
   });
 
+  it("links a window that the part cannot meet to what changes the part", async () => {
+    const open = evaluation("OPEN");
+    Object.assign(open.evaluation.requirements[0] ?? {}, { status: "VIOLATED", next_step: "Change the design.", next_capabilities: ["design.reshape_part_3d", "design.rank_candidates_3d"] });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("/api/v1/project") ? json(withContract) : json(envelope(open)))));
+    wrap(<ContractSection />);
+    const list = await screen.findByRole("list", { name: "Requirements and their evidence" });
+    expect(within(list).getAllByRole("link").map((l) => l.getAttribute("href"))).toEqual(["/p/design?goal=design.reshape_part_3d&part=study_3d"]);
+  });
+
   it("shows an unproven window, the next step and keeps the task open", async () => {
     vi.stubGlobal(
       "fetch",

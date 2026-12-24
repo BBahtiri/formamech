@@ -1,22 +1,24 @@
 """Rank several candidate parts against one design brief, each by a certified check.
 
 A brief names faces of one imported part ("clamp face-0004, load face-0009 with 500 N").
-Face names mean nothing on another solid, so the brief is turned into *selectors*: the
-side of the bounding box a briefed face lies on (``x_min`` ... ``z_max``). A candidate is
-matched by those sides. When a side has no face on the candidate, or the candidate would
-need a face to be both clamped and loaded, the candidate is reported ``UNMATCHED`` and is
-not solved: a face is never guessed.
+Face names mean nothing on another solid. A changed version of the part has its supports and
+loads where they were, and is matched by that (:mod:`piginot.certify.same_place`). For any
+other part the brief is turned into *selectors*: the side of the bounding box a briefed face
+lies on (``x_min`` ... ``z_max``). When a side has no face on the candidate, or the candidate
+would need a face to be both clamped and loaded, the candidate is reported ``UNMATCHED`` and
+is not solved: a face is never guessed.
 
 Every matched candidate then goes through :func:`piginot.certify.part_check.run_part_check`
 with the material, allowable stress and safety-factor target of the brief, so a row in the
-ranking is the same certified check a person gets for a single part, with its own receipt.
+ranking is the check a person gets for a single part, with its own receipt.
 The ranking adds the comparison: verdict first (PASS, then NEAR_MISS, UNPROVEN and FAIL),
 then the chosen criterion, and the yield of the run (certified parts per exact solve), which
 is the number a cheaper screening step has to beat.
 
 All candidates are first compared on the mesh they came with. The peak stress of the one that
 leads is then followed onto finer meshes, and when that costs it the lead, so is that of the
-next one. The part that comes out on top has a safety factor that holds.
+next one. The part that comes out on top has a safety factor that holds, and the certificate
+of its energy (Tier 1.25), which takes longer than the solves and is left out for the others.
 
 Everything here is numerical agreement with the discrete FEM model of each part. The
 ranking orders candidates by those numbers; it does not say that the best one will behave
@@ -348,69 +350,73 @@ def build_candidate_setup(
             f"face {sorted(overlap)[0]} would be both clamped and loaded"
         )
 
-    roles: list[dict[str, Any]] = []
-    dirichlet = tuple(
-        DirichletBC3D(
-            name=f"clamp_{tag}"[:64],
-            face_tags=(tag,),
-            components=("x", "y", "z"),
-            values_mm=(0.0, 0.0, 0.0),
-        )
+    roles: list[dict[str, Any]] = [
+        {"face_tag": tag, "role": "clamped", "force_n": None, "pressure_mpa": None}
         for tag in clamped
-    )
-    for tag in clamped:
-        roles.append(
-            {"face_tag": tag, "role": "clamped", "force_n": None, "pressure_mpa": None}
-        )
-    tractions: list[TractionBC3D] = []
-    normals: dict[str, FloatArray] | None = None
+    ]
     for ld in selectors.loads:
         faces = loads_faces[ld.side]
         total_area = sum(areas[t] for t in faces)
         for tag in faces:
-            if ld.force_n is not None:
-                vec = np.asarray(ld.force_n, dtype=np.float64) / total_area
-                part = np.asarray(ld.force_n, dtype=np.float64) * (
-                    areas[tag] / total_area
-                )
-                roles.append(
-                    {
-                        "face_tag": tag,
-                        "role": "loaded",
-                        "force_n": [float(v) for v in part],
-                        "pressure_mpa": None,
-                    }
-                )
-            else:
-                if normals is None:
-                    normals = face_outward_normals(mesh)
-                n = normals.get(tag)
-                if n is None:
-                    raise CandidateMismatch(
-                        f"face {tag} has no normal for a pressure load"
-                    )
-                vec = -float(ld.pressure_mpa or 0.0) * n
-                roles.append(
-                    {
-                        "face_tag": tag,
-                        "role": "loaded",
-                        "force_n": None,
-                        "pressure_mpa": float(ld.pressure_mpa or 0.0),
-                    }
-                )
-            tractions.append(
-                TractionBC3D(
-                    name=f"load_{tag}"[:64],
+            share = areas[tag] / total_area
+            roles.append(
+                {
+                    "face_tag": tag,
+                    "role": "loaded",
+                    "force_n": None
+                    if ld.force_n is None
+                    else [float(v) * share for v in ld.force_n],
+                    "pressure_mpa": None
+                    if ld.pressure_mpa is None
+                    else float(ld.pressure_mpa),
+                }
+            )
+    return setup_from_roles(mesh, roles)
+
+
+def setup_from_roles(
+    mesh: CanonicalMesh3D, roles: Sequence[Mapping[str, Any]]
+) -> CandidateSetup:
+    """The boundary conditions of the faces of a brief, given as ``FaceRole.document()``."""
+    areas = face_areas_mm2(mesh)
+    normals: dict[str, FloatArray] | None = None
+    dirichlet: list[DirichletBC3D] = []
+    tractions: list[TractionBC3D] = []
+    for role in roles:
+        tag = str(role["face_tag"])
+        if role["role"] != "loaded":
+            ways = tuple(str(c) for c in role.get("fixed") or ("x", "y", "z"))
+            dirichlet.append(
+                DirichletBC3D(
+                    name=f"clamp_{tag}"[:64],
                     face_tags=(tag,),
-                    traction_mpa=(float(vec[0]), float(vec[1]), float(vec[2])),
+                    components=ways,
+                    values_mm=(0.0,) * len(ways),
                 )
             )
+            continue
+        if role.get("force_n") is not None:
+            vec = np.asarray(role["force_n"], dtype=np.float64) / areas[tag]
+        else:
+            if normals is None:
+                normals = face_outward_normals(mesh)
+            n = normals.get(tag)
+            if n is None:
+                raise CandidateMismatch(f"face {tag} has no normal for a pressure load")
+            vec = -float(role.get("pressure_mpa") or 0.0) * n
+        tractions.append(
+            TractionBC3D(
+                name=f"load_{tag}"[:64],
+                face_tags=(tag,),
+                traction_mpa=(float(vec[0]), float(vec[1]), float(vec[2])),
+            )
+        )
     return CandidateSetup(
-        dirichlet_bcs=dirichlet,
+        dirichlet_bcs=tuple(dirichlet),
         traction_bcs=tuple(tractions),
-        clamped_faces=tuple(clamped),
-        loaded_faces=tuple(t for fs in loads_faces.values() for t in fs),
-        roles=tuple(roles),
+        clamped_faces=tuple(str(r["face_tag"]) for r in roles if r["role"] != "loaded"),
+        loaded_faces=tuple(str(r["face_tag"]) for r in roles if r["role"] == "loaded"),
+        roles=tuple(dict(r) for r in roles),
     )
 
 
@@ -424,7 +430,8 @@ class CandidateInput:
     """One part to check: its mesh, where its faces are, and how it was made.
 
     ``setup`` is given for the reference part, whose supports and loads are exactly the
-    brief; every other candidate is matched through the selectors.
+    brief, and for a part that has all of them at the same place; every other candidate is
+    matched through the selectors.
     """
 
     candidate_id: str
@@ -437,6 +444,8 @@ class CandidateInput:
     parameters: Mapping[str, float] = field(default_factory=dict)
     step_file: str | None = None
     setup: CandidateSetup | None = None
+    #: How the brief got to this part: ``place`` for one with a ``setup``.
+    matched_by: Literal["place", "side"] = "side"
     #: Gives what meshes the part again with smaller elements. Called for a leader only.
     finer: Callable[[], FinerMesh | None] | None = None
 
@@ -472,6 +481,7 @@ class CandidateResult:
     warnings: tuple[str, ...] = ()
     #: Whether the peak stress holds on finer meshes, as in the part check.
     peak_status: str = "NOT_CHECKED"
+    matched_by: str = "side"
     rank: int | None = None
 
     @property
@@ -498,6 +508,7 @@ class CandidateResult:
             "n_dofs": self.n_dofs,
             "clamped_faces": list(self.clamped_faces),
             "loaded_faces": list(self.loaded_faces),
+            "matched_by": self.matched_by,
             "mesh_id": self.mesh_id,
             "safety_factor": _finite(self.safety_factor),
             "held_out_min_sf": _finite(self.held_out_min_sf),
@@ -553,6 +564,7 @@ def _unsolved(
         clamped_faces=() if setup is None else setup.clamped_faces,
         loaded_faces=() if setup is None else setup.loaded_faces,
         mesh_id=cand.mesh.mesh_id,
+        matched_by=cand.matched_by,
     )
 
 
@@ -645,6 +657,7 @@ def rank_candidates(
     candidates: Sequence[CandidateInput],
     *,
     selectors: FaceSelectors | None,
+    no_selectors: str | None = None,
     youngs_modulus_mpa: float,
     poisson_ratio: float,
     density_g_per_cm3: float,
@@ -672,8 +685,12 @@ def rank_candidates(
     ``deadline`` is a time on ``clock``; a candidate is not started when the longest one
     so far would not finish before it.
 
+    ``no_selectors`` says why the brief cannot be carried to a part by its sides. A candidate
+    that needs that is then UNMATCHED.
+
     With ``peak_check="auto"`` the leader is checked again with its peak stress followed onto
-    finer meshes, until one keeps the lead or :data:`MOST_LEADERS_FOLLOWED` were checked.
+    finer meshes, until one keeps the lead or :data:`MOST_LEADERS_FOLLOWED` were checked. Only
+    these get the certificate of the energy as well, which would take most of the time.
     """
     if not candidates:
         raise ValueError("no candidates to rank")
@@ -719,6 +736,8 @@ def rank_candidates(
             charge=spend,
             backend=be,
             peak_check=peak,
+            # The leaders get it when they are checked again.
+            energy_bound=peak == "auto" or peak_check == "never",
             finer=cand.finer() if peak == "auto" and cand.finer is not None else None,
             max_nodes=max_nodes,
             deadline=deadline,
@@ -741,8 +760,12 @@ def rank_candidates(
         # ---- match the brief ------------------------------------------------
         setup = cand.setup
         if setup is None:
-            if selectors is None:
+            if selectors is None and no_selectors is None:
                 raise ValueError("candidates without a setup need selectors")
+            if selectors is None:
+                why = f"its supports and loads are not where the brief has them, and {no_selectors}"
+                results.append(_unsolved(index, cand, "UNMATCHED", (why,)))
+                continue
             try:
                 setup = build_candidate_setup(
                     cand.mesh, cand.bbox_classification, selectors
@@ -906,6 +929,7 @@ def _evaluated(
         fem_solves=solves,
         warnings=tuple(str(w) for w in doc.get("warnings") or ()),
         peak_status=str((doc.get("peak_stress") or {}).get("status", "NOT_CHECKED")),
+        matched_by=cand.matched_by,
     )
 
 
@@ -1010,4 +1034,5 @@ __all__ = (
     "ranking_csv",
     "ranking_receipt",
     "selectors_from_roles",
+    "setup_from_roles",
 )

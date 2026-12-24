@@ -14,6 +14,7 @@ import {
   type ContractEvaluateResult,
   type ContractRequirementResult,
 } from "../lib/contract";
+import { designLinks } from "../lib/designLinks";
 import { refreshProjectViews, useProject } from "../lib/queries";
 
 const SCENARIO_LABEL: Record<string, string> = {
@@ -34,7 +35,7 @@ function evidenceText(r: ContractRequirementResult): string {
   return "no value";
 }
 
-function RequirementRow({ r }: { r: ContractRequirementResult }) {
+function RequirementRow({ r, workspace }: { r: ContractRequirementResult; workspace: string }) {
   const hasValue = r.interval !== null || r.value !== null;
   return (
     <li className="stack" style={{ gap: 6, paddingBottom: 12, borderBottom: "1px solid var(--hairline)" }}>
@@ -65,6 +66,12 @@ function RequirementRow({ r }: { r: ContractRequirementResult }) {
       {r.status !== "MET" && r.next_step ? (
         <span>
           <span className="eyebrow">Next</span> {r.next_step}
+          {designLinks(r.next_capabilities, workspace).map((l) => (
+            <span key={l.to}>
+              {" "}
+              <Link to={l.to}>{l.label}</Link>
+            </span>
+          ))}
         </span>
       ) : null}
     </li>
@@ -179,7 +186,7 @@ export function ContractSection() {
           {ev ? (
             <ul className="stack" style={{ listStyle: "none", margin: 0, padding: 0, gap: 12 }} aria-label="Requirements and their evidence">
               {ev.requirements.map((r) => (
-                <RequirementRow key={r.id} r={r} />
+                <RequirementRow key={r.id} r={r} workspace={chosen.workspace} />
               ))}
             </ul>
           ) : null}

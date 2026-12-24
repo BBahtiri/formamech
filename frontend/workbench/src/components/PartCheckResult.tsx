@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { FaceSensitivityRow, PartCheckDoc, PartCheckScenario, PartVerdict } from "../api/types";
 import { Bar, Button, Card, EpistemicBanner, ReceiptChip, Stat, StatusBadge, type Tone } from "../kit";
+import { designLinks } from "../lib/designLinks";
 import { traceHref } from "../lib/lineage";
 import { formatNumber } from "../lib/run";
 import { PartFields } from "./PartFields";
@@ -167,8 +168,37 @@ function Sensitivities({ doc }: { doc: PartCheckDoc }) {
   );
 }
 
+/** Strength beyond what the brief asks for from which on a lighter part is worth a look. */
+const TO_SPARE = 1.3;
+
+/** The step that changes the part when the check says it is too weak, or far stronger than it has to be. */
+function ChangeThePart({ doc }: { doc: PartCheckDoc }) {
+  const { safety_factor_target: target, held_out_margin: margin } = doc.requirement;
+  const reached = doc.scenarios.flatMap((s) =>
+    s.safety_factor === null ? [] : [s.safety_factor / (target * (s.name === "nominal" ? 1 : margin))],
+  );
+  if (reached.length === 0 || !doc.workspace_dir) return null;
+  const least = Math.min(...reached);
+  const weak = least < 1 && (doc.verdict === "FAIL" || doc.verdict === "NEAR_MISS");
+  if (!weak && !(doc.verdict === "PASS" && least >= TO_SPARE)) return null;
+  const links = designLinks(weak ? ["design.reshape_part_3d"] : ["design.lighten_part_3d", "design.reshape_part_3d"], doc.workspace_dir);
+  return (
+    <div role="note" aria-label="Change the part">
+      {weak
+        ? `It carries ${Math.round(100 * least)}% of what your brief asks for. Its faces can move until it is strong enough: `
+        : `It is ${Math.round(100 * (least - 1))}% stronger than your brief asks for. A lighter version may do: `}
+      {links.map((l, k) => (
+        <span key={l.to}>
+          {k > 0 ? " or " : ""}
+          <Link to={l.to}>{l.label}</Link>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 /** The verdict of a part check with the numbers behind it, the checks that ran, and what to do next. */
-export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
+export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCheckAgain?: () => void }) {
   const tone = verdictTone(doc.verdict, doc.claim.verification_tier);
   const req = doc.requirement;
   const nominal = doc.scenarios.find((s) => s.name === "nominal");
@@ -222,6 +252,8 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
           </div>
         ) : null}
 
+        <ChangeThePart doc={doc} />
+
         {doc.scenarios.length > 0 ? (
           <div className="stack" style={{ gap: 6 }}>
             <h4 style={{ margin: 0 }}>Stress under each load</h4>
@@ -255,7 +287,12 @@ export function PartCheckResult({ doc }: { doc: PartCheckDoc }) {
         ) : null}
 
         <PeakStress doc={doc.peak_stress} limit={limit} />
-        <SharpCorners corners={doc.sharp_corners} assumed={req.corner_radius_mm} />
+        <SharpCorners
+          corners={doc.sharp_corners}
+          assumed={req.corner_radius_mm}
+          workspace={doc.workspace_dir}
+          onCheckAgain={onCheckAgain}
+        />
 
         <div className="stack" style={{ gap: 6 }}>
           <h4 style={{ margin: 0 }}>Checks that ran</h4>

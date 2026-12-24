@@ -53,7 +53,7 @@ the saved part check (`certification_3d/part_check.json`). Nothing is solved. Ea
 | Status | Meaning | Next step the result names |
 | --- | --- | --- |
 | `MET` | The value, every scenario, or the whole certified interval lies in the window. | - |
-| `VIOLATED` | A value or the whole interval lies outside the window. | Change the design: the check's sensitivities, `optimize.ffd_shape_3d`, `design.rank_candidates_3d`. |
+| `VIOLATED` | A value or the whole interval lies outside the window. | Change the design: `design.reshape_part_3d` when the part is too weak or gives way too far, `design.lighten_part_3d` when it is too heavy, `design.rank_candidates_3d` to compare it with other parts. |
 | `UNPROVEN` | A certified interval straddles a limit, or the evidence asked for does not exist on this mesh. | Remesh finer (TET4 for a certified bound) and check again. |
 | `MISSING` | No check yet, a check of another brief or mesh, a refused check, held-out loads not run, or an edited report. | `certify.check_part_3d` with the settings it names. |
 

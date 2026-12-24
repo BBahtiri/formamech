@@ -796,8 +796,7 @@ def _judge(req: Requirement, vals: _Values) -> dict[str, Any]:
             )
             row["next_capabilities"] = list(_REMESH)
         if row["status"] == "VIOLATED":
-            row["next_step"] = _violated_step()
-            row["next_capabilities"] = list(_REDESIGN)
+            _redesign(row, req.qoi)
         return row
 
     row["scenarios"] = [
@@ -845,24 +844,41 @@ def _judge(req: Requirement, vals: _Values) -> dict[str, Any]:
     worst_name, worst = outside[0]
     where = _SCENARIO_LABEL.get(worst_name, "the checked mesh")
     row["reason"] = f"{_fmt(worst)}{unit} under {where} is outside {req.window_text()}"
-    row["next_step"] = _violated_step()
-    row["next_capabilities"] = list(_REDESIGN)
+    _redesign(row, req.qoi)
     return row
 
 
 _REDESIGN: Final = (
-    "optimize.ffd_shape_3d",
+    "design.reshape_part_3d",
     "design.rank_candidates_3d",
     "certify.check_part_3d",
 )
+_LIGHTER: Final = ("design.lighten_part_3d", *_REDESIGN)
+#: What changes the part so that a quantity fits its window.
+_REMEDY: Final = {
+    "mass_g": (
+        "design.lighten_part_3d takes material out where the loads need the least, and "
+        "design.reshape_part_3d makes walls thinner that are stronger than they have to be"
+    ),
+    "max_displacement_mm": (
+        "design.reshape_part_3d with higher aims makes the part stronger and stiffer"
+    ),
+    "stiffness_n_per_mm": (
+        "design.reshape_part_3d with higher aims makes the part stronger and stiffer"
+    ),
+}
 
 
-def _violated_step() -> str:
-    return (
-        "Change the design: the check's sensitivities name the faces that move the peak "
-        "stress most, and optimize.ffd_shape_3d or design.rank_candidates_3d search for a "
-        "part that meets the window. Only the person may change the window."
+def _redesign(row: dict[str, Any], qoi: str) -> None:
+    """The next step for a part that cannot meet a window as it is."""
+    remedy = _REMEDY.get(
+        qoi, "design.reshape_part_3d moves its faces until it is strong enough"
     )
+    row["next_step"] = (
+        f"Change the design: {remedy}. design.rank_candidates_3d compares it with other "
+        "parts. Only the person may change the window."
+    )
+    row["next_capabilities"] = list(_LIGHTER if qoi == "mass_g" else _REDESIGN)
 
 
 def verify_part_check_receipt(report: Mapping[str, Any]) -> bool:
