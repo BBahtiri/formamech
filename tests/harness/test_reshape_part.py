@@ -14,7 +14,8 @@ from piginot.harness import FormaMechAgentHarness, HarnessBudget  # noqa: E402
 from piginot.harness.domains import part_design  # noqa: E402
 from tests.plate_step import write_plate  # noqa: E402
 
-FORCE = 12_500.0
+#: Too much for the plate as it is, and not too much for one that uses the room it has.
+FORCE = 11_500.0
 QUICK = {"workspace_dir": "plate", "held_out": False, "peak_check": "never"}
 HELD = {"face-0007", "face-0008", "face-0009"}
 

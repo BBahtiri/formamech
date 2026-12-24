@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -21,6 +22,7 @@ from piginot.optimization.reshape_3d import (  # noqa: E402
     LoadedPart,
     NothingToMove,
     ReshapePlan,
+    _best,
     reshape,
     rooms_of,
 )
@@ -158,6 +160,36 @@ def test_each_aim_gets_a_version_until_the_faces_have_no_more_room(beam: Beam) -
     assert most.used > 2.0
     # The support grows with the beam, and past twice its size it is no longer the same.
     assert plan.refused > 0 and 1.7 < wide * high / (WIDTH * HEIGHT) <= 2.0
+
+
+@pytest.mark.parametrize(
+    ("goal", "picked"),
+    [
+        (100.0, 99.0),  # good enough, and the lightest of those
+        (90.0, 97.0),  # out of reach: about the strongest
+    ],
+)
+def test_the_version_is_the_lightest_that_is_good_enough(
+    goal: float, picked: float
+) -> None:
+    search = _tried({97.0: 12.0, 96.0: 13.0, 99.0: 11.0, 104.0: 10.0})
+    assert _best(search, goal, may=105.0).stress == picked
+
+
+def test_a_version_within_the_limit_comes_before_a_lighter_one_that_is_not() -> None:
+    search = _tried({192.1: 69.0, 194.3: 68.2, 202.1: 65.3})
+    assert _best(search, 184.3, may=193.5).stress == 192.1
+    # With nothing within the limit, a little more stress is fine for less weight.
+    assert _best(search, 180.0, may=190.0).stress == 194.3
+
+
+def _tried(volume_by_stress: dict[float, float]) -> Any:
+    versions = [
+        SimpleNamespace(stress=stress, volume=volume)
+        for stress, volume in volume_by_stress.items()
+    ]
+    # One that could not be made is kept as None.
+    return SimpleNamespace(known=dict(enumerate([*versions, None])))
 
 
 def test_without_a_check_the_stress_of_the_search_counts(beam: Beam) -> None:

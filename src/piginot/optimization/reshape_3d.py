@@ -398,7 +398,7 @@ def _look_around(
                 continue
             model.learn(tried)
             model.at = tried
-        best = _best(search, goal)
+        best = _best(search, goal, may)
         if best.stress > _ENOUGH * goal and parts:
             break  # the stronger versions are out of reach as well
         parts.append(
@@ -413,12 +413,17 @@ def _look_around(
     return ReshapePlan(tuple(parts), start.stress / may, search.solves, refused)
 
 
-def _best(search: _Search, goal: float) -> _Tried:
-    """The lightest version that was tried and is good enough, else about the strongest."""
+def _best(search: _Search, goal: float, may: float) -> _Tried:
+    """The lightest version that was tried and is good enough, else about the strongest.
+
+    One that stays within the stress the part ``may`` have comes before a lighter one that
+    does not.
+    """
     tried = [t for t in search.known.values() if t is not None]
-    enough = max(_ENOUGH * goal, min(t.stress for t in tried))
-    if not any(t.stress <= _ENOUGH * goal for t in tried):
-        enough *= 1.03
+    least = min(t.stress for t in tried)
+    enough = _ENOUGH * goal
+    if least > enough:
+        enough = min(1.03 * least, may) if least <= may else 1.03 * least
     return min((t for t in tried if t.stress <= enough), key=lambda t: t.volume)
 
 

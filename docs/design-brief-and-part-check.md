@@ -359,7 +359,8 @@ are asked for when the load is turned up. The whole call took 3 minutes on four 
 | 71 % heavier | 7.0 mm thicker, 3.6 mm narrower, 3.4 mm shorter | 254.4 g | 2.30 on its own mesh | `PASS` |
 | The part as it was | | 149.2 g | 1.25 on its own mesh | `FAIL` |
 
-With 2000 N the same call takes material away instead.
+With 2000 N the same call takes material away instead. The plate gets half as heavy, 74.6 g, and has a safety factor of
+2.07 that holds on finer meshes. Its faces may not move further.
 
 When the faces have too little room for a safety factor, the notes say how far the part gets. A face of the brief stays
 where it is, but it gets larger or smaller with the walls around it. The search leaves out versions in which it would be

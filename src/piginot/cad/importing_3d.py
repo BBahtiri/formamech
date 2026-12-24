@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+import numpy as np
+
 from piginot.cad._errors import CadImportError
 from piginot.contracts import Unit, canonical_json_bytes
 from piginot.geometry.mesh3d import (
@@ -26,6 +28,9 @@ from piginot.geometry.mesh3d import (
 )
 
 CAD_3D_PROJECT_SCHEMA: Final = "formamech.cad-3d-project-v1"
+#: Quality of a tetrahedron (its inner over its outer sphere, 1 at best) that is mended. A
+#: solve refuses a mesh with an angle below one degree, which is at about half of this.
+_NEARLY_FLAT: Final = 0.02
 BUILTIN_3D_TEMPLATES: Final[tuple[str, ...]] = (
     "box",
     "l-bracket",
@@ -201,6 +206,27 @@ def solid_of_step(gmsh: Any, path: Path) -> tuple[int, list[int]]:
     return vol_tag, boundary_faces
 
 
+def _mend_flat_elements(gmsh: Any, order: int) -> None:
+    """Build the elements anew around one that came out nearly flat.
+
+    Now and then the mesher leaves a single tetrahedron with almost no volume, and no solve
+    would take the whole mesh then. The triangles on the faces stay as they are.
+    """
+
+    def worst() -> float:
+        _, tags, _ = gmsh.model.mesh.getElements(3)
+        found = [
+            gmsh.model.mesh.getElementQualities(t, "gamma") for t in tags if len(t)
+        ]
+        return min((float(np.min(q)) for q in found), default=1.0)
+
+    if worst() >= _NEARLY_FLAT:
+        return
+    gmsh.model.mesh.setOrder(1)
+    gmsh.model.mesh.optimize("Netgen")
+    gmsh.model.mesh.setOrder(order)
+
+
 def import_cad_3d(
     source: Path | str,
     *,
@@ -276,6 +302,7 @@ def import_cad_3d(
             gmsh.model.setPhysicalName(2, pg, fname)
 
         gmsh.model.mesh.generate(3)
+        _mend_flat_elements(gmsh, order)
 
         node_tags, coords, _ = gmsh.model.mesh.getNodes()
         tag_to_idx: dict[int, int] = {}
