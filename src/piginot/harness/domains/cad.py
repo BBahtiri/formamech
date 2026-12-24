@@ -136,6 +136,7 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
     )
 
     def _import_3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.contracts import Unit
         from piginot.geometry.mesh3d import CellType3D
         from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
@@ -145,7 +146,10 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
         ctype = CellType3D(str(args.get("element_type", "tet10")))
         ws = Workbench3DWorkspace(ws_path)
         preview = ws.import_step_path(
-            step_path, mesh_size_mm=mesh_size, element_type=ctype
+            step_path,
+            mesh_size_mm=mesh_size,
+            element_type=ctype,
+            unit=Unit(str(args.get("stl_unit", "mm"))),
         )
         n_dofs = int(preview["node_count"]) * 3
         ctx.check_dofs(n_dofs)
@@ -159,19 +163,35 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
             "cell_count": preview["cell_count"],
             "dof_count": n_dofs,
             "face_tags": [fg["face_tag"] for fg in preview["face_groups"]],
+            **({"notes": preview["notes"]} if "notes" in preview else {}),
         }
 
     reg.register(
         CapabilitySpec(
             name="cad.import_3d",
             domain=CapabilityDomain.CAD,
-            summary="Import and mesh an arbitrary 3D STEP/STP solid inside the workspace.",
-            description="Enforces DOF ceiling and persists canonical 3D mesh + B-Rep face tags.",
+            summary="Import and mesh a 3D part from a STEP/STP or STL file inside the workspace.",
+            description=(
+                "Enforces DOF ceiling and persists canonical 3D mesh + face tags. A file that "
+                "holds only the skin of the part (STL, or STEP faces without a solid) is filled "
+                "with formamech[cad-skin]: the mesh follows the skin within 5 % of the mesh "
+                "size, holes and flat faces are found and named (hole-1, flat-1, ...), and the "
+                "result's notes say so. A skin that does not close around one part is refused."
+            ),
             input_schema={
                 "type": "object",
                 "required": ["step_path"],
                 "properties": {
-                    "step_path": {"type": "string"},
+                    "step_path": {
+                        "type": "string",
+                        "description": "A .step, .stp or .stl file in the workspace.",
+                    },
+                    "stl_unit": {
+                        "type": "string",
+                        "enum": ["mm", "cm", "m"],
+                        "default": "mm",
+                        "description": "Unit of an STL file, which does not say it.",
+                    },
                     "workspace_dir": {"type": "string", "default": "study_3d"},
                     "mesh_size_mm": {
                         "type": "number",
@@ -187,7 +207,7 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
                 "additionalProperties": False,
             },
             cost_class=CostClass.ZERO_SOLVE,
-            tags=("cad", "3d", "step"),
+            tags=("cad", "3d", "step", "stl"),
         ),
         _import_3d,
     )

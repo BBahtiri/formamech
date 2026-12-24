@@ -18,7 +18,7 @@ export function guidedSteps(project: Pick<Project, "geometry" | "results">): Gui
     {
       id: "part",
       title: "Add a part",
-      detail: "A sample block is the quickest start. You can bring your own STEP file later.",
+      detail: "A sample block is the quickest start. You can bring your own CAD file later.",
       done: project.geometry.length > 0,
     },
     {

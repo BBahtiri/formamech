@@ -4,7 +4,8 @@ Imports single-solid 3D STEP/STP models via OpenCASCADE (``gmsh.model.occ``),
 classifies and tags every 2D boundary face deterministically, generates
 positively oriented quadratic ``TET10`` (or linear ``TET4``) meshes conforming
 to :class:`~piginot.geometry.mesh3d.CanonicalMesh3D`, and persists hash-bound
-3D geometry project directories.
+3D geometry project directories. A file that holds only the skin of a part, STL or STEP
+without a solid, is filled by :mod:`piginot.cad.skin_3d`.
 """
 
 from __future__ import annotations
@@ -17,15 +18,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+import numpy as np
+
 from piginot.cad._errors import CadImportError
 from piginot.contracts import Unit, canonical_json_bytes
 from piginot.geometry.mesh3d import (
     CanonicalMesh3D,
     CellType3D,
     _tet_signed_volume,
+    elevate_to_tet10,
 )
 
 CAD_3D_PROJECT_SCHEMA: Final = "formamech.cad-3d-project-v1"
+CAD_3D_SUFFIXES: Final = (".step", ".stp", ".stl")
 BUILTIN_3D_TEMPLATES: Final[tuple[str, ...]] = (
     "box",
     "l-bracket",
@@ -90,6 +95,13 @@ class ImportedCad3D:
     surface_area_mm2: float
     mesh_size_mm: float
     provenance: Mapping[str, str]
+    #: What a person should know about how the file was read.
+    notes: tuple[str, ...] = ()
+
+    @property
+    def is_filled_skin(self) -> bool:
+        """Whether the file held only the skin of the part, which was filled here."""
+        return "filled_by" in self.provenance
 
     def summary_document(self) -> dict[str, Any]:
         xs = [p[0] for p in self.mesh.nodes]
@@ -112,6 +124,7 @@ class ImportedCad3D:
             "source_format": self.source_format,
             "faces": [f.document() for f in self.faces],
             "provenance": dict(sorted(self.provenance.items())),
+            **({"notes": list(self.notes)} if self.notes else {}),
         }
 
 
@@ -157,6 +170,110 @@ def _sanitize_face_label(raw: str, fallback: str) -> str:
     return cleaned if cleaned else fallback
 
 
+def _skin_of_shell(gmsh: Any, mesh_size_mm: float) -> Any:
+    """The faces of the open Gmsh model as triangles."""
+    from piginot.cad.skin_3d import Skin3D
+
+    # Fine enough for round faces. The size of the solid mesh comes later.
+    gmsh.option.setNumber("Mesh.CharacteristicLengthMax", 0.5 * mesh_size_mm)
+    gmsh.option.setNumber("Mesh.CharacteristicLengthFromCurvature", 24)
+    try:
+        gmsh.model.mesh.generate(2)
+    except Exception as exc:  # Gmsh raises plain Exception
+        raise CadImportError(
+            "topology",
+            f"the STEP file holds no solid, and its faces can not be meshed: {exc}",
+        ) from exc
+    tags, places, _ = gmsh.model.mesh.getNodes()
+    number = np.zeros(int(max(tags)) + 1, dtype=np.int64)
+    number[np.asarray(tags, dtype=np.int64)] = np.arange(len(tags))
+    kinds, _, corners = gmsh.model.mesh.getElements(2)
+    triangles = [c for kind, c in zip(kinds, corners, strict=True) if int(kind) == 2]
+    if not triangles:
+        raise CadImportError("topology", "the faces of the STEP file have no area")
+    at = np.asarray(places, dtype=np.float64).reshape(-1, 3)
+    return Skin3D.of(at[number[np.concatenate(triangles).astype(np.int64)]])
+
+
+def _import_skin(
+    skin: Any,
+    path: Path,
+    source_sha: str,
+    *,
+    unit: Unit,
+    mesh_size_mm: float,
+    ctype: CellType3D,
+    poisson_ratio: float | None,
+) -> ImportedCad3D:
+    """Fill the skin of a part, and name the faces found on it."""
+    from piginot.cad.skin_3d import Skin3D, fill_skin
+
+    filled = fill_skin(skin, mesh_size_mm)
+    outer = Skin3D(filled.nodes, filled.surface)
+    areas, normals, middles = outer.areas, outer.normals, outer.middles
+    counted: dict[str, int] = {}
+    infos: list[FaceInfo3D] = []
+    tags: dict[str, tuple[int, ...]] = {}
+    for index, face in enumerate(filled.faces):
+        on = np.nonzero(filled.face_of_surface == index)[0]
+        if not len(on):  # smaller than the mesh
+            continue
+        counted[face.noun] = counted.get(face.noun, 0) + 1
+        name = f"{face.noun}-{counted[face.noun]}"
+        area = float(areas[on].sum())
+        centre = areas[on] @ middles[on] / area
+        normal = areas[on] @ normals[on]
+        size = float(np.linalg.norm(normal))
+        normal = normal / size if size > 1.0e-9 * area else np.array((0.0, 0.0, 1.0))
+        tags[name] = tuple(int(i) for i in on)
+        infos.append(
+            FaceInfo3D(
+                name=name,
+                kind=face.kind,
+                source_id=index + 1,
+                source_label=face.label,
+                area_mm2=area,
+                centroid_mm=(float(centre[0]), float(centre[1]), float(centre[2])),
+                normal_mm=(float(normal[0]), float(normal[1]), float(normal[2])),
+                triangle_count=len(on),
+            )
+        )
+    mesh = CanonicalMesh3D(
+        nodes=tuple((float(x), float(y), float(z)) for x, y, z in filled.nodes),
+        cells=tuple(tuple(int(i) for i in cell) for cell in filled.cells),
+        cell_type=CellType3D.TET4,
+        surface_triangles=tuple((int(a), int(b), int(c)) for a, b, c in filled.surface),
+        semantic_face_tags=tags,
+        unit=Unit.MM,
+        metadata={
+            "source_sha256": source_sha,
+            "mesh_size_mm": float(mesh_size_mm),
+            "n_corner_nodes": len(filled.nodes),
+            "second_order_linear": True,
+        },
+    )
+    if ctype is CellType3D.TET10:
+        mesh = elevate_to_tet10(mesh)
+    if poisson_ratio is not None:
+        mesh.validate_incompressibility_locking(poisson_ratio)
+    return ImportedCad3D(
+        mesh=mesh,
+        faces=tuple(infos),
+        source_sha256=source_sha,
+        source_format="stl" if path.suffix.lower() == ".stl" else "step",
+        volume_mm3=outer.volume_mm3,
+        surface_area_mm2=float(areas.sum()),
+        mesh_size_mm=float(mesh_size_mm),
+        provenance={
+            "source_file": path.name,
+            "element_type": ctype.value,
+            "unit": unit.value,
+            "filled_by": "fTetWild (pytetwild)",
+        },
+        notes=filled.notes,
+    )
+
+
 def import_cad_3d(
     source: Path | str,
     *,
@@ -167,7 +284,11 @@ def import_cad_3d(
     second_order_linear: bool = True,
     finer_at: Sequence[tuple[float, float, float, float]] = (),
 ) -> ImportedCad3D:
-    """Import a single-solid 3D STEP/STP file into a ``CanonicalMesh3D``.
+    """Import one part from a STEP/STP or STL file into a ``CanonicalMesh3D``.
+
+    An STL file, or a STEP file with faces but no solid, holds only the skin of the part.
+    It is filled with ``formamech[cad-skin]``, and round, flat and other faces are found on
+    it. ``unit`` is that of an STL file, which does not say it. STEP files do.
 
     When ``poisson_ratio`` is provided, immediately enforces
     :meth:`CanonicalMesh3D.validate_incompressibility_locking` (refusing ``TET4``
@@ -180,8 +301,8 @@ def import_cad_3d(
     if path.is_symlink() or not path.is_file():
         raise CadImportError("source", f"3D CAD file not found: {path}")
     suffix = path.suffix.lower()
-    if suffix not in (".step", ".stp"):
-        raise CadImportError("format", "3D CAD import supports STEP and STP files only")
+    if suffix not in CAD_3D_SUFFIXES:
+        raise CadImportError("format", "3D CAD import supports STEP, STP and STL files")
     if (
         isinstance(mesh_size_mm, bool)
         or not isinstance(mesh_size_mm, (int, float))
@@ -204,6 +325,26 @@ def import_cad_3d(
         )
 
     source_sha = _sha256_bytes(path.read_bytes())
+
+    def from_skin(skin: Any) -> ImportedCad3D:
+        if finer_at:
+            raise CadImportError(
+                "mesh_size", "the skin of a part is filled with elements of one size"
+            )
+        return _import_skin(
+            skin,
+            path,
+            source_sha,
+            unit=unit,
+            mesh_size_mm=float(mesh_size_mm),
+            ctype=ctype,
+            poisson_ratio=poisson_ratio,
+        )
+
+    if suffix == ".stl":
+        from piginot.cad.skin_3d import read_stl
+
+        return from_skin(read_stl(path, unit))
     gmsh = _gmsh_module()
     order = 2 if ctype is CellType3D.TET10 else 1
 
@@ -216,6 +357,8 @@ def import_cad_3d(
         gmsh.model.occ.synchronize()
 
         volumes = gmsh.model.getEntities(3)
+        if not volumes and gmsh.model.getEntities(2):
+            return from_skin(_skin_of_shell(gmsh, float(mesh_size_mm)))
         if len(volumes) != 1:
             raise CadImportError(
                 "topology",
@@ -812,6 +955,7 @@ def classify_faces_by_bbox(
 __all__ = (
     "BUILTIN_3D_TEMPLATES",
     "CAD_3D_PROJECT_SCHEMA",
+    "CAD_3D_SUFFIXES",
     "FaceInfo3D",
     "ImportedCad3D",
     "classify_faces_by_bbox",
