@@ -124,7 +124,8 @@ trained start, and a cyclic run 17 s.
 ## Limits
 
 - The band is about the solver on the same mesh. It says nothing about the mesh, the material model or a test
-  in the lab.
+  in the lab. When the last [part check](design-brief-and-part-check.md#a-peak-stress-that-holds) found a higher
+  peak on finer meshes, the answer says by how much.
 - It holds for loads drawn evenly from the range, one quantity at a time. At the corners of the range the
   answers are less good than in its middle. If a load near the edge matters, solve it.
 - Only elastic parts under steady loads, and self-heating of viscoelastic parts. Yielding, contact and cracks
