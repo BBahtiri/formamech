@@ -369,7 +369,11 @@ class PartStressGate:
         self._felt = FeltLoads(self.model.basis.load_frequencies_hz)
 
     def observe(self, t_s: float, state: TreeState, qdd: FloatArray) -> float:
-        """Record the step's loads; returns the part's utilisation (peak stress over limit)."""
+        """Record the loads at the end of a step; returns the part's peak stress over its limit.
+
+        The part starts calm under the first loads. Give it those of the robot standing still, so
+        that it feels the jolt when the robot starts.
+        """
         c = load_coefficients(*self._motion(state, qdd))[0]
         since = float(t_s) - self.times_s[-1] if self.times_s else 0.0
         self.history.append(c)

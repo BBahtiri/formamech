@@ -17,6 +17,7 @@ from piginot.fem.inertial_loads_3d import load_coefficients, von_mises
 from piginot.geometry.mesh3d import make_brick_tet4_mesh
 from piginot.robotics import command_guard as cg
 from piginot.robotics.guard_setup import guard_document, with_part_limit
+from piginot.robotics.mpc import _solve_box_qp
 from piginot.robotics.newton_scenarios import part_arrays_from_mesh
 from piginot.robotics.part_health import (
     FatigueSpec,
@@ -25,6 +26,7 @@ from piginot.robotics.part_health import (
     PartMaterial,
     build_part_health_model,
     build_part_health_models,
+    felt_loads,
 )
 from piginot.robotics.part_paced_move import PartPacedMove
 from piginot.robotics.rigid_body import KinematicTree
@@ -423,15 +425,55 @@ def test_the_ros2_package_ships_the_parts_limit_and_tests_that_pass(
 
 
 def _paced(
-    bracket: tuple[PartHealthModel, ...], held: float, start: Any, end: Any
+    bracket: tuple[PartHealthModel, ...],
+    held: float,
+    start: Any,
+    end: Any,
+    swing_s: float = 0.0,
 ) -> tuple[PartPacedMove, cg.GuardConfig, cg.PartStress]:
     config = cg.GuardConfig.from_document(_guard_file(_arm(), bracket))
     assert config.part is not None
     part = cg.PartStress(config, config.part, cg.RobotGeometry(config))
     move = PartPacedMove(
-        start, end, config.max_velocity, config.max_acceleration, part, held, 0.0
+        start,
+        end,
+        config.max_velocity,
+        config.max_acceleration,
+        part,
+        held,
+        0.0,
+        swing_s,
     )
     return move, config, part
+
+
+def test_the_planned_move_does_not_make_the_part_swing(
+    bracket: tuple[PartHealthModel, ...],
+) -> None:
+    """The part hangs still, the move starts, speeds up, brakes and ends: what swings after it?"""
+    end = START + np.radians([120.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    dt, held, slowest = 0.002, 25.0, 30.0
+    peaks, times = [], []
+    for swing_s in (0.0, 1.0 / slowest):
+        move, _, part = _paced(bracket, held, START, end, swing_s)
+        assert move.duration_s is not None
+        times.append(move.duration_s)
+        sent, q = START, [START, START]
+        for _ in range(int(1.2 * move.duration_s / dt)):
+            sent = move.ahead(sent, 1, dt)[0, :6]
+            q.append(sent)
+        path = np.array(q)
+        np.testing.assert_allclose(path[-1], end, atol=1e-3)
+        speed = np.diff(path, axis=0) / dt
+        push = np.diff(speed, axis=0, prepend=0.0 * speed[:1]) / dt
+        loads = part.loads(path[:-1], speed, push)
+        calm = float(part.peak(loads).max())
+        felt, _ = felt_loads(loads, dt, np.full(12, slowest))
+        peaks.append(float(part.peak(felt).max()) / calm)
+        assert calm <= 1.01 * held
+    assert peaks[0] > 1.05
+    assert peaks[1] < 1.01
+    assert times[1] == pytest.approx(times[0] + 1.0 / slowest)
 
 
 def test_the_planned_move_is_the_fastest_the_part_takes(
@@ -477,3 +519,19 @@ def test_the_planned_move_is_the_fastest_the_part_takes(
     over = _paced(bracket, 18.0, upright, down)[0]
     assert over.duration_s is None
     assert _paced(bracket, held, START, START)[0].duration_s == 0.0
+
+
+def test_a_direct_solution_is_the_plan_the_iterations_come_close_to() -> None:
+    rng = np.random.default_rng(1)
+    root = rng.normal(size=(12, 12))
+    h, g = root @ root.T + 1.0e-3 * np.eye(12), rng.normal(size=12)
+    far, near, start = np.full(12, 1.0e6), np.full(12, 0.02), np.zeros(12)
+    u, _, converged = _solve_box_qp(h, g, -far, far, start, direct=True)
+    assert converged
+    np.testing.assert_allclose(h @ u, -g, atol=1e-9)
+    bound = _solve_box_qp(h, g, -near, near, start, max_iters=5000, direct=True)[0]
+    # At a bound the push points out of the box, elsewhere there is none.
+    push = h @ bound + g
+    free = np.abs(bound) < near
+    np.testing.assert_allclose(push[free], 0.0, atol=1e-4)
+    assert not np.all(free) and np.all(push[~free] * bound[~free] <= 0.0)

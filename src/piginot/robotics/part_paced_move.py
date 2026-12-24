@@ -9,6 +9,11 @@ parameterisation by reachability (Pham and Pham, IEEE Transactions on Robotics 3
 along the way, the largest speed from which the rest can still be done at every place; then
 forwards, as fast as that and the limits allow.
 
+The fastest move changes its push at once, and a part that is pushed at once swings to twice the
+stress that the push adds. So the pace is averaged over one swing of the part, after which it hangs
+as calm as before (input shaping: Singer and Seering, Journal of Dynamic Systems, Measurement, and
+Control 112, 1990). That makes the move longer by the time of one swing.
+
 The move also has to be one that can stop: where the part is over its limit standing still, the
 move ends before.
 """
@@ -34,8 +39,9 @@ class PartPacedMove:
 
     ``held_mpa`` is the stress the filter keeps in the part, ``speed`` and ``accel`` are the joints'
     limits. The plan leaves the share ``spare`` of that stress for a controller that does not follow
-    it exactly, or half of what the weight alone leaves where that is less. :meth:`ahead` follows
-    the plan step by step and waits for a robot that is held back.
+    it exactly, or half of what the weight alone leaves where that is less. ``swing_s`` is how long
+    the part takes for its slowest swing. :meth:`ahead` follows the plan step by step and waits for
+    a robot that is held back.
     """
 
     #: How far the plan may be ahead of the robot, as a share of the way.
@@ -50,12 +56,15 @@ class PartPacedMove:
         part: PartStress,
         held_mpa: float,
         spare: float = 0.05,
+        swing_s: float = 0.0,
     ) -> None:
         self.q0 = np.asarray(q0, dtype=np.float64)
         self.way = np.asarray(q_ref, dtype=np.float64) - self.q0
         far = np.abs(self.way)
         self.still = not bool(np.any(far > 0.0))
         self.at, self.rate = 0.0, 0.0
+        self._swing_s = float(swing_s)
+        self._been: list[tuple[float, float]] = []
         #: Seconds from start to target; None when the part keeps the robot from getting there.
         self.duration_s: float | None = 0.0
         if self.still:
@@ -77,6 +86,8 @@ class PartPacedMove:
         self._swung: FloatArray = part.nodes(part.loads(q, along, none) - rest)
         self._most = self._speeds()
         self.duration_s = self._duration()
+        if self.duration_s is not None:
+            self.duration_s += self._swing_s
 
     def _pushes(self, place: int, square: float) -> tuple[float, float]:
         """The least and most ``s''`` allowed at a place with ``s'^2 = square``; crossed if none."""
@@ -172,12 +183,22 @@ class PartPacedMove:
         along = float((sent - self.q0) @ self.way) / float(self.way @ self.way)
         if self.at - along <= self.AHEAD:
             self.at, self.rate = self._step(self.at, self.rate, dt_s)
+        # The share of each step in an average over the swing, the last one first.
+        span = max(self._swing_s / dt_s, 1.0)
+        shares = np.clip(span - np.arange(math.ceil(span)), 0.0, 1.0) / span
+        before = shares.size - 1
+        plan = [(0.0, 0.0)] * (before - len(self._been)) + self._been
         at, rate = self.at, self.rate
-        out = []
         for _ in range(steps):
-            out.append(np.concatenate([self.q0 + at * self.way, rate * self.way]))
+            plan.append((at, rate))
             at, rate = self._step(at, rate, dt_s)
-        return np.stack(out)
+        self._been = plan[1 : before + 1]
+        mean = np.stack(
+            [np.convolve(column, shares, "valid") for column in np.array(plan).T]
+        )
+        return np.hstack(
+            [self.q0 + mean[0][:, None] * self.way, mean[1][:, None] * self.way]
+        )
 
 
 __all__ = ("PartPacedMove",)

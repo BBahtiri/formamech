@@ -889,6 +889,16 @@ class JointServo:
         self.lightest_kg, self.expected_kg = lightest_kg, expected_kg
         self.sent = np.array(q)
         self.speed = np.zeros_like(self.sent)
+        self.taken_up = np.zeros_like(self.sent)
+
+    def holds(self, q: FloatArray, payload_kg: float) -> None:
+        """The robot has stood still in ``q``, and the servo makes up for the weight it did not know."""
+        qt = torch.as_tensor(q[None, :], dtype=torch.float64)
+        real, known = (
+            self.tree.gravity_torques(qt, payload_kg=kg)[0].numpy()
+            for kg in (payload_kg, self.expected_kg)
+        )
+        self.taken_up = real - known
 
     def torque(self, target: FloatArray, q: FloatArray, qd: FloatArray) -> FloatArray:
         """The torque ``(n,)`` for this tick; ``target`` is where the joints should be after it."""
@@ -907,7 +917,9 @@ class JointServo:
         self.sent, self.speed = np.array(target), speed
         return np.asarray(
             np.clip(
-                bias + damping + known @ wanted + light @ off, -self.limits, self.limits
+                self.taken_up + bias + damping + known @ wanted + light @ off,
+                -self.limits,
+                self.limits,
             ),
             dtype=np.float64,
         )
@@ -1438,6 +1450,8 @@ def track_with_mpc(
             q_weights=q_w,
             r_weights=tuple(1.0e-3 / max(1.0, float(v)) for v in lim),
             max_qp_iters=60,
+            # A plan that spares the part is of no use when the controller strays from it.
+            direct=holds_part,
         ),
         linearize,
     )
@@ -1488,6 +1502,8 @@ def track_with_mpc(
             top_accel,
             PartStress(config, config.part, RobotGeometry(config)),
             config.part.held,
+            swing_s=1.0
+            / min(float(p.basis.load_frequencies_hz.min()) for p in parts.values()),
         )
 
     def servo_is_there(servo: JointServo) -> bool:
@@ -1526,6 +1542,11 @@ def track_with_mpc(
         following = np.zeros(n)
         ctrl.reset()
         x = np.concatenate([q0, np.zeros(n)])
+        if rides is not None and moving_state is not None:
+            # The part hangs still before the robot starts, so the start is a jolt for it too.
+            rides.observe(0.0, moving_state(q0, x[n:]), x[n:])
+            if servo is not None:
+                servo.holds(q0, plant_kg)
         traj_q: list[list[float]] = []
         traj_u: list[list[float]] = []
         traj_un: list[list[float]] = []
@@ -1644,7 +1665,7 @@ def track_with_mpc(
             if rides is not None and moving_state is not None:
                 part_share.append(
                     rides.observe(
-                        k * dt_s,
+                        (k + 1) * dt_s,
                         moving_state(before[:n], before[n:]),
                         (x[n:] - before[n:]) / dt_s,
                     )

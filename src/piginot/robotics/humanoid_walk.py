@@ -914,8 +914,10 @@ def simulate_walk(
             break
         applied = out.tau + kp * (drive[2] - q) - kd * qd + kd * drive_velocity
         if part_gate is not None:
+            if not part_gate.times_s:
+                part_gate.observe(t, before, np.zeros_like(qd))
             # The acceleration over the step, as the plant integrated it (impulses included).
-            part_gate.observe(t, before, (qd - before.qd) / dt_s)
+            part_gate.observe(t_next, before, (qd - before.qd) / dt_s)
         if trace is not None:
             trace.append(
                 (t_next, q.copy(), qd.copy(), applied.copy(), contact.forces_n.copy())

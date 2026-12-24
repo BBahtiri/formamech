@@ -656,7 +656,8 @@ so the stress at every control step is a sum of twelve fields.
 **The part's own vibration is in the stress.** A foot that lands changes the robot's speed at once,
 and the part swings after it. Every load passes one damped oscillator at the frequency that the part
 has in the shape this load gives it, with 2% damping. So a landing loads the part by its change of
-speed, and the result does not depend on the time step of the simulation.
+speed, and the result does not depend on the time step of the simulation. The part hangs still when
+the run begins, so it feels the jolt of the start too.
 
 What keeps the part whole, in this order:
 
@@ -745,7 +746,11 @@ of the faces the brief loads, unless you name another `tool_link`.
   as the motors can.
 - **The controller plans the fastest straight move that the part survives**
   (`piginot.robotics.part_paced_move`: time-optimal along the line in joint space, by reachability).
-  The result says how long it takes, beside the time the joints alone would allow.
+  The result says how long it takes, beside the time the joints alone would allow. The fastest move
+  changes its push at once, and a part that is pushed at once swings to twice the stress that the
+  push adds. So the plan is averaged over one swing of the part, which leaves the part calm and
+  makes the move longer by that one swing (33 ms in the example below). If another controller
+  commands the filter on the robot, smooth its commands in the same way.
 - **The filter leaves 15% of the limit unused** (`filter_margin`), because the robot follows its
   targets with small errors and the part rings a little.
 - **The verdict is that of the walk**, with the run there and back as one cycle of `service_cycles`
@@ -754,9 +759,11 @@ of the faces the brief loads, unless you name another `tool_link`.
 
 On the demo arm with a drive inertia, an 80 x 10 x 6 mm bracket on the tool and 2 kg on the bracket,
 80 random moves were run with a limit of 30 MPa (`scripts/verify_part_limit_filter.py`). Without the
-filter 48 of them took the bracket over its limit, by up to 68%. With it none did, at 2 kg or empty:
-the largest peak was 97% of the limit. Every move got to its target, none swung past it by more than
-0.3 degrees, and the moves took 8% longer in the middle case and 64% in the worst. A filter step took
+filter 57 of them took the bracket over its limit, by up to 80%. With it none did, at 2 kg or empty:
+the largest peak was 99.9% of the limit. For one move the verdict was withheld, because a softer mount
+than the one computed could take the part over. Every move got to its target, none swung past it by
+more than 0.5 degrees, and the moves took 12% longer in the middle case and 70% in the worst. The arm
+holds the weight still before each move starts. A filter step took
 2.2 ms (median; 7.9 ms at worst, in Python on a shared machine). This is a simulation with a
 simulated servo, not a test on a robot.
 

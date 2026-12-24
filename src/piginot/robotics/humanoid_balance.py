@@ -996,8 +996,10 @@ def simulate_stand(
         if joint_trace is not None:
             joint_trace.append((t + dt_s, q[6:].copy(), applied[6:].copy()))
         if part_gate is not None and t >= part_from:
+            if not part_gate.times_s:
+                part_gate.observe(t, state, np.zeros_like(qd))
             # The acceleration over the step, as the plant integrated it.
-            part_gate.observe(t, state, (qd - state.qd) / dt_s)
+            part_gate.observe(t + dt_s, state, (qd - state.qd) / dt_s)
         state = plant.evaluate(q, qd)
         moved = contact.positions_m[:, :2] - start_xy
         slip = math.sqrt(float((moved * moved).sum(axis=1).max()))
