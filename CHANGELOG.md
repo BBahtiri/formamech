@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (the fracture study)
+
+- **Study 4 no longer claims a speed-up that does not hold.** It said that an operator's first guess makes a 3D fracture solve 1.33 times faster with the same end state. With the present solver the guess saves nothing on one mesh and 59 % of the solves on another, and once the crack has run through, the two starts end in different cracks. The page now says so, with new numbers and a new figure ([Study 4](docs/open-source-3d-studies.md#study-4-3d-phase-field-fracture-with-a-predicted-start-carpiuc)).
+- **The study's script runs to the end again.** It allowed fewer passes for each load step than the step in which the crack runs through can need. It also reports up to which step both starts give the same crack.
+
 ### Added (a peak stress that holds)
 
 - **The part check follows the peak stress onto finer meshes until it holds.** `certify.check_part_3d` meshes your CAD file again with smaller elements where the stress is high, and takes the safety factor from the finest mesh ([A peak stress that holds](docs/design-brief-and-part-check.md#a-peak-stress-that-holds)). A plate with a hole settles at 34.1 MPa, where its 5 mm mesh shows 31.3 MPa and the handbook has 34.6 MPa.
@@ -30,6 +35,18 @@ All notable changes to this project are recorded here. The format follows
 ### Fixed (the robot card after a part is mounted)
 
 - **A part you just mounted counts as done.** The robot card and `robotics.robot_status` said "the part was meshed again since" right after mounting, because the mesh was compared with its preview file. The step now goes out of date only when the part is meshed again, and mounting is no longer offered as the next step for a part that is already on the robot.
+
+### Changed (breaking load)
+
+- **The way to the break takes fewer steps.** The first step goes to where a place has begun to take damage, as the part moves as if it were whole until then. A jet engine bracket took 5 steps instead of 9, and the L bracket of the guide 5 instead of 11. Their breaking loads stayed within 1 %.
+- **`intact_within_mm`**, the width that stays whole around `intact_faces`, such as under the head of a bolt, for the breaking load and for load cycles. Without it the width follows the length scale of the crack, so that it changed with the mesh. The result warns where that keeps more than a third of the part whole ([When to look twice](docs/breaking-load.md#when-to-look-twice)).
+- **A part that stays whole nearly everywhere is refused.** On a very coarse mesh the kept faces used to cover all of a bracket, and it "held" 44,821 times its load.
+
+### Added (parts that are only a skin)
+
+- **STL files, and STEP files that hold faces but no solid, open like any other part.** Shapes from topology optimisation, scans and shape databases used to be refused with "requires exactly 1 solid volume, found 0". With `formamech[cad-skin]` they are filled, on the Geometry page, in `cad.import_3d`, over MCP and with `formamech cad import-3d` ([Parts that are only a skin](docs/workflow_3d.md#parts-that-are-only-a-skin)).
+- **Holes, pins and flat faces are found on the skin and named,** with the diameter of the round ones, so that supports and loads can refer to them.
+- A skin that does not close, several parts in one file, and a mesh that would lose more than 3 % of the skin are refused, each with what to do.
 
 ### Added (how many load cycles does your part take?)
 

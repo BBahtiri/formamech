@@ -10,7 +10,7 @@ Open-Source Real Experimental Dataset:
       E = 20.03 +/- 0.005 GPa  |  f_ct,fl = 4.1 +/- 0.4 MPa (uniaxial f_t ~ 2.63 MPa)
       f_c = 79.94 +/- 2.9 MPa  |  G_F = 114.6 +/- 18.8 N/m (0.1146 N/mm)  |  nu = 0.20
 
-Pipeline (zero-approximation solver acceleration + transparent ASME V&V 10 comparison):
+Pipeline (what a predicted start does for the fracture solver + ASME V&V 10 comparison):
   1. Load all 6 real physical CARPIUC notched mortar coupon force-CMOD datasets and record
      SHA-256 checksums, peak loads, clip-gauge stiffnesses K_cmod, and total fracture energies.
   2. Build a 3D Gmsh TET4 mesh of the exact 70 x 70 x 280 mm CARPIUC notched mortar beam
@@ -23,10 +23,10 @@ Pipeline (zero-approximation solver acceleration + transparent ASME V&V 10 compa
      backbone + coupled damage head + exact 3D roller/pin Dirichlet lifting + differentiable
      3D AT2 crack surface energy physics loss).
   5. Benchmark Standard 3D AT2 Phase-Field FEM vs. 3D PI-GINOT Warm-Start + Exact 3D FEM
-     on the STRICTLY UNSEEN mortar fracture toughness G_f0 = 0.0458 N/mm, proving:
-       - Real reduction in nonlinear Miehe Newton solves, staggered iterations, snap-through
-         iteration spike, and total wall-clock time (including neural inference overhead),
-       - Exact mathematical parity (<0.1% force & crack energy diff, strict monotonicity).
+     on the STRICTLY UNSEEN mortar fracture toughness G_f0 = 0.0458 N/mm: the solves that each
+     start takes in each load step, and how far apart the two solutions are. They agree until
+     the crack runs through. In the load step where it does, more than one crack is in balance
+     with the load, and the start decides which of them the solver settles on.
   6. Also run:
        (A) 50-sample real-time 3D Monte Carlo UQ propagating CARPIUC's +/-16.4% G_f scatter
            in <0.5 s via the trained 3D PI-GINOT operator, and
@@ -91,8 +91,11 @@ GF0_BAZANT = (
 LC_MM = 16.0  # AT2 length scale (Irwin l_c = (27/256)*E*G_f0/f_t^2 = 14.0 mm for f_t=2.63 MPa)
 U_END_MM = -0.16  # mm downward top-roller displacement
 LOAD_STEPS = 16
-STAGGERED_CAP = 55
+STAGGERED_CAP = (
+    400  # the step at which the crack runs takes a cold start far more than the others
+)
 SOLVER_TOL = 1.0e-4
+SAME_CRACK = 0.01  # two solutions show the same crack while no damage differs by more
 
 GC_TRAIN_LIST = [
     0.026,
@@ -927,6 +930,15 @@ def main() -> None:
     d_diff_max = float(
         np.max(np.abs(res_warm.final_damage_nodal - res_std.final_damage_nodal))
     )
+    # Largest difference of the damage in each load step, and the steps until it shows.
+    d_diff_steps = [
+        float(np.max(np.abs(a - b)))
+        for a, b in zip(
+            res_warm.damage_snapshots, res_std.damage_snapshots, strict=True
+        )
+    ]
+    apart = [i for i, diff in enumerate(d_diff_steps) if diff > SAME_CRACK]
+    same_steps = apart[0] if apart else len(d_diff_steps)
     ec_diff_rel = abs(
         res_warm.crack_surface_energy_mj[-1] - res_std.crack_surface_energy_mj[-1]
     ) / max(res_std.crack_surface_energy_mj[-1], 1e-12)
@@ -963,10 +975,11 @@ def main() -> None:
     print(
         f"\n      [UNSEEN CARPIUC G_f0={GF0_BAZANT:.4f} N/mm BENCHMARK]\n"
         f"        Standard 3D FEM:   {res_std.total_staggered_iterations:3d} staggered | {res_std.total_newton_iterations:3d} Newton | {res_std.wall_time_s:.2f}s\n"
-        f"        PI-GINOT + 3D FEM: {res_warm.total_staggered_iterations:3d} staggered (-{stagg_red_pct:.1f}%) | "
-        f"{res_warm.total_newton_iterations:3d} Newton (-{newton_red_pct:.1f}%) | {total_warm_s:.2f}s ({wall_speedup:.2f}x faster, infer={sum(infer_ms_list) + encode_ms:.0f} ms)\n"
-        f"        Snap-through Step {snap_idx + 1}: {res_std.per_step_newton_iterations[snap_idx]} -> {res_warm.per_step_newton_iterations[snap_idx]} Newton (-{snap_newton_red_pct:.1f}%)\n"
-        f"        Exact FEM Parity:  u_diff={u_diff_rel:.2e} | d_L2_diff={d_diff_l2:.2e} | E_crack_diff={ec_diff_rel:.2e} | F_diff={f_diff_rel:.2e} | mono={res_warm.monotone_irreversible}\n"
+        f"        PI-GINOT + 3D FEM: {res_warm.total_staggered_iterations:3d} staggered ({-stagg_red_pct:+.1f}%) | "
+        f"{res_warm.total_newton_iterations:3d} Newton ({-newton_red_pct:+.1f}%) | {total_warm_s:.2f}s ({wall_speedup:.2f}x, infer={sum(infer_ms_list) + encode_ms:.0f} ms)\n"
+        f"        Snap-through Step {snap_idx + 1}: {res_std.per_step_newton_iterations[snap_idx]} -> {res_warm.per_step_newton_iterations[snap_idx]} Newton ({-snap_newton_red_pct:+.1f}%)\n"
+        f"        Same crack up to step {same_steps} of {LOAD_STEPS} (damage within {max(d_diff_steps[:same_steps]):.1e})\n"
+        f"        At the end:        u_diff={u_diff_rel:.2e} | d_L2_diff={d_diff_l2:.2e} | E_crack_diff={ec_diff_rel:.2e} | F_diff={f_diff_rel:.2e} | mono={res_warm.monotone_irreversible}\n"
         f"        Elastic K_cmod:    3D FEM = {fem_k_cmod / 1e3:.1f} kN/mm vs Real CARPIUC 6-coupon = {np.mean(exp_kcmod) / 1e3:.1f} +/- {np.std(exp_kcmod) / 1e3:.1f} kN/mm\n"
         f"        Per-step Newton (Std):  {list(res_std.per_step_newton_iterations)}\n"
         f"        Per-step Newton (Warm): {list(res_warm.per_step_newton_iterations)}",
@@ -1034,7 +1047,7 @@ def main() -> None:
         fracture_toughness_gc_n_per_mm=GF_TOTAL_RILEM,
         length_scale_lc_mm=LC_MM,
         load_steps=12,
-        staggered_iters=45,
+        staggered_iters=STAGGERED_CAP,
         tolerance=SOLVER_TOL,
     )
     bcs_rilem = (
@@ -1134,8 +1147,9 @@ def main() -> None:
         },
         "epistemic_governance": {
             "asme_vv10_note": (
-                "PI-GINOT Warm-Start + Exact 3D AT2 FEM achieves zero-approximation mathematical parity "
-                "with converged 3D Miehe spectral phase-field FEM (SINGLE_POINT_VERIFIED on unseen G_f0). "
+                "Both solves are converged 3D AT2 phase-field FEM with the Miehe spectral split. They agree "
+                "until the crack runs through; from that load step on, the start decides which of several "
+                "balanced cracks the solver settles on, so solves and times are not a like-for-like gain. "
                 "Physical comparison against the 6 CARPIUC mortar coupons confirms elastic clip-gauge stiffness "
                 "(K_cmod within ~4%) while transparently highlighting the classic quasi-brittle mortar gap "
                 "between total RILEM cohesive work-of-fracture G_F = 114.6 N/m and initial brittle AT2 "
@@ -1190,7 +1204,9 @@ def main() -> None:
             "fem_peak_force_n": float(f_std.max()),
             "fem_cmod_at_peak_mm": float(cmod_std[int(np.argmax(f_std))]),
             "rilem_uncalibrated_peak_force_n": float(f_rilem.max()),
-            "exact_fem_parity": {
+            "steps_with_the_same_crack": same_steps,
+            "largest_damage_difference_per_step": d_diff_steps,
+            "difference_at_the_end": {
                 "final_u_rel_l2_diff": u_diff_rel,
                 "final_d_l2_diff": d_diff_l2,
                 "final_d_max_diff": d_diff_max,

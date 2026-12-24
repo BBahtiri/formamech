@@ -175,3 +175,58 @@ def test_what_is_missing_is_named() -> None:
     outside = FlatCrack((90.0, 0.0, 0.0), (1.0, 0.0, 0.0), 2.0)
     with pytest.raises(ValueError, match="does not cut the part"):
         _break(crack=outside)
+
+
+def test_the_width_that_stays_intact_does_not_change_with_the_mesh() -> None:
+    now = CrackGrowthConfig(max_steps=2)
+    for max_nodes in (2_000, 4_000):
+        kept = _break(
+            intact_faces=["x_min"],
+            intact_within_mm=7.0,
+            max_nodes=max_nodes,
+            config=now,
+        )
+        assert kept.findings["intact_within_mm"] == 7.0
+        damage = kept.states[-1].fields.extra[DAMAGE_FIELD]
+        x = np.asarray(kept.mesh.nodes)[:, 0]
+        assert np.max(damage[x < 6.0]) < 1.0e-6 < np.max(damage[x > 7.0])
+    assert not any("stay intact" in w for w in kept.warnings)
+
+
+def test_a_part_that_stays_intact_nearly_everywhere_can_not_break() -> None:
+    now = CrackGrowthConfig(max_steps=1)
+    much = _break(intact_faces=["x_min"], intact_within_mm=30.0, config=now)
+    said = [w for w in much.warnings if "stay intact" in w]
+    assert len(said) == 1 and "too high" in said[0] and "smaller" in said[0]
+    with pytest.raises(ValueError, match="Too little is left that could break"):
+        _break(intact_faces=["x_min"], intact_within_mm=55.0)
+    # Without a width it is the length of a crack, which is long on a coarse mesh.
+    with pytest.raises(ValueError, match="intact_within_mm, such as"):
+        _break(
+            intact_faces=["y_min"],
+            length_scale_mm=9.0,
+            material=replace(BRITTLE, tensile_strength_mpa=2.0),
+        )
+
+
+def test_the_first_step_is_long_only_where_it_keeps_the_highest_load(
+    broken: PartHistory,
+) -> None:
+    # In bending the part moves as if it were whole until a place has taken damage.
+    first = broken.result.points[1]
+    assert 0.02 < first.peak_state["damage"] < 0.3
+    assert first.load_factor < broken.findings["highest_load_factor"]
+    # Pulled evenly it breaks as soon as the damage sets off, at its strength.
+    pulled = break_part(
+        make_brick_tet4_mesh(20.0, 2.0, 2.0, 40, 2, 2),
+        BrittleMaterial(30_000.0, 0.0, 0.12, 3.0),
+        dirichlet_bcs=[
+            DirichletBC3D(f, (f,), (f[0],), (0.0,)) for f in ("x_min", "y_min", "z_min")
+        ],
+        traction_bcs=[TractionBC3D("pull", ("x_max",), (1.0, 0.0, 0.0))],
+        intact_faces=["x_min", "x_max"],
+        intact_within_mm=4.0,
+        length_scale_mm=4.0,
+        config=CrackGrowthConfig(follow_until=0.95),
+    )
+    assert pulled.findings["highest_load_n"] == pytest.approx(12.0, rel=0.005)

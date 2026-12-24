@@ -39,7 +39,7 @@ export function MeshPanel({ project, withResults = false }: { project: Project; 
     return (
       <EmptyState
         title="No 3D geometry yet"
-        detail="Generate a sample part or import a STEP file to see it here."
+        detail="Generate a sample part or import a STEP or STL file to see it here."
       />
     );
   }

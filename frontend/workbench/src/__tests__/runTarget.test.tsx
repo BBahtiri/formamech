@@ -201,6 +201,7 @@ describe("Geometry page", () => {
       vi.fn(async (url: string) => {
         if (url.endsWith("/api/v1/project")) return json(listed);
         if (url.includes("/jobs")) return json(url.endsWith("/jobs") ? [] : { id: "j1" });
+        if (url.includes("/upload")) return json({ path: "uploads/part" });
         return new Response("{}", { status: 404 });
       }),
     );
@@ -233,5 +234,24 @@ describe("Geometry page", () => {
     expect(place).toHaveValue("study_3d");
     await userEvent.selectOptions(place, "Beside it, as a part of its own");
     expect(await started()).toMatchObject({ template: "box", workspace_dir: "box" });
+  });
+
+  it("says the unit of an STL file, which the file does not, and of no other", async () => {
+    open(project());
+    await screen.findAllByRole("button", { name: "Generate" });
+    const imported = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).endsWith("/jobs"))
+        .flatMap(([, init]) => (init?.method === "POST" ? [JSON.parse(String(init.body)) as { arguments: Record<string, unknown> }] : []))
+        .map((sent) => sent.arguments);
+    await userEvent.selectOptions(screen.getByLabelText("Unit of an STL file"), "cm");
+    await userEvent.upload(screen.getByLabelText("CAD file"), new File(["solid"], "bracket.STL"));
+    await waitFor(() => expect(imported()).toHaveLength(1));
+    expect(imported()[0]).toMatchObject({ step_path: "uploads/part", stl_unit: "cm" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Choose file" })).toBeEnabled());
+    await userEvent.upload(screen.getByLabelText("CAD file"), new File(["ISO-10303-21;"], "bracket.step"));
+    await waitFor(() => expect(imported()).toHaveLength(2));
+    expect(imported()[1]).not.toHaveProperty("stl_unit");
   });
 });
