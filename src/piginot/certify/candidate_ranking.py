@@ -10,9 +10,13 @@ not solved: a face is never guessed.
 Every matched candidate then goes through :func:`piginot.certify.part_check.run_part_check`
 with the material, allowable stress and safety-factor target of the brief, so a row in the
 ranking is the same certified check a person gets for a single part, with its own receipt.
-The ranking adds the comparison: verdict first (PASS, then NEAR_MISS, then FAIL), then the
-chosen criterion, and the yield of the run (certified parts per exact solve), which is the
-number a cheaper screening step has to beat.
+The ranking adds the comparison: verdict first (PASS, then NEAR_MISS, UNPROVEN and FAIL),
+then the chosen criterion, and the yield of the run (certified parts per exact solve), which
+is the number a cheaper screening step has to beat.
+
+All candidates are first compared on the mesh they came with. The peak stress of the one that
+leads is then followed onto finer meshes, and when that costs it the lead, so is that of the
+next one. The part that comes out on top has a safety factor that holds.
 
 Everything here is numerical agreement with the discrete FEM model of each part. The
 ranking orders candidates by those numbers; it does not say that the best one will behave
@@ -28,13 +32,15 @@ import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
 from numpy.typing import NDArray
 
 from piginot.certify.part_check import (
+    PartCheckReport,
     PartRequirement,
+    PeakCheckMode,
     StressBasis,
     face_areas_mm2,
     face_outward_normals,
@@ -49,6 +55,9 @@ from piginot.fem.backend_3d import (
 )
 from piginot.geometry.mesh3d import CanonicalMesh3D
 
+if TYPE_CHECKING:
+    from piginot.certify.peak_stress_3d import FinerMesh
+
 FloatArray = NDArray[np.float64]
 
 CANDIDATE_RANKING_SCHEMA: Final = "formamech.candidate-ranking-3d-v1"
@@ -58,18 +67,23 @@ SIDES: Final[tuple[str, ...]] = ("x_min", "x_max", "y_min", "y_max", "z_min", "z
 # tori, spheres, ...) is freeform or needs a different tool to dimension.
 ANALYTIC_KINDS: Final[frozenset[str]] = frozenset({"planar", "cylindrical", "conical"})
 
-Verdict = Literal["PASS", "NEAR_MISS", "FAIL", "REFUSED", "UNMATCHED", "SKIPPED"]
+Verdict = Literal[
+    "PASS", "NEAR_MISS", "UNPROVEN", "FAIL", "REFUSED", "UNMATCHED", "SKIPPED"
+]
 RankBy = Literal["lightest", "safety_factor", "sf_per_volume"]
 
 _VERDICT_ORDER: Final[dict[str, int]] = {
     "PASS": 0,
     "NEAR_MISS": 1,
-    "FAIL": 2,
-    "REFUSED": 3,
-    "UNMATCHED": 4,
-    "SKIPPED": 5,
+    "UNPROVEN": 2,
+    "FAIL": 3,
+    "REFUSED": 4,
+    "UNMATCHED": 5,
+    "SKIPPED": 6,
 }
-_RANKED: Final[frozenset[str]] = frozenset({"PASS", "NEAR_MISS", "FAIL"})
+_RANKED: Final[frozenset[str]] = frozenset({"PASS", "NEAR_MISS", "UNPROVEN", "FAIL"})
+#: Leading candidates whose peak stress is followed onto finer meshes, at most.
+MOST_LEADERS_FOLLOWED: Final = 3
 
 # Run-to-run noise that must stay out of the receipt: nothing in a ranking document is a
 # wall time, so only the receipt itself and the paths written after it are excluded.
@@ -88,6 +102,14 @@ class SelectorError(ValueError):
 
 class CandidateMismatch(ValueError):
     """A candidate has no face where the brief needs one, or needs one in two roles."""
+
+
+class _NoSolvesLeft(ValueError):
+    """The solve budget refused a solve of a check."""
+
+    def __init__(self, reason: ValueError) -> None:
+        super().__init__(str(reason))
+        self.reason = reason
 
 
 def _sha256_doc(doc: object) -> str:
@@ -415,6 +437,8 @@ class CandidateInput:
     parameters: Mapping[str, float] = field(default_factory=dict)
     step_file: str | None = None
     setup: CandidateSetup | None = None
+    #: Gives what meshes the part again with smaller elements. Called for a leader only.
+    finer: Callable[[], FinerMesh | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,6 +470,8 @@ class CandidateResult:
     receipt_sha256: str | None = None
     fem_solves: int = 0
     warnings: tuple[str, ...] = ()
+    #: Whether the peak stress holds on finer meshes, as in the part check.
+    peak_status: str = "NOT_CHECKED"
     rank: int | None = None
 
     @property
@@ -476,6 +502,7 @@ class CandidateResult:
             "safety_factor": _finite(self.safety_factor),
             "held_out_min_sf": _finite(self.held_out_min_sf),
             "peak_von_mises_mpa": _finite(self.peak_von_mises_mpa),
+            "peak_status": self.peak_status,
             "sf_per_cm3": _finite(self.sf_per_cm3),
             "hotspot_face": self.hotspot_face,
             "hotspot_on_support": self.hotspot_on_support,
@@ -557,11 +584,11 @@ def _sort_key(res: CandidateResult, rank_by: RankBy) -> tuple[int, float, float,
         if rank_by == "safety_factor":
             return (order, -sf, mass, res.index)
         return (order, -(res.sf_per_cm3 or 0.0), mass, res.index)
-    if res.verdict in ("NEAR_MISS", "FAIL"):
+    if res.verdict in _RANKED:
         held = res.held_out_min_sf if res.held_out_min_sf is not None else sf
         return (
             order,
-            -min(sf, held) if res.verdict == "NEAR_MISS" else -sf,
+            -sf if res.verdict == "FAIL" else -min(sf, held),
             0.0,
             res.index,
         )
@@ -577,6 +604,7 @@ CSV_COLUMNS: Final[tuple[str, ...]] = (
     "safety_factor",
     "held_out_min_sf",
     "peak_von_mises_mpa",
+    "peak_status",
     "volume_mm3",
     "mass_g",
     "sf_per_cm3",
@@ -633,6 +661,8 @@ def rank_candidates(
     provenance: Mapping[str, str] | None = None,
     material_name: str = "part",
     extra_document: Mapping[str, Any] | None = None,
+    peak_check: PeakCheckMode = "auto",
+    max_nodes: int = 50_000,
 ) -> RankingReport:
     """Check every candidate against the brief and rank them.
 
@@ -641,6 +671,9 @@ def rank_candidates(
     and every one after it are reported ``SKIPPED`` and the run ends with what it has.
     ``deadline`` is a time on ``clock``; a candidate is not started when the longest one
     so far would not finish before it.
+
+    With ``peak_check="auto"`` the leader is checked again with its peak stress followed onto
+    finer meshes, until one keeps the lead or :data:`MOST_LEADERS_FOLLOWED` were checked.
     """
     if not candidates:
         raise ValueError("no candidates to rank")
@@ -653,6 +686,44 @@ def rank_candidates(
     stop_reason: str | None = None
     time_limited = False
     longest = 0.0
+    setups: dict[int, CandidateSetup] = {}
+
+    def spend(n: int) -> None:
+        if charge is not None:
+            try:
+                charge(n)
+            except ValueError as exc:
+                raise _NoSolvesLeft(exc) from exc
+
+    def check(
+        cand: CandidateInput, setup: CandidateSetup, peak: PeakCheckMode
+    ) -> PartCheckReport:
+        return run_part_check(
+            cand.mesh,
+            dirichlet_bcs=setup.dirichlet_bcs,
+            traction_bcs=setup.traction_bcs,
+            youngs_modulus_mpa=youngs_modulus_mpa,
+            poisson_ratio=poisson_ratio,
+            requirement=requirement,
+            density_g_per_cm3=density_g_per_cm3,
+            held_out=held_out,
+            sensitivities="never",
+            load_steps=load_steps,
+            stress_basis=stress_basis,
+            artifact_name=material_name,
+            provenance={
+                **{str(k): str(v) for k, v in (provenance or {}).items()},
+                "candidate_id": cand.candidate_id,
+                "mesh_id": cand.mesh.mesh_id,
+            },
+            charge=spend,
+            backend=be,
+            peak_check=peak,
+            finer=cand.finer() if peak == "auto" and cand.finer is not None else None,
+            max_nodes=max_nodes,
+            deadline=deadline,
+            clock=clock,
+        )
 
     for index, cand in enumerate(candidates):
         if stop_reason is not None:
@@ -686,46 +757,16 @@ def rank_candidates(
                 continue
 
         # ---- the certified check -------------------------------------------
-        budget_refusal: list[ValueError] = []
-
-        def _charge(n: int, _log: list[ValueError] = budget_refusal) -> None:
-            if charge is None:
-                return
-            try:
-                charge(n)
-            except ValueError as exc:
-                _log.append(exc)
-                raise
-
+        setups[index] = setup
         try:
-            report = run_part_check(
-                cand.mesh,
-                dirichlet_bcs=setup.dirichlet_bcs,
-                traction_bcs=setup.traction_bcs,
-                youngs_modulus_mpa=youngs_modulus_mpa,
-                poisson_ratio=poisson_ratio,
-                requirement=requirement,
-                density_g_per_cm3=density_g_per_cm3,
-                held_out=held_out,
-                sensitivities="never",
-                load_steps=load_steps,
-                stress_basis=stress_basis,
-                artifact_name=material_name,
-                provenance={
-                    **{str(k): str(v) for k, v in (provenance or {}).items()},
-                    "candidate_id": cand.candidate_id,
-                    "mesh_id": cand.mesh.mesh_id,
-                },
-                charge=_charge,
-                backend=be,
-            )
+            report = check(cand, setup, "never")
+        except _NoSolvesLeft as exc:
+            if index == 0:
+                raise exc.reason from None
+            stop_reason = f"not run: {exc.reason}"
+            results.append(_unsolved(index, cand, "SKIPPED", (stop_reason,), setup))
+            continue
         except ValueError as exc:
-            if budget_refusal:
-                if index == 0:
-                    raise
-                stop_reason = f"not run: {exc}"
-                results.append(_unsolved(index, cand, "SKIPPED", (stop_reason,), setup))
-                continue
             results.append(
                 _unsolved(index, cand, "REFUSED", (f"the check refused: {exc}",), setup)
             )
@@ -734,6 +775,35 @@ def rank_candidates(
         solves_total += report.fem_solves_executed
         results.append(
             _evaluated(index, cand, setup, report.document, report.fem_solves_executed)
+        )
+
+    # ---- the leader on finer meshes ----------------------------------------
+    not_followed: str | None = "it was not asked for" if peak_check == "never" else None
+    followed: set[int] = set()
+    while not_followed is None:
+        lead = min(results, key=lambda r: _sort_key(r, rank_by))
+        if lead.verdict != "PASS" or lead.index in followed:
+            break
+        if len(followed) == MOST_LEADERS_FOLLOWED:
+            not_followed = f"{MOST_LEADERS_FOLLOWED} others were followed before it"
+            break
+        if deadline is not None and clock() + 2.0 * longest > deadline:
+            not_followed = "the per-call time limit would be reached"
+            break
+        cand, setup = candidates[lead.index], setups[lead.index]
+        try:
+            report = check(cand, setup, "auto")
+        except ValueError as exc:
+            not_followed = str(exc)
+            break
+        followed.add(lead.index)
+        solves_total += report.fem_solves_executed
+        results[lead.index] = _evaluated(
+            lead.index,
+            cand,
+            setup,
+            report.document,
+            lead.fem_solves + report.fem_solves_executed,
         )
 
     ordered = sorted(results, key=lambda r: _sort_key(r, rank_by))
@@ -747,7 +817,7 @@ def rank_candidates(
             ranked.append(res)
 
     summary = _summary(ranked, solves_total, held_out, time_limited)
-    warnings = _warnings(ranked, held_out, time_limited)
+    warnings = _warnings(ranked, held_out, time_limited, not_followed)
     document: dict[str, Any] = {
         "schema": CANDIDATE_RANKING_SCHEMA,
         "rank_by": rank_by,
@@ -835,6 +905,7 @@ def _evaluated(
         receipt_sha256=str(doc.get("receipt_sha256", "")) or None,
         fem_solves=solves,
         warnings=tuple(str(w) for w in doc.get("warnings") or ()),
+        peak_status=str((doc.get("peak_stress") or {}).get("status", "NOT_CHECKED")),
     )
 
 
@@ -859,13 +930,18 @@ def _summary(
         "certified_parts_per_solve": None if solves == 0 else passes / solves,
         "solves_per_certified_part": None if passes == 0 else solves / passes,
         "best_candidate_id": None if best is None else best.candidate_id,
+        "best_peak_status": None if best is None else best.peak_status,
+        "peaks_followed": sum(1 for r in ranked if r.peak_status != "NOT_CHECKED"),
         "held_out_run": bool(held_out),
         "time_limited": bool(time_limited),
     }
 
 
 def _warnings(
-    ranked: Sequence[CandidateResult], held_out: bool, time_limited: bool
+    ranked: Sequence[CandidateResult],
+    held_out: bool,
+    time_limited: bool,
+    not_followed: str | None,
 ) -> list[str]:
     out: list[str] = []
     if not held_out:
@@ -873,15 +949,28 @@ def _warnings(
             "The held-out loads were not run, so a PASS here only means the nominal load "
             "is carried with the margin; the margin to a larger or turned load is unchecked."
         )
-    on_support = [r.candidate_id for r in ranked if r.hotspot_on_support]
+    unproven = [r.candidate_id for r in ranked if r.verdict == "UNPROVEN"]
+    if unproven:
+        out.append(
+            f"The model cannot tell whether {_named(unproven)} carries the load. The "
+            "reasons say why, and which radius a sharp inner corner needs."
+        )
+    best = next((r for r in ranked if r.verdict == "PASS"), None)
+    if best is not None and best.peak_status == "NOT_CHECKED":
+        out.append(
+            f"The peak stress of {best.candidate_id} was not followed onto finer meshes "
+            f"({not_followed}), so its safety factor holds for its own mesh only."
+        )
+    on_support = [
+        r.candidate_id
+        for r in ranked
+        if r.hotspot_on_support and r.peak_status == "NOT_CHECKED"
+    ]
     if on_support:
         out.append(
-            "The peak stress of "
-            + ", ".join(on_support[:6])
-            + (" and others" if len(on_support) > 6 else "")
-            + " sits on a clamped or loaded face. Stress at a clamp or load edge grows "
-            "as the mesh is refined, so those safety factors are upper estimates and "
-            "orderings between them are soft."
+            f"The peak stress of {_named(on_support)} sits on a clamped or loaded face. "
+            "Stress at a clamp or load edge grows as the mesh is refined, so those safety "
+            "factors are upper estimates and orderings between them are soft."
         )
     if time_limited:
         out.append(
@@ -889,11 +978,15 @@ def _warnings(
             "were not checked."
         )
     out.append(
-        "Candidates are compared at the mesh size they were made with. A safety factor "
-        "from a coarse mesh and one from a fine mesh are not comparable; compare like "
-        "with like."
+        "Candidates are compared at the mesh size they were made with, except the leaders "
+        "whose peak stress was followed onto finer meshes. A safety factor from a coarse "
+        "mesh and one from a fine mesh are not comparable; compare like with like."
     )
     return out
+
+
+def _named(ids: Sequence[str]) -> str:
+    return ", ".join(ids[:6]) + (" and others" if len(ids) > 6 else "")
 
 
 __all__ = (
@@ -906,6 +999,7 @@ __all__ = (
     "CandidateSetup",
     "FaceSelectors",
     "LoadSelector",
+    "MOST_LEADERS_FOLLOWED",
     "RankBy",
     "RankingReport",
     "SIDES",

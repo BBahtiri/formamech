@@ -160,6 +160,7 @@ function signoffItem(signoffs: Signoffs): ReadinessItem {
 
 const VERDICT_DETAIL: Record<Exclude<PartVerdict, "PASS">, string> = {
   NEAR_MISS: "is a near miss",
+  UNPROVEN: "could not tell whether it holds",
   FAIL: "fails",
   REFUSED: "was refused",
 };

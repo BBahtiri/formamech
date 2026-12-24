@@ -101,8 +101,9 @@ export function PartCheckSection() {
           <div className="stack">
             <h3 style={{ margin: 0 }}>Does the part meet its brief?</h3>
             <p className="muted">
-              Solves your part under the loads you stated, runs the Tier 0 and Tier 1.25 checks, then solves again with
-              the load turned up and its direction turned. If the part does not pass, it ranks the faces to change first.
+              Solves your part under the loads you stated and runs the Tier 0 and Tier 1.25 checks. Then it follows the
+              peak stress onto finer meshes until it holds, and solves again with the load turned up and its direction
+              turned. If the part does not pass, it ranks the faces to change first.
               Brief: {chosen.face_count} faces set, {chosen.material ?? "material"}, safety factor{" "}
               {chosen.safety_factor_target ?? "target"}. <Link to="/p/geometry">Change the brief</Link>
             </p>
@@ -118,7 +119,7 @@ export function PartCheckSection() {
               ) : null}
               <label className="row muted" style={{ gap: 6 }}>
                 <input type="checkbox" checked={heldOut} onChange={(e) => setHeldOut(e.target.checked)} />
-                Also try the load turned up and turned (3 solves instead of 1)
+                Also try the load turned up and turned (2 more solves)
               </label>
               <Button variant="primary" disabled={busy} onClick={() => void run()}>
                 Check the part
@@ -136,7 +137,7 @@ export function PartCheckSection() {
             ) : null}
             <details>
               <summary className="muted" style={{ cursor: "pointer" }}>
-                More options: load factor, direction shift, safety factor, sensitivities, dry run
+                More options: corner radius, load factor, direction shift, safety factor, sensitivities, dry run
               </summary>
               <CapabilityTool
                 capability="certify.check_part_3d"
