@@ -45,6 +45,7 @@ _UPLOAD_SUFFIXES = frozenset(
     {
         ".step",
         ".stp",
+        ".stl",
         ".dxf",
         ".brep",
         ".json",

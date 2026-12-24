@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from typing import Final
 
 import numpy as np
 import torch
@@ -55,6 +56,11 @@ from piginot.stateful.crack_path_3d import (
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
+
+#: Damage up to which a part moves nearly as if it were whole.
+_NEARLY_WHOLE: Final = 0.1
+#: How often the load is raised at most to find a place with that much.
+_LOOKS_AHEAD: Final = 12
 
 
 class CrackingBody3D(DamagedMesh3D):
@@ -230,12 +236,30 @@ class CrackPath3D(EnergyPath3D[CrackingBody3D]):
         config: CrackGrowthConfig | None = None,
         *,
         cracked: FloatArray | None = None,
+        long_first_step: bool = False,
     ) -> None:
-        """``cracked``: damage of the part at the start, 1 where it is cracked already."""
+        """``cracked``: damage of the part at the start, 1 where it is cracked already.
+        ``long_first_step``: the first step goes on until a place has taken some damage,
+        and does not end as soon as the damage sets off. See :attr:`began_past_peak`.
+        """
         super().__init__(body, config, cracked=cracked)
+        self._long_first_step = long_first_step
         self.displacement: FloatArray = body.moved.copy()  # at f = 1
         #: Square of the load factor.
         self._drive = 0.0
+
+    @property
+    def began_past_peak(self) -> bool:
+        """The highest load so far is that of a long first step, so it may be higher.
+
+        Where the stress is even, a part breaks as soon as its damage sets off. The highest
+        load is on the way of a long first step then, and takes short ones to be found.
+        """
+        return (
+            self._long_first_step
+            and len(self.points) > 1
+            and self.peak is self.points[0]
+        )
 
     def state(self, load_factor: float | None = None) -> BodyState:
         factor = self.points[-1].load_factor if load_factor is None else load_factor
@@ -310,10 +334,15 @@ class CrackPath3D(EnergyPath3D[CrackingBody3D]):
             self._trace.start(0.0)
             self._stop(StopCause.REFUSED, "no load on this part opens a crack")
             return False
-        first = body.damage_for(
-            opening, self.damage, self.damage, drive=1.3 * self._drive
-        )
-        self._step = body.crack_size(first.damage) - self._energy
+        damage, drive = self.damage, self._drive
+        for _ in range(_LOOKS_AHEAD if self._long_first_step else 1):
+            drive *= 1.3
+            ahead = body.damage_for(opening, damage, self.damage, drive=drive)
+            taken = float(np.max(ahead.damage - self.damage))
+            if self._step and (taken > _NEARLY_WHOLE or not ahead.converged):
+                break
+            damage = ahead.damage
+            self._step = body.crack_size(damage) - self._energy
         return True
 
     def _damage_for(

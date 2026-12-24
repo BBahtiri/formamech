@@ -2395,10 +2395,15 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
 
     cad_imp3d = cad_commands.add_parser(
         "import-3d",
-        help="import a single-solid 3D STEP file into a TET10/TET4 CanonicalMesh3D project (M5)",
+        help="import a 3D part from a STEP or STL file into a TET10/TET4 CanonicalMesh3D project (M5)",
     )
     cad_imp3d.add_argument("source", type=Path)
-    cad_imp3d.add_argument("--unit", choices=("mm", "cm", "m"), default="mm")
+    cad_imp3d.add_argument(
+        "--unit",
+        choices=("mm", "cm", "m"),
+        default="mm",
+        help="unit of an STL file, which does not say it",
+    )
     cad_imp3d.add_argument("--mesh-size-mm", type=float, default=3.0)
     cad_imp3d.add_argument("--element", choices=("tet10", "tet4"), default="tet10")
     cad_imp3d.add_argument("--poisson-ratio", type=float, default=None)

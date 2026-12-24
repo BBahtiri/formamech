@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Final, Generic
 
 import numpy as np
@@ -408,6 +408,10 @@ class MeshSetup(ABC, Generic[BodyT]):
     #: No crack comes near these.
     intact_faces: Sequence[str]
     max_nodes: int
+    #: How near. Default: the length over which a crack is smeared.
+    intact_within_mm: float | None = field(default=None, kw_only=True)
+    #: The model has no true stress at the edges of these, so they do not count either.
+    untrue_edges: Sequence[str] = field(default=(), kw_only=True)
 
     @property
     def elements_to_length(self) -> float:
@@ -429,13 +433,25 @@ class MeshSetup(ABC, Generic[BodyT]):
         """The state of the part can be brought to a finer mesh while the crack grows."""
         return True
 
+    @property
+    def kept_within_mm(self) -> float:
+        """How near to the intact faces no crack comes."""
+        if self.intact_within_mm is None:
+            return self.law.length_scale_mm
+        return self.intact_within_mm
+
     def intact_nodes(self, mesh: CanonicalMesh3D) -> NDArray[np.bool_] | None:
         """The nodes at which no crack can be."""
-        if not self.intact_faces:
-            return None
         nodes = np.asarray(mesh.nodes, dtype=np.float64)
-        faces = nodes[list(face_node_indices_3d(mesh, self.intact_faces))]
-        return np.asarray(cKDTree(faces).query(nodes)[0] <= self.law.length_scale_mm)
+        intact = np.zeros(len(nodes), dtype=bool)
+        for faces, within in (
+            (self.intact_faces, self.kept_within_mm),
+            (self.untrue_edges, self.law.length_scale_mm),
+        ):
+            if faces:
+                on = nodes[list(face_node_indices_3d(mesh, faces))]
+                intact |= cKDTree(on).query(nodes)[0] <= within
+        return intact if np.any(intact) else None
 
     @abstractmethod
     def body(self, mesh: CanonicalMesh3D) -> BodyT:
