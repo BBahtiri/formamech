@@ -19,6 +19,7 @@ import {
 } from "../lib/motorHeat";
 import { formatNumber } from "../lib/run";
 import { MultiLineChart } from "./MultiLineChart";
+import { Notes } from "./Notes";
 
 const UNIT: Record<string, string> = {
   winding_j_per_k: "J/K",
@@ -35,17 +36,6 @@ function Download({ path, label }: { path: string; label: string }) {
     <Button variant="tertiary" onClick={() => void api.downloadArtifact(path)}>
       {label}
     </Button>
-  );
-}
-
-function Notes({ items, label }: { items: string[]; label: string }) {
-  if (!items.length) return null;
-  return (
-    <ul className="muted stack" style={{ margin: 0, paddingLeft: 18, gap: 4 }} aria-label={label}>
-      {items.map((w) => (
-        <li key={w}>{w}</li>
-      ))}
-    </ul>
   );
 }
 

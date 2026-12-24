@@ -979,6 +979,15 @@ ROBOT_ARTIFACT_IO: Final[
         needs(_ROBOT, ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles"))),
         produces(K.ROBOT_RUN, K.HUMANOID_CONTROLLER),
     ),
+    "robotics.part_life": (
+        needs(
+            _ROBOT,
+            ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles")),
+            ArtifactNeed(K.PART_MESH, find=_mounted_part(K.PART_MESH)),
+            ArtifactNeed(K.DESIGN_BRIEF, find=_mounted_part(K.DESIGN_BRIEF)),
+        ),
+        produces(),
+    ),
     "control.humanoid_walk": (
         needs(
             _ROBOT,

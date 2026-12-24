@@ -6,6 +6,16 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (how long a part on a walking robot lasts)
+
+- **Many different walks instead of one repeated.** `robotics.part_life` walks your humanoid 24 times or more, each time with its own payload, steps, pace and push, and adds up what they do to the part on it. You get the steps until a crack starts with a likely range, what wears the part most, and the hardest walk to look at ([Many walks instead of one](docs/bring-your-own-robot.md#many-walks-instead-of-one)). In the example of the guide two walks with a push do 95% of the damage, which one walk repeated does not show.
+- **A walk can be pushed.** `control.humanoid_walk` takes a `push` like the stand does, also on MuJoCo's floor and in the check of the exported controller.
+- **Workbench.** *Walk many times, never twice the same* on Robotics, a link to it from the part check of a walk, and the life of the part on the robot card.
+
+### Fixed (labels of the Robotics page)
+
+- **A label belongs to its own field.** The forms on one page used the same field names, so a click on a label, or a screen reader, went to the first form of the page.
+
 ### Added (load cycles as a requirement)
 
 - **"It has to take 1 million load cycles" is part of the design brief.** The part check then compares the peak stress with what the S-N curve of the material gives for that many cycles, and says after how many a crack starts ([A load that comes again and again](docs/design-brief-and-part-check.md#a-load-that-comes-again-and-again)). For steel S355 and two million cycles that is 268 MPa instead of 355 MPa. The ranking of candidates, *Lighten a part*, *Reshape a part* and the radius of a sharp corner go by the same limit. A brief that does not say it is checked as before.
