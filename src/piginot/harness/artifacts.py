@@ -804,6 +804,7 @@ _SAVED_ROBOT = ArtifactOutput(K.ROBOT, path_arg="robot")
 _LOADS = ArtifactNeed(K.LOADS_AND_SUPPORTS, side_input=True)
 _ANY_BRIEF = ArtifactNeed(K.DESIGN_BRIEF, side_input=True)
 _ANY_PART = ArtifactNeed(K.PART_MESH, side_input=True)
+_ANY_CHECK = ArtifactNeed(K.PART_CHECK, side_input=True)
 _ANY_CONTRACT = ArtifactNeed(K.REQUIREMENT_CONTRACT, side_input=True)
 _TAUGHT_SOLVER = ArtifactNeed(
     K.TAUGHT_SOLVER,
@@ -846,6 +847,12 @@ def _motor_heat_inputs(session_key: str) -> tuple[ArtifactNeed, ...]:
         ),
     )
 
+
+#: The mounted part's mesh and brief, for a run that checks the part.
+_PART_CHECK: Final = tuple(
+    ArtifactNeed(kind, when=_given("part_health"), find=_mounted_part(kind))
+    for kind in (K.PART_MESH, K.DESIGN_BRIEF)
+)
 
 #: What the robotics capabilities read and write. The saved robot is the hub: a part mounted on
 #: it or a drive fitted to it changes that one file, and every later step reads it.
@@ -926,7 +933,7 @@ ROBOT_ARTIFACT_IO: Final[
     ),
     # Runs of the robot
     "control.robot_mpc_track": (
-        needs(_ROBOT),
+        needs(_ROBOT, *_PART_CHECK),
         produces(
             K.ROBOT_RUN,
             ArtifactOutput(
@@ -975,23 +982,27 @@ ROBOT_ARTIFACT_IO: Final[
         produces(K.SOLE_PAD),
     ),
     "control.humanoid_stand": (
-        needs(_ROBOT, ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles"))),
+        needs(
+            _ROBOT,
+            ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles")),
+            *_PART_CHECK,
+        ),
         produces(K.ROBOT_RUN, K.HUMANOID_CONTROLLER),
+    ),
+    "robotics.part_life": (
+        needs(
+            _ROBOT,
+            ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles")),
+            ArtifactNeed(K.PART_MESH, find=_mounted_part(K.PART_MESH)),
+            ArtifactNeed(K.DESIGN_BRIEF, find=_mounted_part(K.DESIGN_BRIEF)),
+        ),
+        produces(),
     ),
     "control.humanoid_walk": (
         needs(
             _ROBOT,
             ArtifactNeed(K.SOLE_PAD, when=_given("soft_soles")),
-            ArtifactNeed(
-                K.PART_MESH,
-                when=_given("part_health"),
-                find=_mounted_part(K.PART_MESH),
-            ),
-            ArtifactNeed(
-                K.DESIGN_BRIEF,
-                when=_given("part_health"),
-                find=_mounted_part(K.DESIGN_BRIEF),
-            ),
+            *_PART_CHECK,
         ),
         produces(K.ROBOT_RUN, K.HUMANOID_CONTROLLER),
     ),
@@ -1146,7 +1157,13 @@ BUILTIN_ARTIFACT_IO: Final[
     "cad.generate_sample_2d": (needs(), produces()),
     "cad.generate_sample_3d": (needs(), produces(K.PART_MESH, K.LOADS_AND_SUPPORTS)),
     "cad.import_3d": (
-        needs(ArtifactNeed(K.CAD_FILE, path_arg="step_path")),
+        # The part it replaces, whose brief is kept when it fits the new one.
+        needs(
+            ArtifactNeed(K.CAD_FILE, path_arg="step_path"),
+            _ANY_PART,
+            _ANY_BRIEF,
+            _LOADS,
+        ),
         produces(K.PART_MESH, K.LOADS_AND_SUPPORTS),
     ),
     "cad.generate_bushing_3d": (needs(), produces(K.PART_MESH, K.LOADS_AND_SUPPORTS)),
@@ -1196,8 +1213,34 @@ BUILTIN_ARTIFACT_IO: Final[
         needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _TAUGHT_SOLVER),
         produces(K.CANDIDATE_RANKING),
     ),
+    "design.lighten_part_3d": (
+        needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _TAUGHT_SOLVER),
+        produces(K.CANDIDATE_RANKING),
+    ),
+    "design.reshape_part_3d": (
+        needs(K.PART_MESH, K.DESIGN_BRIEF, _ANY_CHECK, _LOADS, _TAUGHT_SOLVER),
+        produces(K.CANDIDATE_RANKING),
+    ),
+    "design.round_corners_3d": (
+        needs(
+            K.PART_MESH,
+            ArtifactNeed(K.PART_CHECK, when=lambda a: not a.get("corners")),
+            _ANY_BRIEF,
+            _LOADS,
+        ),
+        produces(
+            K.PART_MESH,
+            K.LOADS_AND_SUPPORTS,
+            ArtifactOutput(K.DESIGN_BRIEF, when=lambda a: not a.get("corners")),
+        ),
+    ),
     "design.adopt_candidate_3d": (
-        needs(ArtifactNeed(K.CANDIDATE_RANKING, path_arg="ranking_path")),
+        # The part of the ranking says where its supports and loads are.
+        needs(
+            ArtifactNeed(K.CANDIDATE_RANKING, path_arg="ranking_path"),
+            _ANY_PART,
+            _ANY_BRIEF,
+        ),
         produces(
             *(
                 ArtifactOutput(k, find=_adopted(k))

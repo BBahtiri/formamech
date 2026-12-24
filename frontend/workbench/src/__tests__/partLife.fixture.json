@@ -1,0 +1,512 @@
+{
+  "schema": "formamech.part-life-v1",
+  "robot": "formamech_demo_biped",
+  "model_sha256": "413c19ed3eeca68d1702ad982e616b39f23509f4c8e6797ec10071b08eab76ba",
+  "verdict": "PASS",
+  "reasons": [],
+  "warnings": [
+    "The brief's loads on the loaded faces are not applied: in a run the part is loaded by its motion, and by a payload the robot carries on the part.",
+    "The TET4 mesh was raised to quadratic TET10 on the same corners for the stress."
+  ],
+  "life": {
+    "steps_to_crack": 1000000000000.0,
+    "likely_from": 1000000000000.0,
+    "likely_to": 1000000000000.0,
+    "likely_share": 0.9,
+    "walking_hours": null,
+    "most_counted": 1000000000000.0,
+    "service_steps": 10000000.0,
+    "max_damage": 0.5,
+    "damage": 5.1160822439876245e-15,
+    "likely_damage": [
+      1.1649597331207183e-15,
+      1.1032316436894207e-14
+    ],
+    "node": 138,
+    "xyz_mm": [
+      10.0,
+      10.0,
+      6.0
+    ],
+    "plane_normal": [
+      1.0,
+      0.0,
+      0.0
+    ]
+  },
+  "one_walk": {
+    "steps_to_crack": 1000000000000.0,
+    "times_the_damage": 339900.0,
+    "payload_kg": 0.5,
+    "step_length_mm": 60.0,
+    "single_support_s": 0.6,
+    "push_n": 0.0,
+    "push_direction_deg": null,
+    "push_force_n": null,
+    "push_start_s": null,
+    "steps": 4,
+    "walked": true,
+    "end": "got there",
+    "peak_von_mises_mpa": 7.167405,
+    "utilisation": 0.038953,
+    "damage_share": null
+  },
+  "wear": [
+    {
+      "what": "payload_kg",
+      "rank_correlation": 0.982,
+      "clear": true
+    },
+    {
+      "what": "step_length_m",
+      "rank_correlation": 0.426,
+      "clear": false
+    },
+    {
+      "what": "single_support_s",
+      "rank_correlation": -0.194,
+      "clear": false
+    },
+    {
+      "what": "push_n",
+      "rank_correlation": 0.009,
+      "clear": false
+    }
+  ],
+  "peak": {
+    "von_mises_mpa": 13.262231,
+    "utilisation": 0.072077,
+    "xyz_mm": [
+      10.0,
+      10.0,
+      0.0
+    ],
+    "stress_limit_mpa": 184.0
+  },
+  "walks": [
+    {
+      "payload_kg": 0.13696,
+      "step_length_mm": 64.12,
+      "single_support_s": 0.548,
+      "push_n": 7.97,
+      "push_direction_deg": 325.5,
+      "push_force_n": [
+        6.5683,
+        -4.5143,
+        0.0
+      ],
+      "push_start_s": 4.164,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 2.090648,
+      "utilisation": 0.011362,
+      "damage_share": 0.0
+    },
+    {
+      "payload_kg": 0.88696,
+      "step_length_mm": 77.46,
+      "single_support_s": 0.588,
+      "push_n": 15.11,
+      "push_direction_deg": 358.2,
+      "push_force_n": [
+        15.1025,
+        -0.4746,
+        0.0
+      ],
+      "push_start_s": 1.69,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 12.321875,
+      "utilisation": 0.066967,
+      "damage_share": 0.191335
+    },
+    {
+      "payload_kg": 0.38696,
+      "step_length_mm": 55.24,
+      "single_support_s": 0.628,
+      "push_n": 22.25,
+      "push_direction_deg": 31.0,
+      "push_force_n": [
+        19.072,
+        11.4596,
+        0.0
+      ],
+      "push_start_s": 1.932,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 5.689843,
+      "utilisation": 0.030923,
+      "damage_share": 0.000195
+    },
+    {
+      "payload_kg": 0.76196,
+      "step_length_mm": 68.57,
+      "single_support_s": 0.668,
+      "push_n": 29.4,
+      "push_direction_deg": 63.7,
+      "push_force_n": [
+        13.0263,
+        26.3567,
+        0.0
+      ],
+      "push_start_s": 2.199,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 10.780571,
+      "utilisation": 0.05859,
+      "damage_share": 0.037796
+    },
+    {
+      "payload_kg": 0.26196,
+      "step_length_mm": 41.9,
+      "single_support_s": 0.516,
+      "push_n": 36.54,
+      "push_direction_deg": 96.4,
+      "push_force_n": [
+        -4.0731,
+        36.3123,
+        0.0
+      ],
+      "push_start_s": 2.263,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 4.09221,
+      "utilisation": 0.02224,
+      "damage_share": 4.1e-05
+    },
+    {
+      "payload_kg": 0.01196,
+      "step_length_mm": 59.68,
+      "single_support_s": 0.556,
+      "push_n": 43.68,
+      "push_direction_deg": 129.1,
+      "push_force_n": [
+        -27.5479,
+        33.8977,
+        0.0
+      ],
+      "push_start_s": 2.52,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 0.261683,
+      "utilisation": 0.001422,
+      "damage_share": 0.0
+    },
+    {
+      "payload_kg": 0.51196,
+      "step_length_mm": 73.01,
+      "single_support_s": 0.596,
+      "push_n": 1.85,
+      "push_direction_deg": 161.9,
+      "push_force_n": [
+        -1.7585,
+        0.5748,
+        0.0
+      ],
+      "push_start_s": 2.801,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 7.370405,
+      "utilisation": 0.040057,
+      "damage_share": 0.002334
+    },
+    {
+      "payload_kg": 0.69946,
+      "step_length_mm": 46.35,
+      "single_support_s": 0.636,
+      "push_n": 8.99,
+      "push_direction_deg": 194.6,
+      "push_force_n": [
+        -8.6997,
+        -2.2661,
+        0.0
+      ],
+      "push_start_s": 3.108,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 9.813928,
+      "utilisation": 0.053337,
+      "damage_share": 0.019088
+    },
+    {
+      "payload_kg": 0.19946,
+      "step_length_mm": 52.27,
+      "single_support_s": 0.676,
+      "push_n": 16.13,
+      "push_direction_deg": 227.3,
+      "push_force_n": [
+        -10.9387,
+        -11.8542,
+        0.0
+      ],
+      "push_start_s": 3.439,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 3.036192,
+      "utilisation": 0.016501,
+      "damage_share": 0.0
+    },
+    {
+      "payload_kg": 0.94946,
+      "step_length_mm": 65.61,
+      "single_support_s": 0.524,
+      "push_n": 23.28,
+      "push_direction_deg": 260.1,
+      "push_force_n": [
+        -4.0025,
+        -22.9333,
+        0.0
+      ],
+      "push_start_s": 3.27,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 13.262231,
+      "utilisation": 0.072077,
+      "damage_share": 0.594202
+    },
+    {
+      "payload_kg": 0.44946,
+      "step_length_mm": 78.94,
+      "single_support_s": 0.564,
+      "push_n": 30.42,
+      "push_direction_deg": 295.8,
+      "push_force_n": [
+        13.2397,
+        -27.3877,
+        0.0
+      ],
+      "push_start_s": 3.592,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 6.638175,
+      "utilisation": 0.036077,
+      "damage_share": 0.00217
+    },
+    {
+      "payload_kg": 0.82446,
+      "step_length_mm": 56.72,
+      "single_support_s": 0.604,
+      "push_n": 37.56,
+      "push_direction_deg": 328.5,
+      "push_force_n": [
+        32.0252,
+        -19.625,
+        0.0
+      ],
+      "push_start_s": 3.937,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 11.450827,
+      "utilisation": 0.062233,
+      "damage_share": 0.081088
+    },
+    {
+      "payload_kg": 0.32446,
+      "step_length_mm": 70.05,
+      "single_support_s": 0.644,
+      "push_n": 44.7,
+      "push_direction_deg": 1.2,
+      "push_force_n": [
+        44.6902,
+        0.9361,
+        0.0
+      ],
+      "push_start_s": 4.326,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 4.730449,
+      "utilisation": 0.025709,
+      "damage_share": 1.7e-05
+    },
+    {
+      "payload_kg": 0.07446,
+      "step_length_mm": 43.38,
+      "single_support_s": 0.684,
+      "push_n": 2.87,
+      "push_direction_deg": 33.9,
+      "push_force_n": [
+        2.3821,
+        1.6007,
+        0.0
+      ],
+      "push_start_s": 4.722,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 1.155212,
+      "utilisation": 0.006278,
+      "damage_share": 0.0
+    },
+    {
+      "payload_kg": 0.57446,
+      "step_length_mm": 61.16,
+      "single_support_s": 0.532,
+      "push_n": 10.01,
+      "push_direction_deg": 66.7,
+      "push_force_n": [
+        3.9594,
+        9.1936,
+        0.0
+      ],
+      "push_start_s": 1.691,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 8.42328,
+      "utilisation": 0.045779,
+      "damage_share": 0.026025
+    },
+    {
+      "payload_kg": 0.66821,
+      "step_length_mm": 74.5,
+      "single_support_s": 0.572,
+      "push_n": 17.15,
+      "push_direction_deg": 99.4,
+      "push_force_n": [
+        -2.801,
+        16.9197,
+        0.0
+      ],
+      "push_start_s": 1.917,
+      "steps": 4,
+      "walked": true,
+      "end": "got there",
+      "peak_von_mises_mpa": 9.680785,
+      "utilisation": 0.052613,
+      "damage_share": 0.045708
+    }
+  ],
+  "worst_walk": 10,
+  "walks_asked": 16,
+  "walks_counted": 16,
+  "walks_that_got_there": 16,
+  "walks_that_fell": 0,
+  "steps_walked": 64,
+  "seed": 0,
+  "ranges": {
+    "payload_kg": [
+      0.0,
+      1.0
+    ],
+    "step_length_mm": [
+      40.0,
+      80.0
+    ],
+    "single_support_s": [
+      0.5,
+      0.7
+    ],
+    "push_n": [
+      0.0,
+      50.0
+    ],
+    "push_link": "pelvis",
+    "push_duration_s": 0.1
+  },
+  "part": {
+    "material": {
+      "name": "Aluminium 6061-T6",
+      "youngs_modulus_mpa": 68900.0,
+      "poisson_ratio": 0.33,
+      "density_kg_m3": 2700.0
+    },
+    "mesh_cell_type": "tet4",
+    "analysis_cell_type": "tet10",
+    "dofs": 2475,
+    "mass_kg": 0.01296,
+    "mount_faces": [
+      "x_min"
+    ],
+    "tool_faces": [
+      "x_max"
+    ],
+    "interface_band_mm": 6.0,
+    "nodes_judged": 117,
+    "nodes": 153,
+    "peak_near_interfaces_mpa": 8.116627,
+    "carried_mass_kg": null,
+    "carried_mass_point_mm": [
+      80.0,
+      5.0,
+      3.0
+    ],
+    "first_frequency_hz": 60.8489
+  },
+  "fatigue_material": {
+    "model": "basquin-sn",
+    "mean_stress_model": "goodman",
+    "ultimate_tensile_mpa": 310.0,
+    "fatigue_strength_coeff_mpa": 517.6999999999999,
+    "fatigue_strength_exp": -0.095,
+    "endurance_limit_mpa": 0.0,
+    "source": "estimate: uniform material law for aluminium alloys from R_m = 310 MPa (Baeumel and Seeger 1990), median behaviour of polished specimens, no endurance limit"
+  },
+  "evidence": {
+    "stress_jump_rel": 0.031918,
+    "stress_jump_tolerance": 0.15,
+    "softer_mount_changes": 0.075414,
+    "softer_mount_tolerance": 0.15
+  },
+  "provenance": {
+    "mesh_sha256": "b601ce23d3f96fa30e0cb9452c3145134fca99af0e04f9218c88d6fead80404e",
+    "brief_sha256": "f488de0bdce48d6e79c64732516867922cbd1b78c70d550ca6e51a46ca9ced65",
+    "workspace_dir": "arm",
+    "mounted_on": "pelvis"
+  },
+  "claim_level": "discrete FEM verification",
+  "scope": "Rigid-body walks on a flat floor inside the ranges given, and linear-elastic FEM of the part held rigidly at its mount faces, whose own vibration is counted as one oscillator for each load, with an assumed damping. Stairs, falls, running and other motions are not in it. The likely range says how much the life changes with other walks like these. It does not cover the scatter of the material, which alone is a factor of two and more. Not a validation against a physical test.",
+  "payload_link": "formamech_part",
+  "steps_per_walk": 4,
+  "wall_time_s": 76.069,
+  "look_at_worst": {
+    "capability": "control.humanoid_walk",
+    "arguments": {
+      "steps": 4,
+      "step_length_mm": 65.61,
+      "single_support_s": 0.524,
+      "part_health": true,
+      "part_health_settings": {
+        "slow_down": false
+      },
+      "payload": {
+        "link": "formamech_part",
+        "mass_kg": 0.94946,
+        "offset_mm": [
+          80.0,
+          5.0,
+          3.0
+        ]
+      },
+      "push": {
+        "link": "pelvis",
+        "force_n": [
+          -4.0025,
+          -22.9333,
+          0.0
+        ],
+        "start_s": 3.27,
+        "duration_s": 0.1
+      }
+    }
+  },
+  "payload_offset_mm": [
+    80.0,
+    5.0,
+    3.0
+  ],
+  "receipt_sha256": "9e5eb4d0c15cdac5531e30fd8dd0ca7117579bae4f41b69d467982aa8d45848e",
+  "robot_file": "robots/formamech_demo_biped.robot.json"
+}

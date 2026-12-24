@@ -137,6 +137,7 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
 
     def _import_3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.geometry.mesh3d import CellType3D
+        from piginot.ui.workbench_3d.brief_3d import BRIEF_FILENAME, import_with_brief
         from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
         step_path = ctx.resolve_path(str(args["step_path"]))
@@ -144,13 +145,15 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
         mesh_size = float(args.get("mesh_size_mm", 6.0))
         ctype = CellType3D(str(args.get("element_type", "tet10")))
         ws = Workbench3DWorkspace(ws_path)
-        preview = ws.import_step_path(
-            step_path, mesh_size_mm=mesh_size, element_type=ctype
+        preview, brief = import_with_brief(
+            ws, step_path, mesh_size_mm=mesh_size, element_type=ctype
         )
         n_dofs = int(preview["node_count"]) * 3
         ctx.check_dofs(n_dofs)
         ctx.record_artifact(ws.preview_path)
         ctx.record_artifact(ws.mesh_path)
+        if brief["status"] == "carried":
+            ctx.record_artifact(ws.root / BRIEF_FILENAME)
         ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws_path)
         return {
             "workspace_dir": ctx.relative_path(ws_path),
@@ -159,6 +162,7 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
             "cell_count": preview["cell_count"],
             "dof_count": n_dofs,
             "face_tags": [fg["face_tag"] for fg in preview["face_groups"]],
+            "brief": brief,
         }
 
     reg.register(
@@ -166,7 +170,11 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
             name="cad.import_3d",
             domain=CapabilityDomain.CAD,
             summary="Import and mesh an arbitrary 3D STEP/STP solid inside the workspace.",
-            description="Enforces DOF ceiling and persists canonical 3D mesh + B-Rep face tags.",
+            description=(
+                "Enforces DOF ceiling and persists canonical 3D mesh + B-Rep face tags. A "
+                "changed version of the part that is in the workspace keeps its design "
+                "brief when every clamped, supported and loaded face is still where it was."
+            ),
             input_schema={
                 "type": "object",
                 "required": ["step_path"],
@@ -304,11 +312,18 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
 def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all cad capabilities into ``reg``."""
     _register_cad_capabilities(reg)
-    from piginot.harness.domains import candidates, identify, part_brief, requirements
+    from piginot.harness.domains import (
+        candidates,
+        identify,
+        part_brief,
+        part_design,
+        requirements,
+    )
 
     part_brief.register_capabilities(reg)
     requirements.register_capabilities(reg)
     candidates.register_capabilities(reg)
+    part_design.register_capabilities(reg)
     identify.register_capabilities(reg)
 
 

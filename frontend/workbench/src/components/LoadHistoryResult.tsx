@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Envelope } from "../api/types";
 import { Stat, Tabs } from "../kit";
+import { cyclesText } from "../lib/loadCycles";
 import { formatNumber } from "../lib/run";
 import { CurveChart } from "./CurveChart";
 import { PartFields } from "./PartFields";
@@ -83,21 +84,12 @@ const stressOfBoth = (doc: LoadHistoryDoc): Item | null => {
 
 const percent = (share: number | null): string => (share === null ? "" : `${formatNumber(100 * share)} %`);
 
-/** Load cycles as people read them: 4.1 million, 18,600, less than 1. */
-const cycles = (count: number): string => {
-  if (count < 1) return "Less than 1";
-  const short = (n: number) => Number(n.toPrecision(2)).toLocaleString("en-US");
-  if (count >= 1e9) return `${short(count / 1e9)} billion`;
-  if (count >= 1e6) return `${short(count / 1e6)} million`;
-  return short(count);
-};
-
 const plan = (doc: LoadHistoryDoc): string | undefined => {
   const wanted = doc.settings["planned_cycles"];
   if (typeof wanted !== "number") return undefined;
   const takes = doc.findings["takes_planned_cycles"];
-  if (typeof takes !== "boolean") return `planned: ${cycles(wanted)}, not decided`;
-  return `${takes ? "enough" : "not enough"} for the ${cycles(wanted)} planned`;
+  if (typeof takes !== "boolean") return `planned: ${cyclesText(wanted)}, not decided`;
+  return `${takes ? "enough" : "not enough"} for the ${cyclesText(wanted)} planned`;
 };
 
 const isRubber = (doc: LoadHistoryDoc): boolean => doc.settings["crack_model"] === "rubber";
@@ -216,14 +208,14 @@ const VIEWS: Record<string, View> = {
       const total = num(doc, "cycles_to_break");
       const area = num(doc, "crack_area_before_breaking_mm2") ?? num(doc, "crack_area_mm2");
       return [
-        start === null ? null : { label: "Until a crack starts (load cycles)", value: cycles(start), hint: `${formatNumber(num(doc, "stress_at_start_mpa") ?? 0)} MPa where it starts` },
+        start === null ? null : { label: "Until a crack starts (load cycles)", value: cyclesText(start), hint: `${formatNumber(num(doc, "stress_at_start_mpa") ?? 0)} MPa where it starts` },
         doc.findings["never_breaks"] === true
           ? { label: "Until it breaks (load cycles)", value: "No limit found", hint: "by the data of this material" }
           : total !== null
-            ? { label: "Until it breaks (load cycles)", value: cycles(total), hint: plan(doc) }
+            ? { label: "Until it breaks (load cycles)", value: cyclesText(total), hint: plan(doc) }
             : through !== null
-              ? { label: "Until the crack is through (load cycles)", value: cycles(through), hint: plan(doc) }
-              : { label: "Takes at least (load cycles)", value: cycles(num(doc, "cycles_solved") ?? start ?? 0), hint: plan(doc) },
+              ? { label: "Until the crack is through (load cycles)", value: cyclesText(through), hint: plan(doc) }
+              : { label: "Takes at least (load cycles)", value: cyclesText(num(doc, "cycles_solved") ?? start ?? 0), hint: plan(doc) },
         area ? item(total === null ? "Cracked area (mm²)" : "Cracked area when it breaks (mm²)", area) : null,
       ];
     },

@@ -1611,7 +1611,8 @@ class FormaMechAgentHarness:
             "certify.evaluate_contract_3d": (
                 "certify.close_contract_3d",
                 "certify.check_part_3d",
-                "optimize.ffd_shape_3d",
+                "design.reshape_part_3d",
+                "design.lighten_part_3d",
             ),
             "certify.close_contract_3d": (
                 "governance.verify_session_ledger",
@@ -1639,6 +1640,9 @@ class FormaMechAgentHarness:
             "certify.check_part_3d": (
                 "certify.evaluate_contract_3d",
                 "certify.close_contract_3d",
+                "design.round_corners_3d",
+                "design.reshape_part_3d",
+                "design.lighten_part_3d",
                 "design.rank_candidates_3d",
                 "cad.set_design_brief_3d",
                 "export.vtu_or_glb_3d",
@@ -1647,6 +1651,18 @@ class FormaMechAgentHarness:
             "design.rank_candidates_3d": (
                 "design.adopt_candidate_3d",
                 "governance.verify_session_ledger",
+            ),
+            "design.lighten_part_3d": (
+                "design.adopt_candidate_3d",
+                "governance.verify_session_ledger",
+            ),
+            "design.reshape_part_3d": (
+                "design.adopt_candidate_3d",
+                "governance.verify_session_ledger",
+            ),
+            "design.round_corners_3d": (
+                "certify.check_part_3d",
+                "export.vtu_or_glb_3d",
             ),
             "design.adopt_candidate_3d": (
                 "certify.check_part_3d",

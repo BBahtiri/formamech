@@ -6,6 +6,67 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (a humanoid keeps your part below its limit)
+
+- **The pace that your part survives.** With `part_health`, `control.humanoid_walk` takes the steps you ask for more slowly when they would take the part you mounted over the limit from its design brief, until the part survives them, and says how fast that is ([The part on a walking robot](docs/bring-your-own-robot.md#the-part-on-a-walking-robot)). In 20 random walks of the demo biped with a loaded bracket on its pelvis, all 20 took the bracket over its limit before and none does now; the steps took 1.25 times as long in the middle case, twice at most.
+- **The limit in the balance controller.** `control.humanoid_walk` and `control.humanoid_stand` choose the joints' motion so that it does not overload the part, and give way only when the robot would fall otherwise. When that changed the motion, the same run is made without it, and the result shows both.
+- **A stand checks the part too.** `control.humanoid_stand` takes a `payload` and `part_health`, and says how many runs like that one, push and all, the part lasts.
+- **The same limit in the C code.** `export.humanoid_controller_c99` writes the controller with the part's limit in it, reports the part's stress at every step, and refuses when the design brief changed since the test.
+- **Workbench.** Steps 14 and 15 on Robotics show the part with and without the limit, the pace it survives, the stress over the run and its life, and step 18 says what the C code keeps.
+- **A check that anyone can repeat** (`scripts/verify_part_limit_walking.py`).
+
+### Added (the arm knows what your part survives)
+
+- **The stress limit of your own part is a limit of the robot.** `control.robot_mpc_track` takes `part_health` for arms: the fast filter then keeps the part that you mounted below the limit from its design brief, at any payload in the range, and stops the robot only as hard as the part takes ([The part on an arm](docs/bring-your-own-robot.md#the-part-on-an-arm)). In 80 random moves of the demo arm, 57 took a bracket over its limit without the filter and none with it.
+- **The fastest move that the part survives.** The controller plans the straight move time-optimally for the part and the joints, and says how long it takes for each.
+- **The same limit in the ROS 2 node.** `export.ros2_robot_safety_package` ships it with the tested filter and publishes the part's stress as a share of its limit. It refuses a filter behind which the part went over its limit, or whose design brief changed since.
+- **Life over the moves.** The part's fatigue damage over the number of moves it has to last, with the move there and back as one cycle, and how much the weight alone loads it.
+- **Workbench.** Step 10 on Robotics shows the part's stress with and without the filter, the time the part takes and its life. The robot card names the part's peak.
+- **A check that anyone can repeat** (`scripts/verify_part_limit_filter.py`).
+
+### Changed (the arm knows what your part survives)
+
+- **The part's own vibration is in its stress, and in its life.** A walk or a move was refused a verdict whenever the part's first frequency was below five times that of its load. Now the part swings with its load at its own frequencies, and there is no verdict only when the peak hangs on how soft the real joint is and how much it damps.
+- **The stress of a landing no longer depends on the time step of the simulation.** It was the robot's change of speed over one step, so half the step gave twice the stress.
+- **A walk on soft soles starts with the soles pressed in by the robot's weight.** It started a little too deep and threw the robot up, which was the hardest jolt a part on it saw.
+- **The part feels the jolt when the robot starts.** A run took the part as calm under its first load, so the first push of a move was missing. The plan for an arm now pushes and brakes over one swing of the part, which leaves it calm.
+- **The controller of an arm with a part follows its plan exactly** as long as no torque limit is reached. It stopped its search after 60 iterations, some way off the plan in the first steps.
+
+### Added (how long a part on a walking robot lasts)
+
+- **Many different walks instead of one repeated.** `robotics.part_life` walks your humanoid 24 times or more, each time with its own payload, steps, pace and push, and adds up what they do to the part on it. You get the steps until a crack starts with a likely range, what wears the part most, and the hardest walk to look at ([Many walks instead of one](docs/bring-your-own-robot.md#many-walks-instead-of-one)). In the example of the guide a step of the varied walks does 140,000 times the damage of a step of the middle walk, which one walk repeated does not show. The part's own vibration counts, and its stress limit is in the controller as in a single walk.
+- **A walk can be pushed.** `control.humanoid_walk` takes a `push` like the stand does, also on MuJoCo's floor and in the check of the exported controller.
+- **Workbench.** *Walk many times, never twice the same* on Robotics, a link to it from the part check of a walk, and the life of the part on the robot card.
+
+### Fixed (labels of the Robotics page)
+
+- **A label belongs to its own field.** The forms on one page used the same field names, so a click on a label, or a screen reader, went to the first form of the page.
+
+### Added (load cycles as a requirement)
+
+- **"It has to take 1 million load cycles" is part of the design brief.** The part check then compares the peak stress with what the S-N curve of the material gives for that many cycles, and says after how many a crack starts ([A load that comes again and again](docs/design-brief-and-part-check.md#a-load-that-comes-again-and-again)). For steel S355 and two million cycles that is 268 MPa instead of 355 MPa. The ranking of candidates, *Lighten a part*, *Reshape a part* and the radius of a sharp corner go by the same limit. A brief that does not say it is checked as before.
+- **Three more windows for a requirement contract:** the load cycles until a crack starts, the load cycles until the part breaks, and the breaking load ([Until it cracks, until it breaks](docs/requirement-contracts.md#until-it-cracks-until-it-breaks)). The last two rest on the saved solve of your part, and only while it fits the part, the brief and its receipt.
+- **In words.** "Has to take 2 million load cycles, fully reversed" goes into the brief and into the contract.
+- **The same cycles everywhere.** The solve of the load cycles and the part health check of the humanoid's walk take the S-N curve of the brief, unless you give another.
+- **Workbench.** The brief on Geometry asks how often the load comes. Certify and *Compare candidates* show the load cycles, and a requirement that waits for a solve links to it.
+
+### Added (lighter versions of your own part)
+
+- **Pockets where your loads need the least material.** `design.lighten_part_3d` cuts them into your STEP file with straight sides and the corner radius of your cutter, for each reduction you ask for, and checks every version against your design brief. The lightest one that passes is on top, and one click takes it over with your supports and loads ([Make your own part lighter](docs/design-brief-and-part-check.md#4-make-your-own-part-lighter)).
+- **Workbench.** *Lighten a part* on Design works on the part of your project and draws the pockets of every version. Before, it made a block of its own; `optimize.topology_simp_3d` still does.
+
+### Added (your own part, reshaped)
+
+- **A part that is too weak gets strong enough, with little material.** `design.reshape_part_3d` moves the flat faces of your STEP file, outwards where the part is too weak and inwards where it is stronger than it has to be. Held and loaded faces, holes and rounds keep their place. Each version is checked against your design brief like any other candidate ([Reshape your own part](docs/design-brief-and-part-check.md#5-reshape-your-own-part)). A plate that reached 1.16 of the 1.5 it was asked for passes with 24 % more mass.
+- **Workbench.** *Reshape a part* on Design works on the part of your project. You tick the faces that have to stay, in a list or in the picture, and see how far each face moved in every version. Before, it reshaped a sample block; `optimize.ffd_shape_3d` still does.
+- **From a result to the change.** A part check that comes out too weak, or far stronger than asked for, links to the step on Design that changes the part. So does a requirement that the part cannot meet, which used to name the sample block.
+- **A part is no longer refused for a single flat element.** The mesher leaves one now and then, in about one mesh of ten of a thin plate, and it is mended now, also when you import a part.
+- **Faces of the brief are found on coarse meshes as well.** How much of a face is left was judged by the middles of its triangles, which is too rough where it has only a few.
+
+### Changed (candidate ranking)
+
+- **A ranking takes about a third of the time.** Only the parts that lead get the certificate of their energy, together with the peak stress on finer meshes. The safety factors are the same as before.
+
 ### Fixed (the fracture study)
 
 - **Study 4 no longer claims a speed-up that does not hold.** It said that an operator's first guess makes a 3D fracture solve 1.33 times faster with the same end state. With the present solver the guess saves nothing on one mesh and 59 % of the solves on another, and once the crack has run through, the two starts end in different cracks. The page now says so, with new numbers and a new figure ([Study 4](docs/open-source-3d-studies.md#study-4-3d-phase-field-fracture-with-a-predicted-start-carpiuc)).
@@ -18,11 +79,13 @@ All notable changes to this project are recorded here. The format follows
 - **The same number everywhere.** The ranking of candidates follows the part that leads, a requirement contract accepts a safety factor or a peak stress only when it holds, and answers without a solve say when finer meshes read higher.
 - **Workbench.** The result of a check shows the peak on each mesh and a table of the sharp corners with the radius each one needs.
 - **A comparison that anyone can repeat** (`scripts/verify_corner_radius.py`).
+- **Round a sharp corner in your CAD file.** `design.round_corners_3d` writes the radius that the check asks for, or your own, into a copy of your STEP file and keeps your supports and loads, so the next check is one click away.
+- **A changed version of your part keeps its supports and loads.** Import it again, or rank it as a candidate, and every face of the brief is found by its place, also in a bore or on a slope. Before, the brief had to be written again, and only faces on the sides of the bounding box could be carried over.
 
 ### Changed (a peak stress that holds)
 
 - **Stress at the edge of a clamp or a load is left out of the safety factor** where it rises with every finer mesh, and the report names the edge. Before, it was counted and came with a warning.
-- **A part check costs 2 to 6 more solves.** `peak_check: "never"` keeps to the mesh of the part, as before.
+- **A part check costs 2 to 6 more solves.** `peak_check: "never"` keeps to the mesh of the part, as before. The check plans its time by the size of each finer mesh, so on a slow computer it ends with the meshes it got to instead of running over the limit of the call.
 - **Contracts with a window on the safety factor or the peak stress need a new part check,** because earlier reports do not say whether the peak holds.
 
 ### Fixed (jobs on Windows)

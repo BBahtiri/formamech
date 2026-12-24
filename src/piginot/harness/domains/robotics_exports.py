@@ -154,6 +154,23 @@ def load_part_flexible(ctx: HarnessContext, mesh_sha256: str) -> dict[str, Any]:
 _NEW_GUARD_ARGS = ("margin_fraction", "velocity_limits", "acceleration_limits")
 
 
+def _brief_changed(ctx: HarnessContext, provenance: Mapping[str, Any]) -> bool:
+    """Whether the brief a part's stress limit came from is no longer the one in its workspace."""
+    from piginot.harness.artifacts import ArtifactKind
+    from piginot.ui.workbench_3d.brief_3d import BRIEF_FILENAME, load_design_brief
+    from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
+
+    ws = Workbench3DWorkspace(ctx.resolve_path(str(provenance["workspace_dir"])))
+    for file, kind in (
+        (ws.root / BRIEF_FILENAME, ArtifactKind.DESIGN_BRIEF),
+        (ws.preview_path, ArtifactKind.PART_MESH),
+    ):
+        if file.is_file():
+            ctx.record_input(file, kind)
+    loaded = load_design_brief(ws)
+    return loaded is None or str(loaded[0].brief_sha256) != provenance["brief_sha256"]
+
+
 def _node_guard(
     ctx: HarnessContext, args: Mapping[str, Any], model: Any, path: Path
 ) -> dict[str, Any]:
@@ -175,6 +192,28 @@ def _node_guard(
             raise ValueError(
                 "the robot touched something in the run that tested its filter: raise "
                 "safety_margin_mm and run control.robot_mpc_track again" + off
+            )
+        part, peak = guard.get("part"), guard["tested_in"].get("part_peak_utilisation")
+        rest = guard["tested_in"].get("part_rest_utilisation")
+        if part and rest is not None and rest > 1.0:
+            raise ValueError(
+                f"the weight alone takes the carried part to {100.0 * rest:.0f}% of its stress "
+                "limit at the start or the target of the run that tested the filter, so no filter "
+                "can keep it there: carry less, stiffen the part or choose other poses, and run "
+                "control.robot_mpc_track again" + off
+            )
+        if part and peak is not None and peak > 1.0:
+            raise ValueError(
+                f"the carried part reached {100.0 * peak:.0f}% of its stress limit in the run "
+                "that tested the filter: give lower acceleration_limits or a larger "
+                "filter_margin and run "
+                "control.robot_mpc_track again" + off
+            )
+        if part and _brief_changed(ctx, part["provenance"]):
+            raise ValueError(
+                "the design brief of the carried part changed after the filter was tested with "
+                "its stress limit: run control.robot_mpc_track with filter_type fast and "
+                "part_health again" + off
             )
         given = [k for k in _NEW_GUARD_ARGS if args.get(k) is not None]
         if rate is not None and float(rate) != float(guard["rate_hz"]):
@@ -650,7 +689,8 @@ def register_robot_export_capabilities(reg: CapabilityRegistry) -> None:
                 "joint's position, speed and acceleration limits and from which the robot can "
                 "always still stop. When control.robot_mpc_track ran with filter_type fast, the "
                 "node runs that same filter from the same file, so it also keeps clear of the "
-                "floor, the keep-out sphere and the robot's own links as tested; without such a "
+                "floor, the keep-out sphere and the robot's own links as tested, and, if the run "
+                "had part_health, keeps the mounted part below its stress limit; without such a "
                 "run it knows the joint limits and the links only. It brakes when commands or "
                 "joint states are bad or late, and publishes how close it runs. Not a certified "
                 "safety function."
@@ -733,6 +773,7 @@ def _tested_motion(
     from piginot.harness.domains.robotics_humanoid import (
         controller_file_for,
         hold_joints,
+        push_of,
         saved_sole,
         sole_file_for,
         stand_setup,
@@ -741,6 +782,7 @@ def _tested_motion(
     from piginot.robotics.controller_export import TestedMotion
     from piginot.robotics.humanoid_balance import set_up_stand
     from piginot.robotics.humanoid_walk import set_up_walk
+    from piginot.robotics.part_bound import PartBound
 
     file = ctx.resolve_path(controller_file_for(ctx.relative_path(path)))
     if not file.is_file():
@@ -762,16 +804,46 @@ def _tested_motion(
             raise ValueError(
                 f"the sole pad was measured again after the controller was tested: {again}"
             )
-    if record["tested_in"]["part_checked"]:
+    part = None
+    if record.get("part"):
+        part = PartBound.from_document(record["part"])
+        if _brief_changed(ctx, part.provenance):
+            raise ValueError(
+                "the design brief of the mounted part changed after the controller was tested "
+                f"with its stress limit: {again}"
+            )
+        peak = float(record["tested_in"]["part_peak_utilisation"])
+        if peak > 1.0:
+            raise ValueError(
+                f"the mounted part reached {100.0 * peak:.0f}% of its stress limit in the run "
+                "that tested the controller: carry less, stiffen the part or ask less of the "
+                f"robot, and {again}"
+            )
         notes.append(
-            "The mounted part's stress. In the tested walk the step gate also watched it; the C "
-            "controller does not."
+            "The mounted part's stress on the robot. The controller plans for it and does not "
+            "measure it."
+            + (
+                " In the tested walk a gate also worked it out from the motion the robot really "
+                "made, and would have kept a foot down after an overstress; the C code has no "
+                "such gate."
+                if record["motion"] == "walk"
+                else ""
+            )
+        )
+    elif record["tested_in"]["part_checked"]:
+        notes.append(
+            "The mounted part's stress. The tested run checked it, but the controller does not "
+            "know the part: run it again with hold_in_controller on for one that does."
         )
     model, feet, held = hold_joints(saved, args)
     if record["motion"] == "walk":
         setup, gate_m = walk_setup(model, feet, sole, args)
         motion = TestedMotion(
-            set_up_walk(model, **setup), dt_s=setup["dt_s"], gate_m=gate_m
+            set_up_walk(model, **setup),
+            dt_s=setup["dt_s"],
+            push=push_of(model, args),
+            gate_m=gate_m,
+            part=part,
         )
     else:
         setup, push = stand_setup(model, feet, sole, args)
@@ -780,6 +852,7 @@ def _tested_motion(
             dt_s=setup["dt_s"],
             duration_s=setup["duration_s"],
             push=push,
+            part=part,
         )
     return motion, record, held, notes
 
@@ -832,7 +905,8 @@ def _register_controller_export(reg: CapabilityRegistry) -> None:
                 "workspace and has a test to run on the robot's computer, a README on how to "
                 "connect it, and the joint order and start position. The controller refuses to "
                 "start from a wrong pose, keeps a foot down when lifting it would be unsafe, and "
-                "switches the torques off when the robot falls. The base's pose and velocity "
+                "switches the torques off when the robot falls. When the run had part_health, it "
+                "also keeps the mounted part below its stress limit, as tested. The base's pose and velocity "
                 "have to come from your own state estimator. Not tested on a real robot."
             ),
             input_schema={

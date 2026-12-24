@@ -125,6 +125,135 @@ static void find_poses(fmc_controller *c, const double q[N]) {
     }
 }
 
+#if FMC_PART_NODES > 0
+/* ---- The part mounted on the robot (piginot.robotics.part_bound) --------------------------- */
+
+#define PN FMC_PART_NODES
+#define PLANES FMC_PART_PLANES
+#define SLACK (N + 3 * P) /* the unknown that says how far over its limit the part goes */
+#define PART_ROW (N + 5 * P)
+
+/* The largest length of a node's five numbers: the part's stress as a share of its limit. */
+static double most_loaded(const double stress[5 * PN]) {
+    double most = 0.0;
+    for (int k = 0; k < PN; ++k) most = fmax(most, dot(stress + 5 * k, stress + 5 * k, 5));
+    return sqrt(most);
+}
+
+/* The stress in the part at rest and at accelerations of zero, and how the part moves with each
+ * joint. arm, velocity and drift are its body's: from the common point, and about it. */
+static void load_part(fmc_controller *c, const double arm[3], const double velocity[6],
+                      const double drift[6]) {
+    const double(*r)[3] = (const double(*)[3])c->rotation[FMC_PART_BODY];
+    const double down[3] = {0.0, 0.0, -GRAVITY};
+    double axes[3][3], place[3], a[3], b[3], speed[3], force[3];
+    double w[3], e[3], loads[12] = {0.0}, weight[3];
+    product(r, fmc_part_rotation, axes);
+    turn(r, fmc_part_position, place);
+    for (int i = 0; i < 3; ++i) place[i] += arm[i];
+    memset(c->part_slopes, 0, sizeof c->part_slopes);
+    for (int k = FMC_PART_BODY; k >= 0; k = fmc_parent[k]) {
+        const double *s = c->motion[k];
+        cross(s, place, a);
+        for (int i = 0; i < 3; ++i) a[i] += s[3 + i];
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j) {
+                c->part_slopes[i][k] += axes[j][i] * s[j];
+                c->part_slopes[3 + i][k] += axes[j][i] * a[j];
+            }
+    }
+    cross(velocity, place, speed);
+    for (int i = 0; i < 3; ++i) speed[i] += velocity[3 + i];
+    cross(drift, place, a);
+    cross(velocity, speed, b);
+    for (int i = 0; i < 3; ++i) force[i] = drift[3 + i] + a[i] + b[i] - down[i];
+    for (int i = 0; i < 3; ++i) {
+        w[i] = e[i] = weight[i] = 0.0;
+        for (int j = 0; j < 3; ++j) {
+            w[i] += axes[j][i] * velocity[j];
+            e[i] += axes[j][i] * drift[j];
+            loads[i] += axes[j][i] * force[j];
+            weight[i] -= axes[j][i] * down[j];
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) loads[3 + 3 * i + j] = w[i] * w[j];
+        loads[3 + 4 * i] -= dot(w, w, 3);
+    }
+    loads[4] -= e[2];
+    loads[5] += e[1];
+    loads[6] += e[2];
+    loads[8] -= e[0];
+    loads[9] -= e[1];
+    loads[10] += e[0];
+    for (int m = 0; m < 5 * PN; ++m) {
+        c->part_base[m] = c->part_stress[m] = 0.0;
+        for (int i = 0; i < 12; ++i) c->part_base[m] += loads[i] * fmc_part_load[i][m];
+        for (int i = 0; i < 3; ++i) c->part_stress[m] += weight[i] * fmc_part_load[i][m];
+    }
+    c->part_rest = most_loaded(c->part_stress);
+}
+
+/* What a unit of the part's own acceleration adds: three angular directions, then three linear. */
+static double part_per_motion(int way, int m) {
+    if (way == 0) return fmc_part_load[10][m] - fmc_part_load[8][m];
+    if (way == 1) return fmc_part_load[5][m] - fmc_part_load[9][m];
+    if (way == 2) return fmc_part_load[6][m] - fmc_part_load[4][m];
+    return fmc_part_load[way - 3][m];
+}
+
+/* The stress in the part for the accelerations of the last solution. */
+static void stress_part(fmc_controller *c) {
+    double moves[6];
+    for (int i = 0; i < 6; ++i) moves[i] = dot(c->part_slopes[i], c->x, N);
+    for (int m = 0; m < 5 * PN; ++m) {
+        c->part_stress[m] = c->part_base[m];
+        for (int i = 0; i < 6; ++i) c->part_stress[m] += moves[i] * part_per_motion(i, m);
+    }
+}
+
+/* Rows from `first` on: planes that touch what the part may take at its most loaded nodes, in the
+ * direction of the stress there. */
+static void add_planes(fmc_controller *c, int first, double allowed) {
+    int picked[PN] = {0};
+    for (int count = 0; count < PLANES && count < PN; ++count) {
+        int best = -1;
+        double most = -1.0;
+        for (int k = 0; k < PN; ++k) {
+            const double *s = c->part_stress + 5 * k;
+            /* Equal to a billionth counts as equal: the first of them. */
+            const double size = rint(1.0e9 * sqrt(dot(s, s, 5)));
+            if (!picked[k] && size > most) best = k, most = size;
+        }
+        if (best < 0) break;
+        picked[best] = 1;
+    }
+    for (int k = 0, r = first; k < PN && r < first + PLANES; ++k) {
+        const double *s = c->part_stress + 5 * k, size = sqrt(dot(s, s, 5));
+        double lean[6] = {0.0};
+        if (!picked[k]) continue;
+        if (size > 0.0) {
+            for (int i = 0; i < 6; ++i)
+                for (int d = 0; d < 5; ++d) lean[i] += part_per_motion(i, 5 * k + d) * s[d] / size;
+            for (int j = 0; j < N; ++j) {
+                c->rows[r][j] = 0.0;
+                for (int i = 0; i < 6; ++i) c->rows[r][j] += lean[i] * c->part_slopes[i][j];
+            }
+            c->upper[r] = allowed - dot(c->part_base + 5 * k, s, 5) / size;
+        }
+        ++r;
+    }
+}
+
+/* Take the last step's planes out, so that their rows hold for anything. */
+static void clear_planes(fmc_controller *c) {
+    for (int r = PART_ROW; r < PART_ROW + 2 * PLANES; ++r) {
+        memset(c->rows[r], 0, N * sizeof c->rows[r][0]);
+        c->upper[r] = INFINITY;
+    }
+}
+#endif
+
 static void evaluate_robot(fmc_controller *c, const double q[N], const double qd[N]) {
     double arm[N][3], velocity[N][6], drift[N][6], force[N][6];
     inertia composite[N];
@@ -232,6 +361,9 @@ static void evaluate_robot(fmc_controller *c, const double q[N], const double qd
         cross(velocity[body], speed, b);
         for (int i = 0; i < 3; ++i) c->points_drift[3 * p + i] = drift[body][3 + i] + a[i] + b[i];
     }
+#if FMC_PART_NODES > 0
+    load_part(c, arm[FMC_PART_BODY], velocity[FMC_PART_BODY], drift[FMC_PART_BODY]);
+#endif
 }
 
 /* ---- Linear equations -------------------------------------------------------------------- */
@@ -335,9 +467,9 @@ static double line_search(fmc_controller *c, double slope, double curvature) {
     return t[k - 1] + clamp(-before / rise, 0.0, 1.0) * (t[k] - t[k - 1]);
 }
 
-/* min 0.5 x'Hx + linear'x with lower <= rows x <= upper, from the last step's x and y.
- * Returns the linear solves it took, or -1 when the numbers broke down. */
-static int solve_qp(fmc_controller *c, int *converged) {
+/* min 0.5 x'Hx + linear'x with lower <= rows x <= upper, from the last solution's x and y, with at
+ * most `budget` linear solves. Returns those it took, or -1 when the numbers broke down. */
+static int solve_qp(fmc_controller *c, int budget, int *converged) {
     double trace = 0.0, before = INFINITY;
     int stepped = 0, boosts = 0, solves = 0;
     for (int j = 0; j < NX; ++j) trace += c->hessian[j][j];
@@ -378,7 +510,7 @@ static int solve_qp(fmc_controller *c, int *converged) {
                 same = same && same_rows_push(c);
             }
         }
-        if (solves == FMC_MAX_NEWTON_STEPS) break;
+        if (solves == budget) break;
         ++solves;
         if (!same) {
             memcpy(c->newton, c->hessian, sizeof c->newton);
@@ -801,7 +933,38 @@ static int build_problem(fmc_controller *c, const double q[N], const double qd[N
         c->upper[N + 5 * p + 4] =
             on_floor[p] ? 3.0 * P * clamp(c->force_cap[p], 0.0, 1.0) : 0.0;
     }
+#if FMC_PART_NODES > 0
+    c->hessian[SLACK][SLACK] = FMC_PART_SLACK_CURVATURE;
+    c->linear[SLACK] = FMC_PART_SLACK_PRICE;
+    clear_planes(c);
+#endif
     return FMC_INTERNAL_FORCE_WEIGHT > 0.0 ? add_internal_forces(c, on_floor) : 1;
+}
+
+/* Solve this step's QP. With a mounted part, the planes on its stress stand where the last solution
+ * puts it; if the new one still loads the part more than that allowed, the step is solved once more
+ * with planes there too. Returns the linear solves, or -1 when the numbers broke down. */
+static int solve_step(fmc_controller *c, fmc_command *out) {
+#if FMC_PART_NODES > 0
+    int solves = 0;
+    const double allowed = fmax(FMC_PART_HELD, (1.0 + FMC_PART_REST_ROOM) * c->part_rest);
+    out->part_allowed = allowed;
+    stress_part(c);
+    for (int pass = 0; pass < 2; ++pass) {
+        add_planes(c, PART_ROW + pass * PLANES, allowed);
+        const int took = solve_qp(c, FMC_MAX_NEWTON_STEPS - solves, &out->solver_converged);
+        if (took < 0) return -1;
+        solves += took;
+        stress_part(c);
+        out->part_stress = most_loaded(c->part_stress);
+        const double over = fmax(c->x[SLACK], 0.0);
+        if (out->part_stress <= allowed + over + FMC_PART_SECOND_SOLVE || !out->solver_converged)
+            break;
+    }
+    return solves;
+#else
+    return solve_qp(c, FMC_MAX_NEWTON_STEPS, &out->solver_converged);
+#endif
 }
 
 /* The torque that overcomes a joint's known dry friction in the direction it is meant to move
@@ -818,7 +981,7 @@ static fmc_fault balance(fmc_controller *c, const double q[N], const double qd[N
     for (int i = 0; i < N; ++i)
         h[i] = c->bias[i] + fmc_joint_damping[i] * qd[i] + friction_torque(c, i);
     if (!build_problem(c, q, qd, h)) return FMC_FAULT_SOLVER;
-    out->solver_steps = solve_qp(c, &out->solver_converged);
+    out->solver_steps = solve_step(c, out);
     if (out->solver_steps < 0) return FMC_FAULT_SOLVER;
     for (int j = 0; j < NX; ++j)
         if (!is_finite(c->x[j])) return FMC_FAULT_SOLVER;
@@ -964,6 +1127,14 @@ void fmc_init(fmc_controller *controller) {
             c->lower[r] = s == 0 || s == 2 ? -INFINITY : 0.0;
             c->upper[r] = s == 1 || s == 3 ? INFINITY : 0.0;
         }
+#if FMC_PART_NODES > 0
+    for (int k = 0; k <= 2 * PLANES; ++k) {
+        const int r = PART_ROW + k;
+        c->rows[r][SLACK] = k < 2 * PLANES ? -1.0 : 1.0; /* the last: the slack is not negative */
+        c->lower[r] = k < 2 * PLANES ? -INFINITY : 0.0;
+        c->upper[r] = INFINITY;
+    }
+#endif
     /* How the feet stand where the plan starts. */
     evaluate_robot(c, fmc_start_position, still);
     memcpy(c->footholds, c->points, sizeof c->footholds);
