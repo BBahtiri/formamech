@@ -239,25 +239,14 @@ class SelfHeatingMap3D:
         """Compare with runs it has not seen (strain, frequency, run): bands and gaps."""
         if not 0.5 <= share_of_part <= 1.0:
             raise ValueError("share_of_part must be from 0.5 to 1")
-        gaps = []
-        for strain, frequency, run in runs:
-            said = self.predict(strain, frequency)
-            off = np.abs(said.nodal_rise_k - run.nodal_rise_k)
-            gaps.append(
-                {
-                    "peak_strain": strain,
-                    "frequency_hz": frequency,
-                    **{
-                        k: abs(run.quantities[k] - v) / v
-                        for k, v in said.quantities.items()
-                    },
-                    "nodal_rise_k": float(
-                        np.quantile(off, share_of_part, method="higher")
-                        / np.max(said.nodal_rise_k)
-                    ),
-                    "out_of_balance": self.out_of_balance_of(said),
-                }
-            )
+        gaps = [
+            {
+                "peak_strain": strain,
+                "frequency_hz": frequency,
+                **self._off_by(strain, frequency, run, share_of_part),
+            }
+            for strain, frequency, run in runs
+        ]
 
         def band(name: str) -> float:
             return confident_bound(
@@ -278,9 +267,35 @@ class SelfHeatingMap3D:
             gaps,
         )
 
+    def _off_by(
+        self, strain: float, frequency: float, run: HeatingRun, share: float
+    ) -> dict[str, float]:
+        """How far the map is from one run, relative to what the map says."""
+        said = self.predict(strain, frequency)
+        off = np.abs(said.nodal_rise_k - run.nodal_rise_k)
+        return {
+            **{k: abs(run.quantities[k] - v) / v for k, v in said.quantities.items()},
+            "nodal_rise_k": float(
+                np.quantile(off, share, method="higher") / np.max(said.nodal_rise_k)
+            ),
+            "out_of_balance": self.out_of_balance_of(said),
+        }
+
     @property
     def widest(self) -> float:
         return max(self.quantities.values(), default=math.inf)
+
+    @property
+    def half_widths(self) -> dict[str, float]:
+        """Every band, by the name of its gap in :meth:`tested`."""
+        return {**self.quantities, "nodal_rise_k": self.field_band}
+
+    def gaps(
+        self, peak_strain: float, frequency_hz: float, run: HeatingRun
+    ) -> dict[str, float]:
+        """How far the map is from a later run, counted as when the bands were measured."""
+        gaps = self._off_by(peak_strain, frequency_hz, run, self.share_of_part)
+        return {name: gaps[name] for name in self.half_widths}
 
     def answer(
         self, mesh_id: str, peak_strain: float, frequency_hz: float, *, tolerance: float

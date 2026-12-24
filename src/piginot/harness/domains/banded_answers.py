@@ -2,13 +2,91 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Literal
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 if TYPE_CHECKING:
+    from piginot.bounds.rechecks import BandChecks
+    from piginot.harness.session import HarnessContext
     from piginot.serving.part_answers_3d import Check
 
 AnsweredBy = Literal["model", "solver", "nobody"]
+
+#: Why bands are not used any more. Follows "It was solved because".
+BANDS_BROKEN: Final = (
+    "later solves were outside of the error bands more often than the bands allow"
+)
+CHECKS_CHANGED: Final = (
+    "the later checks of the error bands are not the ones that the ledger recorded"
+)
+
+#: Resolved argument with the counts of a call that checked bands.
+BAND_CHECKS: Final = "band_checks"
+
+
+def checks_in_ledger(entries: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The last counts that the ledger holds for each set of bands, oldest bands first."""
+    last: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        found = (entry.get("resolved_arguments") or {}).get(BAND_CHECKS)
+        if entry.get("ok") and isinstance(found, Mapping):
+            last[str(found["bands_sha256"])] = {
+                **found,
+                "entry": entry["index"],
+                "timestamp_utc": entry["timestamp_utc"],
+                "bands_of": entry["arguments"].get("bands_of", "other_loads"),
+            }
+    return list(last.values())
+
+
+#: What reading checks that were changed by hand can raise.
+_UNREADABLE: Final = (ValueError, KeyError, TypeError, AttributeError)
+
+
+def later_checks(
+    ctx: HarnessContext, folder: Path, bands_sha256: str
+) -> tuple[BandChecks | None, str]:
+    """What solves after these bands were measured say about them, if any were made.
+
+    With the reason why the bands cannot be used, which is empty when they can.
+    """
+    from piginot.bounds.rechecks import BandChecks
+
+    try:
+        kept = BandChecks.load(folder)
+    except _UNREADABLE:
+        return None, CHECKS_CHANGED
+    if kept is not None and kept.bands_sha256 != bands_sha256:
+        kept = None
+    last = next(
+        (
+            c
+            for c in checks_in_ledger(ctx.harness.read_ledger())
+            if c["bands_sha256"] == bands_sha256
+        ),
+        None,
+    )
+    if last is not None:
+        # A call that was cut off has kept more cases than the ledger knows of.
+        known = sum(last["checked"].values())
+        if kept is None or kept.first(known).sha256 != last["sha256"]:
+            return None, CHECKS_CHANGED
+    return kept, BANDS_BROKEN if kept is not None and kept.broken else ""
+
+
+def clear_unreadable_checks(folder: Path) -> None:
+    """Remove checks that were changed by hand, once the bands are measured anew.
+
+    Nothing could be added to them. What they counted stays in the ledger, where bands that
+    are the same as before are still held against it.
+    """
+    from piginot.bounds.rechecks import BAND_CHECKS_FILE, BandChecks
+
+    try:
+        BandChecks.load(folder)
+    except _UNREADABLE:
+        (folder / BAND_CHECKS_FILE).unlink()
 
 
 def estimates(
@@ -89,4 +167,15 @@ def trust_receipt(
     ).document()
 
 
-__all__ = ("AnsweredBy", "estimates", "percent", "trust_receipt")
+__all__ = (
+    "BANDS_BROKEN",
+    "BAND_CHECKS",
+    "CHECKS_CHANGED",
+    "AnsweredBy",
+    "checks_in_ledger",
+    "clear_unreadable_checks",
+    "estimates",
+    "later_checks",
+    "percent",
+    "trust_receipt",
+)

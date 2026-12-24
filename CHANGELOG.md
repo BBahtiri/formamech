@@ -32,6 +32,13 @@ All notable changes to this project are recorded here. The format follows
 - **The part feels the jolt when the robot starts.** A run took the part as calm under its first load, so the first push of a move was missing. The plan for an arm now pushes and brakes over one swing of the part, which leaves it calm.
 - **The controller of an arm with a part follows its plan exactly** as long as no torque limit is reached. It stopped its search after 60 iterations, some way off the plan in the first steps.
 
+### Added (what a result rests on)
+
+- **A credibility table with every part check.** It puts the evidence of your project under the 13 credibility factors of ASME V&V 40-2018 and names the next step where something is missing ([How credible the result is](docs/design-brief-and-part-check.md#how-credible-the-result-is)). `governance.credibility_table_3d` takes in what came later, such as a test of the part or a sign-off, without a new solve. The passport carries the table, and is written as a page to hand over as well. The table grades nothing and claims no conformity.
+- **Error bands are checked again.** `surrogate.recheck_bands_3d` solves new loads and counts how many quick answers were outside of their band, for other loads and for self-heating. When there are more than the bands allow, quick answers stop until the bands are measured again ([Do the bands still hold?](docs/quick-answers.md#do-the-bands-still-hold)). The counts are in the ledger.
+- **Only a measurement is a test.** A calibration of the sensor twin now records which of its readings were simulated.
+- **Workbench.** The table on Certify, with links to the next steps and a sign-off form that opens with the report filled in. The state of the error bands and new checks of them on Surrogate and in the audit trail.
+
 ### Added (how long a part on a walking robot lasts)
 
 - **Many different walks instead of one repeated.** `robotics.part_life` walks your humanoid 24 times or more, each time with its own payload, steps, pace and push, and adds up what they do to the part on it. You get the steps until a crack starts with a likely range, what wears the part most, and the hardest walk to look at ([Many walks instead of one](docs/bring-your-own-robot.md#many-walks-instead-of-one)). In the example of the guide a step of the varied walks does 140,000 times the damage of a step of the middle walk, which one walk repeated does not show. The part's own vibration counts, and its stress limit is in the controller as in a single walk.

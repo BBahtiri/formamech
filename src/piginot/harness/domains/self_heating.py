@@ -23,7 +23,9 @@ from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClas
 from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT
 from piginot.harness.domains.banded_answers import (
     AnsweredBy,
+    clear_unreadable_checks,
     estimates,
+    later_checks,
     percent,
     trust_receipt,
 )
@@ -36,6 +38,7 @@ from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
+    from piginot.bounds.rechecks import BandChecks
     from piginot.fem.self_heating_3d import (
         CyclicLoadSpec,
         CyclicSelfHeatingResult,
@@ -53,6 +56,13 @@ MAP_HEATING: Final = "surrogate.map_self_heating_3d"
 PREDICT_HEATING: Final = "surrogate.predict_self_heating_3d"
 MAP_REPORT_SCHEMA: Final = "formamech.self-heating-map-report-3d-v1"
 HEATING_ANSWERS_SCHEMA: Final = "formamech.self-heating-answers-3d-v1"
+
+#: Resolved argument that tells the ledger which map a call was answered with.
+MAP_SHA256: Final = "heating_map_sha256"
+#: What to do when later runs show that the bands promise too much.
+MAP_AGAIN: Final = (
+    f"Make the map again with {MAP_HEATING}, with another seed and twice the test_runs."
+)
 
 _TOLERANCE: Final = 0.05
 _MOST_LOADS: Final = 200
@@ -193,7 +203,7 @@ class _Cyclic:
 
     @classmethod
     def of(cls, ctx: HarnessContext, args: Mapping[str, Any]) -> _Cyclic:
-        ws, mesh = _part(ctx, args)
+        ws, mesh = part_of(ctx, args)
         law, load, thermal = _run_from(args)
         return cls(ws, mesh, law, load, thermal)
 
@@ -214,7 +224,7 @@ class _Cyclic:
         )
 
 
-def _part(
+def part_of(
     ctx: HarnessContext, args: Mapping[str, Any]
 ) -> tuple[Workbench3DWorkspace, CanonicalMesh3D]:
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
@@ -435,6 +445,7 @@ def _make_map(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]
     )
     for path in heating.save(call.ws.heating_map_dir):
         ctx.record_artifact(path)
+    clear_unreadable_checks(call.ws.heating_map_dir)
     ctx.state_kv["last_3d_workspace"] = ctx.relative_path(call.ws.root)
     ctx.set_receipt(heating.sha256)
     warnings = []
@@ -466,6 +477,55 @@ def _make_map(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]
 # -- answers from it -------------------------------------------------------------------------
 
 
+def kept_map(
+    ctx: HarnessContext, ws: Workbench3DWorkspace
+) -> tuple[SelfHeatingMap3D, BandChecks | None, str]:
+    """The heating map of the part, the later checks of its bands, and why it must not answer.
+
+    The reason is empty when it may.
+    """
+    from piginot.serving.self_heating_map_3d import SelfHeatingMap3D
+
+    try:
+        heating = SelfHeatingMap3D.load(ws.heating_map_dir)
+    except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
+        raise ValueError(
+            f"the heating map of this part cannot be used: {exc}. Make it again with "
+            f"{MAP_HEATING}"
+        ) from exc
+    if heating is None:
+        raise FileNotFoundError(
+            f"this part has no heating map yet. Make one with {MAP_HEATING}, or follow "
+            f"a single load with {SOLVE_HEATING}"
+        )
+    ctx.record_resolved_argument(MAP_SHA256, heating.sha256)
+    return heating, *later_checks(ctx, ws.heating_map_dir, heating.sha256)
+
+
+def solved_run(
+    ctx: HarnessContext,
+    ws: Workbench3DWorkspace,
+    mesh: CanonicalMesh3D,
+    heating: SelfHeatingMap3D,
+    peak_strain: float,
+    frequency_hz: float,
+) -> tuple[HeatingRun | None, dict[str, Any]]:
+    """The run that the map describes, followed by the solver, or ``None`` if it stops."""
+    from piginot.serving.self_heating_map_3d import HeatingRun
+
+    law, cyclic, thermal = _run_from(
+        {**heating.setup, "peak_strain": peak_strain, "frequency_hz": frequency_hz}
+    )
+    result = _Cyclic(ws, mesh, law, cyclic, thermal).solve(ctx)
+    why = None if result.convergence is None else result.convergence.reason
+    report = {
+        "converged": bool(result.converged),
+        "result_sha256": result.document()["result_sha256"],
+        "reason": why,
+    }
+    return (HeatingRun.of(result) if result.converged else None), report
+
+
 @dataclasses.dataclass(frozen=True, slots=True, eq=False)
 class _Question:
     """Loads to ask about, with the map they are answered from."""
@@ -473,6 +533,10 @@ class _Question:
     ws: Workbench3DWorkspace
     mesh: CanonicalMesh3D
     heating: SelfHeatingMap3D
+    #: What later runs say about the bands of the map, if any were made.
+    checks: BandChecks | None
+    #: Why the map must not answer, or empty.
+    why_not: str
     mode: str
     tolerance: float
     allowed_rise_k: float | None
@@ -480,27 +544,15 @@ class _Question:
 
     @classmethod
     def of(cls, ctx: HarnessContext, args: Mapping[str, Any]) -> _Question:
-        from piginot.serving.self_heating_map_3d import SelfHeatingMap3D
-
-        ws, mesh = _part(ctx, args)
-        try:
-            heating = SelfHeatingMap3D.load(ws.heating_map_dir)
-        except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
-            raise ValueError(
-                f"the heating map of this part cannot be used: {exc}. Make it again with "
-                f"{MAP_HEATING}"
-            ) from exc
-        if heating is None:
-            raise FileNotFoundError(
-                f"this part has no heating map yet. Make one with {MAP_HEATING}, or follow "
-                f"a single load with {SOLVE_HEATING}"
-            )
-        ctx.record_resolved_argument("heating_map_sha256", heating.sha256)
+        ws, mesh = part_of(ctx, args)
+        heating, checks, why_not = kept_map(ctx, ws)
         allowed = args.get("allowed_rise_k")
         return cls(
             ws,
             mesh,
             heating,
+            checks,
+            why_not,
             str(args.get("mode", "certified")),
             float(args.get("tolerance", _TOLERANCE)),
             None if allowed is None else float(allowed),
@@ -519,7 +571,8 @@ class _Question:
             float(load["frequency_hz"]),
             tolerance=self.tolerance,
         )
-        return said.run, said.checks, list(said.doubts)
+        why_not = [self.why_not] if self.why_not else []
+        return said.run, said.checks, [*said.doubts, *why_not]
 
     @property
     def cycles(self) -> int:
@@ -582,6 +635,7 @@ class _Question:
         at = self.heating.within
         if (
             self.mesh.mesh_id == self.heating.mesh_id
+            and not self.why_not
             and self.heating.widest <= self.tolerance
             and not at.beyond(at.strain_from, frequency_hz)
         ):
@@ -597,23 +651,8 @@ class _Question:
     def _solve(
         self, ctx: HarnessContext, load: Mapping[str, Any]
     ) -> tuple[HeatingRun | None, dict[str, Any]]:
-        from piginot.serving.self_heating_map_3d import HeatingRun
-
-        law, cyclic, thermal = _run_from(
-            {
-                **self.heating.setup,
-                "peak_strain": load["peak_strain"],
-                "frequency_hz": load["frequency_hz"],
-            }
-        )
-        result = _Cyclic(self.ws, self.mesh, law, cyclic, thermal).solve(ctx)
-        why = None if result.convergence is None else result.convergence.reason
-        report = {
-            "converged": bool(result.converged),
-            "result_sha256": result.document()["result_sha256"],
-            "reason": why,
-        }
-        return (HeatingRun.of(result) if result.converged else None), report
+        strain, frequency = float(load["peak_strain"]), float(load["frequency_hz"])
+        return solved_run(ctx, self.ws, self.mesh, self.heating, strain, frequency)
 
     def _receipt(
         self,
@@ -694,10 +733,14 @@ def _predict(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         "tolerance": asked.tolerance,
         "allowed_rise_k": asked.allowed_rise_k,
         "map": asked.heating.document(),
+        "band_checks": None if asked.checks is None else asked.checks.summary(),
         "loads": entries,
         "counts": counts,
         "fields_npz": fields,
         "meaning": _meaning(entries, counts, asked.allowed_rise_k),
+        "warnings": [f"Every load is solved, because {asked.why_not}. {MAP_AGAIN}"]
+        if asked.why_not
+        else [],
         "limits": list(_LIMITS) if counts["from_model"] else [],
     }
     asked.ws.results_dir.mkdir(parents=True, exist_ok=True)

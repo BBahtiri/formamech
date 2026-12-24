@@ -537,8 +537,8 @@ describe("PartCheckResult", () => {
     wrap(<PartCheckResult doc={DOC({ passport_path: "study_3d/certification_3d/credibility_passport.json" })} />);
     await userEvent.click(screen.getByRole("button", { name: "Verify passport" }));
     expect(await screen.findByText("passport verified")).toBeInTheDocument();
-    const call = (fetchMock.mock.calls as unknown as [string, RequestInit][])[0];
-    expect(call?.[0]).toContain("governance.verify_credibility_passport/invoke");
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    const call = calls.find(([url]) => url.includes("governance.verify_credibility_passport/invoke"));
     expect(JSON.parse(String(call?.[1].body)).arguments).toEqual({ target_path: "study_3d/certification_3d/credibility_passport.json" });
   });
 });
