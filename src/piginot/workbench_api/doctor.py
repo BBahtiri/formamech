@@ -22,6 +22,13 @@ _CHECKS: Final[tuple[dict[str, str], ...]] = (
         "license": "Apache-2.0",
     },
     {
+        "id": "pytetwild",
+        "module": "pytetwild",
+        "label": "fTetWild (parts that are only a skin: STL, or STEP without a solid)",
+        "fix": "pip install 'formamech[cad-skin]'",
+        "license": "MPL-2.0",
+    },
+    {
         "id": "torch",
         "module": "torch",
         "label": "PyTorch (training, surrogates, torch-fem)",

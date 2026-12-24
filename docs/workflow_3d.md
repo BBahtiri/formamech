@@ -33,6 +33,8 @@ flowchart LR
      `CanonicalMesh3D`, orients all surface triangles outward, and enforces
      `validate_incompressibility_locking(poisson_ratio)` (refusing linear `TET4`
      at $\nu \ge 0.45$).
+   - Fills `.stl` files, and STEP faces without a solid, with `formamech[cad-skin]`
+     ([Parts that are only a skin](#parts-that-are-only-a-skin)).
    - Includes built-in OpenCASCADE 3D generators (`box`, `l-bracket`, and
      `mounting-lug` clevis component) and SHA-256-bound project persistence
      (`prepare_geometry_3d`, `inspect_geometry_3d`, `load_geometry_3d`).
@@ -57,6 +59,31 @@ flowchart LR
      `exact` serving (`predict_3d_bundle`), held-out unseen qualification
      (`qualify_3d_bundle`, capped at `HOLDOUT_VERIFIED`), and honest amortized
      break-even $N^*$ (`compute_3d_break_even`).
+
+### Parts that are only a skin
+
+Shapes from topology optimisation, a 3D scan, a printing workflow or a shape database often
+come as an STL file, or as a STEP file whose faces nobody joined to a solid. Install
+`formamech[cad-skin]` and import them like any other part: on the Geometry page, with
+`cad.import_3d`, with the MCP tool `import_cad_part`, or with `formamech cad import-3d`.
+
+- **The skin is filled** with [fTetWild](https://github.com/wildmeshing/fTetWild). It closes
+  small gaps, and the mesh follows the skin within 5 % of the mesh size. The result says that
+  the file held only a skin, and how many open edges it had.
+- **Faces are found and named**, so that supports and loads can refer to them: `hole-1` with
+  its diameter, `round-1` for a pin, `flat-1`, and `skin-1` for what is left between sharp
+  edges.
+- **What is another part is refused:** a skin that does not close, several parts in one file,
+  and a mesh size at which more than 3 % of the skin would get lost.
+- **An STL file does not say its unit.** Give it with `stl_unit` (`--unit` on the command
+  line) when it is not mm.
+
+Two imports of the same file give slightly different meshes, as fTetWild improves the mesh in
+a random order. Checked on six titanium brackets of
+[DeepJEB](https://huggingface.co/datasets/KAIST-SmartDesignLab/DeepJEB) (Hong et al., *J.
+Mech. Des.* 147, 2025): the four bolt holes and the two holes for the pin were found on every
+one, and the filled volume of the one meshed from both files, STL and STEP, is within 1 % of
+that of its skin.
 
 ## 2. Quick start: CLI & Python API
 

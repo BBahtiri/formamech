@@ -126,6 +126,7 @@ _INSTALL_HINTS: dict[str, str] = {
     "onnx": "pip install 'formamech[export]'",
     "onnxruntime": "pip install 'formamech[export]'",
     "pyamg": "pip install 'formamech[scale]'",
+    "pytetwild": "pip install 'formamech[cad-skin]'",
     "mcp": "pip install 'formamech[mcp]'",
     "mujoco": "pip install 'formamech[sim-mujoco]'",
     "numba": "pip install 'formamech[realtime]'",

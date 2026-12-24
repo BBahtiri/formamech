@@ -81,6 +81,7 @@ def tear_part(
     traction_bcs: Sequence[TractionBC3D],
     cut: FlatCrack,
     intact_faces: Sequence[str] = (),
+    intact_within_mm: float | None = None,
     length_scale_mm: float | None = None,
     max_nodes: int = 3_000,
     config: CrackGrowthConfig = TEAR_CONFIG,
@@ -104,7 +105,14 @@ def tear_part(
     warnings: list[str] = []
     if length_scale_mm is None:
         area = section_mm2(
-            mesh, resists, dirichlet_bcs, traction_bcs, intact_faces, cut, max_nodes
+            mesh,
+            resists,
+            dirichlet_bcs,
+            traction_bcs,
+            intact_faces,
+            cut,
+            max_nodes,
+            intact_within_mm,
         )
         chosen = choose_length(
             resists,
@@ -123,6 +131,7 @@ def tear_part(
         intact_faces,
         max_nodes,
         CrackedRubber(material),
+        intact_within_mm=intact_within_mm,
     )
     start = CrackStart.of(
         mesh,
