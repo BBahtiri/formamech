@@ -20,6 +20,10 @@ All notable changes to this project are recorded here. The format follows
 - **A part check costs 2 to 6 more solves.** `peak_check: "never"` keeps to the mesh of the part, as before.
 - **Contracts with a window on the safety factor or the peak stress need a new part check,** because earlier reports do not say whether the peak holds.
 
+### Fixed (jobs on Windows)
+
+- **A running job no longer fails to load, or drops out of the list,** while its record is being replaced.
+
 ### Added (how many load cycles does your part take?)
 
 - **The life of the part in your project under a load that repeats.** `multiphysics.solve_fatigue_life_3d` says after how many cycles a crack starts, where, how it grows through the part and when the part breaks ([How many load cycles does your part take?](docs/load-cycles.md)). It takes the S-N curve, the growth law of the crack and the toughness of the metal in the design brief, or your own, and says which it used.
