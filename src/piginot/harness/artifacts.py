@@ -57,8 +57,10 @@ class ArtifactKind(StrEnum):
     SUDDEN_LOAD = "sudden_load"
     TAUGHT_SOLVER = "taught_solver"
     PART_ANSWERS = "part_answers"
+    ANSWER_CHECKS = "answer_checks"
     ANSWERED_LOADS = "answered_loads"
     HEATING_MAP = "heating_map"
+    HEATING_CHECKS = "heating_checks"
     ANSWERED_HEATING = "answered_heating"
     SENSOR_READINGS = "sensor_readings"
     SENSOR_LAYOUT = "sensor_layout"
@@ -231,6 +233,11 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         follows_geometry=True,
         with_files=("model.npz", "report.json"),
     ),
+    ArtifactKind.ANSWER_CHECKS: KindInfo(
+        "later checks of the error bands of quick answers",
+        "part_answers_3d/band_checks.json",
+        follows_geometry=True,
+    ),
     ArtifactKind.ANSWERED_LOADS: KindInfo(
         "what other loads do to the part",
         "results_3d/answered_loads.json",
@@ -242,6 +249,11 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         "heating_map_3d/heating_map.json",
         follows_geometry=True,
         with_files=("heating_map.npz",),
+    ),
+    ArtifactKind.HEATING_CHECKS: KindInfo(
+        "later checks of the error bands of the heating map",
+        "heating_map_3d/band_checks.json",
+        follows_geometry=True,
     ),
     ArtifactKind.ANSWERED_HEATING: KindInfo(
         "how warm other repeated loads make the part",
@@ -400,7 +412,12 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         "sign-off ledger", None, project_file="hitl-audit-ledger.jsonl"
     ),
     ArtifactKind.TRUST_RECEIPT: KindInfo("trust receipt", None),
-    ArtifactKind.CREDIBILITY_PASSPORT: KindInfo("credibility passport", None),
+    ArtifactKind.CREDIBILITY_PASSPORT: KindInfo(
+        "credibility passport",
+        "certification_3d/credibility_passport.json",
+        follows_geometry=True,
+        with_files=("credibility_passport.html",),
+    ),
     ArtifactKind.COUPON_TESTS: KindInfo("coupon test file", None),
     ArtifactKind.COMPONENT_TESTS: KindInfo("component test file", None),
     ArtifactKind.SPECIMEN_OBSERVATIONS: KindInfo("specimen observation file", None),
@@ -568,6 +585,15 @@ def _given(name: str) -> Callable[[Mapping[str, Any]], bool]:
 def _lacks(*names: str) -> Callable[[Mapping[str, Any]], bool]:
     """The call leaves at least one of these to the design brief."""
     return lambda a: any(a.get(n) is None for n in names)
+
+
+def _of_other_loads(args: Mapping[str, Any]) -> bool:
+    """The quick answers that a call is about when it does not say."""
+    return str(args.get("bands_of", "other_loads")) == "other_loads"
+
+
+def _of_self_heating(args: Mapping[str, Any]) -> bool:
+    return not _of_other_loads(args)
 
 
 def _inside(project: ProjectAt, rel: str) -> Path:
@@ -805,6 +831,11 @@ _LOADS = ArtifactNeed(K.LOADS_AND_SUPPORTS, side_input=True)
 _ANY_BRIEF = ArtifactNeed(K.DESIGN_BRIEF, side_input=True)
 _ANY_PART = ArtifactNeed(K.PART_MESH, side_input=True)
 _ANY_CHECK = ArtifactNeed(K.PART_CHECK, side_input=True)
+#: What a credibility table cites beside the part check.
+_EVIDENCE = tuple(
+    ArtifactNeed(k, side_input=True)
+    for k in (K.PART_ANSWERS, K.ANSWER_CHECKS, K.SENSOR_TWIN)
+)
 _ANY_CONTRACT = ArtifactNeed(K.REQUIREMENT_CONTRACT, side_input=True)
 _TAUGHT_SOLVER = ArtifactNeed(
     K.TAUGHT_SOLVER,
@@ -1186,8 +1217,15 @@ BUILTIN_ARTIFACT_IO: Final[
         produces(K.REQUIREMENT_CONTRACT),
     ),
     "certify.check_part_3d": (
-        needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _ANY_CONTRACT, _TAUGHT_SOLVER),
-        produces(K.PART_CHECK),
+        needs(
+            K.PART_MESH,
+            K.DESIGN_BRIEF,
+            _LOADS,
+            _ANY_CONTRACT,
+            _TAUGHT_SOLVER,
+            *_EVIDENCE,
+        ),
+        produces(K.PART_CHECK, K.CREDIBILITY_PASSPORT),
     ),
     "certify.evaluate_contract_3d": (
         needs(
@@ -1266,7 +1304,11 @@ BUILTIN_ARTIFACT_IO: Final[
         produces(K.TAUGHT_SOLVER),
     ),
     "surrogate.calibrate_part_3d": (
-        needs(*_LOADED_PART, K.TAUGHT_SOLVER),
+        needs(
+            *_LOADED_PART,
+            K.TAUGHT_SOLVER,
+            ArtifactNeed(K.ANSWER_CHECKS, side_input=True),
+        ),
         produces(K.PART_ANSWERS),
     ),
     "surrogate.predict_part_3d": (
@@ -1274,15 +1316,36 @@ BUILTIN_ARTIFACT_IO: Final[
             *_LOADED_PART,
             _TAUGHT_SOLVER,
             ArtifactNeed(K.PART_ANSWERS, side_input=True),
+            ArtifactNeed(K.ANSWER_CHECKS, side_input=True),
             # The allowed stress and the safety factor.
             _ANY_BRIEF,
         ),
         produces(K.ANSWERED_LOADS),
     ),
-    "surrogate.map_self_heating_3d": (needs(K.PART_MESH), produces(K.HEATING_MAP)),
+    "surrogate.map_self_heating_3d": (
+        needs(K.PART_MESH, ArtifactNeed(K.HEATING_CHECKS, side_input=True)),
+        produces(K.HEATING_MAP),
+    ),
     "surrogate.predict_self_heating_3d": (
-        needs(K.PART_MESH, K.HEATING_MAP),
+        needs(
+            K.PART_MESH,
+            K.HEATING_MAP,
+            ArtifactNeed(K.HEATING_CHECKS, side_input=True),
+        ),
         produces(K.ANSWERED_HEATING),
+    ),
+    "surrogate.recheck_bands_3d": (
+        needs(
+            *_LOADED_PART,
+            ArtifactNeed(K.PART_ANSWERS, when=_of_other_loads),
+            ArtifactNeed(K.ANSWER_CHECKS, when=_of_other_loads, side_input=True),
+            ArtifactNeed(K.HEATING_MAP, when=_of_self_heating),
+            ArtifactNeed(K.HEATING_CHECKS, when=_of_self_heating, side_input=True),
+        ),
+        produces(
+            ArtifactOutput(K.ANSWER_CHECKS, when=_of_other_loads),
+            ArtifactOutput(K.HEATING_CHECKS, when=_of_self_heating),
+        ),
     ),
     "fem.solve_post_buckling_3d": (needs(*_LOADED_PART), produces(K.POST_BUCKLING)),
     "fem.solve_follower_pressure_3d": (
@@ -1598,6 +1661,16 @@ BUILTIN_ARTIFACT_IO: Final[
     "governance.verify_credibility_passport": (
         needs(ArtifactNeed(K.CREDIBILITY_PASSPORT, path_arg="target_path")),
         produces(),
+    ),
+    "governance.credibility_table_3d": (
+        needs(
+            *_LOADED_PART,
+            K.DESIGN_BRIEF,
+            ArtifactNeed(K.PART_CHECK, path_arg="report_path"),
+            *_EVIDENCE,
+            ArtifactNeed(K.SIGNOFF_LEDGER, side_input=True),
+        ),
+        produces(K.CREDIBILITY_PASSPORT),
     ),
     "governance.verify_fmb_v2": (
         needs(ArtifactNeed(K.SURROGATE_BUNDLE, path_arg="bundle_path")),

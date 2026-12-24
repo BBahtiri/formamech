@@ -96,6 +96,36 @@ The usual conformal band is narrower, and right *on average* over many calibrati
 so the band here is the one that holds with the stated confidence for that one: with 29 test loads, the largest
 gap of them.
 
+## Do the bands still hold?
+
+A band is measured once and used for a long time, perhaps after an update of the software, or only for loads in one
+corner of its range. `surrogate.recheck_bands_3d` finds out. It solves loads that the bands were not measured on, 10
+unless you say otherwise, and counts the answers that were outside. Half of the loads are picked at random from what
+you asked and the model answered, the others from the whole range. In the Workbench this is *Check the error bands with
+new solves*, under the band of your part.
+
+```bash
+formamech agent invoke surrogate.recheck_bands_3d --workspace ./study --args-json '{"workspace_dir": "bracket"}'
+```
+
+| Status | Meaning | Quick answers |
+|---|---|---|
+| `NOTHING_AGAINST` | Not more outside than the bands allow | go on |
+| `CONFIRMED` | The new loads alone show again, with 95 % confidence, that the bands hold. 43 loads from the range without a miss are enough | go on |
+| `BROKEN` | More outside than can be bad luck | stop: every load is solved until you measure the bands again |
+
+**You can look as often as you like.** The counts of every check add up. A test that is repeated until something shows
+finds something sooner or later, so this one is built for repeated looks: bands that hold are called broken in at most
+5 % of projects, however many checks you make. The price is patience with small faults. If 30 % of the answers were
+outside instead of 10 %, half of the time 37 loads are enough to notice; if 50 % were outside, 11.
+
+The promise is for the whole range, and the loads you ask may lie where the model is weakest. They are therefore
+counted apart, and too many misses among them stop the quick answers as well.
+
+Every check is kept in `band_checks.json` beside the bands, and its counts are in the ledger. Quick answers also stop
+when the two do not agree, so a check with a bad outcome cannot be taken back. `governance.verify_session_ledger` lists them, and the
+[credibility table](design-brief-and-part-check.md#how-credible-the-result-is) of a part check counts them.
+
 ## How well it does
 
 A bracket with 1,576 nodes, its bands measured as the defaults do it, then 200 more loads solved and compared.

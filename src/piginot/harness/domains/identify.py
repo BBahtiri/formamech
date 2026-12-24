@@ -1352,7 +1352,7 @@ def _register(reg: CapabilityRegistry) -> None:
         from piginot.contracts import canonical_json_bytes
         from piginot.identify.response import LinearPartModel, LoadColumn
         from piginot.identify.sensor_twin import KnownLoadCase, calibrate
-        from piginot.identify.sensors import read_sensor_file
+        from piginot.identify.sensors import is_simulated, read_sensor_file
         from piginot.ui.workbench_3d.brief_3d import BriefError
 
         ws, mesh, brief, brief_doc = _load_context(ctx, args)
@@ -1415,6 +1415,8 @@ def _register(reg: CapabilityRegistry) -> None:
             provenance.append(
                 {
                     "readings_path": rel,
+                    # Only a measurement says something about the real part.
+                    "simulated": is_simulated(ctx.resolve_path(rel)),
                     "test": test,
                     "observation_sha256": obs.observation_sha256,
                     "held_faces": list(support),
@@ -1566,7 +1568,7 @@ def _register(reg: CapabilityRegistry) -> None:
             build_sensor_operator,
         )
         from piginot.identify.sensor_twin import place_sensors, simulate_readings
-        from piginot.identify.sensors import write_gage_table
+        from piginot.identify.sensors import SIMULATED, write_gage_table
         from piginot.ui.workbench_3d.brief_3d import BriefError
 
         ws, mesh, brief, _ = _load_context(ctx, args)
@@ -1666,7 +1668,7 @@ def _register(reg: CapabilityRegistry) -> None:
             Path(out_path),
             readings,
             comment=(
-                "Simulated readings, not a measurement. Made by "
+                f"{SIMULATED} Made by "
                 "identify.simulate_sensor_readings_3d from the design brief.\n"
                 f"Loads used: {loads_text}\n"
                 f"Noise: {sigma:.3g} {'strain' if kind == 'strain' else 'mm'} (seed {seed})"

@@ -576,6 +576,27 @@ export interface FaceSensitivityRow {
   priority_rank: number;
 }
 
+export type EvidenceStatus = "SHOWN" | "PARTLY" | "AGAINST" | "NONE";
+
+/** The evidence of a project by the credibility factors of ASME V&V 40, for each statement that rests on it. */
+export interface CredibilityTableDoc {
+  standard: string;
+  claims: { id: string; text: string; result: string; found: string | null }[];
+  factors: {
+    id: string;
+    name: string;
+    group: string;
+    asks: string;
+    status: Record<string, EvidenceStatus>;
+    evidence: { claims: string[]; status: EvidenceStatus; text: string; source: string | null }[];
+    next: { text: string; capability: string | null } | null;
+  }[];
+  reading: string;
+  /** Each file with the hash it states about itself; a part check with its receipt. */
+  files: { path: string; sha256: string }[];
+  scope: string;
+}
+
 export interface PartCheckDoc {
   schema: string;
   verdict: PartVerdict;
@@ -1292,6 +1313,18 @@ export interface LedgerVerify {
   errors: string[];
   /** Lines where an older FormaMech started a new chain for a new session. */
   restarts?: number[];
+  /** The last counts of the later checks of each set of error bands, oldest bands first. */
+  band_checks?: (BandCheckSummary & { bands_of: "other_loads" | "self_heating"; entry: number; timestamp_utc: string })[];
+}
+
+/** What solves after a set of error bands was measured say about it. */
+export interface BandCheckSummary {
+  bands_sha256: string;
+  status: "NOT_CHECKED" | "NOTHING_AGAINST" | "CONFIRMED" | "BROKEN";
+  coverage: number;
+  checked: { range: number; asked: number };
+  outside: { range: number; asked: number };
+  more_to_confirm: number;
 }
 
 export interface ReceiptVerification {

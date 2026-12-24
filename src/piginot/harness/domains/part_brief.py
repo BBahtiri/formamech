@@ -320,7 +320,12 @@ def _register(reg: CapabilityRegistry) -> None:
 
     def _check_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.certify.part_check import run_part_check
+        from piginot.certify.passport import with_credibility_table
         from piginot.contracts import canonical_json_bytes
+        from piginot.harness.domains.credibility import (
+            table_of_check,
+            write_passport,
+        )
         from piginot.ui.workbench_3d.brief_3d import (
             BriefError,
             brief_in_sync,
@@ -388,17 +393,20 @@ def _register(reg: CapabilityRegistry) -> None:
         )
         out_dir.mkdir(parents=True, exist_ok=True)
         report_path = out_dir / "part_check.json"
-        report_path.write_bytes(canonical_json_bytes(report.document) + b"\n")
-        ctx.record_artifact(report_path)
         doc = dict(report.document)
-        doc["report_path"] = ctx.relative_path(report_path)
-        passport = report.document.get("credibility_passport")
+        passport = doc.get("credibility_passport")
         if isinstance(passport, Mapping):
-            # Its own file, so governance.verify_credibility_passport audits it as is.
-            passport_path = out_dir / "credibility_passport.json"
-            passport_path.write_bytes(canonical_json_bytes(dict(passport)) + b"\n")
-            ctx.record_artifact(passport_path)
-            doc["passport_path"] = ctx.relative_path(passport_path)
+            # The receipt of the check leaves the passport out, so it can still be added to.
+            passport = with_credibility_table(
+                passport, table_of_check(ctx, ws, doc, report_path)
+            )
+            doc["credibility_passport"] = passport
+            doc["passport_sha256"] = passport["passport_sha256"]
+        report_path.write_bytes(canonical_json_bytes(doc) + b"\n")
+        ctx.record_artifact(report_path)
+        doc["report_path"] = ctx.relative_path(report_path)
+        if isinstance(passport, Mapping):
+            doc.update(write_passport(ctx, out_dir, passport))
         nominal = report.nominal_result
         # A nominal solve that did not converge has zero placeholder fields: the check
         # refuses, and nothing is written that later reads as a result of the part.

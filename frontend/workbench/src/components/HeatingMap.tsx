@@ -162,6 +162,7 @@ export function HeatingAnswersResult({ result, version }: { result: unknown; ver
             {first.doubts.join("; ")}.
           </p>
         ) : null}
+        <Warnings of={r.warnings ?? []} />
         {r.allowed_rise_k ? <CoolEnough load={first} allowed={r.allowed_rise_k} /> : null}
         <HeatingCurve doc={r} />
         {r.fields_npz && q ? (

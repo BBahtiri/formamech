@@ -167,6 +167,12 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   under repeated ones, each with an error band measured on the part
   (`surrogate.calibrate_part_3d`, `surrogate.map_self_heating_3d`). What the band does
   not hold for goes to the solver ([Try other loads without a solve](quick-answers.md)).
+  `surrogate.recheck_bands_3d` checks with new solves whether the bands still hold, and
+  stops these answers when they do not.
+* **Credibility table (`governance.credibility_table_3d`):** the evidence of the project
+  about a checked part, sorted by the 13 credibility factors of ASME V&V 40, with the
+  next step where something is missing
+  ([How credible the result is](design-brief-and-part-check.md#how-credible-the-result-is)).
 
 ## 5. Multi-Topology 3D Operators & Verified Generative Design (`V4-4`)
 
