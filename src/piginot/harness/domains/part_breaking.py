@@ -221,6 +221,16 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
             "edge only because the model holds it perfectly still."
         ),
     },
+    "intact_within_mm": {
+        "type": "number",
+        "title": "Intact within (mm)",
+        "exclusiveMinimum": 0.0,
+        "description": (
+            "How near to those faces no crack comes, such as the width around a bolt hole "
+            "that the tightened bolt presses on. Default: the length scale of the crack, "
+            "which changes with the mesh."
+        ),
+    },
     "follow_until_share": {
         "type": "number",
         "title": "Follow the crack down to (share of the highest load)",
@@ -333,13 +343,18 @@ def crack_that_is_there(args: Mapping[str, Any]) -> FlatCrack | None:
     return FlatCrack((x, y, z), (a, b, c), float(args["crack_radius_mm"]))
 
 
-def faces_to_keep(part: OpenPart, args: Mapping[str, Any]) -> list[str]:
-    """Faces that no crack comes near."""
+def faces_to_keep(
+    part: OpenPart, args: Mapping[str, Any]
+) -> tuple[list[str], float | None]:
+    """Faces that no crack comes near, and how near, where that is given."""
     intact = [str(f) for f in args.get("intact_faces") or ()]
     unknown = sorted(set(intact) - set(part.own_mesh.semantic_face_tags))
     if unknown:
         raise ValueError(f"the part has no face {', '.join(unknown)}")
-    return intact
+    within = args.get("intact_within_mm")
+    if within is not None and not intact:
+        raise ValueError("intact_within_mm is about intact_faces: name them too")
+    return intact, None if within is None else float(within)
 
 
 def nodes_to_start_within(
@@ -468,7 +483,7 @@ def tear_the_part(
             "a rubber part is followed from a cut that it has: give it with with_crack, "
             "such as the largest one that an inspection may miss"
         )
-    intact = faces_to_keep(part, args)
+    intact, within = faces_to_keep(part, args)
     length = args.get("length_scale_lc_mm")
     max_nodes = max(
         nodes_to_start_within(ctx, part, int(args.get("max_nodes", 12_000))) // 8, 500
@@ -482,6 +497,7 @@ def tear_the_part(
         traction_bcs=part.loads,
         cut=cut,
         intact_faces=intact,
+        intact_within_mm=within,
         length_scale_mm=None if length is None else float(length),
         max_nodes=max_nodes,
         config=replace(
@@ -508,6 +524,7 @@ def tear_the_part(
             "crack_model": "rubber",
             "large_strains": True,
             "intact_faces": intact,
+            "intact_within_mm": within,
             "with_crack": True,
         },
         limits=(
@@ -695,7 +712,7 @@ def load_the_metal_until_it_tears(
     sheet, source = _datasheet(part, args)
     energy, energy_source = _tear_energy(part, args)
     exponent = float(args.get("void_growth_exponent", VOID_GROWTH_EXPONENT))
-    intact = faces_to_keep(part, args)
+    intact, within = faces_to_keep(part, args)
     length = args.get("length_scale_lc_mm")
     max_nodes = max(
         nodes_to_start_within(ctx, part, int(args.get("max_nodes", 12_000)), grows=1)
@@ -711,6 +728,7 @@ def load_the_metal_until_it_tears(
         dirichlet_bcs=part.supports,
         traction_bcs=part.loads,
         intact_faces=intact,
+        intact_within_mm=within,
         length_scale_mm=None if length is None else float(length),
         max_nodes=max_nodes,
         config=replace(
@@ -750,6 +768,7 @@ def load_the_metal_until_it_tears(
             "fracture_energy_source": energy_source,
             "crack_model": "ductile",
             "intact_faces": intact,
+            "intact_within_mm": within,
             "with_crack": False,
         },
         limits=(
@@ -783,7 +802,7 @@ def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str,
         return load_the_metal_until_it_tears(ctx, args, part)
     material, source = brittle_material(part, args)
     crack = crack_that_is_there(args)
-    intact = faces_to_keep(part, args)
+    intact, within = faces_to_keep(part, args)
     length = args.get("length_scale_lc_mm")
     max_nodes = nodes_to_start_within(ctx, part, int(args.get("max_nodes", 12_000)))
     ctx.consume_fem_solves(1)
@@ -794,6 +813,7 @@ def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str,
         traction_bcs=part.loads,
         crack=crack,
         intact_faces=intact,
+        intact_within_mm=within,
         length_scale_mm=None if length is None else float(length),
         max_nodes=max_nodes,
         config=CrackGrowthConfig(
@@ -823,6 +843,7 @@ def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str,
             "softening": material.softening.value,
             "tension_split": material.split.value,
             "intact_faces": intact,
+            "intact_within_mm": within,
             "with_crack": crack is not None,
         },
         limits=(

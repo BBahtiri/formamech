@@ -196,6 +196,11 @@ class EnergyPath3D(ABC, Generic[BodyT]):
         )
 
     @property
+    def began_past_peak(self) -> bool:
+        """The first step went past the highest load, so this path does not have it."""
+        return False
+
+    @property
     def peak_passed(self) -> bool:
         """The load has gone down enough to be sure of its highest value."""
         peak = self.peak

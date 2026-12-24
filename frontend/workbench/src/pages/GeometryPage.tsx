@@ -15,6 +15,9 @@ import { AdvancedCapabilities } from "./PageView";
 const MESHING = ["cad.generate_sample_3d", "cad.import_3d", "cad.generate_sample_2d"] as const;
 /** Preflight checks the sample parts and STEP import depend on. */
 const MESHING_NEEDS = ["gmsh", "safetensors"];
+/** Files the import takes. An STL file, or a STEP file without a solid, holds only the skin of the part. */
+const CAD_FILES = ".step,.stp,.stl";
+const STL_UNITS = ["mm", "cm", "m"] as const;
 
 const TEMPLATES = [
   { id: "box", title: "Block", detail: "A plain rectangular block. The simplest first analysis." },
@@ -26,11 +29,12 @@ const FIRST_PART = "study_3d";
 /** Not a folder: the new part gets one of its own. */
 const OWN_FOLDER = "";
 
-/** Geometry hub: see the part, generate a sample, or bring your own STEP file. */
+/** Geometry hub: see the part, generate a sample, or bring your own CAD file. */
 export function GeometryPage() {
   const project = useProject().data;
   const qc = useQueryClient();
   const [mesh, setMesh] = useState(8);
+  const [stlUnit, setStlUnit] = useState<(typeof STL_UNITS)[number]>("mm");
   const [jobId, setJobId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -67,7 +71,8 @@ export function GeometryPage() {
     if (!f) return;
     void start(async () => {
       const up = await api.upload(f);
-      return api.submitJob("cad.import_3d", { step_path: up.path, mesh_size_mm: mesh, ...folderFor(f.name) }, false);
+      const unit = /\.stl$/i.test(f.name) ? { stl_unit: stlUnit } : {};
+      return api.submitJob("cad.import_3d", { step_path: up.path, mesh_size_mm: mesh, ...unit, ...folderFor(f.name) }, false);
     });
   };
 
@@ -77,7 +82,7 @@ export function GeometryPage() {
         <span className="eyebrow">Build</span>
         <h1>Geometry</h1>
         <p className="muted">
-          Start from a sample part or your own STEP file. FormaMech meshes it and keeps the named faces so
+          Start from a sample part or your own STEP or STL file. FormaMech meshes it and keeps the named faces so
           loads and supports can refer to them in the next step.
         </p>
       </div>
@@ -151,14 +156,32 @@ export function GeometryPage() {
           ))}
           <Card>
             <div className="stack">
-              <h3>Your STEP file</h3>
-              <span className="muted">Upload a .step or .stp file. It stays inside this project folder.</span>
+              <h3>Your CAD file</h3>
+              <span className="muted">
+                Upload a .step, .stp or .stl file. It stays inside this project folder. A file that holds only the skin of
+                the part is filled, and its holes and flat faces are found.
+              </span>
+              <label className="row muted" style={{ gap: 8 }}>
+                Unit of an STL file
+                <select
+                  aria-label="Unit of an STL file"
+                  style={{ width: "auto" }}
+                  value={stlUnit}
+                  onChange={(e) => setStlUnit(e.target.value as (typeof STL_UNITS)[number])}
+                >
+                  {STL_UNITS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <input
                 ref={file}
                 type="file"
-                accept=".step,.stp"
+                accept={CAD_FILES}
                 hidden
-                aria-label="STEP file"
+                aria-label="CAD file"
                 onChange={(e) => onFile(e.target.files?.[0])}
               />
               <Button variant="primary" disabled={off} onClick={() => file.current?.click()}>

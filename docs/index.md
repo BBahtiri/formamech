@@ -55,7 +55,7 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 | Validation & Domain Suite | Guide |
 | :--- | :--- |
 | ASME V&V 10 experimental grounding & active lab-test reduction (Attia 2020 batteries & NIST AM-Bench 2022 IN718 bridge) | [Real-World Experimental Validation](real-world-validation.md) |
-| Open-source 3D PI-GINOT studies: 55k-node CHT cold plate, 3-family cross-topology CAD, 694 Hz `SUM4Re` crane twin & `CARPIUC` fracture warm-start | [Open-Source 3D PI-GINOT Studies (Studies 1–4)](open-source-3d-studies.md) |
+| Open-source 3D PI-GINOT studies: 55k-node CHT cold plate, 3-family cross-topology CAD, 694 Hz `SUM4Re` crane twin & `CARPIUC` fracture with a predicted start | [Open-Source 3D PI-GINOT Studies (Studies 1–4)](open-source-3d-studies.md) |
 | 3D SDF contact, Cosserat tendons, follower pressure, passive PHNN QP-MPC + Conformal CBF, MuJoCo/ROS 2 bridges | [Robotics Physics AI (V6)](v6-robotics.md) |
 | 3D Prony+Mullins hysteresis, online `ACP-CQR` CBF, operator CLIK, 2-probe `PANO` tissue ID, C-ABI live coupling & 1M-node scaling | [Adaptive Hysteresis, CLIK, Coupling & 1M Scaling (V7)](v7-robotics.md) |
 | Twelve real-data robotics & stress-test validation studies (`R1`–`R10`, `26/26` V7 gates) | [Real-Data Robotics Validation Studies (R1–R10)](robotics-studies.md) |
