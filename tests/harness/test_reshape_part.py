@@ -120,6 +120,15 @@ def test_faces_that_must_stay_do(plate: FormaMechAgentHarness) -> None:
     assert kinds == {"current"} | {v["candidate_id"] for v in how["versions"]}
 
 
+def test_a_version_that_just_misses_its_aim_says_so() -> None:
+    say = part_design._out_of_reach
+    assert say([1.0 / 1.05, 1.01 / 1.2], [1.05, 1.2], 1.5) == []
+    # 1.51 is within the brief, and still not the 1.58 that was aimed at.
+    (note,) = say([0.993], [1.05], 1.5)
+    assert note.startswith("With these faces the part gets to about 1.51 as its safety")
+    assert say([1.0 / 1.05], [1.05, 1.2], 1.5) != []  # the second aim has no version
+
+
 def test_only_a_check_of_this_part_says_how_strong_it_is(
     plate: FormaMechAgentHarness,
 ) -> None:

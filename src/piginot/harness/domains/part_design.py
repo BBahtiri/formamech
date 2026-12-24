@@ -433,6 +433,18 @@ def _share_used(
     return max(used, default=None)
 
 
+def _out_of_reach(
+    used: Sequence[float], aims: Sequence[float], target: float
+) -> list[str]:
+    """What to say when the faces have too little room for the highest aim."""
+    if len(used) == len(aims) and used[-1] * aims[-1] <= 1.02:
+        return []
+    return [
+        f"With these faces the part gets to about {target / min(used):.3g} as its safety "
+        "factor. Let more faces move, or move them further"
+    ]
+
+
 def _reshape(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     from piginot.cad.importing_3d import import_cad_3d
     from piginot.cad.part_edits import move_faces
@@ -498,13 +510,7 @@ def _reshape(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     out_dir = _output_dir(ctx, args, ws)
     made: list[MadeVersion] = []
     versions: list[dict[str, Any]] = []
-    notes: list[str] = []
-    if len(plan.parts) < len(aims) or plan.parts[-1].used * aims[-1] > 1.05:
-        most = 1.0 / min(p.used for p in plan.parts)
-        notes.append(
-            f"With these faces the part gets to about {most * target:.2g} as its safety "
-            f"factor. Let more faces move, or move them further"
-        )
+    notes = _out_of_reach([p.used for p in plan.parts], aims, target)
     if plan.refused:
         notes.append(
             f"{plan.refused} of the {plan.refused + plan.solves} versions that the search "
