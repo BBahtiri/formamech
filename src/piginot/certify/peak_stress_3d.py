@@ -605,7 +605,7 @@ def follow_peak(
     each new mesh before it is solved. ``solve`` may raise ``ValueError`` when no further
     solve is allowed. The study then ends with what it has, as it does before a mesh of more
     than ``max_nodes``, and before a solve that would not end by ``deadline`` (on ``clock``)
-    together with ``solves_after`` further ones that the caller wants to do.
+    together with ``solves_after`` further ones that the caller wants to do on that mesh.
     """
     depth = _depth_mm(mesh)
     fixed = _held_faces(dirichlet_bcs, 3)
@@ -622,7 +622,7 @@ def follow_peak(
     make = finer if finer is not None else cut_finer(mesh, max_nodes=max_nodes)
     spots: list[FinerSpot] = []
     stopped: str | None = None
-    longest = float(result.wall_time_s)
+    longest = latest = float(result.wall_time_s)
     solves = 0
     status: PeakStatus = "STILL_CHANGES"
 
@@ -667,6 +667,11 @@ def follow_peak(
         if why:
             stopped = f"a finer mesh was refused: {why}"
             break
+        # The solve on it, and those of the caller, take longer the more nodes it has.
+        each = latest * max(1.0, len(fine.nodes) / len(last.mesh.nodes))
+        if deadline is not None and clock() + (1 + solves_after) * each > deadline:
+            stopped = f"the time of the call was too short for a mesh of {len(fine.nodes)} nodes"
+            break
         started = clock()
         try:
             solved = solve(fine, _on_other_mesh(last, fine))
@@ -674,9 +679,17 @@ def follow_peak(
             stopped = str(exc)
             break
         solves += 1
-        longest = max(longest, clock() - started)
+        latest = clock() - started
+        longest = max(longest, latest)
         if not solved.converged:
             stopped = f"the solve on a finer mesh did not converge: {solved.reason}"
+            break
+        if deadline is not None and clock() + 1.25 * solves_after * latest > deadline:
+            # It took longer than expected. The caller's solves run on the mesh before it.
+            stopped = (
+                "the time of the call was too short for the changed loads on a mesh of "
+                f"{len(fine.nodes)} nodes"
+            )
             break
         search.meshes.append(_Solved.of(fine, solved, nodal_only=nodal_only))
 

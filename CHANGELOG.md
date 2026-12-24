@@ -35,7 +35,7 @@ All notable changes to this project are recorded here. The format follows
 ### Changed (a peak stress that holds)
 
 - **Stress at the edge of a clamp or a load is left out of the safety factor** where it rises with every finer mesh, and the report names the edge. Before, it was counted and came with a warning.
-- **A part check costs 2 to 6 more solves.** `peak_check: "never"` keeps to the mesh of the part, as before.
+- **A part check costs 2 to 6 more solves.** `peak_check: "never"` keeps to the mesh of the part, as before. The check plans its time by the size of each finer mesh, so on a slow computer it ends with the meshes it got to instead of running over the limit of the call.
 - **Contracts with a window on the safety factor or the peak stress need a new part check,** because earlier reports do not say whether the peak holds.
 
 ### Fixed (jobs on Windows)
