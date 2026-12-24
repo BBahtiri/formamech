@@ -506,8 +506,11 @@ class Workbench3DWorkspace:
         )
 
     def step_file(self) -> Path | None:
-        """The CAD file the mesh was made from, if it came from one."""
-        name = (self.load_preview() or {}).get("step_file")
+        """The CAD file with the solid that the mesh was made from, if there is one."""
+        preview = self.load_preview() or {}
+        if preview.get("notes"):  # filled from a skin, which has no solid to change
+            return None
+        name = preview.get("step_file")
         # Only the name: a part built here states where it came from instead of a file.
         path = self.geometry_dir / Path(str(name or "")).name
         return (

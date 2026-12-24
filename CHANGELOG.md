@@ -6,6 +6,49 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (what a result rests on)
+
+- **A credibility table with every part check.** It puts the evidence of your project under the 13 credibility factors of ASME V&V 40-2018 and names the next step where something is missing ([How credible the result is](docs/design-brief-and-part-check.md#how-credible-the-result-is)). `governance.credibility_table_3d` takes in what came later, such as a test of the part or a sign-off, without a new solve. The passport carries the table, and is written as a page to hand over as well. The table grades nothing and claims no conformity.
+- **Error bands are checked again.** `surrogate.recheck_bands_3d` solves new loads and counts how many quick answers were outside of their band, for other loads and for self-heating. When there are more than the bands allow, quick answers stop until the bands are measured again ([Do the bands still hold?](docs/quick-answers.md#do-the-bands-still-hold)). The counts are in the ledger.
+- **A part no longer passes on the stress of a single mesh.** When its peak stress cannot be followed onto a finer mesh, for example because that mesh is too large, `certify.check_part_3d` says `UNPROVEN` and what was in the way. Before, it passed with a note ([A peak stress that holds](docs/design-brief-and-part-check.md#a-peak-stress-that-holds)). With `peak_check: "never"` it still answers for the mesh of the part only. A session with a higher `--max-dofs` now also allows the finer meshes of the check to be as large.
+- **Only a measurement is a test.** A calibration of the sensor twin now records which of its readings were simulated.
+- **Workbench.** The table on Certify, with links to the next steps and a sign-off form that opens with the report filled in. The state of the error bands and new checks of them on Surrogate and in the audit trail.
+
+### Added (how long a part on a walking robot lasts)
+
+- **Many different walks instead of one repeated.** `robotics.part_life` walks your humanoid 24 times or more, each time with its own payload, steps, pace and push, and adds up what they do to the part on it. You get the steps until a crack starts with a likely range, what wears the part most, and the hardest walk to look at ([Many walks instead of one](docs/bring-your-own-robot.md#many-walks-instead-of-one)). In the example of the guide two walks with a push do 95% of the damage, which one walk repeated does not show.
+- **A walk can be pushed.** `control.humanoid_walk` takes a `push` like the stand does, also on MuJoCo's floor and in the check of the exported controller.
+- **Workbench.** *Walk many times, never twice the same* on Robotics, a link to it from the part check of a walk, and the life of the part on the robot card.
+
+### Fixed (labels of the Robotics page)
+
+- **A label belongs to its own field.** The forms on one page used the same field names, so a click on a label, or a screen reader, went to the first form of the page.
+
+### Added (load cycles as a requirement)
+
+- **"It has to take 1 million load cycles" is part of the design brief.** The part check then compares the peak stress with what the S-N curve of the material gives for that many cycles, and says after how many a crack starts ([A load that comes again and again](docs/design-brief-and-part-check.md#a-load-that-comes-again-and-again)). For steel S355 and two million cycles that is 268 MPa instead of 355 MPa. The ranking of candidates, *Lighten a part*, *Reshape a part* and the radius of a sharp corner go by the same limit. A brief that does not say it is checked as before.
+- **Three more windows for a requirement contract:** the load cycles until a crack starts, the load cycles until the part breaks, and the breaking load ([Until it cracks, until it breaks](docs/requirement-contracts.md#until-it-cracks-until-it-breaks)). The last two rest on the saved solve of your part, and only while it fits the part, the brief and its receipt.
+- **In words.** "Has to take 2 million load cycles, fully reversed" goes into the brief and into the contract.
+- **The same cycles everywhere.** The solve of the load cycles and the part health check of the humanoid's walk take the S-N curve of the brief, unless you give another.
+- **Workbench.** The brief on Geometry asks how often the load comes. Certify and *Compare candidates* show the load cycles, and a requirement that waits for a solve links to it.
+
+### Added (lighter versions of your own part)
+
+- **Pockets where your loads need the least material.** `design.lighten_part_3d` cuts them into your STEP file with straight sides and the corner radius of your cutter, for each reduction you ask for, and checks every version against your design brief. The lightest one that passes is on top, and one click takes it over with your supports and loads ([Make your own part lighter](docs/design-brief-and-part-check.md#4-make-your-own-part-lighter)).
+- **Workbench.** *Lighten a part* on Design works on the part of your project and draws the pockets of every version. Before, it made a block of its own; `optimize.topology_simp_3d` still does.
+
+### Added (your own part, reshaped)
+
+- **A part that is too weak gets strong enough, with little material.** `design.reshape_part_3d` moves the flat faces of your STEP file, outwards where the part is too weak and inwards where it is stronger than it has to be. Held and loaded faces, holes and rounds keep their place. Each version is checked against your design brief like any other candidate ([Reshape your own part](docs/design-brief-and-part-check.md#5-reshape-your-own-part)). A plate that reached 1.16 of the 1.5 it was asked for passes with 24 % more mass.
+- **Workbench.** *Reshape a part* on Design works on the part of your project. You tick the faces that have to stay, in a list or in the picture, and see how far each face moved in every version. Before, it reshaped a sample block; `optimize.ffd_shape_3d` still does.
+- **From a result to the change.** A part check that comes out too weak, or far stronger than asked for, links to the step on Design that changes the part. So does a requirement that the part cannot meet, which used to name the sample block.
+- **A part is no longer refused for a single flat element.** The mesher leaves one now and then, in about one mesh of ten of a thin plate, and it is mended now, also when you import a part.
+- **Faces of the brief are found on coarse meshes as well.** How much of a face is left was judged by the middles of its triangles, which is too rough where it has only a few.
+
+### Changed (candidate ranking)
+
+- **A ranking takes about a third of the time.** Only the parts that lead get the certificate of their energy, together with the peak stress on finer meshes. The safety factors are the same as before.
+
 ### Fixed (the fracture study)
 
 - **Study 4 no longer claims a speed-up that does not hold.** It said that an operator's first guess makes a 3D fracture solve 1.33 times faster with the same end state. With the present solver the guess saves nothing on one mesh and 59 % of the solves on another, and once the crack has run through, the two starts end in different cracks. The page now says so, with new numbers and a new figure ([Study 4](docs/open-source-3d-studies.md#study-4-3d-phase-field-fracture-with-a-predicted-start-carpiuc)).
@@ -18,11 +61,13 @@ All notable changes to this project are recorded here. The format follows
 - **The same number everywhere.** The ranking of candidates follows the part that leads, a requirement contract accepts a safety factor or a peak stress only when it holds, and answers without a solve say when finer meshes read higher.
 - **Workbench.** The result of a check shows the peak on each mesh and a table of the sharp corners with the radius each one needs.
 - **A comparison that anyone can repeat** (`scripts/verify_corner_radius.py`).
+- **Round a sharp corner in your CAD file.** `design.round_corners_3d` writes the radius that the check asks for, or your own, into a copy of your STEP file and keeps your supports and loads, so the next check is one click away.
+- **A changed version of your part keeps its supports and loads.** Import it again, or rank it as a candidate, and every face of the brief is found by its place, also in a bore or on a slope. Before, the brief had to be written again, and only faces on the sides of the bounding box could be carried over.
 
 ### Changed (a peak stress that holds)
 
 - **Stress at the edge of a clamp or a load is left out of the safety factor** where it rises with every finer mesh, and the report names the edge. Before, it was counted and came with a warning.
-- **A part check costs 2 to 6 more solves.** `peak_check: "never"` keeps to the mesh of the part, as before.
+- **A part check costs 2 to 6 more solves.** `peak_check: "never"` keeps to the mesh of the part, as before. The check plans its time by the size of each finer mesh, so on a slow computer it ends with the meshes it got to instead of running over the limit of the call.
 - **Contracts with a window on the safety factor or the peak stress need a new part check,** because earlier reports do not say whether the peak holds.
 
 ### Fixed (jobs on Windows)
@@ -171,6 +216,10 @@ All notable changes to this project are recorded here. The format follows
 - **The electro-thermal, Cosserat rod, tendon and contact solvers crashed on an overload** (a folded element, a residual that is not a number). They now report that they diverged.
 - **The tactile probe and the soft arm's shape model used a shape that had not converged.** They now refuse.
 - `fem.solve_follower_pressure_3d` did not converge on its own default problem with the default 2 load steps; the default is now 4.
+
+### Fixed (every call refused after one large one)
+
+- **One call that needs a lot of memory no longer blocks the ones after it.** On Linux and macOS the memory limit of a call (`max_call_rss_mb`, 4 GB unless you set it) was compared with the highest value since FormaMech started. Once that went over the limit, every later call was refused with `CALL_RESOURCE_LIMIT` until a restart, in the Workbench, over MCP and in Python. It is now compared with what the process holds. A call that itself goes over the limit is still refused, on Windows too, where the memory was read only after the call had ended.
 
 ### Changed (one JSON-LD domain for the dossier, the passport and the lineage)
 

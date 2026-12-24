@@ -8,7 +8,6 @@ a test piece, so a caller finds one tool for one question.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -17,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Final
 import numpy as np
 
 from piginot.certify.material_presets import FRACTURE_PRESETS, MATERIAL_PRESETS
+from piginot.certify.part_histories import history_receipt
 from piginot.harness.domains.part_inputs import (
     PART_MATERIAL_PROPERTIES,
     PartMaterial,
@@ -336,13 +336,6 @@ def yielding_metal(part: OpenPart, args: Mapping[str, Any]) -> tuple[Any, str]:
     return law, source
 
 
-def _receipt(document: Mapping[str, Any]) -> str:
-    """Hash of a result without what differs between two runs of the same inputs."""
-    kept = {k: v for k, v in document.items() if k != "wall_time_s"}
-    text = json.dumps(kept, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
 def _save_close_up(
     ctx: HarnessContext, part: OpenPart, name: str, history: PartHistory
 ) -> dict[str, Any]:
@@ -449,7 +442,7 @@ def finish(
             "for the whole load. What follows holds up to there. " + meaning
         )
     document["meaning"] = meaning
-    document["receipt_sha256"] = _receipt(document)
+    document["receipt_sha256"] = history_receipt(document)
     document["workspace_dir"] = part.folder
     own_nodes = len(part.own_mesh.nodes)
     document["states"] = [

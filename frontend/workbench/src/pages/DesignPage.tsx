@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { CapabilityRunner } from "../components/CapabilityRunner";
 import { CandidatesSection } from "../components/CandidatesSection";
 import { DesignResult } from "../components/DesignResult";
 import { DesignViewer } from "../components/DesignViewer";
 import { JobCard } from "../components/JobCard";
+import { LightenPart } from "../components/LightenPart";
+import { ReshapePart } from "../components/ReshapePart";
 import { Card, CostChip, EmptyState, EpistemicBanner, Spinner } from "../kit";
 import { useCapability, useFiles } from "../lib/queries";
 import type { CostClass } from "../api/types";
@@ -14,24 +17,24 @@ const METHODS: {
   title: string;
   detail: string;
   cost: CostClass;
-  initial: Record<string, unknown>;
-  button: string;
+  initial?: Record<string, unknown>;
+  button?: string;
+  /** Works on the part of the project, with a form of its own. */
+  own?: () => ReactNode;
 }[] = [
   {
-    cap: "optimize.topology_simp_3d",
+    cap: "design.lighten_part_3d",
     title: "Lighten a part",
-    detail: "Topology optimisation keeps the material that carries load and removes the rest, then verifies the result with an exact FEM solve.",
+    detail: "Cuts pockets into your CAD file where your loads need the least material, checks every version and shows the lightest one that passes.",
     cost: "SOLVER_ORACLE",
-    initial: { output_dir: "design/topology", nx: 12, ny: 6, nz: 3, volume_fraction: 0.55, max_iterations: 8 },
-    button: "Optimise topology",
+    own: LightenPart,
   },
   {
-    cap: "optimize.ffd_shape_3d",
+    cap: "design.reshape_part_3d",
     title: "Reshape a part",
-    detail: "Moves a control cage around the part to save volume while keeping deflection under a limit and every element valid.",
+    detail: "Moves the flat faces of your CAD file, outwards where the part is too weak and inwards where it is stronger than it has to be, and checks every version.",
     cost: "SOLVER_ORACLE",
-    initial: { output_dir: "design/shape", nx: 4, ny: 2, nz: 2, iterations: 8 },
-    button: "Optimise shape",
+    own: ReshapePart,
   },
   {
     cap: "cad.synthesize_brep_3d",
@@ -87,7 +90,17 @@ function PastDesigns() {
 
 /** Design hub: pick a goal, set the numbers, run, inspect the shape and the verdict. */
 export function DesignPage() {
-  const [chosen, setChosen] = useState<string>("");
+  const [params, setParams] = useSearchParams();
+  const chosen = params.get("goal") ?? "";
+  // Only the goal changes, so the part that a link named stays chosen.
+  const setChosen = (goal: string) =>
+    setParams(
+      (old) => {
+        old.set("goal", goal);
+        return old;
+      },
+      { replace: true },
+    );
   const method = METHODS.find((m) => m.cap === chosen);
   return (
     <PageView
@@ -114,7 +127,7 @@ export function DesignPage() {
                 </button>
               ))}
             </div>
-            {method ? <Method key={method.cap} method={method} /> : (
+            {method?.own ? <method.own key={method.cap} /> : method ? <Method key={method.cap} method={method} /> : (
               <EmptyState title="Choose a goal" detail="Each option runs in the background and shows the result here." />
             )}
           </section>

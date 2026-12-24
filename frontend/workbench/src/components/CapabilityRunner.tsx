@@ -106,6 +106,8 @@ export function CapabilityRunner({ cap, initial, onJob, onResult, onSubmit, runL
     <div className="stack">
       <div className="card rjsf">
         <Form
+          // Many forms share the Robotics page: without a prefix of its own, a label would point to the first form.
+          idPrefix={cap.name.replace(/\W/g, "_")}
           schema={schema as RJSFSchema}
           validator={validator}
           widgets={{ ProjectFile: ProjectFileWidget, ByMaterial: ByMaterialWidget }}

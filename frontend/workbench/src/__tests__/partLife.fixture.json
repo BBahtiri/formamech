@@ -1,0 +1,511 @@
+{
+ "schema": "formamech.part-life-v1",
+ "robot": "formamech_demo_biped",
+ "model_sha256": "c7de4352f1fc0d6155dce765cf2a8350c2f1ff49cbb1177cd3c83381beeff966",
+ "verdict": "PASS",
+ "reasons": [],
+ "warnings": [
+  "The brief's loads on the loaded faces are not applied: in a run the part is loaded by its motion, and by a payload the walk carries on the part."
+ ],
+ "life": {
+  "steps_to_crack": 1000000000000.0,
+  "likely_from": 1000000000000.0,
+  "likely_to": 1000000000000.0,
+  "likely_share": 0.9,
+  "walking_hours": null,
+  "most_counted": 1000000000000.0,
+  "service_steps": 10000000.0,
+  "max_damage": 0.5,
+  "damage": 5.758911276151541e-22,
+  "likely_damage": [
+   9.126174912614383e-24,
+   1.6979220649086875e-21
+  ],
+  "node": 460,
+  "xyz_mm": [
+   24.1863,
+   45.9632,
+   8.0
+  ],
+  "plane_normal": [
+   1.0,
+   0.0,
+   0.0
+  ]
+ },
+ "one_walk": {
+  "steps_to_crack": 1000000000000.0,
+  "times_the_damage": 20130000000.0,
+  "payload_kg": 1.0,
+  "step_length_mm": 60.0,
+  "single_support_s": 0.6,
+  "push_n": 0.0,
+  "push_direction_deg": null,
+  "push_force_n": null,
+  "push_start_s": null,
+  "steps": 4,
+  "walked": true,
+  "end": "got there",
+  "peak_von_mises_mpa": 1.457009,
+  "utilisation": 0.007919,
+  "damage_share": null
+ },
+ "wear": [
+  {
+   "what": "payload_kg",
+   "rank_correlation": 0.962,
+   "clear": true
+  },
+  {
+   "what": "step_length_m",
+   "rank_correlation": 0.388,
+   "clear": false
+  },
+  {
+   "what": "single_support_s",
+   "rank_correlation": -0.259,
+   "clear": false
+  },
+  {
+   "what": "push_n",
+   "rank_correlation": 0.059,
+   "clear": false
+  }
+ ],
+ "peak": {
+  "von_mises_mpa": 2.817013,
+  "utilisation": 0.01531,
+  "xyz_mm": [
+   22.8087,
+   6.6417,
+   0.0
+  ],
+  "stress_limit_mpa": 184.0
+ },
+ "walks": [
+  {
+   "payload_kg": 0.27392,
+   "step_length_mm": 64.12,
+   "single_support_s": 0.548,
+   "push_n": 7.97,
+   "push_direction_deg": 325.5,
+   "push_force_n": [
+    6.5683,
+    -4.5143,
+    0.0
+   ],
+   "push_start_s": 4.164,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 0.4808,
+   "utilisation": 0.002613,
+   "damage_share": 0.0
+  },
+  {
+   "payload_kg": 1.77392,
+   "step_length_mm": 77.46,
+   "single_support_s": 0.588,
+   "push_n": 15.11,
+   "push_direction_deg": 358.2,
+   "push_force_n": [
+    15.1025,
+    -0.4746,
+    0.0
+   ],
+   "push_start_s": 1.69,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 2.495084,
+   "utilisation": 0.01356,
+   "damage_share": 0.005149
+  },
+  {
+   "payload_kg": 0.77392,
+   "step_length_mm": 55.24,
+   "single_support_s": 0.628,
+   "push_n": 22.25,
+   "push_direction_deg": 31.0,
+   "push_force_n": [
+    19.072,
+    11.4596,
+    0.0
+   ],
+   "push_start_s": 1.932,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 1.164937,
+   "utilisation": 0.006331,
+   "damage_share": 4e-06
+  },
+  {
+   "payload_kg": 1.52392,
+   "step_length_mm": 68.57,
+   "single_support_s": 0.668,
+   "push_n": 29.4,
+   "push_direction_deg": 63.7,
+   "push_force_n": [
+    13.0263,
+    26.3567,
+    0.0
+   ],
+   "push_start_s": 2.199,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 2.174697,
+   "utilisation": 0.011819,
+   "damage_share": 0.001572
+  },
+  {
+   "payload_kg": 0.52392,
+   "step_length_mm": 41.9,
+   "single_support_s": 0.516,
+   "push_n": 36.54,
+   "push_direction_deg": 96.4,
+   "push_force_n": [
+    -4.0731,
+    36.3123,
+    0.0
+   ],
+   "push_start_s": 2.263,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 0.856868,
+   "utilisation": 0.004657,
+   "damage_share": 8e-06
+  },
+  {
+   "payload_kg": 0.02392,
+   "step_length_mm": 59.68,
+   "single_support_s": 0.556,
+   "push_n": 43.68,
+   "push_direction_deg": 129.1,
+   "push_force_n": [
+    -27.5479,
+    33.8977,
+    0.0
+   ],
+   "push_start_s": 2.52,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 0.132593,
+   "utilisation": 0.000721,
+   "damage_share": 0.0
+  },
+  {
+   "payload_kg": 1.02392,
+   "step_length_mm": 73.01,
+   "single_support_s": 0.596,
+   "push_n": 1.85,
+   "push_direction_deg": 161.9,
+   "push_force_n": [
+    -1.7585,
+    0.5748,
+    0.0
+   ],
+   "push_start_s": 2.801,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 1.480616,
+   "utilisation": 0.008047,
+   "damage_share": 4.4e-05
+  },
+  {
+   "payload_kg": 1.39892,
+   "step_length_mm": 46.35,
+   "single_support_s": 0.636,
+   "push_n": 8.99,
+   "push_direction_deg": 194.6,
+   "push_force_n": [
+    -8.6997,
+    -2.2661,
+    0.0
+   ],
+   "push_start_s": 3.108,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 1.967075,
+   "utilisation": 0.010691,
+   "damage_share": 0.00023
+  },
+  {
+   "payload_kg": 0.39892,
+   "step_length_mm": 52.27,
+   "single_support_s": 0.676,
+   "push_n": 16.13,
+   "push_direction_deg": 227.3,
+   "push_force_n": [
+    -10.9387,
+    -11.8542,
+    0.0
+   ],
+   "push_start_s": 3.439,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 0.644837,
+   "utilisation": 0.003505,
+   "damage_share": 0.0
+  },
+  {
+   "payload_kg": 1.89892,
+   "step_length_mm": 65.61,
+   "single_support_s": 0.524,
+   "push_n": 23.28,
+   "push_direction_deg": 260.1,
+   "push_force_n": [
+    -4.0025,
+    -22.9333,
+    0.0
+   ],
+   "push_start_s": 3.27,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 2.817013,
+   "utilisation": 0.01531,
+   "damage_share": 0.974651
+  },
+  {
+   "payload_kg": 0.89892,
+   "step_length_mm": 78.94,
+   "single_support_s": 0.564,
+   "push_n": 30.42,
+   "push_direction_deg": 295.8,
+   "push_force_n": [
+    13.2397,
+    -27.3877,
+    0.0
+   ],
+   "push_start_s": 3.592,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 1.372475,
+   "utilisation": 0.007459,
+   "damage_share": 0.000186
+  },
+  {
+   "payload_kg": 1.64892,
+   "step_length_mm": 56.72,
+   "single_support_s": 0.604,
+   "push_n": 37.56,
+   "push_direction_deg": 328.5,
+   "push_force_n": [
+    32.0252,
+    -19.625,
+    0.0
+   ],
+   "push_start_s": 3.937,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 2.418411,
+   "utilisation": 0.013144,
+   "damage_share": 0.012371
+  },
+  {
+   "payload_kg": 0.64892,
+   "step_length_mm": 70.05,
+   "single_support_s": 0.644,
+   "push_n": 44.7,
+   "push_direction_deg": 1.2,
+   "push_force_n": [
+    44.6902,
+    0.9361,
+    0.0
+   ],
+   "push_start_s": 4.326,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 0.966112,
+   "utilisation": 0.005251,
+   "damage_share": 0.0
+  },
+  {
+   "payload_kg": 0.14892,
+   "step_length_mm": 43.38,
+   "single_support_s": 0.684,
+   "push_n": 2.87,
+   "push_direction_deg": 33.9,
+   "push_force_n": [
+    2.3821,
+    1.6007,
+    0.0
+   ],
+   "push_start_s": 4.722,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 0.295117,
+   "utilisation": 0.001604,
+   "damage_share": 0.0
+  },
+  {
+   "payload_kg": 1.14892,
+   "step_length_mm": 61.16,
+   "single_support_s": 0.532,
+   "push_n": 10.01,
+   "push_direction_deg": 66.7,
+   "push_force_n": [
+    3.9594,
+    9.1936,
+    0.0
+   ],
+   "push_start_s": 1.691,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 1.737002,
+   "utilisation": 0.00944,
+   "damage_share": 0.002427
+  },
+  {
+   "payload_kg": 1.33642,
+   "step_length_mm": 74.5,
+   "single_support_s": 0.572,
+   "push_n": 17.15,
+   "push_direction_deg": 99.4,
+   "push_force_n": [
+    -2.801,
+    16.9197,
+    0.0
+   ],
+   "push_start_s": 1.917,
+   "steps": 4,
+   "walked": true,
+   "end": "got there",
+   "peak_von_mises_mpa": 1.984066,
+   "utilisation": 0.010783,
+   "damage_share": 0.003357
+  }
+ ],
+ "worst_walk": 10,
+ "walks_asked": 16,
+ "walks_counted": 16,
+ "walks_that_got_there": 16,
+ "walks_that_fell": 0,
+ "steps_walked": 64,
+ "seed": 0,
+ "ranges": {
+  "payload_kg": [
+   0.0,
+   2.0
+  ],
+  "step_length_mm": [
+   40.0,
+   80.0
+  ],
+  "single_support_s": [
+   0.5,
+   0.7
+  ],
+  "push_n": [
+   0.0,
+   50.0
+  ],
+  "push_link": "pelvis",
+  "push_duration_s": 0.1
+ },
+ "part": {
+  "material": {
+   "name": "Aluminium 6061-T6",
+   "youngs_modulus_mpa": 68900.0,
+   "poisson_ratio": 0.33,
+   "density_kg_m3": 2700.0
+  },
+  "mesh_cell_type": "tet10",
+  "analysis_cell_type": "tet10",
+  "dofs": 36087,
+  "mass_kg": 0.14914,
+  "mount_faces": [
+   "face-0007",
+   "face-0008"
+  ],
+  "tool_faces": [
+   "face-0009"
+  ],
+  "interface_band_mm": 8.0,
+  "nodes_judged": 1128,
+  "nodes": 1936,
+  "peak_near_interfaces_mpa": 3.628078,
+  "carried_mass_kg": null,
+  "carried_mass_point_mm": [
+   105.5013,
+   30.0025,
+   4.0009
+  ],
+  "first_frequency_hz": 126.6023
+ },
+ "fatigue_material": {
+  "model": "basquin-sn",
+  "mean_stress_model": "goodman",
+  "ultimate_tensile_mpa": 310.0,
+  "fatigue_strength_coeff_mpa": 517.6999999999999,
+  "fatigue_strength_exp": -0.095,
+  "endurance_limit_mpa": 0.0,
+  "source": "estimate: uniform material law for aluminium alloys from R_m = 310 MPa (Baeumel and Seeger 1990), median behaviour of polished specimens, no endurance limit"
+ },
+ "evidence": {
+  "stress_jump_rel": 0.033756,
+  "stress_jump_tolerance": 0.15,
+  "quasi_static_ratio": 5.686,
+  "quasi_static_required": 5.0
+ },
+ "provenance": {
+  "mesh_sha256": "05fbaae94d4c86da755ce8cf0d861f028c8ba28dda3d259688c2cb45c573e2e0",
+  "brief_sha256": "564ea777ae8663ca0f265ff86cbe6f0c754841eefdb19f43afca828859495766",
+  "workspace_dir": "arm",
+  "mounted_on": "pelvis"
+ },
+ "claim_level": "discrete FEM verification",
+ "scope": "Rigid-body walks on a flat floor inside the ranges given, and quasi-static linear-elastic FEM of the part held rigidly at its mount faces. Stairs, falls, running and other motions are not in it. The likely range says how much the life changes with other walks like these. It does not cover the scatter of the material, which alone is a factor of two and more. Not a validation against a physical test.",
+ "payload_link": "formamech_part",
+ "steps_per_walk": 4,
+ "wall_time_s": 52.832,
+ "look_at_worst": {
+  "capability": "control.humanoid_walk",
+  "arguments": {
+   "steps": 4,
+   "step_length_mm": 65.61,
+   "single_support_s": 0.524,
+   "part_health": true,
+   "part_health_settings": {},
+   "robot": "robots/formamech_demo_biped.robot.json",
+   "payload": {
+    "link": "formamech_part",
+    "mass_kg": 1.89892,
+    "offset_mm": [
+     105.5013,
+     30.0025,
+     4.0009
+    ]
+   },
+   "push": {
+    "link": "pelvis",
+    "force_n": [
+     -4.0025,
+     -22.9333,
+     0.0
+    ],
+    "start_s": 3.27,
+    "duration_s": 0.1
+   }
+  }
+ },
+ "payload_offset_mm": [
+  105.5013,
+  30.0025,
+  4.0009
+ ],
+ "receipt_sha256": "416346bad766f3ba86fd22dd534ac293d424d2ed03cb89309523b55391c37d53",
+ "robot_file": "robots/formamech_demo_biped.robot.json"
+}

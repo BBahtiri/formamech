@@ -497,6 +497,20 @@ class HarnessContext:
     def recorded_inputs(self) -> tuple[dict[str, Any], ...]:
         return tuple(self._recorded_inputs.values())
 
+    def earlier_results(
+        self, capability: str
+    ) -> Iterator[tuple[Mapping[str, Any], Mapping[str, Any]]]:
+        """The ledger entries of a capability with what each call gave, oldest first.
+
+        Only of calls that went well, and whose result is still as the ledger recorded it.
+        """
+        for entry in self._harness.read_ledger():
+            if entry["capability"] != capability or entry["dry_run"] or not entry["ok"]:
+                continue
+            result = self._harness._stored_result(entry.get("result_sha256"))
+            if result is not None:
+                yield entry, result
+
     def record_artifact(self, path: Path | str) -> str:
         resolved = self.resolve_path(path)
         rel = self.relative_path(resolved)
@@ -1612,7 +1626,8 @@ class FormaMechAgentHarness:
             "certify.evaluate_contract_3d": (
                 "certify.close_contract_3d",
                 "certify.check_part_3d",
-                "optimize.ffd_shape_3d",
+                "design.reshape_part_3d",
+                "design.lighten_part_3d",
             ),
             "certify.close_contract_3d": (
                 "governance.verify_session_ledger",
@@ -1624,6 +1639,7 @@ class FormaMechAgentHarness:
             "identify.calibrate_sensor_twin_3d": (
                 "identify.reconstruct_from_sensors_3d",
                 "identify.replay_sensor_log_3d",
+                "governance.credibility_table_3d",
             ),
             "identify.replay_sensor_log_3d": (
                 "identify.reconstruct_from_sensors_3d",
@@ -1640,6 +1656,9 @@ class FormaMechAgentHarness:
             "certify.check_part_3d": (
                 "certify.evaluate_contract_3d",
                 "certify.close_contract_3d",
+                "design.round_corners_3d",
+                "design.reshape_part_3d",
+                "design.lighten_part_3d",
                 "design.rank_candidates_3d",
                 "cad.set_design_brief_3d",
                 "export.vtu_or_glb_3d",
@@ -1648,6 +1667,18 @@ class FormaMechAgentHarness:
             "design.rank_candidates_3d": (
                 "design.adopt_candidate_3d",
                 "governance.verify_session_ledger",
+            ),
+            "design.lighten_part_3d": (
+                "design.adopt_candidate_3d",
+                "governance.verify_session_ledger",
+            ),
+            "design.reshape_part_3d": (
+                "design.adopt_candidate_3d",
+                "governance.verify_session_ledger",
+            ),
+            "design.round_corners_3d": (
+                "certify.check_part_3d",
+                "export.vtu_or_glb_3d",
             ),
             "design.adopt_candidate_3d": (
                 "certify.check_part_3d",
@@ -1695,7 +1726,17 @@ class FormaMechAgentHarness:
             "surrogate.calibrate_part_3d": ("surrogate.predict_part_3d",),
             "surrogate.predict_part_3d": (
                 "certify.check_part_3d",
+                "surrogate.recheck_bands_3d",
                 "fem.solve_3d_solid",
+            ),
+            "surrogate.recheck_bands_3d": (
+                "surrogate.predict_part_3d",
+                "surrogate.calibrate_part_3d",
+                "governance.credibility_table_3d",
+            ),
+            "governance.credibility_table_3d": (
+                "governance.record_hitl_signoff",
+                "governance.verify_credibility_passport",
             ),
             "multiphysics.solve_cyclic_self_heating_3d": (
                 "surrogate.map_self_heating_3d",
@@ -1704,6 +1745,7 @@ class FormaMechAgentHarness:
             "surrogate.map_self_heating_3d": ("surrogate.predict_self_heating_3d",),
             "surrogate.predict_self_heating_3d": (
                 "multiphysics.solve_cyclic_self_heating_3d",
+                "surrogate.recheck_bands_3d",
             ),
             "surrogate.train_parametric_3d": (
                 "surrogate.predict_parametric_3d",

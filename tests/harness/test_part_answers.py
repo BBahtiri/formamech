@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 from pathlib import Path
@@ -11,6 +12,7 @@ import numpy as np
 import pytest
 
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
+from piginot.harness.domains import band_checks
 from piginot.serving.part_answers_3d import AnswerBands
 from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 from tests.rubber_bar_helpers import bar_mesh
@@ -18,6 +20,7 @@ from tests.rubber_bar_helpers import bar_mesh
 TEACH = "surrogate.teach_solver_3d"
 CALIBRATE = "surrogate.calibrate_part_3d"
 PREDICT = "surrogate.predict_part_3d"
+RECHECK = "surrogate.recheck_bands_3d"
 
 
 def _harness(root: Path, **budget: Any) -> FormaMechAgentHarness:
@@ -360,3 +363,153 @@ def test_bands_that_are_wider_than_accepted_say_what_to_do(
     result = _call(h, CALIBRATE)
     assert "wider than" in result["warnings"][0] and "solves" in result["warnings"][0]
     assert AnswerBands.load(project / "bar" / "part_answers_3d") is not None
+
+
+# -- later checks of the bands --------------------------------------------------------------
+
+
+def _narrower(project: Path, by: float) -> None:
+    """Bands that promise too much, as if the solver had changed since."""
+    folder = project / "bar/part_answers_3d"
+    bands = AnswerBands.load(folder)
+    assert bands is not None
+    dataclasses.replace(
+        bands,
+        quantities={k: v * by for k, v in bands.quantities.items()},
+        fields={k: v * by for k, v in bands.fields.items()},
+    ).save(folder)
+
+
+def test_later_solves_say_whether_the_bands_still_hold(project: Path) -> None:
+    h = _harness(project)
+    asked = [{"scale": s} for s in (0.6, 0.8, 1.2)]
+    assert _call(h, PREDICT, loads=asked)["band_checks"] is None
+    plan = h.invoke(RECHECK, {"workspace_dir": "bar", "checks": 8}, dry_run=True)
+    assert plan.result is not None and h.fem_solves_used == 0
+    assert plan.result["estimated_fem_solves"] == 8
+    details = plan.result["details"]
+    assert (details["from_asked"], details["from_range"]) == (3, 5)
+
+    env = h.invoke(RECHECK, {"workspace_dir": "bar", "checks": 8})
+    assert env.ok and env.result is not None, env.error_message
+    assert h.fem_solves_used == 8
+    result = env.result
+    assert result["checks"]["checked"] == {"asked": 3, "range": 5}
+    assert result["checks"]["status"] == "NOTHING_AGAINST"
+    assert result["meaning"].startswith("8 loads were solved after the bands were")
+    assert {b["band"] for b in result["bands"]} == {
+        *AnswerBands.load(project / "bar/part_answers_3d").half_widths  # type: ignore[union-attr]
+    }
+    forces = sorted(c["case"]["forces_n"]["x_max"][2] for c in result["new_cases"][:3])
+    assert forces == pytest.approx([-4.8, -3.2, -2.4])
+    assert env.artifact_paths == ("bar/part_answers_3d/band_checks.json",)
+
+    # The next call checks others, and nothing is left of what was asked.
+    more = _call(h, RECHECK, checks=2)
+    assert more["checks"]["checked"] == {"asked": 3, "range": 7}
+    drawn = [c["case"] for c in (*result["new_cases"], *more["new_cases"])]
+    assert len({json.dumps(c) for c in drawn}) == 10
+    none_left = h.invoke(RECHECK, {"workspace_dir": "bar", "loads_from": "asked"})
+    assert not none_left.ok and "no load that you asked" in str(none_left.error_message)
+
+    # Whoever reads an answer sees it, and so does the ledger.
+    assert _call(h, PREDICT)["band_checks"] == more["checks"]
+    (in_ledger,) = _call_plain(h, "governance.verify_session_ledger")["band_checks"]
+    assert in_ledger["checked"] == {"asked": 3, "range": 7}
+    kept = json.loads((project / env.artifact_paths[0]).read_text("utf-8"))
+    assert in_ledger["sha256"] == kept["checks_sha256"]
+
+
+def _call_plain(h: FormaMechAgentHarness, name: str) -> dict[str, Any]:
+    env = h.invoke(name, {})
+    assert env.ok and env.result is not None, env.error_message
+    return dict(env.result)
+
+
+def test_bands_that_promise_too_much_stop_quick_answers(project: Path) -> None:
+    _narrower(project, 1.0e-6)
+    h = _harness(project)
+    before = _call(h, PREDICT, mode="fast")
+    assert before["loads"][0]["answered_by"] == "model"
+    # Two misses could be chance.
+    two = _call(h, RECHECK, checks=2, loads_from="range")
+    assert two["checks"]["status"] == "NOTHING_AGAINST"
+    assert "2 of the answers were outside of a band" in two["meaning"]
+    result = _call(h, RECHECK, checks=2, loads_from="range")
+    assert result["checks"]["status"] == "BROKEN"
+    assert result["meaning"].startswith("The error bands no longer hold: the largest")
+    assert "4 of 4 loads from the range" in result["meaning"]
+    assert CALIBRATE in result["warnings"][0]
+
+    fast = _call(h, PREDICT, mode="fast", loads=[{"scale": 0.9}])
+    assert fast["counts"]["unanswered"] == 1 and fast["bands"] is None
+    assert "more often than the bands allow" in fast["why_no_bands"]
+    assert CALIBRATE in fast["warnings"][0]
+    solved = _call(h, PREDICT, find_largest_load=True)
+    assert solved["counts"]["solved"] == 1
+    assert solved["largest_load"]["found"] is False
+
+    # New bands start with no check, and the old ones stay on record.
+    _call(h, CALIBRATE)
+    again = _call(h, PREDICT, mode="fast")
+    assert again["loads"][0]["answered_by"] == "model"
+    assert again["band_checks"] is None
+    fresh = _call(h, RECHECK, checks=1)
+    assert [e["status"] for e in fresh["earlier_bands"]] == ["BROKEN"]
+
+
+def test_checks_changed_by_hand_are_not_believed(project: Path) -> None:
+    h = _harness(project)
+    _call(h, RECHECK, checks=1)
+    path = project / "bar/part_answers_3d/band_checks.json"
+    doc = json.loads(path.read_text("utf-8"))
+    path.write_text(json.dumps({**doc, "cases": []}), encoding="utf-8")
+    result = _call(h, PREDICT, mode="fast")
+    assert result["counts"]["unanswered"] == 1
+    assert "not the ones that the ledger recorded" in result["why_no_bands"]
+    assert not h.invoke(RECHECK, {"workspace_dir": "bar"}).ok
+
+    # Without the file there is nothing against the bands but the ledger.
+    path.unlink()
+    result = _call(h, PREDICT, mode="fast")
+    assert result["counts"]["unanswered"] == 1
+    refused = h.invoke(RECHECK, {"workspace_dir": "bar"})
+    assert not refused.ok and CALIBRATE in str(refused.error_message)
+    _call(h, CALIBRATE, seed=5)
+    assert _call(h, PREDICT, mode="fast")["counts"]["from_model"] == 1
+
+
+def test_a_check_that_was_cut_off_still_counts(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = _harness(project)
+    _call(h, RECHECK, checks=1, loads_from="range")
+    solve, done = band_checks.solved_load, []
+
+    def cut_off(*args: Any) -> Any:
+        if done:
+            raise RuntimeError("stopped")
+        done.append(1)
+        return solve(*args)
+
+    monkeypatch.setattr(band_checks, "solved_load", cut_off)
+    assert not h.invoke(
+        RECHECK, {"workspace_dir": "bar", "checks": 2, "loads_from": "range"}
+    ).ok
+    monkeypatch.undo()
+    # The ledger knows of one load, the file of two.
+    result = _call(h, PREDICT, mode="fast")
+    assert result["counts"]["from_model"] == 1
+    assert result["band_checks"]["checked"]["range"] == 2
+    more = _call(h, RECHECK, checks=1, loads_from="range")
+    assert more["checks"]["checked"]["range"] == 3
+
+
+def test_a_check_without_bands_says_how_to_get_them(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+    Workbench3DWorkspace(tmp_path / "bar").import_canonical_mesh(
+        bar_mesh(), source="test"
+    )
+    _brief(h)
+    env = h.invoke(RECHECK, {"workspace_dir": "bar"})
+    assert not env.ok and CALIBRATE in str(env.error_message)
