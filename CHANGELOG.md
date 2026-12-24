@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (every call refused after one large one)
+
+- **One call that needs a lot of memory no longer blocks the ones after it.** On Linux and macOS the memory limit of a call (`max_call_rss_mb`, 4 GB unless you set it) was compared with the highest value since FormaMech started. Once that went over the limit, every later call was refused with `CALL_RESOURCE_LIMIT` until a restart, in the Workbench, over MCP and in Python. It is now compared with what the process holds. A call that itself goes over the limit is still refused, on Windows too, where the memory was read only after the call had ended.
+
 ### Fixed (the robot card after a part is mounted)
 
 - **A part you just mounted counts as done.** The robot card and `robotics.robot_status` said "the part was meshed again since" right after mounting, because the mesh was compared with its preview file. The step now goes out of date only when the part is meshed again, and mounting is no longer offered as the next step for a part that is already on the robot.
