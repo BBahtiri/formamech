@@ -23,6 +23,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.contact_log_check` | Reads a contact-force log from a test of the robot and says where the contact slipped and where the tool jammed. See [Did the contact slip or jam?](contact-log-check.md). |
 | `robotics.part_life` | Walks the humanoid many times, each time with its own payload, steps, pace and push, and says how many steps the part mounted on it lasts, what wears it most and which walk was the hardest. See [Many walks instead of one](#many-walks-instead-of-one). |
 | `robotics.part_life_used` | Counts what the real robot, or a simulated run, did to the part: adds a joint log to the part's record and says how much of its life is used, how many hours are left and what to do. See [What the part has been through](#what-the-part-has-been-through). |
+| `robotics.working_limits` | Says how heavy and how fast the robot can work and what stops it: for each payload the fastest move of an arm or the fastest walk of a humanoid, against joint speed, torque, motor heat, your part, the grip and balance. See [How heavy and how fast it can work](#how-heavy-and-how-fast-it-can-work). |
 | `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
 | `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. With `part_health` it also keeps the part you mounted below its stress limit. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
 | `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. With `part_health`, the walk slows down until the part mounted on the robot stays below its stress limit, the controller keeps its motion from overloading it, and the result says how long the part lasts. See [Walking a humanoid](#walking-a-humanoid), [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it) and [The part on a walking robot](#the-part-on-a-walking-robot). |
@@ -923,6 +924,82 @@ inspection and does not replace one.
 
 In the Workbench this is *Keep count while the robot works* on the Robotics page, and the robot card
 shows the state and the hours left.
+
+## How heavy and how fast it can work
+
+A run says whether the robot can do one move with one payload. `robotics.working_limits` looks for the
+edge: how fast it can go with each payload, how heavy the payload can get, and **what stops it**. That
+tells you what to change, a stiffer bracket, a stronger motor or a slower cycle, and what would not
+help.
+
+```bash
+formamech agent invoke robotics.working_limits --workspace ./study --args-json '{}'
+```
+
+Without arguments an arm takes its last move of `control.robot_mpc_track`, and a robot with two feet
+walks. For the demo arm with a thin aluminium bracket on its flange the answer reads:
+
+| Payload | Fastest move | What stops it | Used of the other limits |
+|---|---|---|---|
+| none | 1.31 s | the shoulder is at its top speed | torque 23% |
+| 7.1 kg | 1.31 s | the shoulder is at its top speed | part 81%, torque 66% |
+| 9.1 kg | 1.32 s | the part reaches its stress limit | speed 99%, torque 77% |
+| 12.8 kg | 1.78 s | the part reaches its stress limit | torque 100%, speed 74% |
+| more | not at all | the shoulder lift runs out of torque | |
+
+A faster shoulder would not help this robot with 10 kg, a stiffer bracket would.
+
+Everything it judges by comes from your project, and what is missing is named with the step that gives
+it:
+
+| Limit | From |
+|---|---|
+| Joint speed, joint torque | the robot file; torques up to 90% (`torque_share`), as the controller needs the rest |
+| Joint friction | [your robot's drives](joint-drive-identification.md) if you fitted them, else the robot file |
+| Motor heat | [your robot's motors](motor-heat.md): the move there and back for ever, with `rest_s` at the target |
+| Your part | the mounted part and its design brief, with its own vibration |
+| Grip | the last `robotics.robot_grasp_check`, carried around by the move |
+| Balance, reach of the legs | the walk itself |
+
+**An arm.** The move goes straight in joint space and softly, so what each limit allows follows from
+formulas. Up to three points of the edge are then driven with position control, torque limits and
+friction, and the result says whether they hold.
+
+**A humanoid.** Nobody can say from a formula when a walk ends in a fall. So the robot walks, in longer
+and longer steps at the same pace, until something stops it. The fastest walk with each payload is then
+repeated on MuJoCo's softer floor, and if the robot falls there, the edge goes back to the longest
+steps with which it gets there in both. That needs `pip install 'formamech[sim-mujoco]'`; without it
+the result says that this check is missing. It takes one to two minutes.
+
+*Drive this move in the simulation* puts a point of the edge into the arm's or the walk's own step, so
+you see it move. The robot card shows the heaviest payload and what stops the robot.
+
+### How much the edge is worth
+
+`scripts/verify_working_limits.py` drives the demo arm in MuJoCo, with drives that rub and a servo that
+does not know it: 108 random moves with random payloads, speed limits, motors and stress limits, each
+at the edge, 10% slower and 10% faster. How much of the limit that was said to come first was used
+there:
+
+| First limit | Moves | 10% slower, median and most | At the edge | 10% faster, median |
+|---|---|---|---|---|
+| Joint speed | 26 | 91%, 91% | 100%, 100% | 110% |
+| Joint torque | 27 | 94%, 106% | 106%, 111% | 111% |
+| Motor heat | 40 | 78%, 104% | 100%, 114% | 133% |
+| Your part | 15 | 95%, 101% | 100%, 114% | 110% |
+
+The torque is counted against 90% of the joint's limit, so 111% is all that the joint has: at the edge
+the controller sometimes needs its whole reserve. **So plan 10% slower than the edge.** There no joint
+came to its full limit, and the motors stayed within the 10 K that the check keeps free.
+
+For the demo biped, 12 walks with random pace and payload: FormaMech's simulation alone finds an edge
+that MuJoCo walks too in 7 of them. In the other 5, all of them limited by balance, the robot falls
+there, and the steps get up to 9% shorter until it holds in both. With 10% shorter steps than that,
+all 12 hold in both.
+
+It is an envelope of the models: not the rating on a robot's nameplate and not a safety certificate.
+Obstacles, the floor under an arm, its own links and cables are not looked at. For a humanoid, a push, a
+slope, stairs or another controller change the answer.
 
 ## How it is computed
 

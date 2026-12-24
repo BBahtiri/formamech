@@ -1,0 +1,576 @@
+{
+ "schema": "formamech.working-limits-v1",
+ "task": "move",
+ "robot": "formamech_demo_arm",
+ "joint_names": [
+  "shoulder_pan",
+  "shoulder_lift",
+  "elbow",
+  "wrist_1",
+  "wrist_2",
+  "wrist_3"
+ ],
+ "from_joint_positions": [
+  -20.0,
+  45.0,
+  -90.0,
+  0.0,
+  29.999999999999996,
+  0.0
+ ],
+ "to_joint_positions": [
+  59.99999999999999,
+  29.999999999999996,
+  -59.99999999999999,
+  0.0,
+  29.999999999999996,
+  0.0
+ ],
+ "payload_link": "formamech_part",
+ "payload_offset_mm": [
+  160.0,
+  7.0,
+  2.0
+ ],
+ "limits": [
+  {
+   "payload_kg": 0.0,
+   "move_time_s": 1.3102,
+   "tool_speed_mm_s": 1537.08,
+   "stopped_by": {
+    "what": "joint_speed",
+    "by": "shoulder_pan",
+    "text": "shoulder_pan is at its top speed"
+   },
+   "uses": {
+    "joint_torque": {
+     "share": 0.2312,
+     "by": "shoulder_lift"
+    },
+    "joint_speed": {
+     "share": 0.9991,
+     "by": "shoulder_pan"
+    },
+    "part": {
+     "share": 0.0013,
+     "by": "(7, 14, 0) mm"
+    }
+   },
+   "each": [
+    {
+     "what": "joint_torque",
+     "by": "shoulder_pan",
+     "reached": false,
+     "move_time_s": 0.3277,
+     "tool_speed_mm_s": 6146.05
+    },
+    {
+     "what": "joint_speed",
+     "by": "shoulder_pan",
+     "reached": true,
+     "move_time_s": 1.3102,
+     "tool_speed_mm_s": 1537.08
+    },
+    {
+     "what": "part",
+     "by": "(7, 14, 4) mm",
+     "reached": false,
+     "move_time_s": 0.3277,
+     "tool_speed_mm_s": 6146.05
+    }
+   ]
+  },
+  {
+   "payload_kg": 2.5042,
+   "move_time_s": 1.3102,
+   "tool_speed_mm_s": 1537.08,
+   "stopped_by": {
+    "what": "joint_speed",
+    "by": "shoulder_pan",
+    "text": "shoulder_pan is at its top speed"
+   },
+   "uses": {
+    "joint_torque": {
+     "share": 0.3795,
+     "by": "shoulder_lift"
+    },
+    "joint_speed": {
+     "share": 0.9991,
+     "by": "shoulder_pan"
+    },
+    "part": {
+     "share": 0.2752,
+     "by": "(7, 14, 0) mm"
+    }
+   },
+   "each": [
+    {
+     "what": "joint_torque",
+     "by": "shoulder_pan",
+     "reached": true,
+     "move_time_s": 0.4426,
+     "tool_speed_mm_s": 4549.89
+    },
+    {
+     "what": "joint_speed",
+     "by": "shoulder_pan",
+     "reached": true,
+     "move_time_s": 1.3102,
+     "tool_speed_mm_s": 1537.08
+    },
+    {
+     "what": "part",
+     "by": "(7, 14, 4) mm",
+     "reached": true,
+     "move_time_s": 0.6201,
+     "tool_speed_mm_s": 3247.55
+    }
+   ]
+  },
+  {
+   "payload_kg": 4.9121,
+   "move_time_s": 1.3102,
+   "tool_speed_mm_s": 1537.08,
+   "stopped_by": {
+    "what": "joint_speed",
+    "by": "shoulder_pan",
+    "text": "shoulder_pan is at its top speed"
+   },
+   "uses": {
+    "joint_torque": {
+     "share": 0.5238,
+     "by": "shoulder_lift"
+    },
+    "joint_speed": {
+     "share": 0.9991,
+     "by": "shoulder_pan"
+    },
+    "part": {
+     "share": 0.5413,
+     "by": "(7, 14, 0) mm"
+    }
+   },
+   "each": [
+    {
+     "what": "joint_torque",
+     "by": "wrist_3",
+     "reached": true,
+     "move_time_s": 0.6046,
+     "tool_speed_mm_s": 3330.84
+    },
+    {
+     "what": "joint_speed",
+     "by": "shoulder_pan",
+     "reached": true,
+     "move_time_s": 1.3102,
+     "tool_speed_mm_s": 1537.08
+    },
+    {
+     "what": "part",
+     "by": "(7, 14, 4) mm",
+     "reached": true,
+     "move_time_s": 0.8893,
+     "tool_speed_mm_s": 2264.58
+    }
+   ]
+  },
+  {
+   "payload_kg": 7.1312,
+   "move_time_s": 1.3102,
+   "tool_speed_mm_s": 1537.08,
+   "stopped_by": {
+    "what": "joint_speed",
+    "by": "shoulder_pan",
+    "text": "shoulder_pan is at its top speed"
+   },
+   "uses": {
+    "joint_torque": {
+     "share": 0.6571,
+     "by": "shoulder_lift"
+    },
+    "joint_speed": {
+     "share": 0.9991,
+     "by": "shoulder_pan"
+    },
+    "part": {
+     "share": 0.814,
+     "by": "(7, 14, 0) mm"
+    }
+   },
+   "each": [
+    {
+     "what": "joint_torque",
+     "by": "wrist_3",
+     "reached": true,
+     "move_time_s": 0.725,
+     "tool_speed_mm_s": 2777.81
+    },
+    {
+     "what": "joint_speed",
+     "by": "shoulder_pan",
+     "reached": true,
+     "move_time_s": 1.3102,
+     "tool_speed_mm_s": 1537.08
+    },
+    {
+     "what": "part",
+     "by": "(7, 14, 0) mm",
+     "reached": true,
+     "move_time_s": 1.1181,
+     "tool_speed_mm_s": 1801.12
+    }
+   ]
+  },
+  {
+   "payload_kg": 9.0764,
+   "move_time_s": 1.322,
+   "tool_speed_mm_s": 1523.28,
+   "stopped_by": {
+    "what": "part",
+    "by": "(7, 14, 0) mm",
+    "text": "the part reaches its stress limit at (7, 14, 0) mm"
+   },
+   "uses": {
+    "joint_torque": {
+     "share": 0.7738,
+     "by": "shoulder_lift"
+    },
+    "joint_speed": {
+     "share": 0.9901,
+     "by": "shoulder_pan"
+    },
+    "part": {
+     "share": 0.9987,
+     "by": "(7, 14, 0) mm"
+    }
+   },
+   "each": [
+    {
+     "what": "joint_torque",
+     "by": "wrist_3",
+     "reached": true,
+     "move_time_s": 0.8222,
+     "tool_speed_mm_s": 2449.34
+    },
+    {
+     "what": "joint_speed",
+     "by": "shoulder_pan",
+     "reached": true,
+     "move_time_s": 1.3102,
+     "tool_speed_mm_s": 1537.08
+    },
+    {
+     "what": "part",
+     "by": "(7, 14, 0) mm",
+     "reached": true,
+     "move_time_s": 1.322,
+     "tool_speed_mm_s": 1523.28
+    }
+   ]
+  },
+  {
+   "payload_kg": 10.6727,
+   "move_time_s": 1.4984,
+   "tool_speed_mm_s": 1343.95,
+   "stopped_by": {
+    "what": "part",
+    "by": "(7, 14, 0) mm",
+    "text": "the part reaches its stress limit at (7, 14, 0) mm"
+   },
+   "uses": {
+    "joint_torque": {
+     "share": 0.8697,
+     "by": "shoulder_lift"
+    },
+    "joint_speed": {
+     "share": 0.8736,
+     "by": "shoulder_pan"
+    },
+    "part": {
+     "share": 0.9996,
+     "by": "(7, 14, 0) mm"
+    }
+   },
+   "each": [
+    {
+     "what": "joint_torque",
+     "by": "wrist_3",
+     "reached": true,
+     "move_time_s": 0.8946,
+     "tool_speed_mm_s": 2251.04
+    },
+    {
+     "what": "joint_speed",
+     "by": "shoulder_pan",
+     "reached": true,
+     "move_time_s": 1.3102,
+     "tool_speed_mm_s": 1537.08
+    },
+    {
+     "what": "part",
+     "by": "(7, 14, 0) mm",
+     "reached": true,
+     "move_time_s": 1.4984,
+     "tool_speed_mm_s": 1343.95
+    }
+   ]
+  },
+  {
+   "payload_kg": 11.8588,
+   "move_time_s": 1.6465,
+   "tool_speed_mm_s": 1223.08,
+   "stopped_by": {
+    "what": "part",
+    "by": "(7, 14, 0) mm",
+    "text": "the part reaches its stress limit at (7, 14, 0) mm"
+   },
+   "uses": {
+    "joint_torque": {
+     "share": 0.9409,
+     "by": "shoulder_lift"
+    },
+    "joint_speed": {
+     "share": 0.795,
+     "by": "shoulder_pan"
+    },
+    "part": {
+     "share": 0.9993,
+     "by": "(7, 14, 0) mm"
+    }
+   },
+   "each": [
+    {
+     "what": "joint_torque",
+     "by": "wrist_3",
+     "reached": true,
+     "move_time_s": 0.946,
+     "tool_speed_mm_s": 2128.87
+    },
+    {
+     "what": "joint_speed",
+     "by": "shoulder_pan",
+     "reached": true,
+     "move_time_s": 1.3102,
+     "tool_speed_mm_s": 1537.08
+    },
+    {
+     "what": "part",
+     "by": "(7, 14, 0) mm",
+     "reached": true,
+     "move_time_s": 1.6465,
+     "tool_speed_mm_s": 1223.08
+    }
+   ]
+  },
+  {
+   "payload_kg": 12.5893,
+   "move_time_s": 1.7434,
+   "tool_speed_mm_s": 1155.09,
+   "stopped_by": {
+    "what": "part",
+    "by": "(7, 14, 0) mm",
+    "text": "the part reaches its stress limit at (7, 14, 0) mm"
+   },
+   "uses": {
+    "joint_torque": {
+     "share": 0.9848,
+     "by": "shoulder_lift"
+    },
+    "joint_speed": {
+     "share": 0.7508,
+     "by": "shoulder_pan"
+    },
+    "part": {
+     "share": 0.9993,
+     "by": "(7, 14, 0) mm"
+    }
+   },
+   "each": [
+    {
+     "what": "joint_torque",
+     "by": "wrist_3",
+     "reached": true,
+     "move_time_s": 0.9771,
+     "tool_speed_mm_s": 2060.92
+    },
+    {
+     "what": "joint_speed",
+     "by": "shoulder_pan",
+     "reached": true,
+     "move_time_s": 1.3102,
+     "tool_speed_mm_s": 1537.08
+    },
+    {
+     "what": "part",
+     "by": "(7, 14, 0) mm",
+     "reached": true,
+     "move_time_s": 1.7434,
+     "tool_speed_mm_s": 1155.09
+    }
+   ]
+  },
+  {
+   "payload_kg": 12.8359,
+   "move_time_s": 1.7771,
+   "tool_speed_mm_s": 1133.23,
+   "stopped_by": {
+    "what": "part",
+    "by": "(7, 14, 0) mm",
+    "text": "the part reaches its stress limit at (7, 14, 0) mm"
+   },
+   "uses": {
+    "joint_torque": {
+     "share": 0.9996,
+     "by": "shoulder_lift"
+    },
+    "joint_speed": {
+     "share": 0.7366,
+     "by": "shoulder_pan"
+    },
+    "part": {
+     "share": 0.9997,
+     "by": "(7, 14, 0) mm"
+    }
+   },
+   "each": [
+    {
+     "what": "joint_torque",
+     "by": "wrist_3",
+     "reached": true,
+     "move_time_s": 0.9871,
+     "tool_speed_mm_s": 2040.09
+    },
+    {
+     "what": "joint_speed",
+     "by": "shoulder_pan",
+     "reached": true,
+     "move_time_s": 1.3102,
+     "tool_speed_mm_s": 1537.08
+    },
+    {
+     "what": "part",
+     "by": "(7, 14, 0) mm",
+     "reached": true,
+     "move_time_s": 1.7771,
+     "tool_speed_mm_s": 1133.23
+    }
+   ]
+  }
+ ],
+ "heaviest": {
+  "payload_kg": 12.8359,
+  "asked_kg": null,
+  "stopped_by": {
+   "what": "joint_torque",
+   "by": "shoulder_lift",
+   "text": "shoulder_lift runs out of torque"
+  },
+  "move_time_s": 13.1064
+ },
+ "slowest_move_s": 13.1064,
+ "fastest_move_s": 0.3277,
+ "trials": [
+  {
+   "payload_kg": 0.0,
+   "move_time_s": 1.3102,
+   "peak_torque_share": 0.2081,
+   "busiest_joint": "shoulder_lift",
+   "tool_off_mm": 0.0,
+   "part_stress_share": 0.0013,
+   "holds": true
+  },
+  {
+   "payload_kg": 9.0764,
+   "move_time_s": 1.322,
+   "peak_torque_share": 0.6965,
+   "busiest_joint": "shoulder_lift",
+   "tool_off_mm": 0.0,
+   "part_stress_share": 0.9985,
+   "holds": true
+  },
+  {
+   "payload_kg": 12.8359,
+   "move_time_s": 1.7771,
+   "peak_torque_share": 0.8996,
+   "busiest_joint": "shoulder_lift",
+   "tool_off_mm": 0.0,
+   "part_stress_share": 0.9969,
+   "holds": true
+  }
+ ],
+ "part_evidence": {
+  "payload_kg": 12.8359,
+  "stress_jump_rel": 0.062419,
+  "resolved": true,
+  "on_a_softer_mount": 0.987559
+ },
+ "warnings": [],
+ "claim_level": "numerical result of the robot and part models",
+ "scope": "Computed with the rigid-body model of the robot file, its limits, and linear FEM of the part. It does not look for obstacles, the floor or the robot's own links, and nothing here was measured on the robot. Not a rating of the robot and not a safety certificate.",
+ "model_sha256": "7f1189baeed9c13f7bada5abb5e026ac88d5ef11aa2c9cc6d7508fcee4d82fcc",
+ "as_in_the_last_run": true,
+ "drives_file": null,
+ "checked": [
+  {
+   "what": "joint_torque",
+   "with": "90% of the effort limits, the rest is for the controller; joint friction from the robot file"
+  },
+  {
+   "what": "joint_speed",
+   "with": "the speed limits of the robot file"
+  },
+  {
+   "what": "part",
+   "with": "184 MPa: 276 MPa over the safety factor 1.5 of its design brief, with its own vibration"
+  }
+ ],
+ "not_checked": [
+  {
+   "what": "motor_heat",
+   "why": "the project has no thermal values of the motors yet",
+   "capability": "robotics.motor_heat"
+  },
+  {
+   "what": "grip",
+   "why": "no grasp was checked on this robot yet",
+   "capability": "robotics.robot_grasp_check"
+  }
+ ],
+ "look_at": {
+  "capability": "control.robot_mpc_track",
+  "arguments": {
+   "start_joint_positions": [
+    -20.0,
+    45.0,
+    -90.0,
+    0.0,
+    30.0,
+    0.0
+   ],
+   "target_joint_positions": [
+    60.0,
+    30.0,
+    -60.0,
+    0.0,
+    30.0,
+    0.0
+   ],
+   "tool_link": "formamech_part",
+   "payload_offset_mm": [
+    160.0,
+    7.0,
+    2.0
+   ],
+   "payload_range_kg": [
+    0.0,
+    9.0764
+   ],
+   "true_payload_kg": 9.0764,
+   "assumed_payload_kg": 9.0764,
+   "filter_type": "fast",
+   "part_health": true
+  }
+ },
+ "receipt_sha256": "3f06d96e3b1771d26eb015d62a11d81864919d6b5c3c77912288791b95e5f159",
+ "robot_file": "robots/formamech_demo_arm.robot.json"
+}

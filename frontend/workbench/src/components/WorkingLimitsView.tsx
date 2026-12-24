@@ -213,7 +213,7 @@ export function WorkingLimitsView({ result, onLookAt }: { result: WorkingLimits;
         </div>
         <p className="muted" style={{ margin: 0 }}>
           {walk
-            ? `${result.robot} walking ${result.gait.steps} steps on flat ground, ${formatNumber(result.gait.single_support_s)} s on one foot, with the payload on ${result.payload_link}. ${result.walks.length} walks were tried, in longer and longer steps.`
+            ? `${result.robot} walking ${result.gait.steps} steps on flat ground, ${formatNumber(result.gait.single_support_s)} s on one foot, with the payload on ${result.payload_link}. ${result.walks.length} walks were tried, in longer and longer steps${result.walked_in_mujoco ? ". The fastest with each payload got there in MuJoCo too" : ""}.`
             : `${result.robot} in a straight joint move from (${result.from_joint_positions.map((v) => formatNumber(Math.round(v))).join(", ")}) to (${result.to_joint_positions.map((v) => formatNumber(Math.round(v))).join(", ")})${result.as_in_the_last_run ? ", the last one driven with the safety filter" : ""}, with the payload on ${result.payload_link}.`}
         </p>
         <div className="grid grid-3">
@@ -243,6 +243,9 @@ export function WorkingLimitsView({ result, onLookAt }: { result: WorkingLimits;
         </div>
         {walk ? <WalkChart result={result} /> : <MoveChart result={result} />}
         <EdgeTable result={result} />
+        <p className="muted" style={{ margin: 0 }}>
+          This is the edge. Plan 10% slower than it: the controller needs some room for what a plan does not see.
+        </p>
         {walk ? null : <Trials result={result} />}
         <Notes items={result.warnings} label="Warnings about the limits" />
         <JudgedBy result={result} />

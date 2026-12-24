@@ -84,6 +84,8 @@ export interface WalkLimits extends Common {
   task: "walk";
   gait: { steps: number; single_support_s: number; double_support_s: number; step_length_mm: number[] };
   limits: WalkEdge[];
+  /** The fastest with each payload got there on MuJoCo's softer floor too. */
+  walked_in_mujoco: boolean;
   walks: { payload_kg: number; step_length_mm: number; speed_mm_s: number; holds: boolean; stopped_by: Stop | null; uses: Shares }[];
 }
 

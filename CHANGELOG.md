@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (how heavy and how fast your robot can work)
+
+- **The edge of what the robot can do, and what is behind it.** `robotics.working_limits` finds for each payload the fastest move of an arm or the fastest walk of a humanoid, the heaviest payload, and which limit stops the robot there: joint speed, torque, motor heat, the part you mounted, the grip or balance ([How heavy and how fast it can work](docs/bring-your-own-robot.md#how-heavy-and-how-fast-it-can-work)). It takes all of them from the project and names what is missing.
+- **The edge is driven, not only computed.** An arm is driven at up to three points of it with position control, torque limits and friction. A walk has to hold in FormaMech's simulation and in MuJoCo.
+- **Checked against MuJoCo.** In 108 random moves of the demo arm, no joint came to its full torque limit 10% slower than the edge. In 12 random walks of the demo biped, all hold in both simulations with 10% shorter steps than the edge.
+- **Workbench.** Step 27 on Robotics draws payload against speed, with the curve of each limit, says what was judged and what is missing, and takes a point of the edge to the arm's or the walk's own step. The robot card shows the result.
+- **Longer steps.** `control.humanoid_walk` takes steps up to 1 m, for robots larger than the demo biped.
+- **A check that anyone can repeat** (`scripts/verify_working_limits.py`).
+
 ### Added (how much of its life the part on your robot has used)
 
 - **A record of what the part has been through.** `robotics.part_life_used` takes a joint log of the real robot, or a simulated run, and adds the damage it did to the part you mounted. You get how much of its life is used, how many hours are left at this work, whether to go on, plan a replacement, replace or inspect it, and what would make the answer surer ([What the part has been through](docs/bring-your-own-robot.md#what-the-part-has-been-through)).

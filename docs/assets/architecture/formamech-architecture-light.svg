@@ -1289,15 +1289,15 @@ opened. The complete license is preserved in
         <text x="891" y="455" class="t-muted" font-size="10.5" text-anchor="middle">SHA-256 hash chain</text>
         </g>
 
-        <g id="node-registry" data-node-id="registry" data-node-label="Capability registry" tabindex="0" role="button" aria-label="Focus Capability registry, 139 capabilities in 10 domains · plugin entry points · each handler imports its engine lazily, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="139 capabilities in 10 domains · plugin entry points · each handler imports its engine lazily" data-node-context="Architecture component">
-          <title>Capability registry · 139 capabilities in 10 domains · plugin entry points · each handler imports its engine lazily · Architecture component</title>
+        <g id="node-registry" data-node-id="registry" data-node-label="Capability registry" tabindex="0" role="button" aria-label="Focus Capability registry, 140 capabilities in 10 domains · plugin entry points · each handler imports its engine lazily, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="140 capabilities in 10 domains · plugin entry points · each handler imports its engine lazily" data-node-context="Architecture component">
+          <title>Capability registry · 140 capabilities in 10 domains · plugin entry points · each handler imports its engine lazily · Architecture component</title>
           <rect x="40" y="520" width="956" height="56" rx="8" class="c-mask"/>
           <rect x="40" y="520" width="956" height="56" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-10;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(46 526) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" x="518" y="546" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">Capability registry</text>
-        <text x="518" y="562" class="t-muted" font-size="10.5" text-anchor="middle">139 capabilities in 10 domains · plugin entry points · each handler imports its engine lazily</text>
+        <text x="518" y="562" class="t-muted" font-size="10.5" text-anchor="middle">140 capabilities in 10 domains · plugin entry points · each handler imports its engine lazily</text>
         </g>
 
         <g id="node-cad" data-node-id="cad" data-node-label="CAD + geometry" tabindex="0" role="button" aria-label="Focus CAD + geometry, STEP/DXF · OCC B-Rep · meshing · SimOps, Build · Design" aria-pressed="false" data-node-kind="backend" data-node-sublabel="STEP/DXF · OCC B-Rep · meshing · SimOps" data-node-context="Build · Design">

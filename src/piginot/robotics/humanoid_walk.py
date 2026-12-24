@@ -82,6 +82,7 @@ from piginot.robotics.state_estimation import SensorSpec, sense_and_estimate
 from piginot.robotics.tree_state import TreeStateEvaluator
 
 if TYPE_CHECKING:
+    from piginot.robotics.humanoid_mujoco import MujocoContactPlant
     from piginot.robotics.humanoid_part import PartOnRobot
     from piginot.robotics.impulse_contact import ImpulseContactPlant
     from piginot.robotics.part_health import PartHealthModel, PartStressGate
@@ -1122,6 +1123,22 @@ class WalkSetup:
             self.robot.tree, self.robot.points, self.ground, sole=self.sole_law
         )
 
+    def mujoco_plant(self, dt_s: float) -> MujocoContactPlant:
+        """The same robot on MuJoCo's floor, whose contact gives way a little."""
+        from piginot.robotics.humanoid_mujoco import MujocoContactPlant
+
+        tree = self.robot.tree
+        kp, kd = drive_gains(tree.n, "balance")
+        return MujocoContactPlant(
+            self.model,
+            tree,
+            self.robot.points,
+            self.ground,
+            dt_s=dt_s,
+            drive_kp=kp,
+            drive_kd=kd,
+        )
+
 
 def set_up_walk(
     model: RobotModel,
@@ -1448,13 +1465,7 @@ def walk_run(
     mujoco_gate = None if part is None else part.gate()
     if mujoco_check:
         doc["mujoco"] = _mujoco_walk(
-            model,
-            tree,
-            points,
-            ground,
-            q0,
-            plan,
-            robot.effort,
+            setup,
             doc,
             dt_s,
             gate_m,
@@ -1522,13 +1533,7 @@ def walk_run(
 
 
 def _mujoco_walk(
-    model: RobotModel,
-    tree: KinematicTree,
-    points: Sequence[ContactPoint],
-    ground: GroundContact,
-    q0: FloatArray,
-    plan: WalkPlan,
-    effort: FloatArray,
+    setup: WalkSetup,
     doc: dict[str, Any],
     dt_s: float,
     gate_m: float,
@@ -1538,17 +1543,15 @@ def _mujoco_walk(
     push: Push | None,
 ) -> dict[str, Any]:
     """The same walk with MuJoCo as the plant, and how far it lands from the native one."""
-    from piginot.robotics.humanoid_mujoco import MujocoContactPlant, plant_info
+    from piginot.robotics.humanoid_mujoco import plant_info
 
-    kp, kd = drive_gains(tree.n, "balance")
-    plant = MujocoContactPlant(
-        model, tree, points, ground, dt_s=dt_s, drive_kp=kp, drive_kd=kd
-    )
+    tree = setup.robot.tree
+    plant = setup.mujoco_plant(dt_s)
     run = simulate_walk(
         plant,
-        q0,
-        plan,
-        effort_limits=effort,
+        setup.q0,
+        setup.plan,
+        effort_limits=setup.robot.effort,
         dt_s=dt_s,
         gate_m=gate_m,
         fall=fall,

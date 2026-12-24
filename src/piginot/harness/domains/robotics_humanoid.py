@@ -498,8 +498,8 @@ def _register_walk(reg: CapabilityRegistry) -> None:
                     },
                     "step_length_mm": {
                         "type": "number",
-                        "minimum": -300.0,
-                        "maximum": 300.0,
+                        "minimum": -1000.0,
+                        "maximum": 1000.0,
                         "default": 60.0,
                         "title": "Step length (mm, negative walks backwards)",
                     },

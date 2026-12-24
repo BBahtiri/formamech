@@ -9,6 +9,7 @@ grasp that was checked. What is missing is named, with the step that gives it.
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -249,6 +250,24 @@ def _efforts(model: RobotModel, given: Any) -> Any:
     return np.array([float(j.effort_limit or 0.0) for j in joints])
 
 
+def _payload_on(
+    part: MountedPartFiles | None, link: str, offset_mm: Any
+) -> tuple[bool, list[float]]:
+    """Whether the payload hangs on the mounted part, and where on its link (mm)."""
+    from piginot.robotics.robot_runs import PART_LINK_NAME
+
+    if part is None or link != PART_LINK_NAME:
+        at = (0.0, 0.0, 0.0) if offset_mm is None else offset_mm
+        return False, [float(v) for v in at]
+    if not part.carries:
+        raise ValueError(
+            "the part carries a payload on the loaded faces of its design brief, and it has "
+            "none: mark the face on the Geometry page, or name another tool_link"
+        )
+    at = part.middle_of_loaded_faces() if offset_mm is None else offset_mm
+    return True, [float(v) for v in at]
+
+
 def _move_limits(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     import numpy as np
 
@@ -302,19 +321,7 @@ def _move_limits(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, A
         tool = PART_LINK_NAME
     tool = str(tool or model.default_tool_link())
     model.link(tool)
-    on_part = part is not None and tool == PART_LINK_NAME
-    if on_part and part is not None and not part.carries:
-        raise ValueError(
-            "the part carries a payload on the loaded faces of its design brief, and it has "
-            "none: mark the face on the Geometry page, or name another tool_link"
-        )
-    if offset is None:
-        offset = (
-            part.middle_of_loaded_faces()
-            if on_part and part is not None
-            else (0.0, 0.0, 0.0)
-        )
-    at = [float(v) for v in offset]
+    on_part, at = _payload_on(part, tool, offset)
     point = (at[0] / 1000.0, at[1] / 1000.0, at[2] / 1000.0)
 
     frictions, drives_file = _frictions(ctx, model, path)
@@ -433,20 +440,11 @@ def _walk_limits(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, A
     model, feet, locked = hold_joints(saved, args)
     judged = _Judged()
     part = _part(ctx, saved, args, judged)
-    on_part = part is not None and part.carries
-    link = args.get("tool_link") or (PART_LINK_NAME if on_part else model.base_link)
-    link, at = str(link), args.get("payload_offset_mm")
+    carries = part is not None and part.carries
+    link = args.get("tool_link") or (PART_LINK_NAME if carries else model.base_link)
+    link = str(link)
     model.link(link)
-    on_part = part is not None and link == PART_LINK_NAME
-    if on_part and part is not None:
-        if not part.carries:
-            raise ValueError(
-                "the part carries a payload on the loaded faces of its design brief, and it has "
-                "none: mark the face on the Geometry page, or name another tool_link"
-            )
-        if at is None:
-            at = part.middle_of_loaded_faces()
-    at = [float(v) for v in at or (0.0, 0.0, 0.0)]
+    on_part, at = _payload_on(part, link, args.get("payload_offset_mm"))
     most = args.get("payload_kg")
     if most is None:
         mass = sum(lk.inertial.mass_kg for lk in model.links if lk.inertial is not None)
@@ -471,7 +469,25 @@ def _walk_limits(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, A
     frictions, drives_file = _frictions(ctx, model, path)
     friction = {n: f for n, (f, _) in frictions.items()}
     share = float(args.get("torque_share", 0.9))
-    judged.by(BALANCE, "each walk, simulated with FormaMech's walking controller")
+    mujoco = args.get("mujoco_check")
+    if mujoco is None:
+        mujoco = importlib.util.find_spec("mujoco") is not None
+    judged.by(
+        BALANCE,
+        "each walk, simulated with FormaMech's walking controller"
+        + (", and the fastest again on MuJoCo's softer floor" if mujoco else ""),
+    )
+    if not mujoco:
+        judged.not_by(
+            BALANCE,
+            "the fastest walks were not repeated on MuJoCo's softer floor, where the robot can "
+            "fall earlier"
+            + (
+                ", you switched it off"
+                if args.get("mujoco_check") is False
+                else ". It needs pip install 'formamech[sim-mujoco]'"
+            ),
+        )
     judged.by(
         JOINT_TORQUE,
         f"{100.0 * share:g}% of the effort limits, the rest is for balance",
@@ -518,6 +534,7 @@ def _walk_limits(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, A
         walker,
         [0.0] if most <= 0.0 else loads.tolist(),
         (low / 1000.0, high / 1000.0),
+        mujoco=bool(mujoco),
         stop_at=ctx.stop_at,
     )
     doc["model_sha256"] = model.model_sha256
@@ -536,6 +553,8 @@ def _walk_limits(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, A
                 "mass_kg": edge["payload_kg"],
                 "offset_mm": at,
             }
+        if mujoco:
+            again["mujoco_check"] = True
         if part is not None:
             again["part_health"] = True
             # At the pace it was walked with here.
@@ -602,11 +621,12 @@ def register_working_limits_capability(reg: CapabilityRegistry) -> None:
                 "points of the edge are then driven in closed loop with torque limits, friction "
                 "and payload. For a humanoid (task walk): walks with longer and longer steps, "
                 "simulated with the walking controller until it falls, its legs do not reach, or "
-                "a joint, a motor or the part meets its limit. Returns the edge for each payload "
+                "a joint, a motor or the part meets its limit. The fastest walk with each payload "
+                "is repeated in MuJoCo, where it has to hold as well. Returns the edge for each payload "
                 "with the limit behind it, the heaviest payload, how much of every other limit is "
                 "used there, and which checks are missing in the project. A computed envelope of "
                 "the models, not a rating or a certificate. One FEM solve with a part on the "
-                "robot. Seconds for a move, about 1.5 to 3 s for each walk tried, some 20 of them."
+                "robot. Seconds for a move, about 2 to 4 s for each walk tried, some 30 of them."
             ),
             input_schema={
                 "type": "object",
@@ -676,7 +696,11 @@ def register_working_limits_capability(reg: CapabilityRegistry) -> None:
                     },
                     "step_length_mm": {
                         "type": "array",
-                        "items": {"type": "number", "minimum": 1.0, "maximum": 1500.0},
+                        "items": {
+                            "type": "number",
+                            "minimum": 1.0,
+                            "maximum": walk["step_length_mm"]["maximum"],
+                        },
                         "minItems": 2,
                         "maxItems": 2,
                         "default": list(_STEP_LENGTH_MM),
@@ -684,6 +708,16 @@ def register_working_limits_capability(reg: CapabilityRegistry) -> None:
                         "title": "Step length, shortest and longest to try (mm)",
                     },
                     **{k: {**walk[k], **_IF_WALK} for k in _AS_IN_THE_WALK},
+                    "mujoco_check": {
+                        "type": "boolean",
+                        **_IF_WALK,
+                        "title": "Walk the fastest again in MuJoCo",
+                        "description": (
+                            "On its softer floor the robot can fall earlier. The edge then goes "
+                            "back to the longest steps with which it gets there in both. "
+                            "Default: yes, if formamech[sim-mujoco] is installed."
+                        ),
+                    },
                     "torque_share": {
                         "type": "number",
                         "exclusiveMinimum": 0.0,

@@ -13,6 +13,9 @@ steps and then in longer ones at the same pace, until something stops it:
 
 Between the longest step that worked and the first that did not, a few more walks find the edge.
 What was never walked is not said to work: the edge is a walk that was simulated.
+
+Near its edge a walk hangs on small things, above all on how the floor gives way. So the edge can be
+walked again with MuJoCo and its softer floor, and counts only if the robot gets there on both.
 """
 
 from __future__ import annotations
@@ -35,8 +38,8 @@ from piginot.robotics.humanoid_walk import (
     set_up_walk,
     simulate_walk,
 )
-from piginot.robotics.part_bound import build_part_bound
-from piginot.robotics.part_health import PartStressGate
+from piginot.robotics.part_bound import PartBound, build_part_bound
+from piginot.robotics.part_health import PartHealthModel, PartStressGate
 from piginot.robotics.part_life import PartWithPayload
 from piginot.robotics.robot_model import RobotModel
 from piginot.robotics.robot_runs import PART_LINK_NAME
@@ -94,35 +97,58 @@ class Walker:
     def speed_m_s(self, step_length_m: float) -> float:
         return step_length_m / (self.gait.single_support_s + self.gait.double_support_s)
 
+    def _ready(self, payload_kg: float, step_length_m: float) -> WalkSetup:
+        load = Payload(self.payload_link, payload_kg, self.payload_offset_m)
+        return set_up_walk(
+            self.model,
+            **{
+                **self.setup,
+                "gait": replace(self.gait, step_length_m=step_length_m),
+                "payload": load if payload_kg > 0.0 else None,
+            },
+        )
+
+    def _part(self, payload_kg: float) -> tuple[PartHealthModel, PartBound | None]:
+        """The part with its payload, and what the balance controller knows of it."""
+        assert self.part is not None
+        carried = payload_kg if self.payload_link == PART_LINK_NAME else 0.0
+        there = self.part.at(carried)
+        if self.controller_margin is None:
+            return there, None
+        return there, build_part_bound(
+            there, PART_LINK_NAME, margin_share=self.controller_margin
+        )
+
+    def in_mujoco(self, payload_kg: float, step_length_m: float) -> Use:
+        """Whether the robot also gets there on MuJoCo's softer floor."""
+        ready = self._ready(payload_kg, step_length_m)
+        dt_s = float(self.setup.get("dt_s", 0.002))
+        run = simulate_walk(
+            ready.mujoco_plant(dt_s),
+            ready.q0,
+            ready.plan,
+            effort_limits=ready.robot.effort,
+            dt_s=dt_s,
+            gate_m=self.gate_m,
+            part_bound=None if self.part is None else self._part(payload_kg)[1],
+        )
+        if run["walked"]:
+            return Use(0.0, _went(run))
+        return Use(math.inf, f"{_went(run)} on MuJoCo's softer floor")
+
     def __call__(self, payload_kg: float, step_length_m: float) -> dict[str, Use]:
         """Walk once and say how much of each limit it took."""
         try:
-            ready = set_up_walk(
-                self.model,
-                **{
-                    **self.setup,
-                    "gait": replace(self.gait, step_length_m=step_length_m),
-                    "payload": Payload(
-                        self.payload_link, payload_kg, self.payload_offset_m
-                    )
-                    if payload_kg > 0.0
-                    else None,
-                },
-            )
+            ready = self._ready(payload_kg, step_length_m)
         except ValueError as exc:
             return {REACH: Use(math.inf, str(exc))}
         dt_s = float(self.setup.get("dt_s", 0.002))
         gate = bound = None
         if self.part is not None:
-            carried = payload_kg if self.payload_link == PART_LINK_NAME else 0.0
-            there = self.part.at(carried)
+            there, bound = self._part(payload_kg)
             gate = PartStressGate(
                 model=there, tree=ready.robot.tree, link=PART_LINK_NAME
             )
-            if self.controller_margin is not None:
-                bound = build_part_bound(
-                    there, PART_LINK_NAME, margin_share=self.controller_margin
-                )
         trace: list[tuple[float, FloatArray, FloatArray, FloatArray, FloatArray]] = []
         run = simulate_walk(
             ready.plant(),
@@ -234,16 +260,32 @@ def _between(ok: TriedWalk, bad: TriedWalk) -> float:
     return ok.step_length_m + way * (bad.step_length_m - ok.step_length_m)
 
 
+@dataclass(frozen=True, slots=True)
+class WalkingEdge:
+    """The walks with one payload, and between which two of them its limit is."""
+
+    tried: list[TriedWalk]
+    ok: TriedWalk | None  # the longest steps that hold
+    bad: TriedWalk | None  # the shortest longer ones that do not
+    found: bool  # the search came to its end
+
+
 def edge_of_walking(
     walk: WalkOnce,
     payload_kg: float,
     step_length_m: tuple[float, float],
     *,
+    again: Callable[[float, float], Use] | None = None,
     grid: int = _GRID,
     closer: int = _CLOSER,
     time_left: Callable[[], bool] = lambda: True,
-) -> tuple[list[TriedWalk], TriedWalk | None, TriedWalk | None]:
-    """``(all walks, the longest steps that hold, the shortest that do not)`` for one payload."""
+) -> WalkingEdge:
+    """The longest steps that hold with one payload.
+
+    ``again`` walks the edge in another simulation. If the robot does not get there, the edge
+    goes back to the longest steps with which it does.
+    """
+    low, high = step_length_m
     tried: list[TriedWalk] = []
     ok = bad = None
 
@@ -252,9 +294,9 @@ def edge_of_walking(
         tried.append(one)
         return one
 
-    for length in np.linspace(*step_length_m, grid).tolist():
+    for length in np.linspace(low, high, grid).tolist():
         if not time_left():
-            break
+            return WalkingEdge(tried, ok, bad, False)
         one = go(length)
         if not one.holds:
             bad = one
@@ -265,7 +307,24 @@ def edge_of_walking(
             break
         one = go(_between(ok, bad))
         ok, bad = (one, bad) if one.holds else (ok, one)
-    return tried, ok, bad
+    if again is None:
+        return WalkingEdge(tried, ok, bad, True)
+
+    near = (high - low) / (2.0 * (grid - 1))
+    while ok is not None:
+        if not time_left():
+            return WalkingEdge(tried, None, bad, False)
+        went = again(payload_kg, ok.step_length_m)
+        if went.share <= 1.0:
+            break
+        bad = replace(ok, uses={**ok.uses, BALANCE: went})
+        tried[tried.index(ok)] = bad
+        shorter = [t for t in tried if t.holds and t.step_length_m < bad.step_length_m]
+        ok = max(shorter, key=lambda t: t.step_length_m, default=None)
+        if ok is not None and bad.step_length_m - ok.step_length_m > near:
+            one = go(0.5 * (ok.step_length_m + bad.step_length_m))
+            ok, bad = (one, bad) if one.holds else (ok, one)
+    return WalkingEdge(tried, ok, bad, True)
 
 
 def walk_limits(
@@ -273,11 +332,13 @@ def walk_limits(
     payloads_kg: Sequence[float],
     step_length_m: tuple[float, float],
     *,
+    mujoco: bool = False,
     stop_at: float = math.inf,
     clock: Callable[[], float] = time.perf_counter,
 ) -> dict[str, Any]:
     """How fast the robot walks with each payload before something stops it.
 
+    ``mujoco``: the fastest walk with each payload has to get there with MuJoCo as well.
     ``stop_at``: a reading of ``clock`` after which no walk starts. The payloads that were done by
     then are reported.
     """
@@ -304,9 +365,14 @@ def walk_limits(
         return round(1000.0 * walker.speed_m_s(length), 2)
 
     for kg in payloads_kg:
-        tried, ok, bad = edge_of_walking(
-            walker, float(kg), step_length_m, time_left=time_left
+        edge = edge_of_walking(
+            walker,
+            float(kg),
+            step_length_m,
+            again=walker.in_mujoco if mujoco else None,
+            time_left=time_left,
         )
+        ok, bad = edge.ok, edge.bad
         walks += [
             {
                 "payload_kg": round(t.payload_kg, 4),
@@ -316,10 +382,9 @@ def walk_limits(
                 "stopped_by": None if t.holds else why(t.worst[0], t.worst[1].by),
                 "uses": shares(t.uses),
             }
-            for t in tried
+            for t in edge.tried
         ]
-        full = bad is not None or (ok is not None and ok.step_length_m >= high)
-        if not full:
+        if not edge.found:
             warnings.append(
                 f"The time of the call ended before the edge with {kg:.3g} kg was found. Take "
                 "fewer payloads, or a shorter range of steps."
@@ -376,6 +441,7 @@ def walk_limits(
             "stopped_by": beyond,
         },
         "walks": walks,
+        "walked_in_mujoco": mujoco,
         "warnings": warnings,
         "wall_time_s": round(clock() - began, 3),
         "claim_level": "numerical result of the robot and part models",
@@ -388,6 +454,7 @@ __all__ = (
     "TriedWalk",
     "WalkOnce",
     "Walker",
+    "WalkingEdge",
     "edge_of_walking",
     "walk_limits",
 )
