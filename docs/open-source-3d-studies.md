@@ -3,8 +3,8 @@
 This page documents four reproducible 3D physics-informed neural operator (PI-GINOT)
 studies run with FormaMech on **five open-source, commercial-clean (`CC0-1.0` and
 `CC-BY-4.0`) public datasets** spanning 3D conjugate heat transfer, cross-topology
-3D structural mechanics, blind 3D physical digital twinning, and zero-approximation
-3D phase-field fracture acceleration.
+3D structural mechanics, blind 3D physical digital twinning, and what a predicted
+start does for a 3D phase-field fracture solve.
 
 > **Pure-MIT Repository Hygiene & Third-Party Licences:** Raw external dataset files
 > (`.npz`, `.zip`, `.xlsx`, `.csv`) and trained checkpoints derived from external
@@ -27,7 +27,7 @@ studies run with FormaMech on **five open-source, commercial-clean (`CC0-1.0` an
 | **Study 1 — 3D Multiphysics CHT** | `UARK-NED3/ColdPlate-CFD-2000sims` ([doi:10.5061/dryad.k0p2ngfp5](https://doi.org/10.5061/dryad.k0p2ngfp5), `CC0-1.0`) | `55,242`-node 3D dual-chip cold plate (turbulent `k-ω` SST CHT) | **`4.81 K`** 3D RMSE (**`R² = 0.9829`**, `1.23%` rel-L2); **`0.014 Pa`** Δp MAE; **`0.13%`** 1st-Law residual; **`277 ms`** CPU; **conformal coverage `5/5` gates passed** | Numerical verification vs. blind held-out ANSYS Fluent 3D CFD (`experimental_validation = False`) |
 | **Study 2 — Cross-Geometry 3D Mechanics** | `HaomingLuo/AgentFEM-Bracket-Elasticity` & `AgentFEM-Pipe-Components` (`CC-BY-4.0`) | Unified `832K`-param `MultiTopologyOperator3D` across **3 CAD families** (zero family IDs) | Unseen brackets **`5.24%`** (`4.55×` lower than v1), elbows **`2.09%`**, pipes **`1.84%`**; **`0.0 mm`** clamp error; **`100%` OOD refusal (`7/7`)**; **`5.2 s`** 3D LoRA on `3.2 m` industrial elbows | Numerical verification vs. blind held-out external 3D FEM geometries (`experimental_validation = False`) |
 | **Study 3 — 3D Structural Digital Twin** | `SUM4Re` FOS Steel Beam ([doi:10.5281/zenodo.22686007](https://doi.org/10.5281/zenodo.22686007), `CC-BY-4.0`) | `4,551`-node (`13,653`-DOF) `TET10` reclaimed `IPE 200` crane beam (`L = 4,900 mm`), trained on **0 lab labels** | **`1.44 ms/frame` (`694 Hz`, `3,287×` vs. `4.73 s` 3D FEM)**; unseen 3D FEM `1.70%` u / `0.19%` peak VM; **strictly blind on `21,327` real FOS samples (`TEST2 & TEST3`): `10.71 µε` RMSE (`3.18%` NRMSE, `R² = 0.9750`)**, inverse load `0.92 kN` (`R² = 0.897`), `92.9%` prop-removal detection | Dual separation: numerical `HOLDOUT_VERIFIED` on 8 unseen 3D FEM cases + blind physical validation on `21,327` real FOS samples (`TEST1` used only to localize 4 gauge x-coords) |
-| **Study 4 — 3D Phase-Field Fracture Warm-Start** | `CARPIUC` Mortar Fracture ([doi:10.5281/zenodo.3233491](https://doi.org/10.5281/zenodo.3233491), `CC-BY-4.0`) | `496`-node (`1,488`-DOF) 3D AT2 Miehe spectral-split fracture (`70×70×280 mm`, `a₀ = 35 mm`) vs. **6 physical coupons** | On unseen Bažant `G_f0 = 0.04584 N/mm`: **`-22.3%`** Miehe Newton solves (`645 → 501`), **`-20.0%`** staggered (`225 → 180`), **`-67.2%`** at Step 10 snap-through (`128 → 42`), **`1.33×` exact wall speedup** (`90.35 s → 68.03 s`), exact parity (`4.82e-5` u, `1.91e-4` d, `mono = True`), **`901×`** 50-sample MC UQ (`5.02 s` vs. `1.25 hrs` FEM) | Numerical `SINGLE_POINT_VERIFIED` zero-approximation parity vs. exact 3D AT2 FEM + transparent physical comparison against 6 RILEM 50-FMC coupons |
+| **Study 4 — 3D Phase-Field Fracture With a Predicted Start** | `CARPIUC` Mortar Fracture ([doi:10.5281/zenodo.3233491](https://doi.org/10.5281/zenodo.3233491), `CC-BY-4.0`) | `496`-node (`1,488`-DOF) 3D AT2 Miehe spectral-split fracture (`70×70×280 mm`, `a₀ = 35 mm`) vs. **6 physical coupons** | On unseen Bažant `G_f0 = 0.04584 N/mm`: the same crack (damage within `1.6e-4`) and the same highest load (`3,198 N`) from either start, **no reliable gain in solves** (`267 → 277` on one mesh, `421 → 173` on another), and another crack once it has run through ([corrected in December 2026](#what-was-corrected)) | Two converged 3D AT2 solves compared with each other + transparent physical comparison against 6 RILEM 50-FMC coupons |
 
 ---
 
@@ -114,29 +114,38 @@ studies run with FormaMech on **five open-source, commercial-clean (`CC0-1.0` an
 
 ---
 
-## Study 4 — 3D Phase-Field Fracture & Zero-Approximation PI-GINOT Warm-Start (`CARPIUC`)
+## Study 4 — 3D Phase-Field Fracture With a Predicted Start (`CARPIUC`)
 
 - **Upstream Dataset (`CC-BY-4.0`):** `CARPIUC Concrete/Mortar Fracture Benchmark` (LMT, ENS Paris-Saclay / CNRS UMR 8535), Martin Poncelet & A. Carpiuc-Prisacari, Zenodo [doi:10.5281/zenodo.3233491](https://doi.org/10.5281/zenodo.3233491) — 6 physical notched mortar 3-point-bending RILEM 50-FMC coupons (`ep3, ep4, ep5, ep6, ep7, ep20`, `70 × 70 × 280 mm`, `a₀ = 35 mm`, span `S = 250 mm`, `E = 20.03 GPa`, `ν = 0.20`, mean experimental peak load `1,605 ± 142 N`, elastic clip-gauge stiffness `K_cmod = 61.1 ± 9.1 kN/mm`).
-- **Zero-Approximation Hybrid Architecture:** Built the 3D notched beam in OpenCASCADE (`496` nodes, `1,488` DOFs, `1,809` `TET4` cells, `l_c = 16 mm`) and solved coupled 3D AT2 Miehe spectral-split phase-field fracture (`solve_phase_field_fracture`) across 16 incremental load steps (`u_end = 0.16 mm`). Trained a `256,836`-parameter 3D PI-GINOT (`29.5 s` CPU) on 4 fracture toughness values `G_c ∈ {0.026, 0.036, 0.058, 0.078} N/mm` and deployed it strictly as a **warm-start initializer** inside exact converged 3D staggered Miehe-Newton FEM on the **unseen** Bažant initial toughness `G_f0 = G_F / 2.5 = 0.04584 N/mm`.
+- **Setup:** Built the 3D notched beam in OpenCASCADE (`496` nodes, `1,488` DOFs, `1,809` `TET4` cells, `l_c = 16 mm`) and solved coupled 3D AT2 Miehe spectral-split phase-field fracture (`solve_phase_field_fracture`) across 16 incremental load steps (`u_end = 0.16 mm`). Trained a `256,836`-parameter 3D PI-GINOT (`41 s` CPU) on 4 fracture toughness values `G_c ∈ {0.026, 0.036, 0.058, 0.078} N/mm` and used it only for the **first guess of each load step** of the converged 3D staggered solve, on the **unseen** Bažant initial toughness `G_f0 = G_F / 2.5 = 0.04584 N/mm`.
 
-![Study 4: 3D Phase-Field Fracture & Zero-Approximation PI-GINOT Warm-Start on CARPIUC mortar coupons — Newton iteration reduction, snap-through acceleration, exact parity, and 50-sample Monte Carlo UQ](assets/studies_3d/fig6_study4_phase_field_3d.png)
+![Linear solves per load step on two meshes with and without the operator, the difference of the damage between the two starts, and the load over the opening of the notch beside six tested beams](assets/studies_3d/fig6_study4_phase_field_3d.png)
 
-![Study 4 Live Replay: 3D crack-surface propagation (d >= 0.80) through the notched mortar ligament with exact warm-started Miehe Newton convergence](assets/studies_3d/study4_phase_field_3d_live.gif)
+*Figure drawn from the two runs below and physical comparison against the `CARPIUC` mortar fracture benchmark (Martin Poncelet & A. Carpiuc-Prisacari, [doi:10.5281/zenodo.3233491](https://doi.org/10.5281/zenodo.3233491), `CC-BY-4.0`).*
 
-*Visualizations generated by FormaMech from derived 3D phase-field FEM/PI-GINOT trajectories and physical comparison against the `CARPIUC` mortar fracture benchmark (Martin Poncelet & A. Carpiuc-Prisacari, [doi:10.5281/zenodo.3233491](https://doi.org/10.5281/zenodo.3233491), `CC-BY-4.0`).*
+### Unseen toughness (`G_f0 = 0.04584 N/mm`): start from the step before, or from the operator
 
-### Unseen Toughness (`G_f0 = 0.04584 N/mm`) Warm-Start Benchmark & 50-Sample UQ
+The same script on two meshes of the same size (496 nodes, 1,809 cells), made by two versions of the mesher:
 
-| Metric | Standard Cold 3D AT2 FEM | PI-GINOT Warm-Start + Exact 3D FEM | Improvement / Exact Parity |
-| :--- | ---: | ---: | :--- |
-| **Total Miehe Newton Solves (16 steps)** | `645` | **`501`** | **`-22.3%`** nonlinear solves |
-| **Total Staggered Iterations** | `225` | **`180`** | **`-20.0%`** staggered passes |
-| **Step 10 Snap-Through Newton Solves** | `128` | **`42`** | **`-67.2%`** at brittle crack jump |
-| **End-to-End CPU Wall Time** | `90.35 s` | **`68.03 s`** (`29.1 ms` neural total) | **`1.33×`** verified exact wall speedup |
-| **Exact Converged Solution Parity** | Reference | `u` diff `4.82e-5` · `d` L2 `1.91e-4` · `E_crack` `1.39e-4` · `F` `5.10e-4` | **Zero-approximation parity** (`monotone_irreversible = True`) |
-| **50-Sample 3D Monte Carlo UQ (`±16.4% G_f` scatter)** | `1.25 hrs` (est. FEM) | **`5.02 s`** (PI-GINOT surrogate) | **`901×` faster** full 3D fracture UQ |
+| | Mesh 1 (Gmsh 4.15, the version FormaMech installs) | Mesh 2 (Gmsh 5.0) |
+| :--- | ---: | ---: |
+| **Linear solves, 16 steps** (step before → operator) | `267 → 277` | `421 → 173` |
+| Until the highest load (steps 1 to 8) | `47 → 57` | `47 → 59` |
+| In the step that takes the most | `47 → 24` | `239 → 12` |
+| **Highest load** | `3,198 N`, both | `3,196 N`, both |
+| **Same crack from both starts** | up to step 10 (damage within `1.6e-4`) | up to step 9 (within `9.7e-5`) |
+| Difference at the end: movement, damage, crack energy | `4.9 %`, `15 %`, `3.6 %` | `7.2 %`, `29 %`, `4.9 %` |
 
-- **ASME V&V 10 Epistemic Transparency (Physical Mortar Comparison):** Elastic 3D FEM clip-gauge stiffness (`69.3 kN/mm`) aligns closely with the 6 physical CARPIUC coupons (`61.1 ± 9.1 kN/mm`), while peak brittle AT2 load (`3,192 N` at `G_f0 = 0.04584 N/mm`, `5,055 N` at uncalibrated total RILEM `G_F = 0.1146 N/mm`) vs. real mortar (`1,605 ± 142 N`) transparently exposes the well-known quasi-brittle cohesive-zone vs. brittle AT2 + coarse-`TET4` modeling gap (Bažant & Becq-Giraudon 2002) rather than hiding it via post-hoc curve fitting. The cohesive model that came later breaks the same beam at `1,512 N` and `1,381 N` (length scale 10 and 5 mm), with nothing fitted to the tests ([how it is checked](breaking-load.md#how-it-is-checked)).
+- **Before the crack runs, the operator's start costs a little.** The step before is already a good guess there.
+- **When the crack runs through, the start decides which crack it is.** The load steps are too long to follow the crack at that point, and more than one crack is in balance with the load after the jump. Both runs end in a solution that meets the solver's tolerance, but not in the same one, so their solves are not a like-for-like gain.
+- **For the load at which a part breaks,** use [`multiphysics.solve_phase_field_fracture_3d`](breaking-load.md). It follows the energy that the crack takes and not steps of the load, so there is no jump to get wrong.
+- **The operator alone, without the solver,** runs 50 toughness values within the scatter of the tests (`±16.4 %`) in `3.9 s`. Its mean highest load is `3,705 N`, 16 % above the solver's at the mean toughness, so use it to see a trend, not a load.
+
+#### What was corrected
+
+Until December 2026 this page said that the operator saves 22.3 % of the solves and is `1.33×` faster, with the same end state. That was measured with an earlier solver. The present one needs fewer solves from the step before, and the script had to be corrected to run on it: it allowed 55 passes in each load step, and the step in which the crack runs through can need more. With enough of them all steps settle, and neither the gain nor the match of the end states holds on both meshes.
+
+- **ASME V&V 10 Epistemic Transparency (Physical Mortar Comparison):** Elastic 3D FEM clip-gauge stiffness (`69.3 kN/mm`) aligns closely with the 6 physical CARPIUC coupons (`61.1 ± 9.1 kN/mm`), while peak brittle AT2 load (`3,198 N` at `G_f0 = 0.04584 N/mm`, `5,067 N` at uncalibrated total RILEM `G_F = 0.1146 N/mm`) vs. real mortar (`1,605 ± 142 N`) transparently exposes the well-known quasi-brittle cohesive-zone vs. brittle AT2 + coarse-`TET4` modeling gap (Bažant & Becq-Giraudon 2002) rather than hiding it via post-hoc curve fitting. The cohesive model that came later breaks the same beam at `1,512 N` and `1,381 N` (length scale 10 and 5 mm), with nothing fitted to the tests ([how it is checked](breaking-load.md#how-it-is-checked)).
 - **Aggregate summary:** `docs/assets/studies_3d/study4_phase_field_3d_summary.json`
 - **Reproduce locally:** `python scripts/studies_3d/study4_phase_field_3d.py`
 
