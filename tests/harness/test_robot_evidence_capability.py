@@ -166,7 +166,9 @@ def test_a_newer_check_a_changed_robot_and_the_next_package(
     assert against["requirements"][0]["state"] == "AGAINST"
 
     # A load that the check has not seen: the part's evidence is out of date, not good.
-    brief = json.loads((arm.workspace_root / "arm/design_brief_3d.json").read_text())
+    brief = json.loads(
+        (arm.workspace_root / "arm/design_brief_3d.json").read_text(encoding="utf-8")
+    )
     faces = [{**f} for f in brief["faces"]]
     faces[1]["force_n"] = [0.0, 0.0, -400.0]
     changed = {"workspace_dir": "arm", "faces": faces, "material": brief["material"]}
@@ -184,7 +186,7 @@ def test_a_check_that_no_run_made_shows_nothing(
 ) -> None:
     """A report that was put into the project by hand verifies, and nobody knows its run."""
     ws = arm.workspace_root / "arm"
-    brief = json.loads((ws / "design_brief_3d.json").read_text())
+    brief = json.loads((ws / "design_brief_3d.json").read_text(encoding="utf-8"))
     asked = {"workspace_dir": "arm", "material": brief["material"]}
     faces = [
         {k: v for k, v in f.items() if k in ("face_tag", "role", "force_n") and v}
@@ -196,7 +198,8 @@ def test_a_check_that_no_run_made_shows_nothing(
     _ok(arm.invoke(PART, {"workspace_dir": "arm"}))
     assert _states(_ok(arm.invoke(PACKAGE, {})))[PART] == "HOLDS"
     path = ws / "certification_3d/part_check.json"
-    path.write_text(json.dumps(json.loads(path.read_text()), indent=3))
+    report = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(report, indent=3), encoding="utf-8")
     doc = _ok(arm.invoke(PACKAGE, {}))
     (part,) = [c for c in doc["checks"] if c["capability"] == PART]
     assert part["state"] == "UNPROVEN" and part["run"] is None
