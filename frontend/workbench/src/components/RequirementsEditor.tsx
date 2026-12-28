@@ -39,8 +39,8 @@ function unitOf(q: QoiSpec | undefined): string {
 }
 
 /**
- * What the part must achieve: windows on stiffness, displacement, stress, safety factor or mass, each with the evidence
- * that has to prove it. Saved beside the brief; an agent can only close the task once the receipts prove every window.
+ * What the part must achieve: windows on stiffness, displacement, stress, safety factor, mass, life or breaking load,
+ * each with the evidence that has to prove it. Saved beside the brief; an agent can only close the task once the receipts prove every window.
  */
 export function RequirementsEditor({
   project,

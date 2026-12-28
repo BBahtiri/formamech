@@ -67,9 +67,10 @@ NEEDS_A_LOAD = {"fem.solve_post_buckling_3d", "multiphysics.solve_fatigue_life_3
 
 
 def _harness(root: Path, **budget: Any) -> FormaMechAgentHarness:
-    return FormaMechAgentHarness(
-        root, budget=HarnessBudget(**{"max_fem_solves": 50, **budget})
-    )
+    # The memory limit counts the whole process, which in a full run still holds what
+    # thousands of earlier tests left. It has its own tests: test_call_memory_limit.py.
+    ample = {"max_fem_solves": 50, "max_call_rss_mb": 8192}
+    return FormaMechAgentHarness(root, budget=HarnessBudget(**{**ample, **budget}))
 
 
 def _load_the_pulled_face(harness: FormaMechAgentHarness, folder: str) -> None:

@@ -42,6 +42,7 @@ from piginot.geometry.mesh3d import (
     make_brick_tet4_mesh,
 )
 from piginot.geometry.refinement_3d import longest_edges
+from piginot.harness import HarnessBudget, circuit_breaker
 
 # An L of two plates, 6 mm thick, with a sharp inner edge along y at (6, 6).
 ARM = 24.0
@@ -240,11 +241,33 @@ def test_the_study_ends_with_what_it_has_when_it_may_not_go_on(
     late, _ = _study(ell, deadline=10.0, clock=lambda: 9.9)
     assert late.solves == 0
     assert "time" in str(late.stopped)
-    # The same time is enough for one more solve, and not for three.
-    enough, _ = _study(ell, deadline=10.0, clock=lambda: 9.8)
+    # A solve on the mesh of the part takes 0.1 s, one on the next mesh longer for each of
+    # its nodes. The same time is enough for one more solve, and not for three.
+    just = _study(ell)[1][0]
+    one_more = 0.1 * len(just.nodes) / len(ell.nodes)
+    enough, _ = _study(ell, deadline=1.5 * one_more, clock=lambda: 0.0)
     assert enough.solves >= 2
-    reserved, _ = _study(ell, deadline=10.0, solves_after=2, clock=lambda: 9.8)
+    reserved, _ = _study(
+        ell, deadline=1.5 * one_more, solves_after=2, clock=lambda: 0.0
+    )
     assert reserved.solves == 0
+    too_large, _ = _study(ell, deadline=0.9 * one_more, clock=lambda: 0.0)
+    assert too_large.solves == 0
+    assert f"too short for a mesh of {len(just.nodes)} nodes" in str(too_large.stopped)
+
+    # A solve that took far longer than expected leaves no time for those of the caller on
+    # its mesh, so they get the mesh before it.
+    now = [0.0]
+
+    def slow(other: CanonicalMesh3D, _start: np.ndarray) -> FemResult3D:
+        now[0] += 10.0 * one_more
+        return _result(other, _stress(other, corner=1.0, error=0.02))
+
+    left, _ = _study(
+        ell, deadline=20.0 * one_more, solves_after=2, solve=slow, clock=lambda: now[0]
+    )
+    assert (left.status, left.solves, len(left.on_meshes)) == ("STILL_CHANGES", 1, 1)
+    assert "changed loads on a mesh of" in str(left.stopped)
 
     refused, _ = _study(ell, refuse=lambda _m: "a sliver")
     assert refused.solves == 0
@@ -315,7 +338,10 @@ HELD_PEAK = _peak("HOLDS", 88.0, 90.0, 91.0)
         (1.0, HELD_PEAK, (_corner(0.9),), "FAIL", "needs about 0.9 mm"),
         (2.2, _peak("STILL_CHANGES", 70.0, 91.0), (), "UNPROVEN", "not hold yet"),
         (9.0, _peak("STILL_CHANGES", 18.0, 20.0, 22.0), (), "PASS", "still rises"),
-        (2.2, not_checked("the call asked for that"), (), "PASS", "this mesh only"),
+        (2.2, not_checked("asked", not_wanted=True), (), "PASS", "this mesh only"),
+        (2.2, not_checked("60066 nodes"), (), "UNPROVEN", "be higher: 60066 nodes"),
+        (1.8, not_checked("60066 nodes"), (), "NEAR_MISS", "be higher (60066 nodes)"),
+        (2.2, not_checked("why"), (_corner(0.9),), "UNPROVEN", "needs about 0.9 mm"),
         (0.5, _peak("HOLDS", 390.0, 398.0, 400.0), (), "FAIL", "below"),
     ],
 )
@@ -359,6 +385,67 @@ def test_a_corner_needs_the_radius_of_the_load_that_is_worst_for_it() -> None:
 
 
 # ---- the part check, with real solves ----------------------------------------------------
+
+
+def test_a_part_too_large_to_mesh_finer_does_not_pass(ell: CanonicalMesh3D) -> None:
+    def check(**kw: Any) -> dict[str, Any]:
+        return run_part_check(
+            ell,
+            dirichlet_bcs=HELD,
+            traction_bcs=PULLED,
+            youngs_modulus_mpa=210_000.0,
+            poisson_ratio=0.3,
+            requirement=PartRequirement(
+                allowable_von_mises_mpa=600.0, corner_radius_mm=5.0
+            ),
+            held_out=False,
+            energy_bound=False,
+            max_nodes=len(ell.nodes) + 1,
+            **kw,
+        ).document
+
+    doc = check()
+    assert doc["peak_stress"]["status"] == "NOT_CHECKED"
+    assert doc["scenarios"][0]["safety_factor"] > 2.0
+    assert doc["verdict"] == "UNPROVEN"
+    assert f"{len(ell.nodes) + 1} are allowed" in doc["reasons"][-1]
+    # Who does not want the peak followed gets the margin of this mesh, and reads so.
+    asked = check(peak_check="never")
+    assert asked["verdict"] == "PASS"
+    assert "this mesh only" in asked["reasons"][-1]
+
+
+def test_a_higher_limit_for_the_mesh_reaches_every_gate(
+    ell: CanonicalMesh3D, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allowed: list[int] = []
+    audit = circuit_breaker.audit_mesh_3d_pathology
+
+    def noted(*args: Any, budget: HarnessBudget, **kw: Any) -> Any:
+        allowed.append(budget.max_dofs)
+        return audit(*args, budget=budget, **kw)
+
+    def one_solve(count: int) -> None:
+        if len(allowed) > 1:
+            raise ValueError("no more solves")
+
+    monkeypatch.setattr(circuit_breaker, "audit_mesh_3d_pathology", noted)
+    for max_nodes, dofs in ((60_000, 180_000), (40_000, 150_000)):
+        allowed.clear()
+        report = run_part_check(
+            ell,
+            dirichlet_bcs=HELD,
+            traction_bcs=PULLED,
+            youngs_modulus_mpa=210_000.0,
+            poisson_ratio=0.3,
+            requirement=PartRequirement(allowable_von_mises_mpa=600.0),
+            held_out=False,
+            energy_bound=False,
+            max_nodes=max_nodes,
+            charge=one_solve,
+        )
+        assert report.document["peak_stress"]["stopped"] == "no more solves"
+        assert allowed == [dofs, dofs]
 
 
 def test_the_check_says_which_radius_a_sharp_corner_needs(ell: CanonicalMesh3D) -> None:

@@ -5,10 +5,9 @@ import { ApiError, api } from "../api/client";
 import { Card, StatusBadge } from "../kit";
 import { indexLineage, traceHref } from "../lib/lineage";
 import { readiness, releaseApproval, type Signoffs, type ReadinessState } from "../lib/readiness";
-import { useLedger, usePages, useProject } from "../lib/queries";
+import { useLedger, usePages, useProject, useLedgerVerification } from "../lib/queries";
 import { useParametricBundles } from "../lib/bundles";
 import { useRedTeam } from "./BundleRedTeam";
-import { useLedgerVerification } from "./LedgerPanel";
 import { useLineage } from "./LineageView";
 
 const WORD: Record<ReadinessState, string> = { done: "done", warn: "check", todo: "to do" };

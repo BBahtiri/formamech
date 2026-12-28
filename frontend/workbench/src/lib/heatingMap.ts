@@ -48,6 +48,7 @@ export interface HeatingAnswers {
   counts: { from_model: number; solved: number; unanswered: number };
   fields_npz: string | null;
   meaning: string;
+  warnings?: string[];
   limits: string[];
 }
 

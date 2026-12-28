@@ -282,6 +282,22 @@ describe("CapabilityRunner lists", () => {
     expect(sent.body).toMatchObject({ arguments: {}, dry_run: false });
   });
 
+  it("ties each label to the field of its own form when a page has several", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const { CapabilityRunner } = await import("../components/CapabilityRunner");
+    const steps = { type: "object", properties: { steps: { type: "number", title: "Steps" } } };
+    const two = ["control.humanoid_walk", "robotics.part_life"].map((name) => ({ ...cap([]), name, input_schema: steps }));
+    wrap(
+      <>
+        {two.map((c, k) => (
+          <CapabilityRunner key={c.name} cap={c} initial={{ steps: k + 1 }} />
+        ))}
+      </>,
+    );
+    const labels = screen.getAllByText("Steps", { selector: "label" }) as HTMLLabelElement[];
+    expect(labels.map((l) => (l.control as HTMLInputElement).value)).toEqual(["1", "2"]);
+  });
+
   it("still fills a required list so the user sees what to enter", async () => {
     vi.stubGlobal("fetch", vi.fn());
     const { CapabilityRunner } = await import("../components/CapabilityRunner");

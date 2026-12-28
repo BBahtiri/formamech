@@ -6,8 +6,8 @@ surface nodes) with AB-UPT anchor subsampling, Transolver++ adaptive slice
 temperatures, LRQ low-rank query compression, and bounded-memory chunked
 decoding. Logs:
 
-* Process peak RSS (OS native via Windows ``GetProcessMemoryInfo`` or POSIX
-  ``resource``) and Python ``tracemalloc`` peak allocation,
+* Process peak RSS (the highest of the values read between the steps) and Python
+  ``tracemalloc`` peak allocation,
 * Encode latency and decode P50 / P99 latency (ms) and throughput (nodes/sec),
 * Numerical drift between chunked and unchunked decoding,
 * ONNX / ``torch.export`` runtime export parity (``<= 1e-5`` via
@@ -17,12 +17,9 @@ decoding. Logs:
 
 from __future__ import annotations
 
-import ctypes
 import gc
 import hashlib
 import math
-import os
-import sys
 import tempfile
 import time
 import tracemalloc
@@ -33,6 +30,7 @@ from typing import Any, Final
 import numpy as np
 import torch
 
+from piginot._process_memory import get_process_rss_mb
 from piginot.contracts.canonical import canonical_json_bytes
 from piginot.export.onnx_export import OnnxParityStatus
 from piginot.export.onnx_export_3d import export_surface_3d_runtime
@@ -46,52 +44,6 @@ SCALING_3D_BENCHMARK_SCHEMA: Final = "formamech.surface3d-scaling-benchmark-v1"
 
 def _sha256_doc(document: object) -> str:
     return hashlib.sha256(canonical_json_bytes(document)).hexdigest()
-
-
-def _current_process_rss_mb() -> float:
-    """Measure current process resident working set (MB) without psutil dependency."""
-    if sys.platform == "win32":
-
-        class _ProcessMemoryCounters(ctypes.Structure):
-            _fields_ = [
-                ("cb", ctypes.c_ulong),
-                ("PageFaultCount", ctypes.c_ulong),
-                ("PeakWorkingSetSize", ctypes.c_size_t),
-                ("WorkingSetSize", ctypes.c_size_t),
-                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-                ("PagefileUsage", ctypes.c_size_t),
-                ("PeakPagefileUsage", ctypes.c_size_t),
-            ]
-
-        counters = _ProcessMemoryCounters()
-        counters.cb = ctypes.sizeof(_ProcessMemoryCounters)
-        windll = ctypes.windll
-        windll.kernel32.GetCurrentProcess.restype = ctypes.c_void_p
-        windll.psapi.GetProcessMemoryInfo.argtypes = [
-            ctypes.c_void_p,
-            ctypes.POINTER(_ProcessMemoryCounters),
-            ctypes.c_ulong,
-        ]
-        windll.psapi.GetProcessMemoryInfo.restype = ctypes.c_int
-        handle = windll.kernel32.GetCurrentProcess()
-        ok = windll.psapi.GetProcessMemoryInfo(
-            handle, ctypes.byref(counters), counters.cb
-        )
-        if ok:
-            return float(counters.WorkingSetSize) / (1024.0 * 1024.0)
-        return 0.0
-
-    # POSIX fallback via /proc/self/statm or resource.getrusage
-    try:
-        statm = Path("/proc/self/statm").read_text(encoding="utf-8").split()
-        pages = int(statm[1])
-        page_sz = int(os.sysconf("SC_PAGE_SIZE"))
-        return float(pages * page_sz) / (1024.0 * 1024.0)
-    except Exception:
-        return 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,7 +257,7 @@ def run_surface_3d_scaling_benchmark(
     points: list[ScalingBenchmarkPoint] = []
     for n_nodes in cfg.node_counts:
         gc.collect()
-        rss_before = _current_process_rss_mb()
+        rss_before = get_process_rss_mb()
         tracemalloc.start()
         centroids, normals, weights, feats = _build_synthetic_cad_surface_tensors(
             n_nodes, surface_feature_dim=6, seed=cfg.seed
@@ -343,7 +295,7 @@ def run_surface_3d_scaling_benchmark(
                 enc_times.append(enc_ms)
                 dec_times.append(dec_ms)
                 tot_times.append(enc_ms + dec_ms)
-                rss_peak = max(rss_peak, _current_process_rss_mb())
+                rss_peak = max(rss_peak, get_process_rss_mb())
 
         # Exact chunked vs unchunked drift check on a 4,096-node slice (bounded RAM)
         check_n = min(n_nodes, max(256, min(4096, cfg.decode_chunk_size)))

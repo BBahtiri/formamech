@@ -109,10 +109,12 @@ def test_every_later_solve_of_the_part_starts_from_the_lesson(
 
 
 def test_the_part_check_uses_it_for_each_load(bar: FormaMechAgentHarness) -> None:
-    plain = _call(bar, "certify.check_part_3d")
+    # On the mesh the solver was taught on. Finer ones start from the coarser solution.
+    once = {"peak_check": "never"}
+    plain = _call(bar, "certify.check_part_3d", **once)
     assert all("start" not in s for s in plain["scenarios"])
     _call(bar, TEACH)
-    taught = _call(bar, "certify.check_part_3d")
+    taught = _call(bar, "certify.check_part_3d", **once)
     assert [s["start"]["from"] != "undeformed_part" for s in taught["scenarios"]] == [
         True,
         True,

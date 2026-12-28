@@ -1,4 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { render as renderAlone, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { PartHealthView, lifeLine, partHealthVerdict } from "../components/PartHealthView";
 import type { PartHealth } from "../lib/robotics";
@@ -6,6 +8,7 @@ import type { PartHealth } from "../lib/robotics";
 import fixture from "./partHealth.fixture.json";
 
 const passed = fixture as unknown as PartHealth;
+const render = (ui: ReactElement) => renderAlone(<MemoryRouter>{ui}</MemoryRouter>);
 
 describe("part health on a robot run", () => {
   it("shows a part within its limits with its stress, life, evidence and scope", () => {

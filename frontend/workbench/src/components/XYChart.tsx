@@ -28,7 +28,7 @@ export function XYChart({
   yLabel: string;
   ariaLabel: string;
 }) {
-  const drawn = series.filter((s) => s.x.length === s.y.length && s.x.length > 1);
+  const drawn = series.filter((s) => s.x.length === s.y.length && s.x.length > (s.markers ? 0 : 1));
   if (drawn.length === 0) return null;
   const [xMin, xMax] = extent(drawn.flatMap((s) => s.x));
   const [yMin, yMax] = extent(drawn.flatMap((s) => s.y));

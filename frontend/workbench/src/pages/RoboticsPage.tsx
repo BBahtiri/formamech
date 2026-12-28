@@ -35,6 +35,8 @@ import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "
 import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
 import { MotorHeatView, MotorThermalFitView, WarmUpLogView } from "../components/MotorHeatResults";
 import { isMotorHeat, isMotorThermalFit, isWarmUpLog } from "../lib/motorHeat";
+import { PartLifeView } from "../components/PartLifeView";
+import { isPartLife, lookAtWorst } from "../lib/partLife";
 import { SoftRobotCards } from "../components/SoftRobotCards";
 import { ContactCheckView, EffectiveMassView, PadDesignView } from "../components/ContactSafetyResults";
 import { isContactCheck, isEffectiveMass, isPadDesign } from "../lib/contactSafety";
@@ -246,6 +248,7 @@ function YourRobotSteps() {
   const { hash, key } = useLocation();
   const [rest, setRest] = useState<FormPatch | null>(null);
   const [tip, setTip] = useState<FormPatch | null>(null);
+  const [walk, setWalk] = useState<FormPatch | null>(null);
   // Links from a result or another page name the group of steps they mean (#motor-heat).
   useEffect(() => scrollToGroup(hash.slice(1)), [hash, key]);
   return (
@@ -543,7 +546,7 @@ function YourRobotSteps() {
       />
       <CapabilityTool
         capability="control.humanoid_walk"
-        patches={[holds]}
+        patches={[holds, walk]}
         title="15. Walk a humanoid"
         intro={
           <>
@@ -555,7 +558,7 @@ function YourRobotSteps() {
             too and compare. Switch on sensors to see what the robot&apos;s own IMU, encoders and ankle force sensors tell it
             about where it is, and to save them as a ROS 2 bag. Switch on the part check to follow the part you mounted in
             step 8 through the walk: its stress at every control step from its own motion, its fatigue life over the
-            service steps you give, and a gate that makes the robot stand before the part goes over its limit. It takes the
+            service steps you give (this walk repeated; step 25 takes walks that differ), and a gate that makes the robot stand before the part goes over its limit. It takes the
             faces that hold the part and its material from the part&apos;s design brief and spends one FEM solve. The walk
             runs faster than real time, as a background job of a few seconds, plus the time of that solve.
           </>
@@ -733,6 +736,33 @@ function YourRobotSteps() {
         initial={{}}
         runLabel="Fit the motors"
         view={(r) => (isMotorThermalFit(r) ? <MotorThermalFitView result={r} /> : null)}
+      />
+      <h3 id="part-life">Life of your part: how many steps does it last?</h3>
+      <CapabilityTool
+        capability="robotics.part_life"
+        patches={[holds]}
+        title="25. Walk many times, never twice the same"
+        intro={
+          <>
+            Step 15 counts what one walk does to the part you mounted in step 8 and repeats it. A real robot carries more
+            one time and less the next, takes longer and shorter steps, and gets pushed. Give the ranges it will see, and
+            it walks as many times as you ask, each time with its own payload, steps, pace and push. You get the steps
+            until a crack starts with a likely range, what wears the part most, and the hardest walk ready to look at in
+            step 15. The faces that hold the part, its material and its S-N curve come from the part&apos;s design brief. It
+            spends one or two FEM solves and a few seconds per walk, as a background job.
+          </>
+        }
+        initial={{
+          walks: 24,
+          payload_kg: [0, 1],
+          step_length_mm: [40, 80],
+          single_support_s: [0.5, 0.7],
+          push: { force_n: 50, duration_s: 0.1 },
+        }}
+        runLabel="Walk many times"
+        view={(r) =>
+          isPartLife(r) ? <PartLifeView result={r} onLookAtWorst={() => setWalk((last) => lookAtWorst(r, last))} /> : null
+        }
       />
     </div>
   );

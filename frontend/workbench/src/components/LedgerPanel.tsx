@@ -1,12 +1,13 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, Suspense, lazy, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import { Button, Card, EmptyState, ReceiptChip, Spinner, StatusBadge, Tabs } from "../kit";
 import type { RunOrigin } from "../api/types";
-import { useLedger } from "../lib/queries";
+import { useLedger, useLedgerVerification } from "../lib/queries";
 import { originBadge, originText } from "../lib/runs";
 import { useHashScroll } from "../lib/scroll";
+import { BandCheckLine } from "./BandChecks";
 import { LineageView } from "./LineageView";
 
 // The layout engine is only needed once someone opens the graph.
@@ -21,16 +22,6 @@ type View = (typeof VIEWS)[number]["id"];
 
 /** A ledger entry's client kind, as the runs API names its origin. */
 const ORIGIN_OF: Record<string, RunOrigin> = { mcp: "agent", cli: "cli", workbench: "workbench" };
-
-/** Hash-chain verdict for the session ledger, shared by Certify and Deliver. */
-export function useLedgerVerification() {
-  return useQuery({
-    queryKey: ["ledger-verify"],
-    queryFn: api.verifyLedger,
-    staleTime: 30_000,
-    retry: false,
-  });
-}
 
 /** Every capability call this project made, with a button that re-checks the chain. */
 export function LedgerPanel() {
@@ -108,6 +99,13 @@ export function LedgerPanel() {
             entries link into one chain.
           </p>
         ) : null}
+        {v?.band_checks?.map((b) => (
+          <BandCheckLine
+            key={b.bands_sha256}
+            of={b}
+            prefix={`Error bands of ${b.bands_of === "self_heating" ? "how warm a part gets" : "quick answers for other loads"} (entry ${b.entry}): `}
+          />
+        ))}
         {error ? (
           <div className="banner" role="alert">
             {error}

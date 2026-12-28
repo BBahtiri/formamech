@@ -18,6 +18,10 @@ export const useJobs = () =>
 export const useFiles = (suffixes: string[] = []) =>
   useQuery({ queryKey: ["files", suffixes.join(",")], queryFn: () => api.files(suffixes) });
 export const useLedger = () => useQuery({ queryKey: ["ledger"], queryFn: () => api.ledger(200) });
+
+/** What the ledger says when its hash chain is walked, and the checks of error bands that it holds. */
+export const useLedgerVerification = () =>
+  useQuery({ queryKey: ["ledger-verify"], queryFn: api.verifyLedger, staleTime: 30_000, retry: false });
 /**
  * Runs of every client of the project. Polled, because an agent over MCP or the CLI can add one at any time
  * without the Workbench knowing.
@@ -57,6 +61,8 @@ const PROJECT_VIEWS = [
   "files",
   "session",
   "ledger",
+  "ledger-verify",
+  "credibility",
   "runs",
   "qualification",
   "discretization",

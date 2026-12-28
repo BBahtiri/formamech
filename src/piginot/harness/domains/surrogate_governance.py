@@ -13,7 +13,12 @@ from typing import Any, Final, cast
 import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
+from piginot.harness.domains.band_checks import register_band_checks
+from piginot.harness.domains.banded_answers import checks_in_ledger
 from piginot.harness.domains.bundle_3d import register_bundle_3d_capabilities
+from piginot.harness.domains.credibility import (
+    register_capabilities as register_credibility,
+)
 from piginot.harness.domains.edge_export import register_edge_export_capabilities
 from piginot.harness.domains.part_answers import register_part_answers
 from piginot.harness.domains.part_learning import register_part_learning
@@ -1110,12 +1115,14 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
         ctx: HarnessContext, _args: Mapping[str, Any]
     ) -> Mapping[str, Any]:
         ok, errs = ctx.harness.verify_ledger()
+        entries = ctx.harness.read_ledger()
         return {
             "session_id": ctx.harness.session_id,
             "verified": ok,
-            "entry_count": len(ctx.harness.read_ledger()),
+            "entry_count": len(entries),
             "errors": list(errs),
             "chain_restarts": list(ctx.harness.ledger_restarts()),
+            "band_checks": checks_in_ledger(entries),
         }
 
     reg.register(
@@ -1123,7 +1130,10 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
             name="governance.verify_session_ledger",
             domain=CapabilityDomain.GOVERNANCE,
             summary="Verify the SHA-256 hash chain of the current AI-agent session ledger.",
-            description="Confirms zero retroactive tampering across all recorded tool calls and receipts.",
+            description=(
+                "Confirms zero retroactive tampering across all recorded tool calls and "
+                "receipts, and says what the re-checks of error bands in it came to."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {},
@@ -2022,6 +2032,8 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     register_bundle_3d_capabilities(reg)
     register_part_learning(reg)
     register_part_answers(reg)
+    register_band_checks(reg)
+    register_credibility(reg)
     register_edge_export_capabilities(reg)
     register_reference_solver_capabilities(reg)
     _register_run2_reuse_economics(reg)

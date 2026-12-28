@@ -1,6 +1,7 @@
 import type { PeakStressDoc, SharpCornerDoc } from "../api/types";
 import { Bar, StatusBadge } from "../kit";
 import { formatNumber } from "../lib/run";
+import { RoundCorners } from "./RoundCorners";
 
 /** An estimate, with the two digits that it can carry. */
 const about = (value: number): string => formatNumber(Number(value.toPrecision(2)));
@@ -52,7 +53,18 @@ export function PeakStress({ doc, limit }: { doc: PeakStressDoc | undefined; lim
  * Inner corners that the CAD file draws without a radius. Their stress rises with every finer mesh, so the check says
  * which radius each one needs instead.
  */
-export function SharpCorners({ corners, assumed }: { corners: SharpCornerDoc[] | undefined; assumed: number | undefined }) {
+export function SharpCorners({
+  corners,
+  assumed,
+  workspace,
+  onCheckAgain,
+}: {
+  corners: SharpCornerDoc[] | undefined;
+  assumed: number | undefined;
+  /** Where the part is, so that its corners can be rounded. */
+  workspace?: string;
+  onCheckAgain?: () => void;
+}) {
   if (corners === undefined || corners.length === 0 || assumed === undefined) return null;
   const weak = corners.filter((c) => c.radius_mm > assumed);
   return (
@@ -87,7 +99,9 @@ export function SharpCorners({ corners, assumed }: { corners: SharpCornerDoc[] |
           ))}
         </tbody>
       </table>
-      {weak.length > 0 ? (
+      {weak.length > 0 && workspace !== undefined ? (
+        <RoundCorners workspace={workspace} count={weak.length} onCheckAgain={onCheckAgain} />
+      ) : weak.length > 0 ? (
         <span>
           Draw the radius of the real part in your CAD tool and import it again. If the part has a radius there that the
           file leaves out, state it under More options (corner radius) and check again.

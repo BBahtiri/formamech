@@ -48,6 +48,8 @@ from piginot.identify.contracts import (
 )
 
 MAX_SENSOR_FILE_BYTES: Final = 50 * 1024 * 1024
+#: First comment of a file with readings that nobody measured.
+SIMULATED: Final = "Simulated readings, not a measurement."
 MAX_READINGS: Final = 20_000
 
 _LENGTH_TO_MM: Final[dict[str, float]] = {
@@ -353,6 +355,17 @@ def parse_sensor_text(
     )
 
 
+def is_simulated(path: Path) -> bool:
+    """Whether a file says in its comments that nobody measured these readings."""
+    with path.open(encoding="utf-8-sig") as lines:
+        for line in lines:
+            if not line.startswith("#"):
+                return False
+            if line.lstrip("# ").startswith(SIMULATED):
+                return True
+    return False
+
+
 def read_sensor_file(path: Path) -> SensorObservation:
     """Read a sensor file (see the module docstring for the layouts)."""
     if not path.is_file():
@@ -427,8 +440,10 @@ def write_gage_table(
 __all__ = (
     "MAX_READINGS",
     "MAX_SENSOR_FILE_BYTES",
+    "SIMULATED",
     "detect_layout",
     "displacement_scale_to_mm",
+    "is_simulated",
     "parse_sensor_text",
     "read_sensor_file",
     "second_difference_sigma",

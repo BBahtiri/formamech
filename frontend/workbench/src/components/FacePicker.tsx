@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { PreviewMesh } from "../api/types";
-import { ROLE_COLOR, triangleToFace, type LoadArrow, type Role, type Rgb } from "../lib/faceRoles";
+import { FACE_COLOR, triangleToFace, type FacePaint, type LoadArrow, type Rgb } from "../lib/faceRoles";
 import { bounds } from "./viewerMath";
 
 interface Props {
   mesh: PreviewMesh;
-  /** Role of every face by tag. Faces not listed are free. */
-  roles: Record<string, Role>;
+  /** Role of every face by tag, or what happens to it. Faces not listed are free. */
+  roles: Record<string, FacePaint>;
   selected: string | null;
   /** Called with the face under the pointer when it is clicked, or null for a click on empty space. */
   onPick: (tag: string | null) => void;
@@ -68,7 +68,7 @@ export default function FacePicker({ mesh, roles, selected, onPick, arrows = [],
       for (let i = 0; i < tris; i++) {
         const fi = triFace[i] ?? -1;
         const tag = fi >= 0 ? tags[fi] : undefined;
-        let c: Rgb = ROLE_COLOR[(tag && r[tag]) || "free"];
+        let c: Rgb = FACE_COLOR[(tag && r[tag]) || "free"];
         if (tag && tag === hover) c = mix(c, WHITE, 0.2);
         if (tag && tag === sel) c = mix(c, WHITE, 0.45);
         for (let v = 0; v < 3; v++) colors.set(c, i * 9 + v * 3);

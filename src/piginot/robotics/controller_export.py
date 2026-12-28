@@ -80,7 +80,7 @@ class TestedMotion:
     setup: StandSetup | WalkSetup
     dt_s: float
     duration_s: float = 2.0  # of a stand; a walk's plan knows its own
-    push: Push | None = None  # in a stand
+    push: Push | None = None
     gate_m: float = 0.02  # in a walk
     fall: FallLimits = _DEFAULT_FALL
 
@@ -138,6 +138,7 @@ class TestedMotion:
                 dt_s=self.dt_s,
                 gate_m=self.gate_m,
                 fall=self.fall,
+                push=self.push,
             )
         return simulate_stand(
             plant,

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, api } from "../api/client";
-import type { DesignBriefDoc, Project } from "../api/types";
-import { inWorkspace } from "./faceRoles";
+import type { DesignBriefDoc, PreviewMesh, Project } from "../api/types";
+import { inWorkspace, workspaceOfPreview } from "./faceRoles";
 
 /** Reads the saved brief of a workspace, or null when there is none. */
 export async function readBrief(path: string): Promise<DesignBriefDoc | null> {
@@ -29,5 +29,15 @@ export function useBrief(project: Project | undefined, workspace: string | null)
     queryFn: () => (row && workspace ? readBrief(inWorkspace(workspace, "design_brief_3d.json")) : Promise.resolve(null)),
     enabled: Boolean(workspace) && Boolean(project),
     retry: false,
+  });
+}
+
+/** The surface of the part in a workspace, with its faces, or nothing when the project holds none. */
+export function usePartPreview(project: Project | undefined, workspace: string | null) {
+  const path = project?.previews.find((p) => workspaceOfPreview(p.path) === workspace)?.path ?? "";
+  return useQuery({
+    queryKey: ["preview-mesh", path],
+    queryFn: () => api.artifactJson<PreviewMesh>(path),
+    enabled: path !== "",
   });
 }

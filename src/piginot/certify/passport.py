@@ -34,6 +34,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
 
+from piginot.certify.credibility_table import IN_WORDS, Status, table_errors
 from piginot.certify.receipt import VerificationTier
 from piginot.contracts.canonical import canonical_json_bytes, strict_json_loads
 from piginot.contracts.jsonld import FORMAMECH_LD_DOMAIN
@@ -426,6 +427,19 @@ class CredibilityPassport:
         return canonical_json_bytes(self.document())
 
 
+def with_credibility_table(
+    document: Mapping[str, Any], table: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The same passport with the evidence by factor of ASME V&V 40, and its new digest.
+
+    A passport without the table has no key for it, so earlier passports keep theirs.
+    """
+    unsigned = {k: v for k, v in document.items() if k != "passport_sha256"}
+    unsigned["credibility_table"] = dict(table)
+    digest = hashlib.sha256(canonical_json_bytes(unsigned)).hexdigest()
+    return {**unsigned, "passport_sha256": digest}
+
+
 def verify_credibility_passport_document(
     document: Mapping[str, Any],
 ) -> tuple[bool, tuple[str, ...]]:
@@ -472,6 +486,20 @@ def verify_credibility_passport_document(
 
     posture = document.get("epistemic_posture")
     evidence = document.get("evidence")
+    if "credibility_table" in document:
+        table = document["credibility_table"]
+        tier = (
+            posture.get("experimental_validation_tier")
+            if isinstance(posture, Mapping)
+            else None
+        )
+        errors.extend(
+            table_errors(
+                table if isinstance(table, Mapping) else {},
+                tested=tier
+                == ExperimentalValidationTier.HOLDOUT_EXPERIMENTALLY_VALIDATED,
+            )
+        )
     if not isinstance(posture, Mapping):
         errors.append("missing epistemic_posture object")
     else:
@@ -628,6 +656,10 @@ def render_passport_markdown(document: Mapping[str, Any]) -> str:
                 "",
             ]
         )
+    table = document.get("credibility_table")
+    if ok and isinstance(table, Mapping):
+        # What does not verify is not shown as evidence; the failures above say why.
+        lines.extend(_table_markdown(table))
     lines.append("## Explicit Limitations")
     for lim in document.get("limitations", ()):
         lines.append(f"- {lim}")
@@ -636,6 +668,78 @@ def render_passport_markdown(document: Mapping[str, Any]) -> str:
         f"> {document.get('non_regulatory_disclaimer', NON_REGULATORY_DISCLAIMER)}"
     )
     return "\n".join(lines) + "\n"
+
+
+def _in_script(text: str) -> str:
+    """``text`` as a JavaScript string that cannot end the script element it is in."""
+    return json.dumps(text).replace("<", "\\u003c")
+
+
+def _in_words(code: object) -> str:
+    return str(code).lower().replace("_", " ")
+
+
+def _table_markdown(table: Mapping[str, Any]) -> list[str]:
+    def cell(text: object) -> str:
+        return str(text).replace("|", "\\|").replace("\n", " ")
+
+    claims = table["claims"]
+    names = [f"Statement {i}" for i in range(1, len(claims) + 1)]
+    lines = [f"## Credibility Factors ({table['standard']})", "", table["reading"], ""]
+    lines.extend(
+        f"- **{name}:** {c['text']} Result: {_in_words(c['result'])}."
+        for name, c in zip(names, claims, strict=True)
+    )
+    lines.extend(
+        [
+            "",
+            f"| Factor | {' | '.join(names)} | Evidence | Next |",
+            f"|{'---|' * (len(claims) + 3)}",
+        ]
+    )
+    for row in table["factors"]:
+        said = [IN_WORDS[Status(row["status"][c["id"]])] for c in claims]
+        found = " ".join(e["text"] for e in row["evidence"])
+        then = row["next"]["text"] if row["next"] else ""
+        lines.append(f"| {' | '.join(map(cell, (row['name'], *said, found, then)))} |")
+    return [*lines, "", table["scope"], ""]
+
+
+def _table_html(table: Mapping[str, Any]) -> str:
+    esc = html.escape
+    claims = table["claims"]
+    numbered = "".join(
+        f"<li>{esc(str(c['text']))} Result: {esc(_in_words(c['result']))}.</li>"
+        for c in claims
+    )
+    heads = "".join(
+        f'<th scope="col">Statement {i}</th>' for i in range(1, len(claims) + 1)
+    )
+    rows = []
+    for row in table["factors"]:
+        cells = "".join(
+            f'<td class="s-{Status(row["status"][c["id"]]).value.lower()}">'
+            f"{esc(IN_WORDS[Status(row['status'][c['id']])])}</td>"
+            for c in claims
+        )
+        found = "".join(f"<p>{esc(str(e['text']))}</p>" for e in row["evidence"])
+        then = (
+            f'<p class="next">Next: {esc(str(row["next"]["text"]))}</p>'
+            if row["next"]
+            else ""
+        )
+        rows.append(
+            f'<tr><th scope="row">{esc(str(row["name"]))}<small>{esc(str(row["asks"]))}'
+            f"</small></th>{cells}<td>{found}{then}</td></tr>"
+        )
+    return f"""<div class="card wide">
+    <h3>Credibility factors, {esc(str(table["standard"]))}</h3>
+    <p>{esc(str(table["reading"]))}</p>
+    <ol>{numbered}</ol>
+    <table><thead><tr><th scope="col">Factor</th>{heads}<th scope="col">Evidence</th></tr></thead>
+    <tbody>{"".join(rows)}</tbody></table>
+    <p class="footer">{esc(str(table["scope"]))}</p>
+  </div>"""
 
 
 def render_passport_html(
@@ -708,6 +812,10 @@ def render_passport_html(
           <span id="live-status" class="pill">Ready for browser SubtleCrypto verification</span>
         </div>"""
 
+    table = document.get("credibility_table")
+    # What does not verify is not shown as evidence; the errors above say why.
+    table_card = _table_html(table) if ok and isinstance(table, Mapping) else ""
+
     lim_items = "".join(
         f"<li>{esc(str(item))}</li>" for item in document.get("limitations", ())
     )
@@ -743,6 +851,13 @@ def render_passport_html(
   button.danger {{ background:#b91c1c; }}
   .pill {{ font-size:12px; color:var(--muted); padding:6px 10px; border-radius:8px; border:1px solid var(--border); background:#0f1629; }}
   .footer {{ font-size:12px; color:var(--muted); margin-top:16px; }}
+  .wide {{ margin-bottom:16px; font-size:13px; overflow-x:auto; }}
+  .wide table {{ width:100%; border-collapse:collapse; }}
+  .wide th, .wide td {{ text-align:left; vertical-align:top; padding:8px 10px 8px 0; border-top:1px solid var(--border); }}
+  .wide th small {{ display:block; font-weight:400; color:var(--muted); }}
+  .wide td p {{ margin:0 0 6px; }}
+  .wide .next {{ color:var(--muted); }}
+  .s-shown {{ color:#10b981; }} .s-partly {{ color:#f59e0b; }} .s-against {{ color:#ef4444; }} .s-none {{ color:var(--muted); }}
 </style>
 </head>
 <body>
@@ -770,6 +885,7 @@ def render_passport_html(
     </div>
     {"".join(evidence_cards)}
   </div>
+  {table_card}
   <div class="card">
     <h3>Explicit Limitations &amp; Trust Boundaries</h3>
     <ul style="margin:0;padding-left:18px;font-size:13px">{lim_items}</ul>
@@ -777,8 +893,8 @@ def render_passport_html(
   <p class="footer">{esc(str(document.get("non_regulatory_disclaimer", NON_REGULATORY_DISCLAIMER)))}</p>
 </div>
 <script>
-const CANONICAL_UNSIGNED = {json.dumps(canonical_unsigned_str)};
-const RECORDED_SHA256 = {json.dumps(recorded_sha)};
+const CANONICAL_UNSIGNED = {_in_script(canonical_unsigned_str)};
+const RECORDED_SHA256 = {_in_script(recorded_sha)};
 async function sha256Hex(text) {{
   const data = new TextEncoder().encode(text);
   const hash = await crypto.subtle.digest("SHA-256", data);
@@ -826,4 +942,5 @@ __all__ = (
     "render_passport_html",
     "render_passport_markdown",
     "verify_credibility_passport_document",
+    "with_credibility_table",
 )

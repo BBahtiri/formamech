@@ -102,10 +102,9 @@ class AnswerBands:
         gaps = []
         for request, moved in tested:
             there = part.under(request)
-            said = there.state(
-                there.on_supports(model.predict(request).displacement_mm)
+            gaps.append(
+                _off_by(model, there, request, there.state(moved), share_of_part)
             )
-            gaps.append(_gaps(said, there.state(moved), share_of_part))
         alpha = 1.0 - coverage
 
         def band(name: str) -> float:
@@ -131,6 +130,11 @@ class AnswerBands:
     def widest(self) -> float:
         """The widest band of a quantity."""
         return max(self.quantities.values())
+
+    @property
+    def half_widths(self) -> dict[str, float]:
+        """Every band, by the name of its gap in :meth:`measure`."""
+        return {**self.quantities, **self.fields}
 
     def document(self) -> dict[str, Any]:
         doc = {
@@ -173,6 +177,18 @@ class AnswerBands:
         if not path.is_file():
             return None
         return cls.from_document(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _off_by(
+    model: PartModel3D,
+    part: LoadedPart3D,
+    request: FemRequest3D,
+    solved: DisplacedState,
+    share: float,
+) -> dict[str, float]:
+    """:func:`_gaps` of what the model says about ``part``, which is under ``request``."""
+    moved = model.predict(request).displacement_mm
+    return _gaps(part.state(part.on_supports(moved)), solved, share)
 
 
 def _gaps(
@@ -326,6 +342,14 @@ class PartAnswers3D:
             )
         )
         return PartAnswer(tuple(checks), state if possible else None)
+
+    def gaps(self, request: FemRequest3D, solved: DisplacedState) -> dict[str, float]:
+        """How far the model is from a later solve, counted as when the bands were measured."""
+        if self._changed is not None:
+            raise ValueError(self._changed.because)
+        part = self._part.under(request)
+        gaps = _off_by(self.model, part, request, solved, self.bands.share_of_part)
+        return {name: gaps[name] for name in self.bands.half_widths}
 
     def _of_the_family(self, request: FemRequest3D) -> Check:
         try:

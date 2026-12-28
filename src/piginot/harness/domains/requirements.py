@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from piginot.certify.part_histories import SOLVED_IN
 from piginot.certify.requirement_contract import (
     CLOSURE_FILENAME,
     CONTRACT_FILENAME,
@@ -28,6 +29,7 @@ from piginot.certify.requirement_contract import (
     qoi_catalog,
 )
 from piginot.contracts.canonical import canonical_json_bytes
+from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.part_brief import _workspace
 from piginot.harness.registry import CapabilityRegistry
@@ -93,12 +95,16 @@ def _report(
     )
     if not path.is_file():
         return None, rel
+    return _read_document(path), rel
+
+
+def _read_document(path: Path) -> dict[str, Any]:
+    """A saved result. One that cannot be read is reported as such, not as missing."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except ValueError:
         doc = None
-    # A file that is there but unreadable is reported as such, not as "no check yet".
-    return (doc if isinstance(doc, dict) else {"schema": "unreadable"}), rel
+    return doc if isinstance(doc, dict) else {"schema": "unreadable"}
 
 
 def evaluate_workspace(
@@ -108,9 +114,27 @@ def evaluate_workspace(
     contract = load_contract(ws.root)
     if contract is None:
         return None
+    return contract, _evaluated(ctx, ws, contract, _current_brief(ws), report_path)
+
+
+def _evaluated(
+    ctx: HarnessContext,
+    ws: Any,
+    contract: RequirementContract,
+    brief: dict[str, Any] | None,
+    report_path: object = None,
+) -> dict[str, Any]:
     report, rel = _report(ws, ctx, report_path)
-    return contract, evaluate_contract(
-        contract, brief_doc=_current_brief(ws), report=report, report_path=rel
+    # Only the solves that this contract asks about are read, and noted as read.
+    asked = {r.qoi for r in contract.requirements}
+    results = {}
+    for name in sorted({s.result for qoi, s in SOLVED_IN.items() if qoi in asked}):
+        path = ws.results_dir / f"{name}.json"
+        if path.is_file():
+            ctx.record_input(path, ArtifactKind(name))
+            results[name] = _read_document(path)
+    return evaluate_contract(
+        contract, brief_doc=brief, report=report, report_path=rel, results=results
     )
 
 
@@ -145,6 +169,14 @@ def _register(reg: CapabilityRegistry) -> None:
         if not all(isinstance(r, Mapping) for r in raw):
             raise ContractError("each requirement must be an object")
         reqs = tuple(Requirement.from_document(r) for r in number_requirement_ids(raw))
+        if "load_cycles" not in brief and any(
+            r.qoi == "cycles_until_crack" for r in reqs
+        ):
+            raise ContractError(
+                "the brief does not say how often the load comes, so no check can count "
+                "load cycles until a crack starts; call cad.set_design_brief_3d with "
+                "load_cycles first"
+            )
         replace = bool(args.get("replace", False))
         reason = str(args.get("change_reason", "")).strip()
         try:
@@ -199,10 +231,7 @@ def _register(reg: CapabilityRegistry) -> None:
         }
         ctx.record_artifact(path)
         ctx.set_receipt(candidate.contract_sha256)
-        report, rel = _report(ws, ctx, None)
-        evaluation = evaluate_contract(
-            candidate, brief_doc=brief, report=report, report_path=rel
-        )
+        evaluation = _evaluated(ctx, ws, candidate, brief)
         return {
             "workspace_dir": rel_ws,
             "contract": candidate.signed_document(),
@@ -219,12 +248,16 @@ def _register(reg: CapabilityRegistry) -> None:
         CapabilitySpec(
             name="cad.set_requirement_contract_3d",
             domain=CapabilityDomain.CAD,
-            summary="State what the 3D part must achieve: windows on stiffness, displacement, stress, safety factor or mass, and the evidence each needs.",
+            summary="State what the 3D part must achieve: windows on stiffness, displacement, stress, safety factor, mass, fatigue life or breaking load, and the evidence each needs.",
             description=(
                 "Writes requirement_contract_3d.json beside the design brief. Each "
                 "requirement is a window (min, max or both) on one quantity: "
                 "stiffness_n_per_mm, max_displacement_mm, peak_von_mises_mpa, "
-                "safety_factor or mass_g, with the evidence that must prove it: FEM "
+                "safety_factor, mass_g, cycles_until_crack (load cycles until a crack "
+                "starts, from the part check; the brief needs load_cycles), "
+                "cycles_to_break (from multiphysics.solve_fatigue_life_3d) or "
+                "breaking_load_factor (times the load of the brief, from "
+                "multiphysics.solve_phase_field_fracture_3d), with the evidence that must prove it: FEM "
                 "(exact solve under the briefed load), FEM_HELD_OUT (also the load "
                 "turned up and turned) or CERTIFIED_BOUND (the whole Tier 1.25 interval, "
                 "stiffness only). The contract is bound to the brief's load case, not to "
@@ -286,7 +319,9 @@ def _register(reg: CapabilityRegistry) -> None:
                     "current": (doc.get("contract") or {}).get("contract_sha256")
                     == contract.contract_sha256
                     and doc.get("part_check_receipt_sha256")
-                    == evaluation["evidence"]["part_check_receipt_sha256"],
+                    == evaluation["evidence"]["part_check_receipt_sha256"]
+                    and doc.get("result_receipts")
+                    == evaluation["evidence"].get("result_receipts"),
                 }
             except ValueError:
                 closed = None
@@ -304,8 +339,9 @@ def _register(reg: CapabilityRegistry) -> None:
             domain=CapabilityDomain.GOVERNANCE,
             summary="Judge every window of the requirement contract against the saved part check: met, violated, unproven or missing, and the next step.",
             description=(
-                "Reads the contract, the current brief and the saved part check, "
-                "recomputes the check's receipt, and returns per requirement MET, "
+                "Reads the contract, the current brief, the saved part check and, where a "
+                "window needs them, the saved fatigue life and breaking load, "
+                "recomputes their receipts, and returns per requirement MET, "
                 "VIOLATED, UNPROVEN (a certified interval straddles a limit, or the "
                 "evidence asked for does not exist on this mesh) or MISSING (no check, "
                 "a stale check, or held-out loads not run), with the reason and the "

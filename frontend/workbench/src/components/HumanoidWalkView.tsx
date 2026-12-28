@@ -6,6 +6,7 @@ import { ControllerCodeLink } from "./ControllerCodeView";
 import { MotorHeatLink } from "./MotorHeatLink";
 import { MultiLineChart } from "./MultiLineChart";
 import { PartHealthView } from "./PartHealthView";
+import { PushStat } from "./PushStat";
 import { RobotScene } from "./RobotScene";
 import { RunSpeedStat } from "./RunSpeedStat";
 import { soleLine } from "./SolePadView";
@@ -182,6 +183,7 @@ export function HumanoidWalkView({ walk }: { walk: HumanoidWalk }) {
               hint={`${formatNumber(run.mass_kg)} kg robot${walk.payload ? `, carrying ${formatNumber(walk.payload.mass_kg)} kg on ${walk.payload.link}` : ""}`}
             />
           </Card>
+          {walk.push ? <PushStat push={walk.push} /> : null}
           {run.real_time ? <RunSpeedStat speed={run.real_time} steps={run.qp.steps} /> : null}
           <Card>
             <Stat

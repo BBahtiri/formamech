@@ -2,6 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
 import { ApiError, api } from "../api/client";
 import { Button, Spinner, StatusBadge, type Tone } from "../kit";
+import { LOAD_CYCLES } from "../lib/contract";
+import { cyclesText } from "../lib/loadCycles";
 import { refreshProjectViews } from "../lib/queries";
 
 export type StatementStatus = "COMPLETE" | "NEEDS_CONFIRMATION" | "INSUFFICIENT";
@@ -49,6 +51,8 @@ const FIELD_LABEL: Record<string, string> = {
   poisson_ratio: "Poisson's ratio",
   allowable_von_mises_mpa: "Allowable stress",
   safety_factor_target: "Safety factor",
+  "load_cycles.planned_cycles": "Load cycles",
+  "load_cycles.load_ratio": "Lowest load over the highest",
 };
 
 const QOI_LABEL: Record<string, [string, string]> = {
@@ -57,6 +61,7 @@ const QOI_LABEL: Record<string, [string, string]> = {
   mass_g: ["Mass", "g"],
   safety_factor: ["Safety factor", ""],
   peak_von_mises_mpa: ["Peak von Mises stress", "MPa"],
+  cycles_until_crack: ["Life until a crack starts", LOAD_CYCLES],
 };
 
 const fieldLabel = (field: string): string =>
@@ -64,7 +69,7 @@ const fieldLabel = (field: string): string =>
 
 function windowText(min: unknown, max: unknown, unit: string): string {
   const u = unit ? ` ${unit}` : "";
-  const n = (v: unknown) => +Number(v).toPrecision(6);
+  const n = (v: unknown) => (unit === LOAD_CYCLES ? cyclesText(Number(v), 6) : String(+Number(v).toPrecision(6)));
   if (typeof min === "number" && typeof max === "number") return `${n(min)} to ${n(max)}${u}`;
   if (typeof min === "number") return `at least ${n(min)}${u}`;
   return `at most ${n(max)}${u}`;
@@ -82,6 +87,7 @@ function describeValue(f: StatementFinding): string {
     if (Array.isArray(v.force_n)) return `${face}: force (${(v.force_n as number[]).map((x) => +x.toPrecision(6)).join(", ")}) N`;
     return `${face}: pressure ${+Number(v.pressure_mpa).toPrecision(6)} MPa`;
   }
+  if (f.field === "load_cycles.planned_cycles") return cyclesText(Number(v), 6);
   if (f.field === "youngs_modulus_mpa" || f.field === "allowable_von_mises_mpa") return `${+Number(v).toPrecision(6)} MPa`;
   return String(v);
 }
@@ -265,7 +271,7 @@ export function StatementProposal({ workspace, onApplied }: { workspace: string;
     <details className="card" style={{ padding: 12 }}>
       <summary style={{ cursor: "pointer" }}>
         <strong>Describe the load case in words</strong>{" "}
-        <span className="muted">for example “S355, bolted at the left end, 2 kN down at the free end, safety factor 2”</span>
+        <span className="muted">for example “S355, bolted at the left end, 2 kN down at the free end, safety factor 2, 1 million load cycles”</span>
       </summary>
       <div className="stack" style={{ gap: 8, marginTop: 8 }}>
         <textarea
@@ -274,7 +280,7 @@ export function StatementProposal({ workspace, onApplied }: { workspace: string;
           value={text}
           maxLength={20000}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Which faces are held, which carry a load (size, direction), the material and the safety factor."
+          placeholder="Which faces are held, which carry a load (size, direction), the material, the safety factor and how many load cycles it has to take."
         />
         <div className="row">
           <Button variant="secondary" disabled={busy || text.trim() === ""} onClick={() => void propose()}>

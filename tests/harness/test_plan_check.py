@@ -64,16 +64,21 @@ def test_describe_shows_needs_and_produces() -> None:
         "loads_and_supports",
         "requirement_contract",
         "taught_solver",
+        # What the credibility table of the check cites.
+        "part_answers",
+        "answer_checks",
+        "sensor_twin",
     ]
-    # The last three are read when they are there and never block the call.
+    # All but the first two are read when they are there and never block the call.
     assert [n.get("side_input", False) for n in doc["artifacts"]["needs"]] == [
         False,
         False,
-        True,
-        True,
-        True,
+        *[True] * 6,
     ]
-    assert doc["artifacts"]["produces"][0]["kind"] == "part_check"
+    assert [p["kind"] for p in doc["artifacts"]["produces"]] == [
+        "part_check",
+        "credibility_passport",
+    ]
     # Reading nothing is a declaration too; a plugin that says nothing has none.
     reg = build_default_registry()
     assert reg.describe("optimize.topology_simp_3d")["artifacts"] == {

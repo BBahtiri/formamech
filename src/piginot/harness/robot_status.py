@@ -139,6 +139,32 @@ def _walk(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     return good, f"{count}, {_num(1000.0 * float(run['distance_m']), 0)} mm"
 
 
+def _count(steps: float) -> str:
+    """A number of steps to about two digits: 3.4 million."""
+    for size, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
+        if steps >= size:
+            return f"{float(f'{steps / size:.2g}'):g} {word}"
+    return f"{float(f'{steps:.2g}'):,.0f}"
+
+
+def _part_life(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    life, peak = r["life"], r["peak"]
+    if peak["utilisation"] > 1.0:
+        text = f"over its stress limit in the hardest of {r['walks_counted']} walks"
+    elif life["steps_to_crack"] is None:
+        text = "cracks in its first load cycle"
+    elif life["steps_to_crack"] >= life["most_counted"]:
+        text = f"no crack in {_count(life['most_counted'])} steps"
+    else:
+        text = (
+            f"cracks after about {_count(life['steps_to_crack'])} steps, likely "
+            f"{_count(life['likely_from'])} to {_count(life['likely_to'])}"
+        )
+    if r["verdict"] == "REFUSED":
+        text += ", not proven yet"
+    return r["verdict"] == "PASS", text
+
+
 def _heat(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     if r["verdict"] == "PASS":
         return True, "no motor reaches its limit"
@@ -279,6 +305,14 @@ FLOW: Final[tuple[FlowStep, ...]] = (
         "Walking",
         "Does it get there on its own feet?",
         _walk,
+        robots="stand",
+    ),
+    FlowStep(
+        "robotics.part_life",
+        "Life of your part",
+        "How many steps does your part last when every walk differs?",
+        _part_life,
+        optional=True,
         robots="stand",
     ),
     FlowStep(

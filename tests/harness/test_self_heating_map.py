@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 from pathlib import Path
@@ -11,13 +12,14 @@ import numpy as np
 import pytest
 
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
-from piginot.serving.self_heating_map_3d import MAP_FILE
+from piginot.serving.self_heating_map_3d import MAP_FILE, SelfHeatingMap3D
 from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 from tests.rubber_bar_helpers import bar_mesh
 
 SOLVE = "multiphysics.solve_cyclic_self_heating_3d"
 MAP = "surrogate.map_self_heating_3d"
 PREDICT = "surrogate.predict_self_heating_3d"
+RECHECK = "surrogate.recheck_bands_3d"
 # Short cycles, and few runs.
 SETUP: dict[str, Any] = {
     "cycles": 1,
@@ -62,7 +64,7 @@ def ready(tmp_path_factory: pytest.TempPathFactory) -> Path:
     env = h.invoke(MAP, {"workspace_dir": "bar", **SMALL})
     assert env.ok and env.result is not None, env.error_message
     assert h.fem_solves_used == 25
-    assert env.allowed_next_actions == (PREDICT,)
+    assert env.allowed_next_actions[0] == PREDICT
     result = env.result
     assert env.receipt_sha256 == result["map"]["map_sha256"]
     assert "On 15 runs that the map had not seen" in result["meaning"]
@@ -236,3 +238,36 @@ def test_a_budget_too_small_spends_nothing(tmp_path: Path) -> None:
     env = h.invoke(MAP, {"workspace_dir": "bar", **SMALL})
     assert env.error_code == "BUDGET_OR_RESOURCE_LIMIT"
     assert h.fem_solves_used == 0
+
+
+def test_later_runs_say_whether_the_bands_still_hold(project: Path) -> None:
+    h = _harness(project)
+    _call(h, PREDICT, loads=[LOAD])
+    used = h.fem_solves_used
+    result = _call(h, RECHECK, bands_of="self_heating", checks=2)
+    assert h.fem_solves_used - used == 2
+    assert result["checks"]["checked"] == {"asked": 1, "range": 1}
+    assert result["new_cases"][0]["case"] == LOAD
+    assert result["checks"]["status"] == "NOTHING_AGAINST"
+    assert {b["band"] for b in result["bands"]} >= {
+        "peak_temperature_rise_k",
+        "nodal_rise_k",
+    }
+    assert _call(h, PREDICT, loads=[LOAD])["band_checks"] == result["checks"]
+
+
+def test_a_map_that_promises_too_much_is_not_asked(project: Path) -> None:
+    folder = project / "bar/heating_map_3d"
+    heating = SelfHeatingMap3D.load(folder)
+    assert heating is not None
+    dataclasses.replace(
+        heating, quantities={k: 1.0e-9 for k in heating.quantities}
+    ).save(folder)
+    h = _harness(project)
+    broken = _call(h, RECHECK, bands_of="self_heating", checks=5, loads_from="range")
+    assert broken["checks"]["status"] == "BROKEN"
+    assert MAP in broken["warnings"][0]
+    asked = _call(h, PREDICT, loads=[LOAD], mode="fast", allowed_rise_k=1.0)
+    assert asked["loads"][0]["answered_by"] == "nobody"
+    assert asked["loads"][0]["stays_cool_enough"]["largest_strain"] is None
+    assert MAP in asked["warnings"][0]

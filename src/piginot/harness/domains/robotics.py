@@ -625,6 +625,9 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     from piginot.harness.domains.robotics_motor_heat import (
         register_motor_heat_capabilities,
     )
+    from piginot.harness.domains.robotics_part_life import (
+        register_part_life_capability,
+    )
     from piginot.harness.domains.robotics_robots import register_robot_capabilities
     from piginot.harness.domains.robotics_safety import (
         register_contact_safety_capabilities,
@@ -640,6 +643,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     register_robot_capabilities(reg)
     register_fingertip_capability(reg)
     register_humanoid_capabilities(reg)
+    register_part_life_capability(reg)
     register_robot_export_capabilities(reg)
     register_drive_capabilities(reg)
     register_motor_heat_capabilities(reg)

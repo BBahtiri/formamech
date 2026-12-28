@@ -30,6 +30,9 @@ The contract works everywhere the brief does: the Workbench (Geometry and Certif
 | `peak_von_mises_mpa` | MPa | Largest nodal von Mises stress. A peak at a clamp or loaded-face edge depends on the mesh. | FEM, FEM_HELD_OUT |
 | `safety_factor` | - | Allowable stress over the stress the check uses for the safety factor. | FEM, FEM_HELD_OUT |
 | `mass_g` | g | Volume of the checked mesh times the brief's density. | FEM |
+| `cycles_until_crack` | load cycles | Cycles until a crack starts, from the peak stress of the check and the S-N curve of the brief. Needs `load_cycles` in the brief. | FEM, FEM_HELD_OUT |
+| `cycles_to_break` | load cycles | Cycles until the part breaks, from `multiphysics.solve_fatigue_life_3d`. | FEM |
+| `breaking_load_factor` | times the load | Load at which the part breaks over the load of the brief, from `multiphysics.solve_phase_field_fracture_3d`. For materials that crack before they yield. | FEM |
 
 Each window has a minimum, a maximum or both. The evidence levels are:
 
@@ -45,17 +48,37 @@ A contract cannot ask for experimental validation. That is a separate axis that 
 from blind physical tests, and claim levels are computed by the checks, never requested. A contract with such a
 field, or an evidence level outside the three above, is refused.
 
+### Until it cracks, until it breaks
+
+*"The bracket has to take one million load cycles, and must not break below three times its load."* These windows hold
+the same sentence:
+
+- **`cycles_until_crack`** costs nothing on top of the part check. "At least 1 million" is met when no scenario of the
+  check starts a crack earlier. Where the stress is so low that the S-N curve gives no end, the value reads *no limit
+  found*.
+- **`cycles_to_break`** adds the time in which the crack grows. It counts the solve of the load cycles that is saved in
+  the project (`results_3d/fatigue_life.json`), so run that first. When the solve ran out of time, the part takes *at
+  least* the cycles that were followed: enough for a minimum below them, and unproven for a higher one.
+- **`breaking_load_factor`** counts the saved breaking load (`results_3d/breaking_load.json`). Metals that yield first
+  break by a model that is [not verified yet](breaking-load.md#metal-that-yields-before-it-tears), so for them the
+  window is unproven, and the next step names the safety factor instead.
+
+A saved solve counts only when it was made for the current part, supports, loads and load cycles, with the material of
+the brief, and when its receipt still matches its numbers. A crack that you put into the part for the solve counts with
+it: the window then holds for the part that is cracked already. The closure lists the receipts of the solves it rests on.
+
 ## 2. How a window is judged
 
-Whether a contract is satisfied is a pure function of three documents: the contract, the current design brief and
-the saved part check (`certification_3d/part_check.json`). Nothing is solved. Each window gets one status:
+Whether a contract is satisfied is a pure function of saved documents: the contract, the current design brief, the
+saved part check (`certification_3d/part_check.json`) and, when a window asks for them, the saved solves of the load
+cycles and of the breaking load. Nothing is solved. Each window gets one status:
 
 | Status | Meaning | Next step the result names |
 | --- | --- | --- |
 | `MET` | The value, every scenario, or the whole certified interval lies in the window. | - |
-| `VIOLATED` | A value or the whole interval lies outside the window. | Change the design: the check's sensitivities, `optimize.ffd_shape_3d`, `design.rank_candidates_3d`. |
+| `VIOLATED` | A value or the whole interval lies outside the window. | Change the design: `design.reshape_part_3d` when the part is too weak or gives way too far, `design.lighten_part_3d` when it is too heavy, `design.rank_candidates_3d` to compare it with other parts. |
 | `UNPROVEN` | A certified interval straddles a limit, or the evidence asked for does not exist on this mesh. | Remesh finer (TET4 for a certified bound) and check again. |
-| `MISSING` | No check yet, a check of another brief or mesh, a refused check, held-out loads not run, or an edited report. | `certify.check_part_3d` with the settings it names. |
+| `MISSING` | No check or solve yet, one of another brief or mesh, a refused check, held-out loads not run, or an edited report. | `certify.check_part_3d`, or the solve that the window needs, with the settings it names. |
 
 The check's receipt is recomputed before anything is read from it, so an edited `part_check.json` proves nothing. A
 check of another brief or another mesh is stale. The contract as a whole is `SATISFIED` only when every window is
@@ -63,8 +86,8 @@ check of another brief or another mesh is stale. The contract as a whole is `SAT
 
 ### The contract follows the load case, not the shape
 
-The contract records a digest of the brief's load case: the supports, the loads, the material and the safety factor
-target, without face tags or geometry. A redesigned part under the same loads (an adopted candidate, a shape
+The contract records a digest of the brief's load case: the supports, the loads, how often they come, the material and
+the safety factor target, without face tags or geometry. A redesigned part under the same loads (an adopted candidate, a shape
 optimisation) is held to the same contract. A lighter load, a softer material or a removed support changes the
 digest: the contract is then blocked until the person confirms it against the new load case. Lowering the load to
 make a window pass does not close a task.
@@ -97,7 +120,8 @@ aborted. `formamech://session/status` shows the open contract.
 needs a quantity word, a bound and a unit, so *"carries 50 kg"* stays a load. The words it reads are blanked before
 the load case is read, so the N/mm of a stiffness is not taken for a line load. The evidence follows the words
 (*FE-verified*, *held-out*, *certified*); when the words say nothing, the stricter FEM_HELD_OUT is assumed and the
-result says so. A safety factor in the words is also held as a window. The result is `proposed_contract`, never
+result says so. A safety factor in the words is also held as a window, and so is *"has to take 2 million load cycles"*:
+it goes into the brief as `load_cycles` and into the contract as a window on `cycles_until_crack`. The result is `proposed_contract`, never
 applied until `cad.set_requirement_contract_3d` is called.
 
 ## 5. Example
@@ -123,8 +147,10 @@ hint is then to ask for FEM evidence on that window).
 ## 6. Limits
 
 - **Numerical evidence only.** A closed contract says that the discrete FEM model of the part, under the stated brief,
-  meets the windows. It is not an experimental validation, not a regulatory certificate and not a fatigue or
-  buckling assessment.
+  meets the windows. It is not an experimental validation, not a regulatory certificate and not a buckling
+  assessment.
+- **A life is a rough number.** It rests on a median S-N curve of smooth bars unless you give your own, and on load
+  cycles that are all the same. Ask for more cycles than the part will see, or for a higher safety factor.
 - **A certified window needs a certificate that is a bound.** The contract uses the Tier 1.25 energy interval only
   when the certificate's admissibility audit passed and the interval contains the solve's own strain energy. When the
   recovered stress is not in equilibrium with the loads, the interval is an estimate, not a bound, and a finer mesh
@@ -137,5 +163,5 @@ hint is then to ask for FEM evidence on that window).
   followed, as in reports of earlier versions.
 - **Stiffness is a linear-elastic secant value** for a large-deformation solve, and undefined when the loads cancel
   (the window is then unproven).
-- The first source of evidence is the 3D part check. Windows on dynamic stiffness and loss factor for the elastomer
+- The evidence comes from the 3D part check, the load cycles and the breaking load. Windows on dynamic stiffness and loss factor for the elastomer
   bushing are the natural next quantity.

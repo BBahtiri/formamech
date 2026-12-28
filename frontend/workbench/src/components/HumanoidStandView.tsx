@@ -4,6 +4,7 @@ import { type HumanoidStand, type HumanoidStandRun, downloadText, toCsv } from "
 import { ControllerCodeLink } from "./ControllerCodeView";
 import { MotorHeatLink } from "./MotorHeatLink";
 import { MultiLineChart } from "./MultiLineChart";
+import { PushStat } from "./PushStat";
 import { RobotScene } from "./RobotScene";
 import { RunSpeedStat } from "./RunSpeedStat";
 import { soleLine } from "./SolePadView";
@@ -99,15 +100,7 @@ export function HumanoidStandView({ stand }: { stand: HumanoidStand }) {
               hint={`peak over the run; ${formatNumber(bal.mass_kg)} kg robot on ${stand.feet.length} feet`}
             />
           </Card>
-          {push ? (
-            <Card>
-              <Stat
-                label="Push"
-                value={<span className="mono">{`${formatNumber(Math.hypot(...push.force_n))} N for ${formatNumber(push.duration_s)} s`}</span>}
-                hint={`on ${push.link} at ${formatNumber(push.start_s)} s; impulse ${formatNumber(push.impulse_n_s)} N s`}
-              />
-            </Card>
-          ) : null}
+          {push ? <PushStat push={push} /> : null}
           {bal.real_time ? <RunSpeedStat speed={bal.real_time} steps={bal.steps_run} /> : null}
           {bal.qp ? (
             <Card>

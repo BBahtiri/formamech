@@ -20,7 +20,9 @@ import numpy as np
 from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.banded_answers import (
+    clear_unreadable_checks,
     estimates,
+    later_checks,
     percent,
     trust_receipt,
 )
@@ -40,6 +42,7 @@ from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
+    from piginot.bounds.rechecks import BandChecks
     from piginot.fem.backend_3d import FemRequest3D
     from piginot.fem.loaded_part_3d import DisplacedState
     from piginot.fem.part_family_3d import PartMembers
@@ -52,12 +55,18 @@ PREDICT_PART: Final = "surrogate.predict_part_3d"
 CALIBRATION_SCHEMA: Final = "formamech.part-answers-calibration-3d-v1"
 ANSWERS_SCHEMA: Final = "formamech.part-answers-3d-v1"
 
+#: Resolved argument that tells the ledger which bands a call was answered with.
+ANSWERS_SHA256: Final = "part_answers_sha256"
+
 _TOLERANCE: Final = 0.05
 _MOST_LOADS: Final = 200
 #: The largest load is found to this share of itself.
 _LOAD_STEPS: Final = 24
 _ANSWERS_FILE: Final = "answered_loads.json"
 _FIELDS_FILE: Final = "answered_load.npz"
+
+#: What to do when later solves show that the bands promise too much.
+MEASURE_AGAIN: Final = f"Measure them again with {CALIBRATE_PART}, with another seed and twice the test_loads."
 
 _LIMITS: Final = (
     "The band compares the answer with an exact solve on the same mesh. It says nothing "
@@ -181,7 +190,7 @@ def _calibrate(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
         ),
     )
     answers = PartAnswers3D(model, bands, trial.own)
-    room = _range(_face_areas(trial.ws), PartMembers(trial.own, bands.family), answers)
+    room = _range(face_areas(trial.ws), PartMembers(trial.own, bands.family), answers)
     model = dataclasses.replace(
         model,
         training={
@@ -194,6 +203,7 @@ def _calibrate(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
     folder = trial.ws.part_answers_dir
     for path in (*model.save(folder), bands.save(folder)):
         ctx.record_artifact(path)
+    clear_unreadable_checks(folder)
     ctx.state_kv["last_3d_workspace"] = ctx.relative_path(trial.ws.root)
     ctx.set_receipt(bands.sha256)
     stress = max(
@@ -230,10 +240,13 @@ def _calibrate(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
 # -- answers ---------------------------------------------------------------------------------
 
 
-def _answers(
+def kept_answers(
     ctx: HarnessContext, ws: Workbench3DWorkspace, own: FemRequest3D
-) -> tuple[PartAnswers3D | None, str]:
-    """The model with its bands, or ``None`` and why every load is for the solver."""
+) -> tuple[PartAnswers3D | None, BandChecks | None, str]:
+    """The model with its bands and their later checks, and why it must not answer.
+
+    The reason is empty when it may. Without a model to ask, the first two are ``None``.
+    """
     from piginot.serving.part_answers_3d import AnswerBands, PartAnswers3D
     from piginot.serving.part_model_3d import PartModel3D
 
@@ -241,15 +254,15 @@ def _answers(
         bands = AnswerBands.load(ws.part_answers_dir)
         model = None if bands is None else PartModel3D.load(ws.part_answers_dir)
         if bands is None or model is None:
-            return None, (
-                "how far quick answers are from the solver has not been measured for this "
-                "part"
-            )
+            why = "how far quick answers are from the solver has not been measured for "
+            return None, None, f"{why}this part"
         answers = PartAnswers3D(model, bands, own)
     except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
-        return None, f"what is kept for quick answers cannot be used: {exc}"
-    ctx.record_resolved_argument("part_answers_sha256", bands.sha256)
-    return (answers, "") if answers.changed is None else (None, answers.changed)
+        return None, None, f"what is kept for quick answers cannot be used: {exc}"
+    ctx.record_resolved_argument(ANSWERS_SHA256, bands.sha256)
+    if answers.changed is not None:
+        return None, None, answers.changed
+    return answers, *later_checks(ctx, ws.part_answers_dir, bands.sha256)
 
 
 @dataclasses.dataclass(slots=True, eq=False)
@@ -264,7 +277,7 @@ class _Load:
     doubts: tuple[str, ...] = ()
 
 
-def _loads(
+def asked_loads(
     ws: Workbench3DWorkspace, members: PartMembers, asked: Sequence[Mapping[str, Any]]
 ) -> list[_Load]:
     from piginot.ui.workbench_3d.brief_3d import FaceRole, derive_tractions_mpa
@@ -321,7 +334,7 @@ def _range(
             for sign, tilt in zip(_signs(members), members.tilts, strict=True)
         ],
         "share": None if family is None else family.shift,
-        "forces_n": _forces(areas, members.loaded("own")),
+        "forces_n": forces_of(areas, members.loaded("own")),
     }
 
 
@@ -346,14 +359,14 @@ def _room(
     )
 
 
-def _face_areas(ws: Workbench3DWorkspace) -> dict[str, float]:
+def face_areas(ws: Workbench3DWorkspace) -> dict[str, float]:
     preview = ws.load_preview() or {}
     return {
         str(g["face_tag"]): float(g["area_mm2"]) for g in preview.get("face_groups", ())
     }
 
 
-def _forces(
+def forces_of(
     areas: Mapping[str, float], request: FemRequest3D
 ) -> dict[str, list[float]]:
     return {
@@ -371,7 +384,8 @@ def _requirement(ws: Workbench3DWorkspace) -> dict[str, float] | None:
         return None
     brief = loaded[0]
     return {
-        "allowable_von_mises_mpa": float(brief.material.allowable_von_mises_mpa),
+        # For all load cycles of the brief, as in the part check.
+        "allowable_von_mises_mpa": brief.requirement({}).limit_mpa,
         "safety_factor": float(brief.safety_factor_target),
     }
 
@@ -477,6 +491,7 @@ def _predict(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         "requirement": call.requirement,
         "range": _range(call.areas, call.members, call.answers),
         "bands": bands,
+        "band_checks": None if call.checks is None else call.checks.summary(),
         "why_no_bands": call.why_not or None,
         "loads": entries,
         "counts": counts,
@@ -503,6 +518,8 @@ class _Call:
     ws: Workbench3DWorkspace
     own: FemRequest3D
     answers: PartAnswers3D | None
+    #: What later solves say about the bands, if any were made.
+    checks: BandChecks | None
     why_not: str
     #: Where the solves of this call start from.
     start: PartModel3D | None
@@ -520,10 +537,13 @@ class _Call:
         from piginot.fem.part_family_3d import PartFamily, PartMembers
 
         ws, own, _ = own_part(ctx, args)
-        answers, why_not = _answers(ctx, ws, own)
+        answers, checks, why_not = kept_answers(ctx, ws, own)
         taught = taught_model(ctx, ws, {})
         warnings = []
-        if answers is None and args.get("mode") != "exact":
+        if answers is not None and why_not:
+            answers = None
+            warnings.append(f"Every load is solved, because {why_not}. {MEASURE_AGAIN}")
+        elif answers is None and args.get("mode") != "exact":
             first = "" if taught is not None else f"{TEACH_SOLVER} and then "
             warnings.append(
                 f"Run {first}{CALIBRATE_PART} to get answers for loads like these without "
@@ -554,12 +574,13 @@ class _Call:
             ws=ws,
             own=own,
             answers=answers,
+            checks=checks,
             why_not=why_not,
             start=taught if answers is None else answers.model,
             warnings=warnings,
-            areas=_face_areas(ws),
+            areas=face_areas(ws),
             members=members,
-            loads=_loads(ws, members, args.get("loads") or [{}]),
+            loads=asked_loads(ws, members, args.get("loads") or [{}]),
             requirement=requirement,
             mode=str(args.get("mode", "certified")),
             tolerance=float(args.get("tolerance", _TOLERANCE)),
@@ -582,7 +603,7 @@ class _Call:
         entry: dict[str, Any] = {
             "name": load.name,
             "asked": {k: v for k, v in load.asked.items() if k != "name"},
-            "forces_n": _forces(self.areas, load.request),
+            "forces_n": forces_of(self.areas, load.request),
             "answered_by": "nobody",
             "doubts": list(load.doubts),
             "quantities": None,
@@ -615,26 +636,7 @@ class _Call:
     def _solve(
         self, ctx: HarnessContext, request: FemRequest3D
     ) -> tuple[DisplacedState | None, dict[str, Any]]:
-        from piginot.fem.backend_3d import TorchFemBackend3D
-        from piginot.fem.loaded_part_3d import LoadedPart3D
-        from piginot.serving.trained_start_3d import TrainedStartSolver
-
-        ctx.consume_fem_solves(1)
-        plain = TorchFemBackend3D()
-        solver = plain if self.start is None else TrainedStartSolver(plain, self.start)
-        result = solver.solve(request)
-        report = {
-            "converged": bool(result.converged),
-            "iterations": int(result.total_newton_iterations),
-            "seconds": float(result.wall_time_s),
-            "result_hash": result.result_hash,
-            "reason": result.reason,
-        }
-        if not result.converged:
-            return None, report
-        return LoadedPart3D(request).state(
-            np.asarray(result.nodal_displacement)
-        ), report
+        return solved_load(ctx, request, self.start)
 
     def _receipt(
         self,
@@ -700,7 +702,7 @@ class _Call:
             }
 
         def trial(scale: float) -> _Load:
-            load = _loads(
+            load = asked_loads(
                 self.ws,
                 self.members,
                 [{"name": "largest load", **asked, "scale": scale}],
@@ -753,6 +755,30 @@ class _Call:
             and factor["value"] >= target,
             "load": entry,
         }
+
+
+def solved_load(
+    ctx: HarnessContext, request: FemRequest3D, start: PartModel3D | None
+) -> tuple[DisplacedState | None, dict[str, Any]]:
+    """The part under one load as the solver has it, or ``None`` when it finds none."""
+    from piginot.fem.backend_3d import TorchFemBackend3D
+    from piginot.fem.loaded_part_3d import LoadedPart3D
+    from piginot.serving.trained_start_3d import TrainedStartSolver
+
+    ctx.consume_fem_solves(1)
+    plain = TorchFemBackend3D()
+    solver = plain if start is None else TrainedStartSolver(plain, start)
+    result = solver.solve(request)
+    report = {
+        "converged": bool(result.converged),
+        "iterations": int(result.total_newton_iterations),
+        "seconds": float(result.wall_time_s),
+        "result_hash": result.result_hash,
+        "reason": result.reason,
+    }
+    if not result.converged:
+        return None, report
+    return LoadedPart3D(request).state(np.asarray(result.nodal_displacement)), report
 
 
 def _meaning(

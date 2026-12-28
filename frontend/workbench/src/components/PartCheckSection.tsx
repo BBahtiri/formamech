@@ -22,20 +22,21 @@ export function withPaths(doc: PartCheckDoc, row: PartCheckRow): PartCheckDoc {
   };
 }
 
-function EarlierCheck({ row }: { row: PartCheckRow }) {
+function EarlierCheck({ row, onCheckAgain }: { row: PartCheckRow; onCheckAgain: () => void }) {
   const doc = useQuery({
     queryKey: ["part-check", row.path, row.mtime],
     queryFn: () => api.artifactJson<PartCheckDoc>(row.path),
   });
   if (doc.isLoading) return <Spinner />;
   if (!doc.data) return <p className="muted">That report could not be read.</p>;
-  return <PartCheckResult doc={withPaths(doc.data, row)} />;
+  return <PartCheckResult doc={withPaths(doc.data, row)} onCheckAgain={onCheckAgain} />;
 }
 
 /** Earlier checks in this project, newest first. Open one to see its numbers again without a new solve. */
-function EarlierChecks({ rows }: { rows: PartCheckRow[] }) {
+function EarlierChecks({ rows, onCheckAgain }: { rows: PartCheckRow[]; onCheckAgain: (workspace: string) => void }) {
   const [open, setOpen] = useState("");
   if (rows.length === 0) return null;
+  const row = rows.find((r) => r.path === open);
   return (
     <section className="stack" aria-label="Earlier checks">
       <h3 style={{ margin: 0 }}>Earlier checks</h3>
@@ -52,7 +53,15 @@ function EarlierChecks({ rows }: { rows: PartCheckRow[] }) {
           </button>
         ))}
       </div>
-      {open ? <EarlierCheck row={rows.find((r) => r.path === open) as PartCheckRow} /> : null}
+      {row ? (
+        <EarlierCheck
+          row={row}
+          onCheckAgain={() => {
+            setOpen("");
+            onCheckAgain(row.workspace);
+          }}
+        />
+      ) : null}
     </section>
   );
 }
@@ -76,12 +85,12 @@ export function PartCheckSection() {
   const checks = project.part_checks ?? [];
   const chosen = briefs.find((b) => b.workspace === workspace) ?? briefs[0];
 
-  const run = async () => {
-    if (!chosen) return;
+  const run = async (dir: string) => {
+    setWorkspace(dir);
     setBusy(true);
     setError(null);
     try {
-      const job = await api.submitJob("certify.check_part_3d", { workspace_dir: chosen.workspace, held_out: heldOut }, false);
+      const job = await api.submitJob("certify.check_part_3d", { workspace_dir: dir, held_out: heldOut }, false);
       void qc.invalidateQueries({ queryKey: ["jobs"] });
       setJobId(job.id);
     } catch (e) {
@@ -121,7 +130,7 @@ export function PartCheckSection() {
                 <input type="checkbox" checked={heldOut} onChange={(e) => setHeldOut(e.target.checked)} />
                 Also try the load turned up and turned (2 more solves)
               </label>
-              <Button variant="primary" disabled={busy} onClick={() => void run()}>
+              <Button variant="primary" disabled={busy} onClick={() => void run(chosen.workspace)}>
                 Check the part
               </Button>
               {busy ? <Spinner label="Starting" /> : null}
@@ -133,7 +142,7 @@ export function PartCheckSection() {
               </div>
             ) : null}
             {jobId ? (
-              <JobCard jobId={jobId} renderResult={(e) => (e.ok && e.result ? <PartCheckResult doc={e.result as unknown as PartCheckDoc} /> : null)} />
+              <JobCard jobId={jobId} renderResult={(e) => (e.ok && e.result ? <PartCheckResult doc={e.result as unknown as PartCheckDoc} onCheckAgain={() => void run(chosen.workspace)} /> : null)} />
             ) : null}
             <details>
               <summary className="muted" style={{ cursor: "pointer" }}>
@@ -169,7 +178,7 @@ export function PartCheckSection() {
           action={<Link to="/p/geometry">Open Geometry</Link>}
         />
       )}
-      <EarlierChecks rows={checks} />
+      <EarlierChecks rows={checks} onCheckAgain={(dir) => void run(dir)} />
     </section>
   );
 }
