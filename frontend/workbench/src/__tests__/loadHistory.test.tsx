@@ -319,6 +319,18 @@ describe("LoadHistoryResult", () => {
     await waitFor(() => expect(screen.getByTestId("viewer-3d")).toHaveAttribute("data-crack", "[[7,8,9]]"));
   });
 
+  it("sets what the judge of designs expected beside what the solver found", () => {
+    const judged = { load_factor: 0.76, low: 0.64, high: 0.9, within_band: true, started_mm_from_nearest_place: 1.8 };
+    const broken = (over: Record<string, unknown>) =>
+      envelope(BROKEN, document({ findings: { highest_load_known: true, highest_load_factor: 0.8, highest_load_n: 240, judged: { ...judged, ...over } } }));
+    const { unmount } = show(broken({}));
+    expect(stat("The judge of designs expected (times your load)")).toHaveTextContent("0.76");
+    expect(screen.getByText("0.64 to 0.9; the solver confirms it; starts 1.8 mm from a place it named")).toBeInTheDocument();
+    unmount();
+    show(broken({ within_band: false }));
+    expect(screen.getByText(/the solver disagrees/)).toBeInTheDocument();
+  });
+
   it("says at which load and movement a cut in rubber tears on", () => {
     show(
       envelope(

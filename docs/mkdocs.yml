@@ -25,6 +25,7 @@ nav:
   - Did the solve converge?: convergence.md
   - Bend, squeeze, dent or hit your own part: analyses-on-your-part.md
   - At which load does your part break?: breaking-load.md
+  - Which of your designs breaks first?: judge-designs.md
   - How many load cycles does your part take?: load-cycles.md
   - Teach the solver your part: teach-the-solver.md
   - Try other loads without a solve: quick-answers.md
@@ -55,7 +56,7 @@ nav:
       - Track V4 — AI-ready agent harness & 3D production suite: v4-agent-harness.md
       - Production Trust, Hybrid Grounding & ETM Multiphysics (V5): v5-production-gap.md
       - Real-world experimental validation (V&V 10): real-world-validation.md
-      - Open-source 3D PI-GINOT studies (Studies 1-4): open-source-3d-studies.md
+      - Open-source 3D PI-GINOT studies (Studies 1-5): open-source-3d-studies.md
       - Bring Your Own Robot (URDF, MJCF): bring-your-own-robot.md
       - Robot Exports (URDF, MJCF, USD, ROS 2): robot-exports.md
       - Your robot's drives (friction, gearbox stiffness): joint-drive-identification.md

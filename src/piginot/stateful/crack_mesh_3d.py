@@ -96,6 +96,9 @@ _GROWTH: Final = 0.6
 #: Linear elements are too stiff in bending. Away from the crack they are made small
 #: enough for the part to have this share of its elastic movement.
 _ELASTIC_ENOUGH: Final = 0.95
+#: Of the nodes allowed, those of a mesh that is made for known places. The search for them
+#: needs the rest.
+_NODES_AT_PLACES: Final = 0.4
 
 
 @dataclass(frozen=True, slots=True)
@@ -635,6 +638,59 @@ def fine_where_it_starts(
     return StartMesh(linear, number, share)
 
 
+def fine_at_places(
+    mesh: CanonicalMesh3D, setup: CrackSetup, places: FloatArray
+) -> StartMesh:
+    """Small elements at the places where the crack is expected, without looking for them.
+
+    ``places``: such as those that a trained operator names. Nothing is solved here. The
+    elements elsewhere are as small as :data:`_NODES_AT_PLACES` allows, so that the part
+    gives way as it should. See :func:`breaks_elsewhere` for what tells a wrong place.
+    """
+    many = int(_NODES_AT_PLACES * setup.max_nodes)
+    near = _finer_near(
+        places, setup.longest_edge_mm, _AHEAD * setup.law.length_scale_mm
+    )
+    for _ in range(8):
+        linear = corner_mesh(mesh)[0]
+        nodes = np.asarray(linear.nodes, dtype=np.float64)
+        cells = np.asarray(linear.cells, dtype=np.int64)
+        low = math.log(setup.longest_edge_mm)
+        high = math.log(max(float(longest_edges(linear)[1].max()), math.exp(low)))
+        for _ in range(12):
+            middle = 0.5 * (low + high)
+            wanted = _never_longer(math.exp(middle), near)
+            if _expected_nodes(nodes, cells, wanted) > many:
+                low = middle
+            else:
+                high = middle
+        finer = refine_tetrahedra(
+            mesh,
+            _never_longer(math.exp(high), near),
+            max_nodes=setup.max_nodes
+            * (8 if mesh.cell_type is CellType3D.TET10 else 1),
+        )
+        if finer is mesh:
+            break
+        mesh = finer
+    return StartMesh(*corner_mesh(mesh), 1.0)
+
+
+def breaks_elsewhere(
+    body: CrackingBody3D, setup: CrackSetup, density: FloatArray, places: FloatArray
+) -> bool:
+    """The part is stretched more away from the places than at them.
+
+    ``density``: from :func:`opening_density`. The larger elements elsewhere show less than
+    there is, so a place that shows up on them is one to look at.
+    """
+    away = cKDTree(places).query(body.nodes)[0]
+    near = away <= 2.0 * _AHEAD * setup.law.length_scale_mm
+    return bool(
+        np.max(density[~near], initial=0.0) > np.max(density[near], initial=0.0)
+    )
+
+
 def fine_near(
     mesh: CanonicalMesh3D, setup: MeshSetup[BodyT], points: FloatArray
 ) -> StartMesh:
@@ -734,12 +790,14 @@ __all__ = (
     "MeshSetup",
     "OwnNumbers",
     "StartMesh",
+    "breaks_elsewhere",
     "choose_length",
     "corner_mesh",
     "cross_section_mm2",
     "curved_solution",
     "fine_ahead",
     "fine_along_the_crack",
+    "fine_at_places",
     "fine_near",
     "fine_where_it_starts",
     "opening_density",

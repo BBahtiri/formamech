@@ -3,6 +3,7 @@ import { CapabilityRunner } from "../components/CapabilityRunner";
 import { CapabilityTool } from "../components/CapabilityTool";
 import { HeatLoads } from "../components/HeatLoads";
 import { JobCard } from "../components/JobCard";
+import { JudgeDesigns } from "../components/JudgedDesigns";
 import { ParametricExplorer } from "../components/ParametricExplorer";
 import { PartLoads } from "../components/PartLoads";
 import { ReuseGate } from "../components/ReuseGate";
@@ -76,6 +77,7 @@ export function SurrogatePage() {
             <ParametricExplorer />
             <Train />
           </section>
+          <JudgeDesigns />
           <TeachSolver />
           <PartLoads />
           <HeatLoads />

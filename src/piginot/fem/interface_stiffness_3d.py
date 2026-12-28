@@ -32,7 +32,11 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix, csc_matrix, csr_matrix  # type: ignore[import-untyped]
 from scipy.sparse.linalg import splu  # type: ignore[import-untyped]
 
-from piginot.fem.backend_3d import TorchFemBackend3D, face_node_indices_3d
+from piginot.fem.backend_3d import (
+    TorchFemBackend3D,
+    _tet_quadrature,
+    face_node_indices_3d,
+)
 from piginot.geometry.mesh3d import CanonicalMesh3D
 
 FloatArray = NDArray[np.float64]
@@ -82,6 +86,35 @@ def elastic_operators_3d(mesh: CanonicalMesh3D) -> ElasticOperators3D:
         ).tocsr()
 
     return ElasticOperators3D(a_dev=to_csr(k_dev), a_vol=to_csr(p))
+
+
+def elastic_stress_3d(
+    mesh: CanonicalMesh3D,
+    displacement_mm: FloatArray,
+    youngs_modulus_mpa: float,
+    poisson_ratio: float,
+) -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Stress (n, 3, 3) of an elastic part in MPa, where it is most exact.
+
+    At the integration points of its elements: their places, their shares of the volume
+    (mm^3) and the stress there.
+    """
+    cells, d_phys, w_vol, _ = TorchFemBackend3D()._element_geometry(mesh)
+    slope = np.einsum(
+        "eai,eqaj->eqij", np.asarray(displacement_mm).reshape(-1, 3)[cells], d_phys
+    ).reshape(-1, 3, 3)
+    strain = 0.5 * (slope + np.swapaxes(slope, 1, 2))
+    shear = youngs_modulus_mpa / (2.0 * (1.0 + poisson_ratio))
+    lame = 2.0 * shear * poisson_ratio / (1.0 - 2.0 * poisson_ratio)
+    growth = np.trace(strain, axis1=1, axis2=2)
+    stress = 2.0 * shear * strain + lame * growth[:, None, None] * np.eye(3)
+    corners = np.asarray(mesh.nodes, dtype=np.float64)[cells[:, :4]]
+    within, _ = _tet_quadrature(mesh.cell_type)
+    # The edges of the elements are straight.
+    points = corners[:, :1] + np.einsum(
+        "qa,eai->eqi", within, corners[:, 1:] - corners[:, :1]
+    )
+    return points.reshape(-1, 3), w_vol.reshape(-1), np.asarray(stress)
 
 
 def factor_symmetric(matrix: Any) -> Any:
@@ -348,6 +381,7 @@ __all__ = (
     "ElasticOperators3D",
     "InterfaceStiffness",
     "elastic_operators_3d",
+    "elastic_stress_3d",
     "factor_symmetric",
     "interface_stiffness_6x6",
     "shift_matrix",

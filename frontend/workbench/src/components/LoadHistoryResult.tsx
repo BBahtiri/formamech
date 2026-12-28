@@ -16,7 +16,16 @@ interface RubberCycle {
   energy_lost_share: number;
 }
 
-type Finding = number | boolean | null | undefined | RubberCycle[];
+/** What the project's judge of designs expected of the part that the solver broke. */
+interface JudgedBreak {
+  load_factor: number;
+  low: number;
+  high: number;
+  within_band: boolean | null;
+  started_mm_from_nearest_place: number | null;
+}
+
+type Finding = number | boolean | null | undefined | RubberCycle[] | JudgedBreak;
 
 /** What the page reads from a `formamech.part-load-history-3d-v1` document. */
 interface LoadHistoryDoc {
@@ -96,6 +105,24 @@ const isRubber = (doc: LoadHistoryDoc): boolean => doc.settings["crack_model"] =
 
 /** Whether the metal was let to yield before it tears. */
 const isDuctile = (doc: LoadHistoryDoc): boolean => doc.settings["crack_model"] === "ductile";
+
+/** The estimate that the solve set out to confirm. */
+const judged = (doc: LoadHistoryDoc): Item | null => {
+  const said = doc.findings["judged"] as JudgedBreak | null | undefined;
+  if (!said) return null;
+  const away = said.started_mm_from_nearest_place;
+  return item(
+    "The judge of designs expected (times your load)",
+    said.load_factor,
+    [
+      `${formatNumber(said.low)} to ${formatNumber(said.high)}`,
+      said.within_band === null ? null : said.within_band ? "the solver confirms it" : "the solver disagrees",
+      away === null ? null : `starts ${formatNumber(away)} mm from a place it named`,
+    ]
+      .filter(Boolean)
+      .join("; "),
+  );
+};
 
 const PATH_LABELS = { xLabel: "Travel of the loaded faces along the load (mm)", yLabel: "Load (N)", dots: true };
 
@@ -181,6 +208,7 @@ const VIEWS: Record<string, View> = {
             ? { label: `How it ${goes}`, value: "At once", hint: "the crack runs even if nothing moves the part further" }
             : { label: `How it ${goes}`, value: "Bit by bit", hint: "the crack goes only as far as the part is moved" }
           : null,
+        judged(doc),
         area ? item("Cracked area (mm²)", area, `took ${formatNumber(num(doc, "energy_taken_n_mm") ?? 0)} N·mm`) : null,
       ];
     },
