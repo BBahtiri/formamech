@@ -531,7 +531,7 @@
    "capability": "robotics.motor_heat"
   },
   {
-   "what": "grip",
+   "what": "grasp",
    "why": "no grasp was checked on this robot yet",
    "capability": "robotics.robot_grasp_check"
   }

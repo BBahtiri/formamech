@@ -26,13 +26,13 @@ const COLORS: Partial<Record<LimitName, string>> = {
   joint_torque: "var(--chart-3)",
   motor_heat: "var(--chart-4)",
   part: "var(--chart-2)",
-  grip: "var(--chart-5)",
+  grasp: "var(--chart-5)",
 };
 
 function MoveChart({ result }: { result: MoveLimits }) {
   const pace = paceOf(result);
   const edge = result.limits.filter((e) => pace.of(e) !== null);
-  const alone = (["joint_speed", "joint_torque", "motor_heat", "part", "grip"] as const)
+  const alone = (["joint_speed", "joint_torque", "motor_heat", "part", "grasp"] as const)
     .map((what) => ({ what, ...curveOf(result, what, pace) }))
     .filter((c) => c.x.length > 1);
   return (

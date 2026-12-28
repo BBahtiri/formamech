@@ -11,7 +11,7 @@ things need time, and each has its own fastest move:
   (:mod:`piginot.robotics.actuator_thermal`);
 * **the mounted part**: its peak stress with its own vibration (:mod:`piginot.robotics.part_health`)
   against the limit of its design brief;
-* **the grip**: the friction at each contact that holds the payload, while the hand is swung
+* **the grasp**: the friction at each contact that holds the payload, while the hand is swung
   around.
 
 The fastest move that all of them allow is the edge. For a walk, which has no straight way to be
@@ -72,7 +72,7 @@ JOINT_SPEED: Final = "joint_speed"
 JOINT_TORQUE: Final = "joint_torque"
 MOTOR_HEAT: Final = "motor_heat"
 PART: Final = "part"
-GRIP: Final = "grip"
+GRASP: Final = "grasp"
 BALANCE: Final = "balance"
 REACH: Final = "reach"
 
@@ -91,7 +91,7 @@ _WHY: Final = {
     JOINT_TORQUE: "{by} runs out of torque",
     MOTOR_HEAT: "the motor of {by} gets too hot",
     PART: "the part reaches its stress limit at {by}",
-    GRIP: "the payload slips at {by}",
+    GRASP: "the payload slips at {by}",
     BALANCE: "the robot {by}",
     REACH: "the legs do not reach that far",
 }
@@ -398,7 +398,7 @@ class CarriedPart:
 
 
 @dataclass(frozen=True, eq=False)
-class Grip:
+class Grasp:
     """Contacts that hold the payload by friction and move with the tool."""
 
     link: str
@@ -429,7 +429,7 @@ class Grip:
         return use
 
 
-def grip_on(
+def grasp_on(
     move: Move,
     contacts: Sequence[Mapping[str, Any]],
     *,
@@ -438,14 +438,14 @@ def grip_on(
     safety_factor: float,
     at: FloatArray | None = None,
     centre_mm: Sequence[float] | None = None,
-) -> Grip:
-    """The grip of :func:`~piginot.robotics.grasp.grasp_check` as the tool carries it around.
+) -> Grasp:
+    """The grasp of :func:`~piginot.robotics.grasp.grasp_check` as the tool carries it around.
 
-    ``at`` is the pose the grip was checked in, and ``centre_mm`` the middle of the object there.
+    ``at`` is the pose the grasp was checked in, and ``centre_mm`` the middle of the object there.
     """
     tree = move.tree
     if len(contacts) < 2:
-        raise ValueError("a grip needs at least two contacts")
+        raise ValueError("a grasp needs at least two contacts")
     poses = (move.start if at is None else at, move.start, move.end)
     placed = []
     for q in poses:
@@ -463,14 +463,14 @@ def grip_on(
                 centre = r.T @ (np.asarray(centre_mm, dtype=np.float64) / MM_PER_M - p)
     if max(float(np.abs(placed[0] - there).max()) for there in placed[1:]) > 5.0e-4:
         raise ValueError(
-            "the contacts of the grip do not stay in place on the tool: a joint between them "
+            "the contacts of the grasp do not stay in place on the tool: a joint between them "
             "turns in this move, or the hand is open"
         )
     inward = centre - placed[0]
     far = np.linalg.norm(inward, axis=1)
     if far.min() < 1.0e-3:
-        raise ValueError("a contact of the grip sits in the middle of the payload")
-    return Grip(
+        raise ValueError("a contact of the grasp sits in the middle of the payload")
+    return Grasp(
         link=move.tool,
         names=tuple(f"contact {k + 1}" for k in range(len(contacts))),
         normals=inward / far[:, None],
@@ -851,7 +851,7 @@ def _trial(t: Mapping[str, Any]) -> str:
 
 __all__ = (
     "BALANCE",
-    "GRIP",
+    "GRASP",
     "JOINT_SPEED",
     "JOINT_TORQUE",
     "MOTOR_HEAT",
@@ -865,13 +865,13 @@ __all__ = (
     "Check",
     "Drives",
     "Edge",
-    "Grip",
+    "Grasp",
     "Motors",
     "Move",
     "Use",
     "fastest_move",
     "fastest_moves",
-    "grip_on",
+    "grasp_on",
     "heaviest_payload",
     "joint_speed_check",
     "move_limits",

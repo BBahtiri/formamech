@@ -103,7 +103,7 @@ describe("payload and speed limits", () => {
   it("lists the other limits by how much of them is used", () => {
     const stop = { what: "part", by: "x", text: "x" } as const;
     expect(
-      restInWords({ part: { share: 1, by: "" }, balance: { share: 0, by: "" }, grip: { share: null, by: "" }, joint_speed: { share: 0.5, by: "" }, joint_torque: { share: 0.8, by: "" } }, stop),
+      restInWords({ part: { share: 1, by: "" }, balance: { share: 0, by: "" }, grasp: { share: null, by: "" }, joint_speed: { share: 0.5, by: "" }, joint_torque: { share: 0.8, by: "" } }, stop),
     ).toBe("Joint torque 80%, Joint speed 50%");
   });
 

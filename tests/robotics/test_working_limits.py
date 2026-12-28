@@ -27,7 +27,7 @@ from piginot.robotics.robot_runs import PART_LINK_NAME, mount_part
 from piginot.robotics.walking_limits import Walker, edge_of_walking, walk_limits
 from piginot.robotics.working_limits import (
     BALANCE,
-    GRIP,
+    GRASP,
     JOINT_SPEED,
     JOINT_TORQUE,
     MOTOR_HEAT,
@@ -40,7 +40,7 @@ from piginot.robotics.working_limits import (
     Use,
     fastest_move,
     fastest_moves,
-    grip_on,
+    grasp_on,
     heaviest_payload,
     joint_speed_check,
     move_limits,
@@ -266,23 +266,23 @@ def test_the_part_holds_back_a_heavy_payload(
     assert empty.check(8.0, 0.5) == empty.check(0.0, 0.5)
 
 
-def test_the_grip_slips_when_the_hand_pulls_harder_than_friction() -> None:
+def test_the_grasp_slips_when_the_hand_pulls_harder_than_friction() -> None:
     """Two fingers on a payload that turns around the vertical, squeezed along its way."""
     move = _move(_pendulum(), way=1.5)
     contacts = [{"link": "arm", "point_mm": [500.0, y, 0.0]} for y in (-20.0, 20.0)]
-    grip = grip_on(
+    grasp = grasp_on(
         move, contacts, grasp_force_n=50.0, friction_mu=0.5, safety_factor=2.0
     )
-    np.testing.assert_allclose(grip.centre_m, (0.5, 0.0, 0.0), atol=1e-12)
-    np.testing.assert_allclose(grip.normals, ((0, 1, 0), (0, -1, 0)), atol=1e-12)
-    check = grip.check(move)
+    np.testing.assert_allclose(grasp.centre_m, (0.5, 0.0, 0.0), atol=1e-12)
+    np.testing.assert_allclose(grasp.normals, ((0, 1, 0), (0, -1, 0)), atol=1e-12)
+    check = grasp.check(move)
     # At rest each finger holds half the weight.
     assert check(1.0, 1.0e4).share == pytest.approx(
         2.0 * 0.5 * G / (0.5 * 50.0), rel=1e-6
     )
     assert check(2.0, 0.5).share > check(1.0, 0.5).share > check(1.0, 2.0).share
     with pytest.raises(ValueError, match="do not stay in place"):
-        grip_on(
+        grasp_on(
             move,
             [contacts[0], {"link": "base", "point_mm": [500.0, 20.0, 0.0]}],
             grasp_force_n=50.0,
@@ -290,7 +290,7 @@ def test_the_grip_slips_when_the_hand_pulls_harder_than_friction() -> None:
             safety_factor=2.0,
         )
     with pytest.raises(ValueError, match="two contacts"):
-        grip_on(
+        grasp_on(
             move, contacts[:1], grasp_force_n=1.0, friction_mu=0.5, safety_factor=1.0
         )
 
@@ -465,7 +465,7 @@ def test_a_real_walk_reports_torque_speed_heat_and_reach() -> None:
     assert uses[BALANCE] == Use(0.0, "gets there")
     assert 0.1 < uses[JOINT_TORQUE].share < 1.0 and uses[JOINT_TORQUE].by in names
     assert 0.0 < uses[MOTOR_HEAT].share < 1.0
-    assert GRIP not in uses
+    assert GRASP not in uses
     pytest.importorskip("mujoco")
     assert walker.in_mujoco(1.0, 0.1) == Use(0.0, "gets there")
     far = walker(0.0, 1.4)

@@ -98,7 +98,7 @@ def test_it_takes_the_last_move_the_part_and_its_brief_from_the_project(
     assert judged["part"].startswith("184 MPa: 276 MPa over the safety factor 1.5")
     assert {c["what"]: c["capability"] for c in limits["not_checked"]} == {
         "motor_heat": "robotics.motor_heat",
-        "grip": "robotics.robot_grasp_check",
+        "grasp": "robotics.robot_grasp_check",
     }
     stops = [r["stopped_by"]["what"] for r in limits["limits"]]
     assert stops[0] == "joint_speed" and stops[-1] == "part"
@@ -153,7 +153,7 @@ def test_another_move_motors_and_a_grasp_are_judged_too(
     assert doc["as_in_the_last_run"] is False and len(doc["limits"]) == 3
     judged = {c["what"]: c["with"] for c in doc["checked"]}
     assert "motor_heat" in judged
-    assert judged["grip"].startswith("the last grasp: 15 N on each contact")
+    assert judged["grasp"].startswith("the last grasp: 15 N on each contact")
     assert {"what": "part", "why": "you switched it off", "capability": None} in doc[
         "not_checked"
     ]
@@ -162,10 +162,10 @@ def test_another_move_motors_and_a_grasp_are_judged_too(
         "joint_speed",
         "joint_torque",
         "motor_heat",
-        "grip",
+        "grasp",
     }
     # Two fingers at 15 N hold 2 x 0.6 x 15 N, less the safety factor and what the swing takes.
-    assert doc["heaviest"]["stopped_by"]["what"] == "grip"
+    assert doc["heaviest"]["stopped_by"]["what"] == "grasp"
     assert doc["heaviest"]["payload_kg"] < 2 * 0.6 * 15.0 / 9.80665 / 1.5
     assert doc["receipt_sha256"] != limits["receipt_sha256"]
 

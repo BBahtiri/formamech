@@ -187,7 +187,7 @@ def _last_move(
     return last
 
 
-def _grip(
+def _grasp(
     ctx: HarnessContext,
     move: Move,
     model: RobotModel,
@@ -197,12 +197,12 @@ def _grip(
     """The last grasp that was checked on this robot, if it holds on to the tool in this move."""
     import numpy as np
 
-    from piginot.robotics.working_limits import GRIP, grip_on
+    from piginot.robotics.working_limits import GRASP, grasp_on
 
     asked = "robotics.robot_grasp_check"
     last = ctx.state_kv.get("last_grasp")
     if not isinstance(last, Mapping) or last.get("robot_file") != robot_file:
-        judged.not_by(GRIP, "no grasp was checked on this robot yet", asked)
+        judged.not_by(GRASP, "no grasp was checked on this robot yet", asked)
         return None
     pose = dict(last["joints"])
     at = np.array(
@@ -212,7 +212,7 @@ def _grip(
         ]
     )
     try:
-        grip = grip_on(
+        grasp = grasp_on(
             move,
             last["contacts"],
             grasp_force_n=float(last["grasp_force_n"]),
@@ -222,14 +222,14 @@ def _grip(
             centre_mm=last["object_center_mm"],
         )
     except (ValueError, KeyError) as exc:
-        judged.not_by(GRIP, f"the last grasp does not fit this move: {exc}", asked)
+        judged.not_by(GRASP, f"the last grasp does not fit this move: {exc}", asked)
         return None
     judged.by(
-        GRIP,
-        f"the last grasp: {grip.force_n:g} N on each contact, friction {grip.friction_mu:g}, "
-        f"safety factor {grip.safety_factor:g}",
+        GRASP,
+        f"the last grasp: {grasp.force_n:g} N on each contact, friction {grasp.friction_mu:g}, "
+        f"safety factor {grasp.safety_factor:g}",
     )
-    return grip.check(move)
+    return grasp.check(move)
 
 
 def _efforts(model: RobotModel, given: Any) -> Any:
@@ -280,7 +280,7 @@ def _move_limits(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, A
         to_internal,
     )
     from piginot.robotics.working_limits import (
-        GRIP,
+        GRASP,
         JOINT_SPEED,
         JOINT_TORQUE,
         MOTOR_HEAT,
@@ -358,9 +358,9 @@ def _move_limits(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, A
         checks[MOTOR_HEAT] = drives.heat_check(
             motors, rest_s=float(args.get("rest_s", 0.0))
         )
-    grip = _grip(ctx, move, model, robot_file, judged)
-    if grip is not None:
-        checks[GRIP] = grip
+    grasp = _grasp(ctx, move, model, robot_file, judged)
+    if grasp is not None:
+        checks[GRASP] = grasp
 
     def part_for(most_kg: float) -> CarriedPart:
         assert part is not None
@@ -616,7 +616,7 @@ def register_working_limits_capability(reg: CapabilityRegistry) -> None:
                 "against the joints' speed limits, their torque (inverse dynamics with the "
                 "friction of the fitted drives), the motors' heat when the move repeats there and "
                 "back for ever, the peak stress of the mounted part with its own vibration, and "
-                "the grip of the last grasp check. The move is the last one of "
+                "the grasp you checked last. The move is the last one of "
                 "control.robot_mpc_track unless target_joint_positions names another. Up to three "
                 "points of the edge are then driven in closed loop with torque limits, friction "
                 "and payload. For a humanoid (task walk): walks with longer and longer steps, "

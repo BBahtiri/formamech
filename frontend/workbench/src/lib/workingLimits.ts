@@ -3,14 +3,14 @@ import { hasSchema, toCsv } from "./robotics";
 import { formatNumber } from "./run";
 
 /** What can stop the robot, by the name the report gives it. */
-export type LimitName = "joint_speed" | "joint_torque" | "motor_heat" | "part" | "grip" | "balance" | "reach";
+export type LimitName = "joint_speed" | "joint_torque" | "motor_heat" | "part" | "grasp" | "balance" | "reach";
 
 export const LIMIT_LABELS: Record<LimitName, string> = {
   joint_speed: "Joint speed",
   joint_torque: "Joint torque",
   motor_heat: "Motor heat",
   part: "Your part",
-  grip: "Grip",
+  grasp: "Grip",
   balance: "Balance",
   reach: "Reach of the legs",
 };
