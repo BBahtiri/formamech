@@ -339,8 +339,13 @@ def run_agent_to_certified_step_demo(
     *,
     render_gif: bool = True,
     seed: int = 0,
+    max_call_rss_mb: int = 4096,
 ) -> dict[str, Any]:
-    """Execute Demo 2 end-to-end via FormaMechAgentHarness & FormaMechMcpServer."""
+    """Execute Demo 2 end-to-end via FormaMechAgentHarness & FormaMechMcpServer.
+
+    ``max_call_rss_mb`` counts the memory of the whole process, so a caller that
+    already holds a lot, such as a long test run, needs a higher limit.
+    """
     _ = seed
     t0 = time.perf_counter()
     out_dir = Path(output_dir)
@@ -352,7 +357,9 @@ def run_agent_to_certified_step_demo(
 
     harness = FormaMechAgentHarness(
         ws_dir,
-        budget=HarnessBudget(max_fem_solves=16, max_dofs=100_000),
+        budget=HarnessBudget(
+            max_fem_solves=16, max_dofs=100_000, max_call_rss_mb=max_call_rss_mb
+        ),
     )
     transcript: list[dict[str, Any]] = []
 
@@ -470,7 +477,7 @@ def run_agent_to_certified_step_demo(
 
     # Step 5: Execute certified 3D SIMP topology optimization
     env_simp = harness.invoke("optimize.topology_simp_3d", simp_args)
-    assert env_simp.ok
+    assert env_simp.ok, f"{env_simp.error_code}: {env_simp.error_message}"
     simp_res = dict(env_simp.result)
     transcript.append(
         {

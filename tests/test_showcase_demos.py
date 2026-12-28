@@ -47,7 +47,11 @@ def test_demo1_fail_closed_funnel_passes(tmp_path: Path) -> None:
 
 
 def test_demo2_agent_to_certified_step_passes(tmp_path: Path) -> None:
-    res = run_agent_to_certified_step_demo(tmp_path / "d2", render_gif=False)
+    # The memory limit counts the whole process, which in a full run still holds what
+    # thousands of earlier tests left. It has its own tests: test_call_memory_limit.py.
+    res = run_agent_to_certified_step_demo(
+        tmp_path / "d2", render_gif=False, max_call_rss_mb=8192
+    )
     assert res["all_gates_passed"] is True
     assert res["guards"]["path_escape_refused"] is True
     assert res["guards"]["premature_export_refused"] is True
