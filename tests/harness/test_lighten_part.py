@@ -73,6 +73,12 @@ def test_lighter_versions_are_made_checked_and_one_is_taken_over(
         taken = sum(p["area_mm2"] * p["depth_mm"] for p in version["pockets"])
         assert taken == pytest.approx(0.01 * version["removed_pct"] * whole, rel=5e-3)
         assert {p["wall"] for p in version["pockets"]} == {0}
+    # How much further a version gives way is what the solves of the two parts say.
+    energy = {name: row["strain_energy_mj"] for name, row in rows.items()}
+    for version in how["versions"]:
+        ratio = energy[version["candidate_id"]] / energy["current"]
+        assert version["times_softer"] == pytest.approx(ratio)
+        assert ratio > 1.0
     table = plate.workspace_root / doc["csv_path"]
     assert len(list(csv.DictReader(table.open()))) == 3
 
@@ -89,6 +95,43 @@ def test_lighter_versions_are_made_checked_and_one_is_taken_over(
         ("clamped", "cylindrical"),
         ("loaded", "cylindrical"),
     ]
+
+
+def test_a_version_that_was_not_solved_has_no_stiffness_ratio(
+    plate: FormaMechAgentHarness,
+) -> None:
+    # The search, the part and one version: the second version has no solve left.
+    short = FormaMechAgentHarness(
+        plate.workspace_root, budget=HarnessBudget(max_fem_solves=3)
+    )
+    env = short.invoke(
+        "design.lighten_part_3d", {**QUICK, "reductions_pct": [25.0, 10.0]}
+    )
+
+    assert env.ok, env.error_message
+    rows = {c["candidate_id"]: c for c in env.result["candidates"]}
+    versions = {v["candidate_id"]: v for v in env.result["lighten"]["versions"]}
+    (skipped,) = [n for n, r in rows.items() if r["verdict"] == "SKIPPED"]
+    assert "times_softer" not in versions.pop(skipped)
+    (solved,) = versions.values()
+    assert solved["times_softer"] > 1.0
+
+
+def test_the_stiffness_ratio_compares_the_two_parts_on_like_meshes(
+    plate: FormaMechAgentHarness,
+) -> None:
+    args = {**QUICK, "reductions_pct": [25.0]}
+    alike = plate.invoke("design.lighten_part_3d", args)
+    followed = plate.invoke("design.lighten_part_3d", {**args, "peak_check": "auto"})
+
+    assert alike.ok and followed.ok, followed.error_message
+    # The leader is checked again on finer meshes, and the part it is compared with is not.
+    assert followed.result["candidates"][0]["peak_status"] != "NOT_CHECKED"
+    ratios = [
+        env.result["lighten"]["versions"][0]["times_softer"]
+        for env in (alike, followed)
+    ]
+    assert ratios[1] == pytest.approx(ratios[0])
 
 
 def test_more_than_there_is_to_take_is_said(plate: FormaMechAgentHarness) -> None:

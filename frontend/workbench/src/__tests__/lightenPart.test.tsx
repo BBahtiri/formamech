@@ -127,6 +127,14 @@ describe("PocketPictures", () => {
     expect(screen.getByRole("img", { name: "19% lighter: 1 pocket through the 8 mm wall" })).toBeInTheDocument();
   });
 
+  it("says nothing about the stiffness of a version that was not solved", () => {
+    const [version] = doc.versions;
+    const unsolved = { ...doc, versions: [{ ...version!, times_softer: undefined }] };
+    render(<PocketPictures doc={unsolved} candidates={[{ candidate_id: "lighter-20", label: "19% lighter" } as CandidateRow]} />);
+    expect(screen.getByRole("img", { name: "19% lighter: 1 pocket through the 8 mm wall" })).toBeInTheDocument();
+    expect(screen.queryByText(/times as far/)).not.toBeInTheDocument();
+  });
+
   it("says what was cut into every version, and what could not be", () => {
     render(<PocketPictures doc={doc} candidates={[{ candidate_id: "lighter-20", label: "19% lighter" } as CandidateRow]} />);
     expect(screen.getByRole("img", { name: "19% lighter: 1 pocket through the 8 mm wall" })).toBeInTheDocument();

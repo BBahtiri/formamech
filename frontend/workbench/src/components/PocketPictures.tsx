@@ -68,7 +68,9 @@ export function PocketPictures({ doc, candidates }: { doc: LightenDoc; candidate
             <figure key={version.candidate_id} className="stack" style={{ gap: 4, margin: 0 }}>
               <figcaption>
                 {name}
-                <span className="muted">, gives way about {version.times_softer.toFixed(1)} times as far under your loads</span>
+                {version.times_softer !== undefined && (
+                  <span className="muted">, gives way about {version.times_softer.toFixed(1)} times as far under your loads</span>
+                )}
               </figcaption>
               {used.map(({ wall, k, pockets }) => {
                 const count = `${pockets.length} pocket${pockets.length === 1 ? "" : "s"}`;

@@ -21,6 +21,10 @@ FormaMech is now one flow for your own part and your own robot, with a browser W
 - The MCP server over HTTP now needs a bearer token and refuses unlisted origins.
 - Topology optimisation is checked again on finer meshes, so its compliance and displacement numbers differ from 0.4.0.
 
+### Fixed (how much further a lighter part gives way)
+
+- **`design.lighten_part_3d` could state a lighter part to be far softer than it is.** The number came from the model that the search for pockets works on, not from the part it cuts: a mounting plate 27 % lighter was said to give way 34.7 times as far, and its exact solves say 1.8 times. The number (`times_softer`) is now the ratio of the strain energies of the two exact solves, and is left out when one of the parts was not solved. Every candidate of a ranking states its `strain_energy_mj`.
+
 ### Fixed (a new shape is judged with the whole load)
 
 - **A smaller loaded face no longer means a smaller load.** A pressure pushes on an area, so a design step that made a loaded face smaller also made the load smaller, and the new shape could pass for that reason. `design.reshape_part_3d`, the ranking and taking over of candidates and `design.round_corners_3d` now raise the pressure on such a face so that the total force stays, and state both. `optimize.ffd_shape_3d` keeps the force on its loaded end, which it used to narrow from 8 mm to 6 mm and so take 44 % of the load away, in 0.4.0 too. A displacement limit that its shape kept with the smaller load may now be reported as not kept.

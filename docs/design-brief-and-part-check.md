@@ -373,7 +373,9 @@ material, and compares the versions as in section 3. On the Design page it is th
    exact planes and cylinders and no faceted surface.
 4. **Which version is good enough.** The part and each version (`reductions_pct`, by default 10, 20, 30 and 40 %
    lighter) go through the check and the ranking of section 3. The lightest one that passes is on top, and **Use this
-   part** takes it over with your brief. Nothing says that a version passes except its own exact solves.
+   part** takes it over with your brief. Nothing says that a version passes except its own exact solves. How much
+   further a version gives way than your part (`times_softer`) comes from those solves too, as the ratio of the two
+   strain energies under your loads on the mesh the candidates share. A version that was not solved has none.
 
 Without `min_wall_mm` 6 % of the second largest dimension of the part stays. Without `cutter_radius_mm` the corners get
 the radius of DIN 250 that is not below that wall and not below a tenth of the depth of the pocket.

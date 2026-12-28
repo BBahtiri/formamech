@@ -401,7 +401,8 @@ export interface LightenDoc {
     candidate_id: string;
     asked_pct: number;
     removed_pct: number;
-    times_softer: number;
+    /** From the exact solves of this version and of the part. Absent when one was not solved. */
+    times_softer?: number;
     pockets: { wall: number; depth_mm: number; area_mm2: number; outline_mm: PocketEdge[] }[];
   }[];
 }
