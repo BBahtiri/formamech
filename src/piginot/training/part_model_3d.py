@@ -330,7 +330,7 @@ def calibrate_part_model(
     """
     from piginot.bounds.conformal import confident_rank
     from piginot.fem.backend_3d import TorchFemBackend3D
-    from piginot.fem.part_family_3d import PartFamily, PartMembers
+    from piginot.fem.part_family_3d import PartFamily
     from piginot.serving.part_answers_3d import AnswerBands
 
     usual = solves_to_calibrate(model, base, coverage=coverage, confidence=confidence)
@@ -341,14 +341,7 @@ def calibrate_part_model(
     family = dataclasses.replace(
         PartFamily(**model.training["family"]), proportions=0.0
     )
-    learned = PartMembers(base, family, seed=seed + 1)
-    members = PartMembers(base, family)
-    places = np.concatenate(
-        (
-            learned.places(closer),
-            np.random.default_rng([seed, 2]).random((tests, members.numbers)),
-        )
-    )
+    members, places = _learn_and_test(base, family, closer, tests, seed)
     control = TrainingControl() if control is None else control
     store = control.bind(_calibration_binding(model, base, closer, tests, seed))
     log = _Log.resume(store)
@@ -409,6 +402,263 @@ def calibrate_part_model(
     )
 
 
+def _learn_and_test(
+    base: Any, family: PartFamily, learn: int, tests: int, seed: int
+) -> tuple[Any, FloatArray]:
+    """The members to learn from, spread evenly, then those to test on, drawn at random."""
+    from piginot.fem.part_family_3d import PartMembers
+
+    learned = PartMembers(base, family, seed=seed + 1)
+    members = PartMembers(base, family)
+    places = np.concatenate(
+        (
+            learned.places(learn),
+            np.random.default_rng([seed, 2]).random((tests, members.numbers)),
+        )
+    )
+    return members, places
+
+
+#: The models that answer without a solve, which :func:`measure_methods` compares.
+METHOD_MODELS: Final = ("interpolation", "reduced_order_model")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class MethodTrial:
+    """Models learned from the same solved loads, one of them tested on others."""
+
+    models: Mapping[str, Any]
+    #: How far each model was off on the loads it learned from, left out one at a time.
+    development: Mapping[str, float]
+    #: The model that this picked, its bands from the new loads, and its gap on each.
+    picked: str
+    bands: AnswerBands
+    gaps: Sequence[Mapping[str, float]]
+    #: What one answer of the picked model takes, with its checks.
+    answer_seconds: float
+    #: What a solve takes from the undeformed part, and from the prediction.
+    solve_seconds: float
+    warm_seconds: float
+    #: Of all solves together.
+    seconds: float
+
+
+def _methods_binding(
+    base: Any, family: PartFamily, train: int, tests: int, seed: int, taught: Any
+) -> str:
+    return binding_hash(
+        {
+            "methods_of": base.request_hash,
+            "mesh": array_digest(base.mesh.nodes, base.mesh.cells),
+            "material": repr(base.material),
+            "family": family.document(),
+            "train": train,
+            "tests": tests,
+            "seed": seed,
+            "taught": None if taught is None else taught.sha256,
+        }
+    )
+
+
+def method_solves_kept(
+    base: Any,
+    *,
+    family: PartFamily,
+    train: int,
+    tests: int,
+    seed: int,
+    taught: Any,
+    store_root: Path,
+) -> int:
+    """Solves that :func:`measure_methods` has behind it when it stopped half way."""
+    store = TrainingProgressStore(
+        store_root, _methods_binding(base, family, train, tests, seed, taught)
+    )
+    if not store.directory.is_dir():
+        return 0
+    return sum(store.anchor(f"{i:03d}") is not None for i in range(train + tests))
+
+
+def measure_methods(
+    base: Any,
+    *,
+    family: PartFamily,
+    train: int,
+    tests: int,
+    tolerance: float = 0.05,
+    coverage: float = 0.9,
+    confidence: float = 0.95,
+    share_of_part: float = 0.95,
+    seed: int = 0,
+    taught: Any = None,
+    solver: Any = None,
+    control: TrainingControl | None = None,
+) -> MethodTrial:
+    """Learn from loads, pick interpolation or a reduced-order model, and test the pick.
+
+    ``base`` is the part under the loads the family is built around. Both learn from the
+    same ``train`` members on the part's own mesh. Each is left one member out in turn to
+    see how far it is off there, and that picks one (:func:`~piginot.verification.
+    method_choice.pick_model`). Only then are ``tests`` other members solved, and the
+    bands of the picked model measured on them. With a ``taught`` model the reduced-order
+    model is that one, brought closer to the mesh of the part.
+    """
+    from piginot.bounds.conformal import confident_rank
+    from piginot.fem.backend_3d import TorchFemBackend3D
+    from piginot.serving.field_regression import FieldInterpolation
+    from piginot.serving.part_answers_3d import (
+        QUANTITIES,
+        AnswerBands,
+        PartAnswers3D,
+        gaps_to_solver,
+    )
+    from piginot.serving.part_model_3d import PartModel3D
+    from piginot.verification.method_choice import error_within, pick_model
+
+    confident_rank(tests, 1.0 - coverage, confidence)  # refuses too few
+    members, places = _learn_and_test(base, family, train, tests, seed)
+    if train < members.numbers + 4:
+        raise ValueError(
+            f"this family has {members.numbers} free numbers: {members.numbers + 4} "
+            "solves are the least to learn from"
+        )
+    control = TrainingControl() if control is None else control
+    store = control.bind(_methods_binding(base, family, train, tests, seed, taught))
+    log = _Log.resume(store)
+
+    def stopped(done: int) -> TrainingStoppedAtTimeLimit:
+        return TrainingStoppedAtTimeLimit(
+            f"{done} of {train + tests} loads are solved and kept. Call again with the "
+            f"same arguments to solve the other {train + tests - done}.",
+            {
+                "anchors_done": min(done, train),
+                "anchors_total": train,
+                "held_out_done": max(done - train, 0),
+                "held_out_total": tests,
+            },
+        )
+
+    run = _Solves(
+        TorchFemBackend3D() if solver is None else solver, control, log, stopped
+    )
+    requests: list[Any] = []
+    fields: list[FloatArray] = []
+
+    def learned(skip: int | None) -> dict[str, Any]:
+        """Both models from the training loads, without the one that is left out."""
+        seen = [i for i in range(train) if i != skip]
+        at, moved = [requests[i] for i in seen], [fields[i] for i in seen]
+        return {
+            "interpolation": PartModel3D.fit(
+                base, at, moved, field_model=FieldInterpolation
+            ),
+            "reduced_order_model": _reduced(base, taught, at, moved),
+        }
+
+    models: dict[str, Any] = {}
+    for i, place in enumerate(places):
+        if i == train:
+            models = learned(None)
+        request = members.member(place, f"part-method-{i:03d}")
+        # The first load is solved from the undeformed part: it says what that takes.
+        guide = models.get("reduced_order_model", None if i == 0 else taught)
+        fresh = store is None or store.anchor(f"{i:03d}") is None
+        began = time.monotonic()
+        moved = run.member(i, request, guide)
+        if moved is None:
+            # Leaving it out would make the bands look better than they are.
+            raise ValueError(
+                "one of the loads it is tried on has no solution: the part gives way. "
+                "Ask about smaller loads (load_to)"
+            )
+        if fresh:
+            log.tried.append(
+                {
+                    "member": i,
+                    "seconds": time.monotonic() - began,
+                    "cold": guide is None,
+                }
+            )
+            log.keep()
+        requests.append(request)
+        fields.append(moved)
+
+    # Only loads that were learned from: the new ones have to stay unseen by the pick.
+    misses: dict[str, list[float]] = {name: [] for name in METHOD_MODELS}
+    spent: dict[str, list[float]] = {name: [] for name in METHOD_MODELS}
+    for left_out in range(train):
+        for name, model in learned(left_out).items():
+            began = time.perf_counter()
+            [gap] = gaps_to_solver(
+                model,
+                base,
+                [(requests[left_out], fields[left_out])],
+                share_of_part=share_of_part,
+            )
+            # A prediction with its stresses, which is what an answer is.
+            spent[name].append(time.perf_counter() - began)
+            misses[name].append(max(gap[q] for q in QUANTITIES))
+    development = {
+        name: float(error_within(of, coverage)) for name, of in misses.items()
+    }
+    picked = pick_model(
+        development,
+        {name: float(np.median(of)) for name, of in spent.items()},
+        tolerance=tolerance,
+    )
+
+    bands, gaps = AnswerBands.measure(
+        models[picked],
+        base,
+        family,
+        list(zip(requests[train:], fields[train:], strict=True)),
+        coverage=coverage,
+        confidence=confidence,
+        share_of_part=share_of_part,
+    )
+    answers = PartAnswers3D(models[picked], bands, base)
+    took = []
+    for request in requests[train:]:
+        began = time.perf_counter()
+        answers.answer(request, tolerance=1.0)
+        took.append(time.perf_counter() - began)
+
+    cold = [t["seconds"] for t in log.tried if t["cold"]]
+    warm = [t["seconds"] for t in log.tried if t["member"] >= train]
+    warm_seconds = float(np.median(warm or cold))
+    solve_seconds = float(np.median(cold or warm))
+    seconds = log.seconds
+    if store is not None:
+        store.clear()
+    return MethodTrial(
+        models=models,
+        development=development,
+        picked=picked,
+        bands=bands,
+        gaps=gaps,
+        answer_seconds=float(np.median(took)),
+        solve_seconds=solve_seconds,
+        warm_seconds=warm_seconds,
+        seconds=seconds,
+    )
+
+
+def _reduced(
+    base: Any,
+    taught: Any,
+    requests: Sequence[Any],
+    fields: Sequence[FloatArray],
+) -> Any:
+    """The reduced-order model on the mesh of ``base``, from what there is already."""
+    from piginot.serving.part_model_3d import PartModel3D
+
+    if taught is None:
+        return PartModel3D.fit(base, requests, fields)
+    if len(base.mesh.nodes) != len(taught.nodes):
+        return taught.refined(base, requests, fields)
+    return taught
+
+
 def _compare(request: Any, cold: Any, warm: Any, model: Any) -> dict[str, Any]:
     """One member the model has not seen, solved from the undeformed part and from it."""
     predicted = model.predict(request).displacement_mm
@@ -459,8 +709,12 @@ def summary_of(tried: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 __all__ = (
+    "METHOD_MODELS",
+    "MethodTrial",
     "calibrate_part_model",
     "calibration_solves_kept",
+    "measure_methods",
+    "method_solves_kept",
     "recommended_solves",
     "solves_kept",
     "solves_to_calibrate",

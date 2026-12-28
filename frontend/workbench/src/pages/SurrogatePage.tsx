@@ -4,6 +4,7 @@ import { CapabilityTool } from "../components/CapabilityTool";
 import { HeatLoads } from "../components/HeatLoads";
 import { JobCard } from "../components/JobCard";
 import { JudgeDesigns } from "../components/JudgedDesigns";
+import { ChooseMethod } from "../components/MethodChoice";
 import { ParametricExplorer } from "../components/ParametricExplorer";
 import { PartLoads } from "../components/PartLoads";
 import { ReuseGate } from "../components/ReuseGate";
@@ -79,6 +80,7 @@ export function SurrogatePage() {
           </section>
           <JudgeDesigns />
           <TeachSolver />
+          <ChooseMethod />
           <PartLoads />
           <HeatLoads />
           <ReuseGate />

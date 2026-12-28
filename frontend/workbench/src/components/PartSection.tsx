@@ -64,6 +64,7 @@ export function PartSection<Known>({
   read,
   ask,
   prepare,
+  first = "Get the part ready",
   again,
 }: {
   id: string;
@@ -74,6 +75,8 @@ export function PartSection<Known>({
   ask: (part: string, known: Known) => ReactNode;
   /** The step that gets it ready, with the arguments that name the part. */
   prepare: (workspace: Record<string, unknown>) => ReactNode;
+  /** What the step is called while nothing is kept yet. */
+  first?: string;
   again: string;
 }) {
   const parts = useParts();
@@ -118,7 +121,7 @@ export function PartSection<Known>({
       ) : null}
       {part !== undefined && !known.isLoading ? (
         <details open={!known.data}>
-          <summary>{known.data ? again : "Get the part ready"}</summary>
+          <summary>{known.data ? again : first}</summary>
           {prepare(part === "." ? {} : { workspace_dir: part })}
         </details>
       ) : null}

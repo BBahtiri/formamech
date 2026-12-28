@@ -1378,6 +1378,9 @@ class FormaMechAgentHarness:
             dt = time.perf_counter() - t0
             self.total_wall_time_s += dt
             code, hint, next_actions = _error_recovery(exc)
+            if code == "TRAINING_STOPPED_AT_TIME_LIMIT":
+                # What ran out of time goes on when the same capability is called again.
+                next_actions = (capability, *next_actions[1:])
             entry_sha = self._append_ledger(
                 capability=capability,
                 arguments=args,
@@ -1737,7 +1740,9 @@ class FormaMechAgentHarness:
                 "governance.verify_session_ledger",
             ),
             "cad.parametric_3d_sample": ("surrogate.train_parametric_3d",),
+            "surrogate.choose_method_3d": ("surrogate.predict_part_3d",),
             "surrogate.teach_solver_3d": (
+                "surrogate.choose_method_3d",
                 "surrogate.calibrate_part_3d",
                 "fem.solve_3d_solid",
                 "certify.check_part_3d",

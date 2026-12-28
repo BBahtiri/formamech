@@ -59,6 +59,8 @@ ANSWERS_SCHEMA: Final = "formamech.part-answers-3d-v1"
 ANSWERS_SHA256: Final = "part_answers_sha256"
 
 _TOLERANCE: Final = 0.05
+#: What surrogate.choose_method_3d writes beside the bands.
+CHOICE_FILE: Final = "method_choice.json"
 _MOST_LOADS: Final = 200
 #: The largest load is found to this share of itself.
 _LOAD_STEPS: Final = 24
@@ -68,7 +70,7 @@ _FIELDS_FILE: Final = "answered_load.npz"
 #: What to do when later solves show that the bands promise too much.
 MEASURE_AGAIN: Final = f"Measure them again with {CALIBRATE_PART}, with another seed and twice the test_loads."
 
-_LIMITS: Final = (
+PART_LIMITS: Final = (
     "The band compares the answer with an exact solve on the same mesh. It says nothing "
     "about the mesh, the material model or a test in the lab.",
     "The coverage holds for loads drawn evenly from what was learned, one quantity at a "
@@ -190,7 +192,9 @@ def _calibrate(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
         ),
     )
     answers = PartAnswers3D(model, bands, trial.own)
-    room = _range(face_areas(trial.ws), PartMembers(trial.own, bands.family), answers)
+    room = load_range(
+        face_areas(trial.ws), PartMembers(trial.own, bands.family), answers
+    )
     model = dataclasses.replace(
         model,
         training={
@@ -229,7 +233,7 @@ def _calibrate(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
             f"{bands.confidence:.0%} confidence."
         ),
         "warnings": warnings,
-        "limits": list(_LIMITS),
+        "limits": list(PART_LIMITS),
         "bands": bands.document(),
         "report": report,
         "range": room,
@@ -263,6 +267,23 @@ def kept_answers(
     if answers.changed is not None:
         return None, None, answers.changed
     return answers, *later_checks(ctx, ws.part_answers_dir, bands.sha256)
+
+
+def method_of(answers: PartAnswers3D) -> str:
+    """By which of the two ways the kept model answers."""
+    return str(answers.model.training.get("method", "reduced_order_model"))
+
+
+def chosen_tolerance(ws: Workbench3DWorkspace, bands_sha256: str | None) -> float:
+    """The tolerance that the method was chosen for, while these are still its bands."""
+    try:
+        kept = json.loads((ws.part_answers_dir / CHOICE_FILE).read_text("utf-8"))
+        tolerance = float(kept["tolerance"])
+        if kept["bands_sha256"] == bands_sha256 and 0.0 < tolerance <= 1.0:
+            return tolerance
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return _TOLERANCE
 
 
 @dataclasses.dataclass(slots=True, eq=False)
@@ -318,7 +339,7 @@ def _signs(members: PartMembers) -> list[float]:
     return [1.0 if t[int(np.argmax(np.abs(t)))] > 0.0 else -1.0 for t in members.tilts]
 
 
-def _range(
+def load_range(
     areas: Mapping[str, float], members: PartMembers, answers: PartAnswers3D | None
 ) -> dict[str, Any]:
     """What can be asked: how large the loads may be, and where they may tilt."""
@@ -488,8 +509,9 @@ def _predict(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         "workspace_dir": ctx.relative_path(call.ws.root),
         "mode": call.mode,
         "tolerance": call.tolerance,
+        "method": None if call.answers is None else method_of(call.answers),
         "requirement": call.requirement,
-        "range": _range(call.areas, call.members, call.answers),
+        "range": load_range(call.areas, call.members, call.answers),
         "bands": bands,
         "band_checks": None if call.checks is None else call.checks.summary(),
         "why_no_bands": call.why_not or None,
@@ -499,7 +521,7 @@ def _predict(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         "fields_npz": fields,
         "meaning": _meaning(entries, counts, largest),
         "warnings": call.warnings,
-        "limits": list(_LIMITS) if counts["from_model"] else [],
+        "limits": list(PART_LIMITS) if counts["from_model"] else [],
     }
     call.ws.results_dir.mkdir(parents=True, exist_ok=True)
     kept = call.ws.results_dir / _ANSWERS_FILE
@@ -538,6 +560,14 @@ class _Call:
 
         ws, own, _ = own_part(ctx, args)
         answers, checks, why_not = kept_answers(ctx, ws, own)
+        if "tolerance" in args:
+            tolerance = float(args["tolerance"])
+        else:
+            tolerance = chosen_tolerance(
+                ws, None if answers is None else answers.bands.sha256
+            )
+            if tolerance != _TOLERANCE:
+                ctx.record_resolved_argument("tolerance", tolerance)
         taught = taught_model(ctx, ws, {})
         warnings = []
         if answers is not None and why_not:
@@ -583,7 +613,7 @@ class _Call:
             loads=asked_loads(ws, members, args.get("loads") or [{}]),
             requirement=requirement,
             mode=str(args.get("mode", "certified")),
-            tolerance=float(args.get("tolerance", _TOLERANCE)),
+            tolerance=tolerance,
             wants_largest=wants_largest,
         )
 

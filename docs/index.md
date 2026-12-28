@@ -40,7 +40,7 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 | Which of many designs breaks first and where, from their shapes, before any of them is solved | [Which of your designs breaks first?](judge-designs.md) |
 | How many load cycles a part takes until a crack starts and until it breaks, and how long a cracked one lasts | [How many load cycles does your part take?](load-cycles.md) |
 | How to make every further solve of a part take a third of the iterations | [Teach the solver your part](teach-the-solver.md) |
-| What other loads do to a part, and how warm it gets, at once and with an error band | [Try other loads without a solve](quick-answers.md) |
+| What other loads do to a part, and how warm it gets, at once and with an error band, and which way of answering many loads is cheapest | [Try other loads without a solve](quick-answers.md) |
 | At which load your part buckles or snaps through, and what it does after that | [Buckling and snap-through](buckling-and-snap-through.md) |
 | Small-strain & finite-strain J2 elastoplasticity with guarded rollouts | [J2 Elastoplasticity](plasticity.md) |
 | Parametric CAD families, `TopologyStabilityGuard` & FEM-guarded lightweighting | [Parametric CAD Exploration](parametric_cad.md) |

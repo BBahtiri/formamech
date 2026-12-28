@@ -11,6 +11,7 @@ import { PlanCheckView, StepInputsView, stepInputsOf } from "../components/PlanC
 import { CredibilityResult } from "../components/CredibilityTable";
 import { HeatingPlan } from "../components/HeatingMap";
 import { MoreSolves } from "../components/MoreSolves";
+import { MethodChoiceOfRun } from "../components/MethodChoiceResult";
 import { AnswersPlan } from "../components/PartAnswers";
 import { LessonPlan } from "../components/TaughtSolver";
 import type { PlanCheck } from "../api/types";
@@ -90,6 +91,7 @@ export function ResultView({
         {env.dry_run && stepInputsOf(env.result) ? <StepInputsView inputs={stepInputsOf(env.result)!} /> : null}
         <LessonPlan env={env} />
         <AnswersPlan env={env} />
+        <MethodChoiceOfRun env={env} />
         <HeatingPlan env={env} />
         <BandRecheckPlan env={env} />
         <CredibilityResult env={env} />

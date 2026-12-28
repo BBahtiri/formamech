@@ -108,6 +108,7 @@ const OTHER_TITLES: Record<string, string> = {
   "surrogate.adapt_foundation_lora_3d": "Adapt the foundation surrogate",
   "surrogate.calibrate_bands_3d": "Calibrate the surrogate's error bands",
   "surrogate.calibrate_part_3d": "Get your part ready for quick answers",
+  "surrogate.choose_method_3d": "Choose how to answer many loads",
   "surrogate.check_discretization_3d": "Check surrogate mesh sensitivity",
   "surrogate.recheck_bands_3d": "Check whether the error bands still hold",
   "surrogate.red_team_3d": "Try to break the surrogate (red team)",
@@ -146,6 +147,7 @@ export function capabilityLabel(name: string): string {
 export function capabilityHref(name: string): string {
   if (ANALYSIS_TITLES[name]) return `/p/analysis?physics=${encodeURIComponent(name)}`;
   if (name === "surrogate.teach_solver_3d") return "/p/surrogate#teach-solver";
+  if (name === "surrogate.choose_method_3d") return "/p/surrogate#choose-method";
   if (name === "surrogate.judge_designs_3d" || name === "surrogate.teach_design_judge_3d") return "/p/surrogate#judge-designs";
   if (name === "surrogate.calibrate_part_3d" || name === "surrogate.predict_part_3d") return "/p/surrogate#part-loads";
   if (name === "surrogate.map_self_heating_3d" || name === "surrogate.predict_self_heating_3d") return "/p/surrogate#part-heating";

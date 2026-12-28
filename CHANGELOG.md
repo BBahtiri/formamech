@@ -6,6 +6,16 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (which way of answering many loads is cheapest?)
+
+- **FormaMech picks how to answer your loads, by accuracy and cost.** `surrogate.choose_method_3d` compares FEM, FEM started from a prediction, interpolation between solved loads and a reduced-order model for the number of loads you expect and the error you allow. With few loads it says to solve them, without spending a solve. Otherwise it picks a model by how it does on the loads it learns from, measures the pick on new loads, and keeps it for quick answers ([Which way is cheapest](docs/quick-answers.md#which-way-is-cheapest)). For other shapes of a template part it compares the neural operator with FEM.
+- **Interpolation as a quick-answer model**, a thin-plate spline between solved loads, with the same error bands, checks and fallback to the solver as the reduced-order model.
+- **Workbench.** *Choose how to answer many loads* on Surrogate: each way with its error, time per load, solves, and why it was or was not chosen. The quick answers below say which model answers.
+
+### Fixed (a run that stops at the time limit)
+
+- The next step offered after `TRAINING_STOPPED_AT_TIME_LIMIT` is the capability that stopped. It was *Teach the solver your part* also when something else had run out of time, such as measuring the error bands of a part.
+
 ### Fixed (where a brittle part breaks)
 
 - **The breaking load no longer misses a weak place beside a sharper one.** The solver made its mesh fine where one point was stretched the most, and left the mesh elsewhere stiffer than the part. It now averages the energy that opens a crack over the length of the crack, makes the mesh fine at every place that is nearly as stressed as the first one, up to three, and lets the solve find which gives way ([When you know where it breaks](docs/breaking-load.md#when-you-know-where-it-breaks)). On 20 jet engine brackets, with meshes that start within 60,000 nodes, the load is now lower than or the same as before, by 3 % in the median and up to 9 %, in about the same time. At the default of 12,000 nodes, six of them changed by about 1 % at most, up or down. `places_checked_mm` names the places.

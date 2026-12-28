@@ -168,7 +168,9 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   (`surrogate.calibrate_part_3d`, `surrogate.map_self_heating_3d`). What the band does
   not hold for goes to the solver ([Try other loads without a solve](quick-answers.md)).
   `surrogate.recheck_bands_3d` checks with new solves whether the bands still hold, and
-  stops these answers when they do not.
+  stops these answers when they do not. `surrogate.choose_method_3d` picks the cheapest way
+  to answer many loads within your tolerance: FEM, warm-started FEM, interpolation or a
+  reduced-order model ([Which way is cheapest](quick-answers.md#which-way-is-cheapest)).
 * **A judge of designs (`surrogate.judge_designs_3d`):** ranks many brittle designs with the
   same holes by the load at which they break, from their shapes, and names the places where
   the crack may start. `design.adopt_judged_design_3d` makes one of them a part, and the

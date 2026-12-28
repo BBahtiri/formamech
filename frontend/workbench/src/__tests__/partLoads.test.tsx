@@ -292,6 +292,17 @@ test("asking shows the answer without a solve, and offers one for a load it has 
   );
 });
 
+test("the sliders say which way the loads are answered", async () => {
+  inProject({
+    ...READY,
+    "study_3d/part_answers_3d/report.json": { training: { range: RANGE, method: "interpolation" } },
+  });
+  show(<PartLoads />);
+  expect(await screen.findByText(/Peak stress within ± 1.3 %/)).toHaveTextContent(
+    "Answered by interpolation between solved loads.",
+  );
+});
+
 test("the largest safe load is a job, and an error of the server is shown", async () => {
   inProject(READY);
   const submit = vi.spyOn(api, "submitJob").mockRejectedValue(new ApiError(409, "BUDGET", "no solves left"));

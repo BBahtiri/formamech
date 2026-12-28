@@ -14,6 +14,7 @@ import {
   type AnsweredLoads,
   type QuickAnswers,
 } from "../lib/partLoads";
+import { METHOD_NAMES } from "../lib/methodChoice";
 import { formatNumber } from "../lib/run";
 import { ResultView } from "../pages/ResultView";
 import { BandChecks } from "./BandChecks";
@@ -75,7 +76,8 @@ function TryLoads({ part, known }: { part: string; known: QuickAnswers }) {
         <p className="muted">
           Peak stress within ± {percent(quantities.peak_von_mises_mpa ?? 0)} and displacement within ±{" "}
           {percent(quantities.max_displacement_mm ?? 0)} of the solver, for {percent(coverage)} of loads with{" "}
-          {percent(confidence)} confidence. Measured on {test_loads} loads.
+          {percent(confidence)} confidence. Measured on {test_loads} loads. Answered by{" "}
+          {(METHOD_NAMES[known.method] ?? known.method).toLowerCase()}.
         </p>
         <BandChecks part={part} of="other_loads" bandsSha={known.bands.bands_sha256} />
         {range.scale ? (

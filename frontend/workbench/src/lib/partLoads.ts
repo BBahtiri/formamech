@@ -79,6 +79,8 @@ export interface CalibrationDoc {
 export interface QuickAnswers {
   bands: AnswerBandsDoc;
   range: LoadRange;
+  /** Which model answers, by its name in {@link METHOD_NAMES}. */
+  method: string;
 }
 
 /** The bands of a part and what can be asked of it, or `null` when they were never measured. */
@@ -87,9 +89,10 @@ export async function quickAnswers(workspace: string): Promise<QuickAnswers | nu
   try {
     const [bands, report] = await Promise.all([
       api.artifactJson<AnswerBandsDoc>(at("answer_bands.json")),
-      api.artifactJson<{ training: { range: LoadRange } }>(at("report.json")),
+      api.artifactJson<{ training: { range: LoadRange; method?: string } }>(at("report.json")),
     ]);
-    return { bands, range: report.training.range };
+    // A part that was calibrated without comparing methods has the reduced-order model.
+    return { bands, range: report.training.range, method: report.training.method ?? "reduced_order_model" };
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) return null;
     throw e;

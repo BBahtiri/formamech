@@ -12,6 +12,7 @@ answer says why.
 | You ask | Get ready once | Then ask |
 |---|---|---|
 | Peak stress, displacement and safety factor under other loads | `surrogate.teach_solver_3d`, then `surrogate.calibrate_part_3d` | `surrogate.predict_part_3d` |
+| Which way of answering many loads is [the cheapest that is accurate enough](#which-way-is-cheapest) | `surrogate.choose_method_3d` | `surrogate.predict_part_3d` |
 | How warm a part gets when it is loaded again and again | `surrogate.map_self_heating_3d` | `surrogate.predict_self_heating_3d` |
 
 ## Other loads
@@ -38,6 +39,49 @@ it.
 The bands take 29 solves of your part, and 8 more when it was taught on a coarser mesh. For the bracket with
 4,577 nodes that is about two minutes. They came out as ± 1.3 % for the peak stress at the nodes, ± 0.8 % at
 the Gauss points and ± 0.6 % for the displacement.
+
+## Which way is cheapest
+
+Are quick answers worth it for your loads, and with which model? Say how many loads you expect to ask about
+(`expected_loads`) and how far an answer may be from the solver (`tolerance`, 5 % unless you say otherwise), and
+`surrogate.choose_method_3d` compares:
+
+| Way | What it does |
+|---|---|
+| FEM | Solves every load |
+| Accelerated FEM | Solves every load from the prediction of a [taught solver](teach-the-solver.md): the same result, sooner |
+| Interpolation | Fills in between solved loads with a thin-plate spline |
+| Reduced-order model | The model of the quick answers above: a few typical shapes of the deformation, and a Gaussian process for how much of each a load calls for |
+| Neural operator | For other shapes of a template part, not other loads (below) |
+
+With few loads it says to solve them, and spends no solve on finding that out. With enough of them it solves
+loads on your part and picks interpolation or the reduced-order model by how far each is off on the loads it
+learned from, left out one at a time: the faster of those within your tolerance, and the closer one when they
+answer in about the same time. Only then it solves new loads and measures the error band of the pick, so the
+band comes from loads that played no part in the choice. It takes the cheapest way within your tolerance.
+
+In the Workbench it is **Choose how to answer many loads** on **Surrogate**. On the command line:
+
+```bash
+formamech agent invoke surrogate.choose_method_3d --workspace ./study --dry-run \
+  --args-json '{"expected_loads": 1000}'
+formamech agent invoke surrogate.choose_method_3d --workspace ./study --extend-budget --max-fem-solves 100 \
+  --args-json '{"expected_loads": 1000}'
+```
+
+![The ways of answering 1,000 loads on the bracket, each with its error band, time per load, solves and why it was or was not chosen](assets/workbench/workbench-choose-method.png)
+
+For the bracket of the lesson and 1,000 loads it picked the reduced-order model, within ± 1.2 %. Measuring
+that took 45 solves, which paid off after 60 loads, and all 1,000 take about 3 minutes instead of the 48 that
+solving them from a prediction takes. The times are those of one computer. A call that runs out of time keeps
+its solves: call it again with the same arguments.
+
+The model is then what `surrogate.predict_part_3d` answers with, at the tolerance of the choice, until you give
+it another one. When the model is not within the tolerance, the choice says so, and the loads are solved.
+
+For other shapes of a template part, give the folder of a parametric bundle:
+`--args-json '{"bundle_dir": "bundle", "expected_loads": 50}'` compares its neural operator with FEM, from the
+bands of `surrogate.calibrate_bands_3d`.
 
 ## How warm it gets
 
@@ -76,7 +120,7 @@ load.
 | Of what was learned | Size and direction of the loads | Peak strain and frequency |
 | Possible | No material turned inside out | |
 | In balance | Forces out of balance no more than in the test loads | Heat released, held and given off add up within the band |
-| Good enough | The widest band is within `tolerance`, 5 % unless you say otherwise | The same |
+| Good enough | The widest band is within `tolerance`: 5 % unless you say otherwise, or the tolerance of your last [choice](#which-way-is-cheapest) | The widest band is within `tolerance`, 5 % unless you say otherwise |
 
 The trust receipt of such an answer has the tier `CONFORMAL_BOUNDED` and the statement
 `surrogate_within_conformal_bound`, with the share of loads that may be outside (`alpha`), the share of the part
