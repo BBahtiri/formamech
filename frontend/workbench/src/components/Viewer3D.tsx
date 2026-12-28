@@ -203,6 +203,9 @@ export default function Viewer3D({
         s.material.dispose();
       });
       renderer.dispose();
+      // The browser allows only some 16 WebGL contexts and drops the oldest one, which may
+      // belong to another picture on the page. So this one is handed back now.
+      renderer.forceContextLoss();
       rendererRef.current = null;
       renderer.domElement.remove();
     };

@@ -15,3 +15,10 @@ Development with hot reload: run `formamech workbench --no-auth --no-open` and, 
 - Page ownership of every capability: `src/piginot/workbench_api/pages.py`. A test fails when a registered capability has no page.
 - Endpoint contract: `src/api/endpoints.ts` is checked against the server's OpenAPI document by `tests/workbench_api/test_frontend_contract.py`.
 - Design language: `DESIGN.md`.
+
+## Replay of the bracket study
+
+`src/replay` is a second page, without a server: it replays the saved rubber bracket study
+(`docs/assets/validation/part_answers_replay.json`) with the Workbench's viewer and cards.
+`npm run dev:replay` serves it and `npm run build:replay` writes it as one file,
+`dist-replay/index.html`, which `.github/workflows/pages.yml` publishes to GitHub Pages.
