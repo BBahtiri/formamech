@@ -24,7 +24,7 @@ FormaMech is now one flow for your own part and your own robot, with a browser W
 **Known limits:**
 
 - A breaking load can come out too high on a coarse mesh. On a notched mortar beam it was 26 % high with the default mesh, and the result warned. Allow more nodes when it warns.
-- A part check over the 4 GB memory limit is refused, but it can still leave its part check and passport files in the project. Do not treat files from a refused check as a result. An SO-101 plate with twice rounded corners needed 6.2 GB.
+- On a detailed real part, such as an SO-101 plate, a part check can stay `UNPROVEN` at the default settings, because the peak stress cannot be followed onto a finer mesh within 150,000 unknowns. Raising that limit can run into the 4 GB memory limit, and the check is then refused. Files that a refused check leaves in the project are not a result.
 - A fatigue curve estimated from the tensile strength can give a life that is off by a factor of about 3, and nothing warns about it. For 6061-T6 it gave 3.05 million cycles where test bars broke by 1.7 million. Enter a measured fatigue curve for real decisions.
 - Load identification can name the wrong load positions when its calibration test is short, and nothing warns about it. Calibrated on a third of a test, it named the wrong jacks in 3 of 12 cases.
 - On a recorded robot arm motion, one wrist joint was up to 0.8 degrees outside its predicted band.
