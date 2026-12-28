@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from piginot import cli
+from piginot import __version__, cli
 from piginot.bundle.manifest import write_bundle
 from piginot.security.sigstore_provenance import (
     ATTESTATION_SCOPE_STATEMENT,
@@ -107,7 +107,7 @@ def test_cli_doctor_and_bundle_sign_verify(
     rc_doc = cli.main(["doctor", "--check-mesher"])
     assert rc_doc == 0
     doc = json.loads(capsys.readouterr().out)
-    assert doc["version"] == "0.4.0"
+    assert doc["version"] == __version__
     assert doc["mesher"]["schema"] == "formamech.mesher-environment-v1"
 
     # Also test CLI bundle sign + verify roundtrip on a real repo bundle copy

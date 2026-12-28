@@ -34,6 +34,23 @@ def test_ui_opens_the_workbench_by_default(
     assert "--legacy" in capsys.readouterr().err
 
 
+def test_ui_hands_the_workbench_the_same_options_as_the_workbench_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`ui` crashed when `workbench` grew an option that `ui` did not pass on."""
+    seen: list[argparse.Namespace] = []
+
+    def fake_workbench(args: argparse.Namespace) -> int:
+        seen.append(args)
+        return 0
+
+    monkeypatch.setattr(cli, "_workbench", fake_workbench)
+    assert cli.main(["ui"]) == 0
+    assert cli.main(["workbench"]) == 0
+    from_ui, from_workbench = seen
+    assert vars(from_ui) == vars(from_workbench)
+
+
 def test_ui_passes_a_chosen_port_to_the_workbench(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

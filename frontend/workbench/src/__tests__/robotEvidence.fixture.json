@@ -1,0 +1,865 @@
+{
+ "schema": "formamech.robot-evidence-v1",
+ "robot": {
+  "file": "robots/formamech_demo_arm.robot.json",
+  "name": "formamech_demo_arm",
+  "model_sha256": "f205c7b1fed6c00349bdd39956ff5ec63eaa54cdaf67821c53bbdd6aa0877eb7"
+ },
+ "facts": [
+  {
+   "label": "Robot in the project",
+   "text": "6 joints that move",
+   "open": false,
+   "capability": "robotics.import_robot"
+  },
+  {
+   "label": "Your part on the robot",
+   "text": "0.036 kg on tool_tip",
+   "open": false,
+   "capability": "robotics.mount_part_on_robot"
+  },
+  {
+   "label": "Real joint friction",
+   "text": "not done",
+   "open": false,
+   "capability": "robotics.identify_joint_drives"
+  }
+ ],
+ "intended_use": "Moves castings of 4 kg between two tables. People walk by.",
+ "as_of_utc": "2026-12-28T03:08:44Z",
+ "requirements": [
+  {
+   "id": "R1",
+   "text": "Stays within 5 mm of its path with the casting",
+   "shown_by": [
+    "C8"
+   ],
+   "capabilities": [
+    "robotics.run_band"
+   ],
+   "state": "HOLDS"
+  },
+  {
+   "id": "R2",
+   "text": "The bracket does not break in five years",
+   "shown_by": [
+    "C11",
+    "C2"
+   ],
+   "capabilities": [
+    "certify.check_part_3d",
+    "control.robot_mpc_track"
+   ],
+   "state": "HOLDS"
+  },
+  {
+   "id": "R3",
+   "text": "Holds a casting of 8 kg",
+   "shown_by": [
+    "C1"
+   ],
+   "capabilities": [
+    "robotics.robot_pose"
+   ],
+   "state": "HOLDS"
+  },
+  {
+   "id": "R4",
+   "text": "Does not hurt a person who touches it",
+   "shown_by": [
+    "C9"
+   ],
+   "capabilities": [
+    "robotics.contact_pressure_check"
+   ],
+   "state": "UNPROVEN"
+  },
+  {
+   "id": "R5",
+   "text": "An operator can stop it",
+   "shown_by": [],
+   "capabilities": [],
+   "state": "UNPROVEN"
+  }
+ ],
+ "checks": [
+  {
+   "id": "C1",
+   "capability": "robotics.robot_pose",
+   "label": "Pose and payload",
+   "asks": "Can it hold the payload where it has to work?",
+   "state": "HOLDS",
+   "answer": "holds 4 kg, at most 13.3 kg at this pose",
+   "optional": false,
+   "log_of": null,
+   "basis": "computed",
+   "claim_level": null,
+   "scope": "Static holding torques against gravity at this pose (no motion, no contact). The maximum payload is the point mass at the payload offset that keeps every joint within its effort limit while standing still. Holding torques leave the joints' dry friction out, which only helps to hold; the starting torques and the largest payload the arm can start to lift from rest add it.",
+   "asked_with": {
+    "payload_kg": 4
+   },
+   "details": [],
+   "remarks": [],
+   "not_checked": [],
+   "run": {
+    "entry_sha256": "7168eb197201cdea2f58c9db4774a339da1f3a15dcfe955adf2f411684ef46a0",
+    "timestamp_utc": "2026-12-28T03:08:27Z",
+    "receipt_sha256": "3f5df2d29fb23dfad98b5cb645eea8e16a979e35010376818e57b366edf33775",
+    "result_sha256": "a159ad3ae2fa9342a3c2986336ce46d72eb57db9b6e0793f9a67074ccbda8d55",
+    "read": [
+     {
+      "path": "robots/formamech_demo_arm.robot.json",
+      "sha256": "7fc356fd01018e05991150cc0c3b30d23a558fa61df89d9384455e9ce1e9605c"
+     }
+    ],
+    "wrote": []
+   },
+   "earlier_runs": [
+    {
+     "timestamp_utc": "2026-12-28T03:08:27Z",
+     "entry_sha256": "9fd9aa81bbcd0fae9aad53206c68279aa65aacb72f6b2e7dd1f2b50fac635b47",
+     "asked_with": {
+      "payload_kg": 8
+     },
+     "state": "HOLDS",
+     "answer": "holds 8 kg, at most 13.3 kg at this pose",
+     "times": 1
+    }
+   ]
+  },
+  {
+   "id": "C2",
+   "capability": "control.robot_mpc_track",
+   "label": "Motion with the safety filter",
+   "asks": "Does it reach the target without hitting anything?",
+   "state": "HOLDS",
+   "answer": "ends within 5.2° of the target, your part at 7% of its stress limit",
+   "optional": false,
+   "log_of": null,
+   "basis": "computed",
+   "claim_level": null,
+   "scope": "Rigid-body simulation of the robot with the true payload at the tool, semi-implicit Euler at dt_s, viscous joint damping, no dry joint friction (the robot has none), no contact. The filter bounds where the joints are sent; how closely the robot follows was simulated for the payloads shown, not for every value in the range. Floor and keep-out clearance is checked at the monitored link origins, not the link shapes; self-collision is checked between capsules that hold the links' collision shapes.",
+   "asked_with": {
+    "filter_type": "fast",
+    "part_health": true,
+    "payload_range_kg": [
+     0,
+     4
+    ],
+    "start_joint_positions": [
+     -20,
+     45,
+     -90,
+     0,
+     30,
+     0
+    ],
+    "target_joint_positions": [
+     60,
+     30,
+     -60,
+     0,
+     30,
+     0
+    ],
+    "true_payload_kg": 4
+   },
+   "details": [],
+   "remarks": [],
+   "not_checked": [],
+   "run": {
+    "entry_sha256": "82b14cfceaf0ed01562436f50522ad4f985503cf1926c2be266d1030c8d12356",
+    "timestamp_utc": "2026-12-28T02:22:39Z",
+    "receipt_sha256": "1280a982f4ea52c533afba7064490eacc98cd45478cd2d9b655acd26e7839781",
+    "result_sha256": "2f384e272a2defe57a9b1efca8044806c1aa3a5142b03f074afa87340f93ce3a",
+    "read": [
+     {
+      "path": "robots/formamech_demo_arm.robot.json",
+      "sha256": "7fc356fd01018e05991150cc0c3b30d23a558fa61df89d9384455e9ce1e9605c"
+     },
+     {
+      "path": "arm/geometry_3d/preview_3d.json",
+      "sha256": "75cecbf6bf8e5c7de5b9358b506d1bfc7463003956a96d219844bdea3d59012f"
+     },
+     {
+      "path": "arm/design_brief_3d.json",
+      "sha256": "53330eed5c811677dc7d58035f5483984cb5e8056fdf1d6eed30c2b5ae218e9d"
+     },
+     {
+      "path": "arm/geometry_3d/mesh_3d.json",
+      "sha256": "6a201b3affef1f4ce119cd867b7b63a537648fb44354ae3341f94a2e324fc190"
+     }
+    ],
+    "wrote": [
+     {
+      "path": "robots/formamech_demo_arm.guard.json",
+      "sha256": "bc4874fcac9bfea0cdf6cbe11e1659b7b39573bbb3636dc856a3c67048daf479"
+     },
+     {
+      "path": "robots/formamech_demo_arm.run.csv",
+      "sha256": "1e2dcc47d3e7d67bd3537510a269f74f91c3e42d53d52b974fb96a3013d61b5b"
+     }
+    ]
+   },
+   "earlier_runs": []
+  },
+  {
+   "id": "C3",
+   "capability": "robotics.fingertip_pad",
+   "label": "Your fingertip",
+   "asks": "When does your own soft pad start to slip?",
+   "state": "NOT_MADE",
+   "answer": null,
+   "optional": true,
+   "log_of": null,
+   "basis": null,
+   "claim_level": null,
+   "scope": "",
+   "asked_with": {},
+   "details": [],
+   "remarks": [],
+   "not_checked": [],
+   "run": null,
+   "earlier_runs": []
+  },
+  {
+   "id": "C4",
+   "capability": "robotics.robot_grasp_check",
+   "label": "Grasp",
+   "asks": "Will the fingers hold the object?",
+   "state": "NOT_MADE",
+   "answer": null,
+   "optional": true,
+   "log_of": null,
+   "basis": null,
+   "claim_level": null,
+   "scope": "",
+   "asked_with": {},
+   "details": [],
+   "remarks": [],
+   "not_checked": [],
+   "run": null,
+   "earlier_runs": []
+  },
+  {
+   "id": "C5",
+   "capability": "robotics.part_life_used",
+   "label": "Life your part has used",
+   "asks": "How much of its life did your part use up in the runs so far?",
+   "state": "NOT_MADE",
+   "answer": null,
+   "optional": true,
+   "log_of": null,
+   "basis": null,
+   "claim_level": null,
+   "scope": "",
+   "asked_with": {},
+   "details": [],
+   "remarks": [],
+   "not_checked": [],
+   "run": null,
+   "earlier_runs": []
+  },
+  {
+   "id": "C6",
+   "capability": "robotics.motor_heat",
+   "label": "Motor heat",
+   "asks": "How long can it repeat the run before a motor overheats?",
+   "state": "UNPROVEN",
+   "answer": "no verdict yet: give your motors' datasheet values",
+   "optional": false,
+   "log_of": "simulated",
+   "basis": "computed from a simulated run",
+   "claim_level": "model estimate",
+   "scope": "A two-node thermal network per motor (winding and housing) driven by the copper loss of the run's torques and the joints' friction, with the run repeated. Heat passed between joints through the links, iron losses, load-dependent gear losses and changing air flow are not modelled. An estimate from the motor values given, not a measurement and not a substitute for the drive's own over-temperature protection.",
+   "asked_with": {
+    "log_path": "robots/formamech_demo_arm.run.csv"
+   },
+   "details": [],
+   "remarks": [
+    "no thermal values for shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3: give them from the motor's datasheet, or fit them to a warm-up log with robotics.identify_motor_thermal"
+   ],
+   "not_checked": [],
+   "run": {
+    "entry_sha256": "2457723c4941add755622e4eca9a5fb9014cd388599bde9d55c0c154196203f7",
+    "timestamp_utc": "2026-12-28T03:08:44Z",
+    "receipt_sha256": "070b33b3f3c4f06ed21f2cafe1c503c8babe14a934361f8f1fd9e4a0746ffd15",
+    "result_sha256": "0da34ca671d81506bc473857fd63934c3ea4fa823238804ac9e724b7737934aa",
+    "read": [
+     {
+      "path": "robots/formamech_demo_arm.run.csv",
+      "sha256": "1e2dcc47d3e7d67bd3537510a269f74f91c3e42d53d52b974fb96a3013d61b5b"
+     },
+     {
+      "path": "robots/formamech_demo_arm.robot.json",
+      "sha256": "7fc356fd01018e05991150cc0c3b30d23a558fa61df89d9384455e9ce1e9605c"
+     }
+    ],
+    "wrote": []
+   },
+   "earlier_runs": []
+  },
+  {
+   "id": "C7",
+   "capability": "robotics.working_limits",
+   "label": "Payload and speed limits",
+   "asks": "How heavy and how fast can it work, and what stops it?",
+   "state": "NOT_MADE",
+   "answer": null,
+   "optional": true,
+   "log_of": null,
+   "basis": null,
+   "claim_level": null,
+   "scope": "",
+   "asked_with": {},
+   "details": [],
+   "remarks": [],
+   "not_checked": [],
+   "run": null,
+   "earlier_runs": []
+  },
+  {
+   "id": "C8",
+   "capability": "robotics.run_band",
+   "label": "Real robot against the plan",
+   "asks": "How far may the real robot be off, and does its log fit?",
+   "state": "HOLDS",
+   "answer": "the log of the real robot fits the band",
+   "optional": true,
+   "log_of": "real robot",
+   "basis": "computed from a log given as the real robot's",
+   "claim_level": "numerical prediction from stated and fitted unknowns",
+   "scope": "Rigid-body simulations of robots that differ from the robot file as stated here, each behind a simulated position control. What differs in another way, such as a gearbox that gives way, a cable or a collision, is not in the band. The chance holds for robots drawn like these, and nothing here is a measurement unless a log of the real robot was given.",
+   "asked_with": {
+    "log_path": "real_ok.csv"
+   },
+   "details": [],
+   "remarks": [
+    "The robot file has no rotor inertia for shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3, so none is in the band. Behind a high gear ratio it can be as much as the arm's own. Fitting the drives to a log finds it."
+   ],
+   "not_checked": [],
+   "run": {
+    "entry_sha256": "7af61533f09d10da396348844180de5484dc012dba7af1d2babc4e3824b8d0b1",
+    "timestamp_utc": "2026-12-28T03:08:32Z",
+    "receipt_sha256": "793699a781c4e40b77006b5643c011cb210c9f256acbe82e48c4900e84938690",
+    "result_sha256": "abb9f749c15d768002f18f3a9c753322266c365ef523991c4e361615ca987722",
+    "read": [
+     {
+      "path": "robots/formamech_demo_arm.robot.json",
+      "sha256": "7fc356fd01018e05991150cc0c3b30d23a558fa61df89d9384455e9ce1e9605c"
+     },
+     {
+      "path": "real_ok.csv",
+      "sha256": "ae16ab27bb61a20df79ca3fda62e210d4ce5dee326747120b352dc35df2793cc"
+     },
+     {
+      "path": "arm/geometry_3d/preview_3d.json",
+      "sha256": "75cecbf6bf8e5c7de5b9358b506d1bfc7463003956a96d219844bdea3d59012f"
+     },
+     {
+      "path": "arm/design_brief_3d.json",
+      "sha256": "53330eed5c811677dc7d58035f5483984cb5e8056fdf1d6eed30c2b5ae218e9d"
+     },
+     {
+      "path": "arm/geometry_3d/mesh_3d.json",
+      "sha256": "6a201b3affef1f4ce119cd867b7b63a537648fb44354ae3341f94a2e324fc190"
+     },
+     {
+      "path": "robots/formamech_demo_arm.run.csv",
+      "sha256": "1e2dcc47d3e7d67bd3537510a269f74f91c3e42d53d52b974fb96a3013d61b5b"
+     }
+    ],
+    "wrote": []
+   },
+   "earlier_runs": [
+    {
+     "timestamp_utc": "2026-12-28T02:43:57Z",
+     "entry_sha256": "fa34ad5a8b13b5c0efa3951b272c18314b28df0138d6c999d3e2242b14ff716a",
+     "asked_with": {
+      "log_path": "real_heavy.csv",
+      "robot": "robots/formamech_demo_arm.robot.json"
+     },
+     "state": "AGAINST",
+     "answer": "the log of the real robot does not fit: the payload is about 1.3 kg heavier than the robot expects",
+     "times": 7
+    },
+    {
+     "timestamp_utc": "2026-12-28T02:42:16Z",
+     "entry_sha256": "745a0d88b907dd89d34246c4d173d1397d7d9c25653148c87e8b8c0e32dedd40",
+     "asked_with": {
+      "centre_error_mm": 5,
+      "check_part": true,
+      "friction_error": 0.3,
+      "level": 0.9,
+      "log_path": "real_rubs.csv",
+      "mass_error": 0.05,
+      "robots": 200,
+      "rotor_error": 0.1,
+      "seed": 0,
+      "servo_error": 0.5,
+      "servo_frequency_hz": 10
+     },
+     "state": "AGAINST",
+     "answer": "the log of the real robot does not fit: elbow moves about 13 N m harder than expected",
+     "times": 2
+    },
+    {
+     "timestamp_utc": "2026-12-28T02:23:18Z",
+     "entry_sha256": "b8725ae6644e884d59a4617b9f44c684dd7c674615310f3ebb11de345bef0877",
+     "asked_with": {
+      "centre_error_mm": 5,
+      "check_part": true,
+      "friction_error": 0.3,
+      "level": 0.9,
+      "mass_error": 0.05,
+      "robots": 200,
+      "rotor_error": 0.1,
+      "seed": 0,
+      "servo_error": 0.5,
+      "servo_frequency_hz": 10
+     },
+     "state": "ANSWERED",
+     "answer": "within 1.7 mm of its path in 90 of 100 cases",
+     "times": 2
+    },
+    {
+     "timestamp_utc": "2026-12-28T02:22:49Z",
+     "entry_sha256": "8a9efcbbc60369cae3ebf911f4a3888cdeba28a1f3b794fce733922c6cd10b29",
+     "asked_with": {
+      "log_path": "real_ok.csv"
+     },
+     "state": "HOLDS",
+     "answer": "the log of the real robot fits the band",
+     "times": 1
+    }
+   ]
+  },
+  {
+   "id": "C9",
+   "capability": "robotics.contact_pressure_check",
+   "label": "Contact with a person",
+   "asks": "What would the tool do to someone it touches?",
+   "state": "NOT_MADE",
+   "answer": null,
+   "optional": true,
+   "log_of": null,
+   "basis": null,
+   "claim_level": null,
+   "scope": "",
+   "asked_with": {},
+   "details": [],
+   "remarks": [],
+   "not_checked": [],
+   "run": null,
+   "earlier_runs": []
+  },
+  {
+   "id": "C10",
+   "capability": "robotics.contact_log_check",
+   "label": "Contact log from a test",
+   "asks": "Did the contact slip or jam in the test?",
+   "state": "NOT_MADE",
+   "answer": null,
+   "optional": true,
+   "log_of": null,
+   "basis": null,
+   "claim_level": null,
+   "scope": "",
+   "asked_with": {},
+   "details": [],
+   "remarks": [],
+   "not_checked": [],
+   "run": null,
+   "earlier_runs": []
+  },
+  {
+   "id": "C11",
+   "capability": "certify.check_part_3d",
+   "label": "Strength of your part",
+   "asks": "Does the part hold the loads of its design brief?",
+   "state": "HOLDS",
+   "answer": "safety factor 334, 1.5 asked for",
+   "optional": false,
+   "log_of": null,
+   "basis": "computed",
+   "claim_level": null,
+   "scope": "Numerical agreement with the discrete FEM model of the part under the stated brief. The Tier 1.25 certificate encloses the strain energy, not the peak stress the safety factor uses. Not an experimental validation, not a regulatory certificate and not a fatigue or buckling assessment. Stress at the edge of a support or a load has no highest value in the model. Where that shows, it is set aside and named.",
+   "asked_with": {
+    "workspace_dir": "arm"
+   },
+   "details": [],
+   "remarks": [
+    "nominal safety factor 367.69 meets the target 1.50",
+    "both held-out loads keep the margin",
+    "the peak stress of 0.7506 MPa holds: it changed by 1.7% on the last finer mesh",
+    "Stress within 2.4 mm of the edge of the support (x_min) is not counted. There the stress of the model has no highest value, because an ideal support ends at once. Look at that edge yourself when the part may break there."
+   ],
+   "not_checked": [],
+   "run": {
+    "entry_sha256": "f877ccac6d65fe4675bd7c38415d0665281df19c3e11c780bfaae6622e6c58cb",
+    "timestamp_utc": "2026-12-28T03:08:27Z",
+    "receipt_sha256": "cabd17e918689c5d2e6876128d4763478527d3dd333a789e6ff647f7023d8316",
+    "result_sha256": "ad5d76a24bf4b489364f93ccf8c5e4e27b8bf68ddd3c1d1cc1becab66ef5aa68",
+    "read": [
+     {
+      "path": "arm/geometry_3d/preview_3d.json",
+      "sha256": "75cecbf6bf8e5c7de5b9358b506d1bfc7463003956a96d219844bdea3d59012f"
+     },
+     {
+      "path": "arm/design_brief_3d.json",
+      "sha256": "53330eed5c811677dc7d58035f5483984cb5e8056fdf1d6eed30c2b5ae218e9d"
+     },
+     {
+      "path": "arm/state_3d.json",
+      "sha256": "c8e444282ff066ba2f1d38c3e7a73d5c069a7d7ce37739ce60c9aff607915674"
+     },
+     {
+      "path": "arm/requirement_contract_3d.json",
+      "sha256": "c7bee077a010053a34aea8028ec4acbc68e883f3c17237f1402fcf89a89c765d"
+     },
+     {
+      "path": "arm/geometry_3d/mesh_3d.json",
+      "sha256": "6a201b3affef1f4ce119cd867b7b63a537648fb44354ae3341f94a2e324fc190"
+     }
+    ],
+    "wrote": [
+     {
+      "path": "arm/certification_3d/part_check.json",
+      "sha256": "d6cf5a1296143b1ce317af211927688ad2c13bd84410f75562a0e5c265c14573"
+     },
+     {
+      "path": "arm/certification_3d/credibility_passport.json",
+      "sha256": "1487a9e4023b9c549732273748cfdd7d6f3324af4cb58d850db9ff463905651c"
+     },
+     {
+      "path": "arm/certification_3d/credibility_passport.html",
+      "sha256": "48bb6fe16d1840ae439c719cc53a604c3d2273cc3eaf469e45c4cb2166aeb0eb"
+     },
+     {
+      "path": "arm/results_3d/part_check_fields.npz",
+      "sha256": "ca1f96e747a6ea80a791bcb46e2391a9dd6b6a75f17a230fdd4eb06d3ebaf141"
+     },
+     {
+      "path": "arm/results_3d/latest_fem_3d.npz",
+      "sha256": "ca1f96e747a6ea80a791bcb46e2391a9dd6b6a75f17a230fdd4eb06d3ebaf141"
+     }
+    ]
+   },
+   "earlier_runs": []
+  }
+ ],
+ "handed_on": [
+  {
+   "id": "H1",
+   "capability": "export.robot_model",
+   "label": "Robot files for other simulators",
+   "asks": "Do you need it in MuJoCo, Isaac or ROS?",
+   "state": "NOT_MADE",
+   "answer": null,
+   "optional": false,
+   "log_of": null,
+   "basis": null,
+   "claim_level": null,
+   "scope": "",
+   "asked_with": {},
+   "details": [],
+   "remarks": [],
+   "not_checked": [],
+   "run": null,
+   "earlier_runs": []
+  },
+  {
+   "id": "H2",
+   "capability": "export.ros2_robot_safety_package",
+   "label": "ROS 2 safety node",
+   "asks": "Do you want the limits guarded on the robot?",
+   "state": "ANSWERED",
+   "answer": "the filter you tested, in exports/ros2",
+   "optional": false,
+   "log_of": null,
+   "basis": "computed",
+   "claim_level": null,
+   "scope": "Generated ROS 2 code with the command filter of FormaMech. It sends no joint target from which the robot model could not stop clear of what the guard file names. Not a certified safety function; the node was not run on ROS here, the filter in it was run in simulation with this guard file.",
+   "asked_with": {},
+   "details": [],
+   "remarks": [],
+   "not_checked": [],
+   "run": {
+    "entry_sha256": "c61f32e7fd3500c856ebe766fa69be9ec63623fb1bcef14a6bc8df8f559dc22c",
+    "timestamp_utc": "2026-12-28T03:08:27Z",
+    "receipt_sha256": "8048acd12551e29f695e5e649c3f279600bb92d4230e871c18ad0105fa35bac7",
+    "result_sha256": "699dda938634048654e7b331297bc5f4d6cd8071ea40934eb42347b8ab3c2e2c",
+    "read": [
+     {
+      "path": "robots/formamech_demo_arm.robot.json",
+      "sha256": "7fc356fd01018e05991150cc0c3b30d23a558fa61df89d9384455e9ce1e9605c"
+     },
+     {
+      "path": "robots/formamech_demo_arm.guard.json",
+      "sha256": "bc4874fcac9bfea0cdf6cbe11e1659b7b39573bbb3636dc856a3c67048daf479"
+     },
+     {
+      "path": "arm/design_brief_3d.json",
+      "sha256": "53330eed5c811677dc7d58035f5483984cb5e8056fdf1d6eed30c2b5ae218e9d"
+     },
+     {
+      "path": "arm/geometry_3d/preview_3d.json",
+      "sha256": "75cecbf6bf8e5c7de5b9358b506d1bfc7463003956a96d219844bdea3d59012f"
+     },
+     {
+      "path": "arm/geometry_3d/mesh_3d.json",
+      "sha256": "6a201b3affef1f4ce119cd867b7b63a537648fb44354ae3341f94a2e324fc190"
+     }
+    ],
+    "wrote": [
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/README.md",
+      "sha256": "f1422f5b50791944f5c7cccd0668b123996ad446a2ffc31ae5342c9e84828539"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/config/guard.json",
+      "sha256": "bc4874fcac9bfea0cdf6cbe11e1659b7b39573bbb3636dc856a3c67048daf479"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/config/safety.yaml",
+      "sha256": "b610047af0a316cff39ec8027b1eb4ce30c8443abea7df735980fe47142b191f"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/formamech_demo_arm_safety/__init__.py",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/formamech_demo_arm_safety/safety_core.py",
+      "sha256": "7b5724b4e1d921cd5e1f5da83c85cad1d1d2dccaeb7baa5aeb106dc3a1e65cf7"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/formamech_demo_arm_safety/safety_node.py",
+      "sha256": "158befe4158cc0aeb7a4f841b2fb04afade16d513e5481fc470f6735f5b2005f"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/launch/safety.launch.py",
+      "sha256": "2c6883f8e6892b7ab5ad0c8e387d9ce845f0a9c7e38f859f95cfcd060c2c18aa"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/package.xml",
+      "sha256": "d30b69856c047302cf0ab50ead6fe09c6ad7537b482d3e2be07f4716cdb69876"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/resource/formamech_demo_arm_safety",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/setup.cfg",
+      "sha256": "e6d188b951a0d7eae535adf48cfd279f9cd9d8048daba716e21ed8a140d1f0c9"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/setup.py",
+      "sha256": "2fb135828a736d63fdafe1da5c2e8c5868207522ad0dcc23d506d57bfc69c660"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/test/test_safety_core.py",
+      "sha256": "8cc9b1db7328ad83c50333e115b0a16cecaf514b020679e6eed50b54d615ae6c"
+     },
+     {
+      "path": "exports/ros2/formamech_demo_arm_safety/formamech_manifest.json",
+      "sha256": "3d93b39752819e80acbb243316a12873be1713e2dd4ada25a6239692a4c850ac"
+     }
+    ]
+   },
+   "earlier_runs": []
+  }
+ ],
+ "part": {
+  "workspace_dir": "arm",
+  "contract": {
+   "schema": "formamech.requirement-contract-evaluation-v1",
+   "status": "VIOLATED",
+   "contract_sha256": "eb87a20d1b074ef493ab8c1364de5c113a730e3552ae1cf4211c4e9c44f066f1",
+   "contract_revision": 1,
+   "title": "Bracket",
+   "blocking_reason": null,
+   "counts": {
+    "MET": 1,
+    "VIOLATED": 1,
+    "UNPROVEN": 0,
+    "MISSING": 0
+   },
+   "requirements": [
+    {
+     "id": "stress",
+     "qoi": "safety_factor",
+     "label": "Safety factor",
+     "unit": "",
+     "min": 1.5,
+     "max": null,
+     "window": "at least 1.5",
+     "evidence": "FEM",
+     "evidence_label": "exact FEM under the briefed load",
+     "note": "",
+     "value": 367.68943037181845,
+     "interval": null,
+     "scenarios": [
+      {
+       "name": "nominal",
+       "value": 367.68943037181845,
+       "inside": true
+      }
+     ],
+     "status": "MET",
+     "reason": "367.7 lies inside at least 1.5",
+     "next_step": "",
+     "next_capabilities": []
+    },
+    {
+     "id": "mass",
+     "qoi": "mass_g",
+     "label": "Mass",
+     "unit": "g",
+     "min": null,
+     "max": 20.0,
+     "window": "at most 20 g",
+     "evidence": "FEM",
+     "evidence_label": "exact FEM under the briefed load",
+     "note": "",
+     "value": 36.288,
+     "interval": null,
+     "scenarios": [
+      {
+       "name": "mesh",
+       "value": 36.288,
+       "inside": false
+      }
+     ],
+     "status": "VIOLATED",
+     "reason": "36.29 g under the checked mesh is outside at most 20 g",
+     "next_step": "Change the design: design.lighten_part_3d takes material out where the loads need the least, and design.reshape_part_3d makes walls thinner that are stronger than they have to be. design.rank_candidates_3d compares it with other parts. Only the person may change the window.",
+     "next_capabilities": [
+      "design.lighten_part_3d",
+      "design.reshape_part_3d",
+      "design.rank_candidates_3d",
+      "certify.check_part_3d"
+     ]
+    }
+   ],
+   "evidence": {
+    "part_check_receipt_sha256": "cabd17e918689c5d2e6876128d4763478527d3dd333a789e6ff647f7023d8316",
+    "part_check_path": "arm/certification_3d/part_check.json",
+    "verdict": "PASS",
+    "verification_tier": "HYPERCIRCLE_CERTIFIED",
+    "brief_sha256": "9ba0ccf070398b25eb49aa3df68a65b41bf46cecbd566f309c724f476d88f3b8",
+    "geometry_id": "04285e712f9c1d9d1b821b979a82f691cff897617469b0c1623997bacdba1f1a"
+   },
+   "claim": {
+    "numerical_only": true,
+    "experimental_validation_tier": "UNVALIDATED",
+    "scope": "A requirement contract closes on numerical evidence only: exact FEM of the discrete model of the part under the stated brief, the held-out loads of the check and, where asked, the Tier 1.25 strain-energy interval of that model. Closing it is not an experimental validation, not a regulatory certificate and not a fatigue or buckling assessment."
+   },
+   "evaluation_sha256": "c00ed999b30a3b6cb0d848c77d8b719ccd0cdfab7eddec471d36b28a6529ab38"
+  },
+  "credibility_table": null
+ },
+ "ledger_intact": true,
+ "formamech_version": "0.4.0",
+ "files": [
+  {
+   "path": "arm/certification_3d/part_check.json",
+   "sha256": "d6cf5a1296143b1ce317af211927688ad2c13bd84410f75562a0e5c265c14573",
+   "bytes": 17107,
+   "in_package": "inputs/arm/certification_3d/part_check.json"
+  },
+  {
+   "path": "arm/design_brief_3d.json",
+   "sha256": "53330eed5c811677dc7d58035f5483984cb5e8056fdf1d6eed30c2b5ae218e9d",
+   "bytes": 630,
+   "in_package": "inputs/arm/design_brief_3d.json"
+  },
+  {
+   "path": "arm/geometry_3d/mesh_3d.json",
+   "sha256": "6a201b3affef1f4ce119cd867b7b63a537648fb44354ae3341f94a2e324fc190",
+   "bytes": 28286,
+   "in_package": "inputs/arm/geometry_3d/mesh_3d.json"
+  },
+  {
+   "path": "arm/geometry_3d/preview_3d.json",
+   "sha256": "75cecbf6bf8e5c7de5b9358b506d1bfc7463003956a96d219844bdea3d59012f",
+   "bytes": 14679,
+   "in_package": "inputs/arm/geometry_3d/preview_3d.json"
+  },
+  {
+   "path": "arm/requirement_contract_3d.json",
+   "sha256": "c7bee077a010053a34aea8028ec4acbc68e883f3c17237f1402fcf89a89c765d",
+   "bytes": 551,
+   "in_package": "inputs/arm/requirement_contract_3d.json"
+  },
+  {
+   "path": "arm/state_3d.json",
+   "sha256": "c8e444282ff066ba2f1d38c3e7a73d5c069a7d7ce37739ce60c9aff607915674",
+   "bytes": 905,
+   "in_package": "inputs/arm/state_3d.json"
+  },
+  {
+   "path": "real_ok.csv",
+   "sha256": "ae16ab27bb61a20df79ca3fda62e210d4ce5dee326747120b352dc35df2793cc",
+   "bytes": 26573,
+   "in_package": "inputs/real_ok.csv"
+  },
+  {
+   "path": "robots/formamech_demo_arm.guard.json",
+   "sha256": "bc4874fcac9bfea0cdf6cbe11e1659b7b39573bbb3636dc856a3c67048daf479",
+   "bytes": 6847,
+   "in_package": "inputs/robots/formamech_demo_arm.guard.json"
+  },
+  {
+   "path": "robots/formamech_demo_arm.robot.json",
+   "sha256": "7fc356fd01018e05991150cc0c3b30d23a558fa61df89d9384455e9ce1e9605c",
+   "bytes": 6133,
+   "in_package": "inputs/robots/formamech_demo_arm.robot.json"
+  },
+  {
+   "path": "robots/formamech_demo_arm.run.csv",
+   "sha256": "1e2dcc47d3e7d67bd3537510a269f74f91c3e42d53d52b974fb96a3013d61b5b",
+   "bytes": 22264,
+   "in_package": "inputs/robots/formamech_demo_arm.run.csv"
+  }
+ ],
+ "left_out": [],
+ "claim_level": "a record of what was checked, not a safety assessment",
+ "scope": "This collects what was computed and logged in one project. It is no risk assessment, no certificate and no statement of conformity with a standard. Which hazards there are, which checks they need and how much evidence is enough is for the person who assesses the robot. Computed results hold for the models named with them and not for the real robot, unless a log or a test of it is named.",
+ "open_points": [
+  {
+   "about": "part",
+   "text": "Requirement mass of the part: 36.29 g under the checked mesh is outside at most 20 g",
+   "capability": "certify.evaluate_contract_3d"
+  },
+  {
+   "about": "R4",
+   "text": "“Does not hurt a person who touches it” is not shown: a check that it names is missing, out of date or without an answer",
+   "capability": null
+  },
+  {
+   "about": "R5",
+   "text": "“An operator can stop it” is not shown: it names no check",
+   "capability": null
+  },
+  {
+   "about": "C6",
+   "text": "Motor heat: no verdict yet: give your motors' datasheet values",
+   "capability": "robotics.motor_heat"
+  },
+  {
+   "about": "C9",
+   "text": "Contact with a person was not checked",
+   "capability": "robotics.contact_pressure_check"
+  },
+  {
+   "about": "C8",
+   "text": "Real robot against the plan: 9 earlier runs on the same robot did not hold. The last one: the log of the real robot does not fit: the payload is about 1.3 kg heavier than the robot expects",
+   "capability": null
+  }
+ ],
+ "reading": "5 checks were made: 4 hold, 1 not shown. 2 of 5 requirements have no check that speaks for them. A log given as the real robot's is behind “Real robot against the plan”. Every other answer comes from models alone.",
+ "receipt_sha256": "33648b85756c7e6b1dd5373b72d832ab5fb9a5c2b1708b29a8342e76ca5f6f2a",
+ "evidence_file": "robots/formamech_demo_arm.evidence.json",
+ "page_file": "robots/formamech_demo_arm.evidence.html",
+ "package_file": "robots/formamech_demo_arm.evidence.zip"
+}

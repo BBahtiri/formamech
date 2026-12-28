@@ -68,6 +68,9 @@ def table_of_check(
         ctx.record_input(twin_file, ArtifactKind.SENSOR_TWIN)
         found["twin"] = twin
         files["twin"] = (ctx.relative_path(twin_file), str(twin["receipt_sha256"]))
+    life = _life_record(ctx, ws)
+    if life is not None:
+        found["life"], files["life"] = life
     if review is not None:
         found["review"] = review
         files["review"] = (_SIGNOFFS, str(review["entry_sha256"]))
@@ -120,6 +123,31 @@ def _calibration(path: Path, check: Mapping[str, Any]) -> dict[str, Any] | None:
     return {**twin, "intact": intact} if same else None
 
 
+def _life_record(
+    ctx: HarnessContext, ws: Workbench3DWorkspace
+) -> tuple[dict[str, Any], tuple[str, str]] | None:
+    """What this very part went through on a robot, if its logs are counted, and the file."""
+    from piginot.robotics.part_life_record import RECORD_FILE, intact
+
+    path = ws.root / RECORD_FILE
+    if not path.is_file() or not ws.mesh_path.is_file():
+        return None
+    ctx.record_input(path, ArtifactKind.PART_LIFE_RECORD)
+    raw = path.read_bytes()
+    try:
+        record = dict(json.loads(raw))
+        sound = intact(record)
+        mesh, counted = record["part"]["mesh_sha256"], bool(record["entries"])
+    except (ValueError, KeyError, TypeError):
+        # As for the sensor twin: what cannot be read must not cost the part check.
+        sha = hashlib.sha256(raw).hexdigest()
+        return {"intact": False}, (ctx.relative_path(path), sha)
+    if mesh != hashlib.sha256(ws.mesh_path.read_bytes()).hexdigest() or not counted:
+        return None
+    named = (ctx.relative_path(path), str(record["record_sha256"]))
+    return {**record, "intact": sound}, named
+
+
 def _review(ctx: HarnessContext, check_file: Path) -> dict[str, Any] | None:
     """The last sign-off that names this very file, by its hash."""
     from piginot.serving.audit_ledger import SignedAuditLedger
@@ -148,9 +176,17 @@ def _review(ctx: HarnessContext, check_file: Path) -> dict[str, Any] | None:
     }
 
 
-def _credibility_table(
-    ctx: HarnessContext, args: Mapping[str, Any]
-) -> Mapping[str, Any]:
+class RefusedCheckError(ValueError):
+    """The part check is of the part as it is, and gave no verdict to show evidence for."""
+
+
+def passport_now(
+    ctx: HarnessContext, folder: str, report_path: object = None
+) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+    """The part check of a workspace, its file, and its passport with the table as of now.
+
+    Writes nothing. Raises when there is no check, or none of the part as it is.
+    """
     from piginot.certify.passport import (
         verify_credibility_passport_document,
         with_credibility_table,
@@ -159,14 +195,10 @@ def _credibility_table(
     from piginot.ui.workbench_3d.brief_3d import load_design_brief
     from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
-    folder = str(
-        args.get("workspace_dir", ctx.state_kv.get("last_3d_workspace", "study_3d"))
-    )
     ws = Workbench3DWorkspace(ctx.resolve_path(folder))
-    raw = args.get("report_path")
     path = (
-        ctx.resolve_path(str(raw))
-        if raw
+        ctx.resolve_path(str(report_path))
+        if report_path
         else ws.root / "certification_3d" / "part_check.json"
     )
     if not path.is_file():
@@ -193,7 +225,7 @@ def _credibility_table(
         )
     passport = check.get("credibility_passport")
     if passport is None:
-        raise ValueError(
+        raise RefusedCheckError(
             "this check was refused before the part was solved, so there is nothing to "
             "show evidence for; its reasons say what to change"
         )
@@ -204,17 +236,26 @@ def _credibility_table(
             "certify.check_part_3d again"
         )
     table = table_of_check(ctx, ws, check, path, _review(ctx, path))
-    passport = with_credibility_table(passport, table)
+    return path, dict(check), with_credibility_table(passport, table)
+
+
+def _credibility_table(
+    ctx: HarnessContext, args: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    folder = str(
+        args.get("workspace_dir", ctx.state_kv.get("last_3d_workspace", "study_3d"))
+    )
+    path, _, passport = passport_now(ctx, folder, args.get("report_path"))
     written = write_passport(ctx, path.parent, passport)
     ctx.set_receipt(str(passport["passport_sha256"]))
     return {
-        "workspace_dir": ctx.relative_path(ws.root),
+        "workspace_dir": ctx.relative_path(ctx.resolve_path(folder)),
         "report_path": ctx.relative_path(path),
         **written,
         "passport_sha256": passport["passport_sha256"],
         # The risk is what the standard measures the evidence against.
         "context_of_use": passport["context_of_use"],
-        "credibility_table": table,
+        "credibility_table": passport["credibility_table"],
     }
 
 
@@ -229,10 +270,11 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
             ),
             description=(
                 "Reads the last part check, the error bands of quick answers with their "
-                "later checks, the calibration of the sensor twin, the sign-offs and the "
-                "ledger, and sorts them by the 13 credibility factors of ASME V&V 40-2018. "
-                "For each factor and each statement (the part check, and quick answers for "
-                "other loads if there are any) it says SHOWN, PARTLY, AGAINST or NONE, with "
+                "later checks, the calibration of the sensor twin, the logs of the robot that "
+                "the part is on, the sign-offs and the ledger, and sorts them by the 13 "
+                "credibility factors of ASME V&V 40-2018. For each factor and each statement "
+                "(the part check, and if there are any, quick answers for other loads and the "
+                "life used on the robot) it says SHOWN, PARTLY, AGAINST or NONE, with "
                 "the evidence and the next step. Only readings of a real part count for the "
                 "factors about tests; simulated ones do not. Writes the credibility "
                 "passport again with the table, as JSON and as a page to hand over. Solves "
@@ -259,6 +301,8 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
 
 __all__ = (
     "CREDIBILITY_TABLE",
+    "RefusedCheckError",
+    "passport_now",
     "register_capabilities",
     "table_of_check",
     "write_passport",

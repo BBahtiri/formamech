@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +29,7 @@ from piginot.elastomer.hysteresis_design import (
     design_material_card,
     targets_from_twin,
 )
+from piginot.elastomer.twin import CalibratedRange
 from piginot.fem.bushing_stiffness_3d import (
     ComplexRateSolver,
     assemble_bushing_operators,
@@ -324,6 +326,31 @@ def test_a_twin_target_carries_curves_and_off_design(bush1) -> None:  # type: ig
     assert all(
         "target_dynamic_stiffness_n_per_mm" in e for e in doc["off_design_amplitude"]
     )
+    assert all(doc["curves"]["target_in_range"])
+
+
+def test_a_target_curve_beyond_its_twins_band_is_flagged(bush1) -> None:  # type: ignore[no-untyped-def]
+    twin, _ = bundled_twin("bush1")
+    narrow = replace(
+        twin,
+        calibrated=CalibratedRange(twin.calibrated.amplitude_mm, (10.0, 40.0)),
+    )
+    doc = design_bushing_for_hysteresis(
+        targets_from_twin(narrow, amplitude_mm=0.1, frequencies_hz=[20.0]),
+        [bush1],
+        space=DesignSpace(outer_radius_mm=(22.0, 24.0), length_mm=(55.0, 65.0)),
+        options=DesignOptions(
+            n_screen=3, n_refine=0, n_verify=1, rank_by="least_rubber"
+        ),
+        target_twin=narrow,
+        target_source={"source": "project_twin"},
+        deadline=math.inf,
+    )
+    flags = doc["curves"]["target_in_range"]
+    assert flags == [
+        10.0 * 0.98 <= f <= 40.0 * 1.02 for f in doc["curves"]["frequency_hz"]
+    ]
+    assert not all(flags) and any(flags)
 
 
 def test_an_exhausted_time_budget_skips_and_says_so(bush1) -> None:  # type: ignore[no-untyped-def]

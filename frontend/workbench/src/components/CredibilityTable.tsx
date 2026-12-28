@@ -5,6 +5,7 @@ import { ApiError, api } from "../api/client";
 import type { CredibilityTableDoc, Envelope, PartCheckDoc } from "../api/types";
 import { Button, Spinner, StatusBadge, type Tone } from "../kit";
 import { CREDIBILITY_TABLE, SAYS, isAbout, stepHref, tableIn } from "../lib/credibility";
+import { LIFE_STATES } from "../lib/partLifeUsed";
 import { refreshProjectViews } from "../lib/queries";
 import { downloadJson } from "./ReceiptVerify";
 
@@ -18,9 +19,10 @@ const RESULT: Record<string, { label: string; tone: Tone }> = {
   NOTHING_AGAINST: { label: "holds so far", tone: "ok" },
   CONFIRMED: { label: "confirmed", tone: "certified" },
   BROKEN: { label: "no longer holds", tone: "refused" },
+  ...Object.fromEntries(Object.entries(LIFE_STATES).map(([state, says]) => [state.toUpperCase(), says])),
 };
 
-const SHORT: Record<string, string> = { part_check: "Part check", other_loads: "Quick answers" };
+const SHORT: Record<string, string> = { part_check: "Part check", other_loads: "Quick answers", life_on_robot: "Life on the robot" };
 
 /** Every factor with what is known about it for each statement, and what to do where something is missing. */
 function Factors({ table, reportPath }: { table: CredibilityTableDoc; reportPath: string | undefined }) {

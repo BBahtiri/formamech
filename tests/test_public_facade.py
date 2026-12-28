@@ -16,7 +16,8 @@ def test_top_level_import_stays_metadata_light() -> None:
     program = """
 import sys
 import formamech
-assert formamech.__version__ == '0.4.0'
+import piginot
+assert formamech.__version__ == piginot.__version__
 assert 'qualify_external' in formamech.__all__
 assert 'verify_receipt' in formamech.__all__
 assert 'certify_hypercircle' in formamech.__all__

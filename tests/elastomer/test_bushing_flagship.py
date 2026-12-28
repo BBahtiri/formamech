@@ -13,9 +13,11 @@ from piginot.elastomer.flagship import (
     CANNOT_TEST,
     CLAIM_LEVEL,
     FlagshipOptions,
+    interpolate_held_out,
     run_bushing_flagship,
     split_points,
 )
+from piginot.elastomer.twin import BushingTwin
 from piginot.geometry.bushing import BushingGeometry, make_bushing_mesh
 
 AMPS = (0.04, 0.06, 0.08, 0.10, 0.12, 0.14, 0.20, 0.30)
@@ -130,3 +132,88 @@ def test_paderborn_held_out_stiffness_meets_the_target_on_every_specimen() -> No
             )
             worst = max(worst, res["held_out"]["hybrid"]["stiffness_error_max_rel"])
     assert worst < 0.05
+
+
+def test_an_operating_point_outside_the_range_is_physics_only_down_to_the_heat() -> (
+    None
+):
+    mesh = make_bushing_mesh(
+        BushingGeometry(), n_radial=2, n_circumferential=16, n_axial=4
+    )
+    doc = run_bushing_flagship(
+        _points(),
+        options=FlagshipOptions(operating_amplitude_mm=0.5),
+        mesh=mesh,
+        geometry=BushingGeometry().document(),
+    )
+    twin = BushingTwin.from_document(doc["twin"])
+    assert twin.correction is not None
+    k = twin.physics.complex_stiffness(0.5, 20.0)
+    op = doc["operating_point"]
+    assert op["in_calibrated_range"] is False
+    assert op["dynamic_stiffness_n_per_mm"] == pytest.approx(abs(k))
+    assert op["loss_factor"] == pytest.approx(k.imag / k.real)
+    power_w = math.pi * 0.5**2 * k.imag * 20.0 * 1.0e-3
+    assert op["heat_power_w"] == pytest.approx(power_w)
+    assert doc["geometry"]["self_heating"]["heat_power_w"] == pytest.approx(power_w)
+
+
+def test_flagship_compares_the_twin_with_interpolation_on_the_same_runs() -> None:
+    doc = run_bushing_flagship(_points())
+    held = doc["held_out"]
+    base = held["interpolation"]
+    assert base["available"] is True
+    assert base["n"] == held["hybrid"]["n"] == 3 * len(FREQS)
+    assert base["n_unanswered"] == 0
+    for method in (base, held["hybrid"], held["physics_only"]):
+        assert 0 <= method["n_within_both_targets"] <= method["n"]
+    assert (
+        f"interpolation between the calibration runs on "
+        f"{base['n_within_both_targets']}" in doc["claim"]["statement"]
+    )
+
+
+def test_interpolation_takes_the_two_neighbouring_calibration_runs() -> None:
+    train, test, _ = split_points(_points(), "amplitude-interleaved")
+    p = next(
+        q for q in test if q.amplitude_nominal_mm == 0.08 and q.frequency_hz == 20.0
+    )
+    lo, hi = (
+        next(q for q in train if q.amplitude_nominal_mm == a and q.frequency_hz == 20.0)
+        for a in (0.06, 0.10)
+    )
+    want_k = (lo.dynamic_stiffness_n_per_mm + hi.dynamic_stiffness_n_per_mm) / 2.0
+    want_eta = (lo.loss_factor + hi.loss_factor) / 2.0
+    got = interpolate_held_out(train, p, "amplitude-interleaved")
+    assert got == pytest.approx((want_k, want_eta))
+    # A repeated calibration run at one setting is averaged with its twin, not picked at random.
+    repeat = replace(lo, dynamic_stiffness_n_per_mm=lo.dynamic_stiffness_n_per_mm + 100)
+    again = interpolate_held_out([*train, repeat], p, "amplitude-interleaved")
+    assert again == pytest.approx((want_k + 25.0, want_eta))
+
+
+def test_interpolation_does_not_extrapolate_and_skips_the_specimen_split() -> None:
+    train, test, _ = split_points(_points(), "amplitude-interleaved")
+    beyond = replace(test[0], displacement_amplitude_mm=0.5)
+    assert interpolate_held_out(train, beyond, "amplitude-interleaved") is None
+    other_frequency = replace(test[0], frequency_nominal_hz=33.0)
+    assert interpolate_held_out(train, other_frequency, "amplitude-interleaved") is None
+
+    two = _points() + [replace(p, specimen="S2") for p in _points()]
+    doc = run_bushing_flagship(two, options=FlagshipOptions(split="specimen"))
+    assert doc["held_out"]["interpolation"]["available"] is False
+    assert "interpolation" not in doc["claim"]["statement"]
+
+
+def test_error_bounds_score_the_refits_over_the_twins_own_range() -> None:
+    # Leaving a frequency out narrows the box of measured amplitudes a refit would see, although
+    # the twin in use answers those runs with its correction. Scoring them physics-only would put
+    # the loss factor bound of this specimen at 17.9 % instead of 15.5 %.
+    from piginot.datasets import paderborn_bushings as pb
+
+    doc = pb.load_bundled_characteristics()
+    res = run_bushing_flagship(
+        pb.characteristic_points(doc, "bush2", ["DYN1"]),
+        options=FlagshipOptions(split="frequency-interleaved"),
+    )
+    assert res["conformal"]["loss_factor_bound_rel"] == pytest.approx(0.155, abs=0.002)

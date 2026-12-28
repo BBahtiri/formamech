@@ -12,6 +12,7 @@ __pycache__/
 .venv/
 build/
 dist/
+/frontend/workbench/dist-replay/
 htmlcov/
 site/
 # Third-party GINOT modules of the S1 spike: fetched, never committed (ADR 0032)

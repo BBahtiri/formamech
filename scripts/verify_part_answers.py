@@ -8,6 +8,12 @@ for loads and parts of other kinds, none of which the model may answer. The case
 minutes for each case, the last one with ``--workers 4``; ``--only`` runs one of them.
 
     python -m scripts.verify_part_answers --out docs/assets/validation/part_answers_check.json
+
+``--replay`` also keeps every load of the rubber bracket, for the page that replays the study
+(``frontend/workbench/src/replay``)::
+
+    python -m scripts.verify_part_answers --only rubber \
+        --replay docs/assets/validation/part_answers_replay.json
 """
 
 from __future__ import annotations
@@ -44,6 +50,7 @@ from piginot.serving.trained_start_3d import TrainedStartSolver
 from piginot.stateful.viscoelastic import GeneralizedMaxwellConfig, MaxwellBranch
 from piginot.training.part_model_3d import calibrate_part_model, train_part_model
 from piginot.training.self_heating_map_3d import HeatingStudy, make_heating_map
+from scripts.part_answers_replay import Kept, Tried, write_replay
 from scripts.verify_trained_start import bracket_request
 
 FloatArray = NDArray[np.float64]
@@ -80,7 +87,11 @@ def _coverage(
 
 
 def _held_out(
-    model: Any, base: FemRequest3D, answers: PartAnswers3D, count: int
+    model: Any,
+    base: FemRequest3D,
+    answers: PartAnswers3D,
+    count: int,
+    keep: Kept | None = None,
 ) -> dict[str, Any]:
     """Loads drawn at random from the whole range, solved and answered."""
     solver = TrainedStartSolver(TorchFemBackend3D(), model)
@@ -99,6 +110,10 @@ def _held_out(
         answer_s.append(time.perf_counter() - start)
         solve_s.append(solved.wall_time_s)
         trusted.append(said.trusted)
+        if keep is not None:
+            keep.loads.append(
+                Tried(request, said, there, answer_s[-1], solved.wall_time_s)
+            )
         assert said.state is not None
         ours, true = quantities_of(said.state), quantities_of(there)
         for name in QUANTITIES:
@@ -123,7 +138,7 @@ def _held_out(
 
 
 def _other_kinds(
-    model: Any, base: FemRequest3D, answers: PartAnswers3D
+    model: Any, base: FemRequest3D, answers: PartAnswers3D, keep: Kept | None = None
 ) -> dict[str, dict[str, int]]:
     """Loads and parts that are not of the family. The model may answer none of them."""
     members, rng = answers.members, np.random.default_rng(7)
@@ -132,10 +147,14 @@ def _other_kinds(
     def loads(**kinds: Callable[[], FemRequest3D]) -> dict[str, dict[str, int]]:
         said = {}
         for name, make in kinds.items():
-            found = [
-                answers.answer(make(), tolerance=TOLERANCE).trusted for _ in range(20)
-            ]
-            said[name] = {"asked": len(found), "answered_by_model": sum(found)}
+            asked = [make() for _ in range(20)]
+            found = [answers.answer(a, tolerance=TOLERANCE) for a in asked]
+            said[name] = {
+                "asked": len(found),
+                "answered_by_model": sum(f.trusted for f in found),
+            }
+            if keep is not None:
+                keep.others[name] = (asked[0], found[0])
         return said
 
     def turned() -> FemRequest3D:
@@ -159,21 +178,24 @@ def _other_kinds(
     def changed(name: str, request: FemRequest3D) -> None:
         other = PartAnswers3D(model, answers.bands, request)
         asked = [
-            other.answer(
-                dataclasses.replace(
-                    request,
-                    traction_bcs=tuple(
-                        dataclasses.replace(
-                            bc, traction_mpa=tuple(size * v for v in bc.traction_mpa)
-                        )
-                        for bc in request.traction_bcs
-                    ),
+            dataclasses.replace(
+                request,
+                traction_bcs=tuple(
+                    dataclasses.replace(
+                        bc, traction_mpa=tuple(size * v for v in bc.traction_mpa)
+                    )
+                    for bc in request.traction_bcs
                 ),
-                tolerance=TOLERANCE,
-            ).trusted
+            )
             for size in rng.uniform(family.load_from, family.load_to, 20)
         ]
-        said[name] = {"asked": len(asked), "answered_by_model": sum(asked)}
+        found = [other.answer(a, tolerance=TOLERANCE) for a in asked]
+        said[name] = {
+            "asked": len(found),
+            "answered_by_model": sum(f.trusted for f in found),
+        }
+        if keep is not None:
+            keep.others[name] = (asked[0], found[0])
 
     nodes = np.asarray(base.mesh.nodes)
     thinner = nodes * np.asarray([1.0, 1.0, 0.9])
@@ -208,21 +230,27 @@ def _other_kinds(
     return said
 
 
-def _case(name: str, base: FemRequest3D, held_out: int) -> dict[str, Any]:
+def _case(
+    name: str, base: FemRequest3D, held_out: int, replay: Path | None = None
+) -> dict[str, Any]:
     model = train_part_model(base, family=PartFamily(), held_out=2)
     model, bands, report = calibrate_part_model(
         model, base, coverage=COVERAGE, confidence=CONFIDENCE
     )
     answers = PartAnswers3D(model, bands, base)
+    keep = None if replay is None else Kept()
     found = {
         "nodes": len(base.mesh.nodes),
         "coverage": COVERAGE,
         "confidence": CONFIDENCE,
         "training_solves": model.training["solves"],
         "calibration_solves": report["closer_solves"] + report["test_solves"],
-        "held_out": _held_out(model, base, answers, held_out),
-        "other_kinds": _other_kinds(model, base, answers),
+        "held_out": _held_out(model, base, answers, held_out, keep),
+        "other_kinds": _other_kinds(model, base, answers, keep),
     }
+    if replay is not None and keep is not None:
+        counts = found["other_kinds"]
+        write_replay(replay, model, base, answers, report, keep, counts, TOLERANCE)
     print(name, json.dumps(found, indent=2), flush=True)
     return found
 
@@ -351,9 +379,14 @@ def main() -> None:
     parser.add_argument("--only", choices=(*CASES, "self_heating"))
     parser.add_argument("--held-out", type=int, default=200)
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--replay", type=Path)
     args = parser.parse_args()
+    if args.replay is not None and args.only not in (None, "rubber"):
+        parser.error("--replay keeps the loads of the rubber case")
     found = {
-        name: _case(name, base(), args.held_out)
+        name: _case(
+            name, base(), args.held_out, args.replay if name == "rubber" else None
+        )
         for name, base in CASES.items()
         if args.only in (None, name)
     }

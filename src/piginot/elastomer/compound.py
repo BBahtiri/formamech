@@ -100,8 +100,7 @@ class Compound:
         if not (frequency_hz > 0.0 and shear_strain > 0.0):
             raise ValueError("frequency and shear strain must be positive")
         a_ref = shear_strain * self.reference_wall_mm
-        inside = self.twin.check_range(a_ref, frequency_hz)
-        k = self.twin.complex_stiffness(a_ref, frequency_hz, physics_only=not inside)
+        k = self.twin.complex_stiffness(a_ref, frequency_hz)
         return self._correction(frequency_hz) * k
 
     def document(self) -> dict[str, Any]:

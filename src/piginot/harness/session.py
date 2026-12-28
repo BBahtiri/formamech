@@ -1533,7 +1533,8 @@ class FormaMechAgentHarness:
             estimate=lambda spec, args: self.estimate_fem_solves(spec, args),
         )
 
-    def _robot_view(self) -> ProjectView:
+    def robot_view(self) -> ProjectView:
+        """What the state of a robot is read from: the project, its ledger and its results."""
         from piginot.harness.robot_status import ProjectView
 
         return ProjectView(
@@ -1555,7 +1556,7 @@ class FormaMechAgentHarness:
         if robot:
             path = self.resolve_path(robot)
             robot = path.relative_to(self.workspace_root).as_posix()
-        return robot_status(self._robot_view(), robot)
+        return robot_status(self.robot_view(), robot)
 
     def _suggest_next(
         self, spec: CapabilitySpec, args: Mapping[str, Any] | None = None
@@ -1570,7 +1571,7 @@ class FormaMechAgentHarness:
         if spec.domain is CapabilityDomain.ROBOTICS:
             from piginot.harness.robot_status import MAX_NEXT_STEPS, open_steps
 
-            curated = tuple(n for n in open_steps(self._robot_view()) if n != spec.name)
+            curated = tuple(n for n in open_steps(self.robot_view()) if n != spec.name)
             curated = curated[:MAX_NEXT_STEPS]
         derived = [n for n in self._derived_next(spec) if n not in curated]
         merged = (*curated, *derived[: max(0, _MAX_NEXT_ACTIONS - len(curated))])

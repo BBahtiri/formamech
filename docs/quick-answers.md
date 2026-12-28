@@ -173,7 +173,8 @@ when the two do not agree, so a check with a bad outcome cannot be taken back. `
 ## How well it does
 
 A bracket with 1,576 nodes, its bands measured as the defaults do it, then 200 more loads solved and compared.
-`scripts/verify_part_answers.py` repeats it.
+`scripts/verify_part_answers.py` repeats it. The [replay of the rubber part](https://bbahtiri.github.io/formamech/)
+shows each of its 200 loads in the browser, from saved results.
 
 | Answer, 90 % band | Band | Within it, of 200 | Of those the model answered |
 |---|---|---|---|

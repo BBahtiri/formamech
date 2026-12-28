@@ -6,10 +6,18 @@ Thank you for helping build FormaMech.
 
 1. Use Python 3.11, 3.12, or 3.13 in a virtual environment.
 2. Install the development dependencies with
-   `python -m pip install -e ".[dev]"`.
+   `python -m pip install -e ".[dev,geometry,cad-gpl,physics,fem,ml,verify,plot]"`.
 3. Write a failing test before implementation.
 4. Make the smallest change that passes, then improve without widening scope.
-5. Run the complete local checks documented in the README.
+5. Run the complete local checks:
+
+   ```bash
+   python -m ruff check .
+   python -m ruff format --check .
+   python -m mypy --strict src/
+   python -m mkdocs build --strict -f mkdocs.yml
+   python -m pytest --cov=src/formamech --cov=src/piginot --cov-fail-under=90
+   ```
 
 Changes must preserve the geometry-agnostic source boundary and the isolation between
 packaged code and disposable experiments. Do not weaken a verification threshold to

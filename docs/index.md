@@ -1,8 +1,14 @@
 # FormaMech
 
-**An open-source, pure-MIT, fail-closed Physics-AI and nonlinear mechanics platform—combining variational neural operators, mathematical error certification, exact FEM fallback, watertight CAD synthesis, real-time robotics control, and an autonomous AI-agent harness.**
+**Engineering AI that knows when to trust itself.**
 
-**Start here:** read the [user guide](user-guide.md) to predict with shipped bundles, inspect the [limitations](limitations.md) to understand exact claim and scope boundaries, or jump straight to your engineering workflow below.
+FormaMech trains fast models of how a part deforms and where it is stressed, measures them against FEM, and hands
+the cases it cannot answer back to the solver. It is open source (MIT) and runs on your own machine.
+
+**Start here:** [install](installation.md), predict with the shipped models in the [user guide](user-guide.md) and
+read the [limitations](limitations.md), which say what has and has not been checked. Then pick your task below, or
+see [all capabilities](capabilities.md), [what it reads, writes and runs](compatibility.md), the
+[validation studies](validation.md) and [using it from an AI agent](agents.md).
 
 ## Core Architecture
 

@@ -21,7 +21,7 @@ production deployment.
 From the repository root with your virtual environment activated:
 
 ```bash
-python -m pip install -e ".[cad,verify,plot]"
+python -m pip install -e ".[cad-gpl,verify,plot]"
 python -m examples.viscoelastic_cad_showcase --output .formamech-runs/showcase
 ```
 
