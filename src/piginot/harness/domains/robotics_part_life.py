@@ -14,9 +14,12 @@ from typing import Any
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.robotics_humanoid import (
     hold_joints,
-    part_health_model,
     saved_sole,
     walk_setup,
+)
+from piginot.harness.domains.robotics_part_health import (
+    mounted_part,
+    part_health_models,
 )
 from piginot.harness.domains.robotics_robots import _VEC3, _finish, _load_model
 from piginot.harness.registry import CapabilityRegistry
@@ -57,8 +60,13 @@ def _span(
 
 
 def _part_life(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-    from piginot.robotics.humanoid_walk import Payload
-    from piginot.robotics.part_life import PartWithPayload, WalkRanges, part_life
+    from piginot.robotics.part_bound import PART_MARGIN_SHARE
+    from piginot.robotics.part_life import (
+        PartWithPayload,
+        WalkRanges,
+        part_life,
+        payloads_to_solve,
+    )
     from piginot.robotics.robot_runs import PART_LINK_NAME
 
     saved, path = _load_model(ctx, args)
@@ -78,24 +86,28 @@ def _part_life(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
         **(args.get("part_health_settings") or {}),
         "stop_when_overstressed": False,
     }
-    light = part_health_model(ctx, saved, None, settings)
+    part = mounted_part(ctx, saved, settings)
     link = load.get("link")
     if link is None:
-        link = PART_LINK_NAME if light.basis.tool_faces else model.base_link
-    link, most = str(link), ranges.payload_kg[1]
+        link = PART_LINK_NAME if part.carries else model.base_link
+    link, at = str(link), load.get("offset_mm")
     model.link(link)
-    heavy, at = light, load.get("offset_mm")
-    if link == PART_LINK_NAME and most > 0.0:
-        if not light.basis.tool_faces:
-            raise ValueError(
-                "the part carries a payload on the loaded faces of its design brief, and it has "
-                "none: mark the face on the Geometry page, or name another link that carries it"
-            )
-        if at is None:
-            at = _middle_of(light)
-        offset = (at[0] / 1000.0, at[1] / 1000.0, at[2] / 1000.0)
-        heavy = part_health_model(ctx, saved, Payload(link, most, offset), settings)
+    most = ranges.payload_kg[1] if link == PART_LINK_NAME else 0.0
+    if most > 0.0 and not part.carries:
+        raise ValueError(
+            "the part carries a payload on the loaded faces of its design brief, and it has "
+            "none: mark the face on the Geometry page, or name another link that carries it"
+        )
+    if most > 0.0 and at is None:
+        at = part.middle_of_loaded_faces()
     at = [float(v) for v in at or (0.0, 0.0, 0.0)]
+    solved = part_health_models(
+        ctx,
+        part,
+        counted="step",
+        payloads_kg=payloads_to_solve(most),
+        payload_point_mm=at if most > 0.0 else None,
+    )
     sole = saved_sole(ctx, path) if args.get("soft_soles") else None
     shared = {
         k: v
@@ -105,12 +117,15 @@ def _part_life(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
     setup, gate_m = walk_setup(model, feet, sole, shared)
     doc = part_life(
         model,
-        PartWithPayload(light, heavy),
+        PartWithPayload(solved),
         ranges,
         setup={k: v for k, v in setup.items() if k != "payload"},
         payload_link=link,
         payload_offset_m=(at[0] / 1000.0, at[1] / 1000.0, at[2] / 1000.0),
         gate_m=gate_m,
+        controller_margin=float(settings.get("controller_margin", PART_MARGIN_SHARE))
+        if settings.get("hold_in_controller", True)
+        else None,
         walks=int(args.get("walks", 24)),
         seed=int(args.get("seed", 0)),
         stop_at=ctx.stop_at,
@@ -123,7 +138,11 @@ def _part_life(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
         "step_length_mm": worst["step_length_mm"],
         "single_support_s": worst["single_support_s"],
         "part_health": True,
-        "part_health_settings": {**(args.get("part_health_settings") or {})},
+        # At the pace it was walked with here.
+        "part_health_settings": {
+            **(args.get("part_health_settings") or {}),
+            "slow_down": False,
+        },
     }
     if args.get("robot"):
         again["robot"] = args["robot"]
@@ -147,31 +166,12 @@ def _part_life(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any
     return _finish(ctx, _sealed(doc), path, model, saved.model_sha256, locked)
 
 
-def _middle_of(part: Any) -> tuple[float, float, float]:
-    """The middle of the part's loaded faces (mm), where a payload sits by default."""
-    import numpy as np
-
-    from piginot.fem.backend_3d import face_node_indices_3d
-
-    mesh = part.analysis_mesh
-    held = np.asarray(face_node_indices_3d(mesh, part.basis.tool_faces))
-    x, y, z = np.asarray(mesh.nodes, dtype=np.float64)[held].mean(axis=0)
-    return round(float(x), 4), round(float(y), 4), round(float(z), 4)
-
-
 def _sealed(doc: dict[str, Any]) -> dict[str, Any]:
     from piginot.robotics.humanoid_balance import _sha
 
     doc.pop("receipt_sha256", None)
     doc["receipt_sha256"] = _sha(doc)
     return doc
-
-
-def _fem_solves(_ctx: Any, args: Mapping[str, Any]) -> int:
-    """One for the part alone, and one with the largest payload when the part may carry it."""
-    link = (args.get("payload") or {}).get("link")
-    most = (args.get("payload_kg") or _PAYLOAD_KG)[-1]
-    return 1 if link not in (None, "formamech_part") or most <= 0.0 else 2
 
 
 def _two(title: str, low: float, high: float, default: tuple[float, float]) -> Any:
@@ -207,8 +207,9 @@ def register_part_life_capability(reg: CapabilityRegistry) -> None:
                 "or the damage is over its budget. REFUSED when the evidence of a walk does not "
                 "hold, fewer than two thirds of the walks got there, or the likely range crosses "
                 "the budget: then more walks help. Takes faces, material and S-N curve from the "
-                "part's design brief. Two FEM solves and about 3 seconds per walk; when the time "
-                "of the call ends, the walks done by then count."
+                "part's design brief, and walks with the part's stress limit in the balance "
+                "controller, as control.humanoid_walk does. One FEM solve and about 3 seconds per "
+                "walk; when the time of the call ends, the walks done by then count."
             ),
             input_schema={
                 "type": "object",
@@ -291,7 +292,7 @@ def register_part_life_capability(reg: CapabilityRegistry) -> None:
                         "properties": {
                             k: v
                             for k, v in settings["properties"].items()
-                            if k != "stop_when_overstressed"
+                            if k not in ("stop_when_overstressed", "slow_down")
                         },
                     },
                     "seed": {
@@ -305,14 +306,14 @@ def register_part_life_capability(reg: CapabilityRegistry) -> None:
                 "additionalProperties": False,
             },
             cost_class=CostClass.SOLVER_ORACLE,
-            fem_solve_estimate=_fem_solves,
+            default_fem_solves=1,
             tags=(
                 *("robotics", "humanoid", "walking", "part-health", "fatigue", "life"),
                 *("payload", "push", "monte-carlo", "fem"),
             ),
             epistemic_scope=(
-                "Rigid-body walks inside the ranges given and quasi-static linear FEM of the "
-                "part. The likely range covers other walks like these, not the scatter of the "
+                "Rigid-body walks inside the ranges given and linear FEM of the part with its own "
+                "vibration. The likely range covers other walks like these, not the scatter of the "
                 "material, and nothing here is an experiment."
             ),
         ),

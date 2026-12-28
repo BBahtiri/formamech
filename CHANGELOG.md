@@ -14,6 +14,50 @@ All notable changes to this project are recorded here. The format follows
 - **Workbench.** *Rank your designs by the load that breaks them* on Surrogate: the ranking against the load you need, each design in 3D with its places, and the solve that confirms it.
 - **Study 5** ([open data](docs/open-source-3d-studies.md)): on 45 jet engine brackets of the DeepJEB dataset that it had not seen, the judge was 3.8 % off the solver's breaking load in the median, and 41 of 45 broke within 10 mm of a place it named.
 
+### Added (how heavy and how fast your robot can work)
+
+- **The edge of what the robot can do, and what is behind it.** `robotics.working_limits` finds for each payload the fastest move of an arm or the fastest walk of a humanoid, the heaviest payload, and which limit stops the robot there: joint speed, torque, motor heat, the part you mounted, the grip or balance ([How heavy and how fast it can work](docs/bring-your-own-robot.md#how-heavy-and-how-fast-it-can-work)). It takes all of them from the project and names what is missing.
+- **The edge is driven, not only computed.** An arm is driven at up to three points of it with position control, torque limits and friction. A walk has to hold in FormaMech's simulation and in MuJoCo.
+- **Checked against MuJoCo.** In 108 random moves of the demo arm, no joint came to its full torque limit 10% slower than the edge. In 12 random walks of the demo biped, all hold in both simulations with 10% shorter steps than the edge.
+- **Workbench.** Step 27 on Robotics draws payload against speed, with the curve of each limit, says what was judged and what is missing, and takes a point of the edge to the arm's or the walk's own step. The robot card shows the result.
+- **Longer steps.** `control.humanoid_walk` takes steps up to 1 m, for robots larger than the demo biped.
+- **A check that anyone can repeat** (`scripts/verify_working_limits.py`).
+
+### Added (how much of its life the part on your robot has used)
+
+- **A record of what the part has been through.** `robotics.part_life_used` takes a joint log of the real robot, or a simulated run, and adds the damage it did to the part you mounted. You get how much of its life is used, how many hours are left at this work, whether to go on, plan a replacement, replace or inspect it, and what would make the answer surer ([What the part has been through](docs/bring-your-own-robot.md#what-the-part-has-been-through)).
+- **It says how good your log is.** Slow samples hide shocks, and encoder steps look like them. In 240 noisy logs of simulated runs the true damage always lay in the range that the log's own report gives. An IMU on the part makes that range thousands of times narrower.
+- **A rough surface lasts less long.** `surface_roughness_rz_um` in `part_health_settings` counts it in every part check on a robot (FKM guideline).
+- **Joint logs of runs carry the base's IMU, the locked joints and the payload**, and the log reader takes such columns from your robot.
+- **Workbench.** *Keep count while the robot works* on Robotics, with the record, the logs and their shares, and the state of the part on the robot card.
+- **A check that anyone can repeat** (`scripts/verify_part_life_used.py`).
+
+### Added (a humanoid keeps your part below its limit)
+
+- **The pace that your part survives.** With `part_health`, `control.humanoid_walk` takes the steps you ask for more slowly when they would take the part you mounted over the limit from its design brief, until the part survives them, and says how fast that is ([The part on a walking robot](docs/bring-your-own-robot.md#the-part-on-a-walking-robot)). In 20 random walks of the demo biped with a loaded bracket on its pelvis, all 20 took the bracket over its limit before and none does now; the steps took 1.25 times as long in the middle case, twice at most.
+- **The limit in the balance controller.** `control.humanoid_walk` and `control.humanoid_stand` choose the joints' motion so that it does not overload the part, and give way only when the robot would fall otherwise. When that changed the motion, the same run is made without it, and the result shows both.
+- **A stand checks the part too.** `control.humanoid_stand` takes a `payload` and `part_health`, and says how many runs like that one, push and all, the part lasts.
+- **The same limit in the C code.** `export.humanoid_controller_c99` writes the controller with the part's limit in it, reports the part's stress at every step, and refuses when the design brief changed since the test.
+- **Workbench.** Steps 14 and 15 on Robotics show the part with and without the limit, the pace it survives, the stress over the run and its life, and step 18 says what the C code keeps.
+- **A check that anyone can repeat** (`scripts/verify_part_limit_walking.py`).
+
+### Added (the arm knows what your part survives)
+
+- **The stress limit of your own part is a limit of the robot.** `control.robot_mpc_track` takes `part_health` for arms: the fast filter then keeps the part that you mounted below the limit from its design brief, at any payload in the range, and stops the robot only as hard as the part takes ([The part on an arm](docs/bring-your-own-robot.md#the-part-on-an-arm)). In 80 random moves of the demo arm, 57 took a bracket over its limit without the filter and none with it.
+- **The fastest move that the part survives.** The controller plans the straight move time-optimally for the part and the joints, and says how long it takes for each.
+- **The same limit in the ROS 2 node.** `export.ros2_robot_safety_package` ships it with the tested filter and publishes the part's stress as a share of its limit. It refuses a filter behind which the part went over its limit, or whose design brief changed since.
+- **Life over the moves.** The part's fatigue damage over the number of moves it has to last, with the move there and back as one cycle, and how much the weight alone loads it.
+- **Workbench.** Step 10 on Robotics shows the part's stress with and without the filter, the time the part takes and its life. The robot card names the part's peak.
+- **A check that anyone can repeat** (`scripts/verify_part_limit_filter.py`).
+
+### Changed (the arm knows what your part survives)
+
+- **The part's own vibration is in its stress, and in its life.** A walk or a move was refused a verdict whenever the part's first frequency was below five times that of its load. Now the part swings with its load at its own frequencies, and there is no verdict only when the peak hangs on how soft the real joint is and how much it damps.
+- **The stress of a landing no longer depends on the time step of the simulation.** It was the robot's change of speed over one step, so half the step gave twice the stress.
+- **A walk on soft soles starts with the soles pressed in by the robot's weight.** It started a little too deep and threw the robot up, which was the hardest jolt a part on it saw.
+- **The part feels the jolt when the robot starts.** A run took the part as calm under its first load, so the first push of a move was missing. The plan for an arm now pushes and brakes over one swing of the part, which leaves it calm.
+- **The controller of an arm with a part follows its plan exactly** as long as no torque limit is reached. It stopped its search after 60 iterations, some way off the plan in the first steps.
+
 ### Added (what a result rests on)
 
 - **A credibility table with every part check.** It puts the evidence of your project under the 13 credibility factors of ASME V&V 40-2018 and names the next step where something is missing ([How credible the result is](docs/design-brief-and-part-check.md#how-credible-the-result-is)). `governance.credibility_table_3d` takes in what came later, such as a test of the part or a sign-off, without a new solve. The passport carries the table, and is written as a page to hand over as well. The table grades nothing and claims no conformity.
@@ -24,7 +68,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added (how long a part on a walking robot lasts)
 
-- **Many different walks instead of one repeated.** `robotics.part_life` walks your humanoid 24 times or more, each time with its own payload, steps, pace and push, and adds up what they do to the part on it. You get the steps until a crack starts with a likely range, what wears the part most, and the hardest walk to look at ([Many walks instead of one](docs/bring-your-own-robot.md#many-walks-instead-of-one)). In the example of the guide two walks with a push do 95% of the damage, which one walk repeated does not show.
+- **Many different walks instead of one repeated.** `robotics.part_life` walks your humanoid 24 times or more, each time with its own payload, steps, pace and push, and adds up what they do to the part on it. You get the steps until a crack starts with a likely range, what wears the part most, and the hardest walk to look at ([Many walks instead of one](docs/bring-your-own-robot.md#many-walks-instead-of-one)). In the example of the guide a step of the varied walks does 140,000 times the damage of a step of the middle walk, which one walk repeated does not show. The part's own vibration counts, and its stress limit is in the controller as in a single walk.
 - **A walk can be pushed.** `control.humanoid_walk` takes a `push` like the stand does, also on MuJoCo's floor and in the check of the exported controller.
 - **Workbench.** *Walk many times, never twice the same* on Robotics, a link to it from the part check of a walk, and the life of the part on the robot card.
 

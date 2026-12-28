@@ -289,7 +289,7 @@ def test_a_stand_leaves_its_torques_too(tmp_path: Path) -> None:
             "control.humanoid_stand", {"duration_s": 0.3, "compare_stiff_hold": False}
         )
     )
-    assert stand["joint_run"]["samples"] == 150
+    assert stand["joint_run"]["samples"] == 151  # the rest, and the end of 150 steps
     doc = _ok(h.invoke("robotics.motor_heat", {"example_motors": True}))
     assert doc["run"]["source"] == "control.humanoid_stand"
     assert doc["run"]["playback"] == "repeat"

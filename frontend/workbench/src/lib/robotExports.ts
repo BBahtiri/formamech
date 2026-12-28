@@ -144,6 +144,8 @@ interface ControllerDrive extends ControllerOutcome {
   max_torque_difference_nm: number;
   most_solver_steps: number;
   not_converged_steps: number;
+  /** With a mounted part: the most stress the C code planned for in it, as a share of its limit. */
+  peak_part_share?: number;
   /** How far the robot was at most from the run it is compared with. */
   path_gap_mm: number;
 }
@@ -161,6 +163,19 @@ export interface ControllerCode {
   /** Joints the tested run held still: the robot has to hold them too. */
   held_joints: { joint: string; position: number; unit: string }[];
   feet: string[];
+  /** The mounted part that the controller keeps below its stress limit, if the tested run gave it one. */
+  part: {
+    link: string;
+    material: string;
+    limit_mpa: number;
+    held_mpa: number;
+    margin_share: number;
+    peak_share: number;
+    carried_kg: number;
+    nodes: number;
+    mesh_sha256: string;
+    provenance: Record<string, string>;
+  } | null;
   /** Paths below `output_dir`. */
   files: { path: string; sha256: string }[];
   not_tested: string[];
@@ -178,7 +193,7 @@ export interface ControllerCode {
         memory_bytes: number;
         step_time_ms: { mean: number; p99: number; max: number; available: number };
       };
-  tested_in: { capability: string; text: string; part_checked: boolean };
+  tested_in: { capability: string; text: string; part_checked: boolean; part_peak_utilisation: number | null };
   output_dir: string;
   manifest_sha256: string;
 }

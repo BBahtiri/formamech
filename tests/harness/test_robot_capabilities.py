@@ -663,6 +663,10 @@ def test_a_walk_checks_the_part_it_carries_from_its_mesh_and_brief(
     # The brief's material and safety factor: 6061-T6 at 276 MPa over 1.5.
     assert health["limits"]["stress_limit_mpa"] == pytest.approx(184.0)
     assert health["fatigue"]["service_steps"] == 1.0e6
+    # The controller knows the limit, and has nothing to do for it in this walk.
+    in_controller = health["gate"]["controller"]
+    assert in_controller["limit_mpa"] == pytest.approx(184.0)
+    assert in_controller["held_back_share"] == 0.0 and in_controller["without"] is None
     assert health["provenance"]["workspace_dir"] == "study_3d"
     assert health["provenance"]["mounted_on"] == "pelvis"
     assert 4.0 < health["peak"]["von_mises_mpa"] < 10.0

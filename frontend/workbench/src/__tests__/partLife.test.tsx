@@ -14,7 +14,7 @@ import {
   stepsInWords,
   walksCsv,
 } from "../lib/partLife";
-// A real report: a bored plate on the demo biped's pelvis with 0 to 2 kg in its bore, 16 walks.
+// A real report: an 80 x 10 x 6 mm bracket on the demo biped's pelvis with 0 to 1 kg at its end, 16 walks.
 import fixture from "./partLife.fixture.json";
 
 const report = fixture as unknown as PartLife;
@@ -36,6 +36,8 @@ describe("life of the part over varied walks", () => {
     const wear = screen.getByText("What wears the part most").parentElement as HTMLElement;
     expect(within(wear).getByText("Payload")).toBeInTheDocument();
     expect(screen.getByText(/the scatter of the material/)).toBeInTheDocument();
+    const own = screen.getByText("Its own vibration").parentElement as HTMLElement;
+    expect(within(own).getByText("7.5% more")).toBeInTheDocument();
   });
 
   it("draws every walk against what the person picks", () => {

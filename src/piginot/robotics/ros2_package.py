@@ -5,7 +5,8 @@ workspace and ``ros2 launch <package> safety.launch.py`` runs a node that sits b
 and the robot driver. Each control tick it takes the controller's joint position targets and the
 measured joint states, and publishes targets that keep every joint inside its position, speed and
 acceleration limits, keep the robot clear of what its guard file names (its own links, a floor, a
-keep-out sphere), and can always still stop. Without fresh states or a valid command it brakes.
+keep-out sphere), keep the stress in the part the robot carries below its limit if the guard file
+holds that part, and can always still stop. Without fresh states or a valid command it brakes.
 
 The filter is :mod:`piginot.robotics.command_guard`, copied unchanged as ``safety_core.py``, and
 ``config/guard.json`` is the guard file it runs from: the one ``control.robot_mpc_track`` tested in
@@ -70,6 +71,7 @@ class SafetyNode(Node):
         self.pub_cmd = self.create_publisher(Float64MultiArray, v["command_out_topic"], 10)
         self.pub_margin = self.create_publisher(Float64, v["margin_topic"], 10)
         self.pub_clearance = self.create_publisher(Float64, "~/clearance_mm", 10)
+        self.pub_part = self.create_publisher(Float64, "~/part_stress_share", 10)
         self.pub_status = self.create_publisher(String, "~/status", 10)
         self.create_timer(1.0 / self.guard.config.rate_hz, self._tick)
 
@@ -91,6 +93,8 @@ class SafetyNode(Node):
         self.pub_margin.publish(Float64(data=out.margin_fraction))
         if out.clearance is not None:
             self.pub_clearance.publish(Float64(data=1000.0 * out.clearance))
+        if out.part_share is not None:
+            self.pub_part.publish(Float64(data=out.part_share))
 
 
 def main() -> None:
@@ -141,7 +145,12 @@ def _start(guard):
     rng = np.random.default_rng(0)
     poses = 0.5 * (low + high) + (rng.random((4000, low.size)) - 0.5) * (high - low)
     room = guard.geometry.clearances(poses) - guard.geometry.margins
-    clear = np.flatnonzero(room.min(axis=1) > 0.0) if room.shape[1] else np.arange(len(poses))
+    fine = room.min(axis=1) > 0.0 if room.shape[1] else np.ones(len(poses), dtype=bool)
+    if guard.part is not None:
+        still = np.zeros_like(poses)
+        rest = guard.part.peak(guard.part.loads(poses, still, still))
+        fine &= rest < 0.9 * guard.part.part.held
+    clear = np.flatnonzero(fine)
     assert clear.size, "no clear pose found: the surroundings leave this robot no room"
     reach = np.abs(poses[clear] - 0.5 * (low + high)).max(axis=1)
     return poses[clear[int(np.argmin(reach))]], low, high
@@ -168,6 +177,10 @@ def test_random_targets_never_leave_the_limits_or_touch_anything():
             assert np.all(new >= low - 1e-6) and np.all(new <= high + 1e-6)
             room = guard.geometry.clearances(new[None, :])[0] - guard.geometry.margins
             assert room.size == 0 or room.min() > -1e-4
+            if guard.part is not None:
+                push = (step - speed) / dt
+                motion = guard.part.loads(q[None], speed[None], push[None])
+                assert guard.part.peak(motion)[0] <= guard.part.part.limit
             q, speed = new, step
 
 
@@ -282,6 +295,13 @@ def guarded_things(guard: Mapping[str, Any]) -> list[str]:
         )
     if guard["pairs"]:
         things.append("its own links apart")
+    part = guard.get("part")
+    if part:
+        load = part["carried_kg"][1]
+        things.append(
+            f"the stress in the carried part ({part['material']}) below {part['limit_mpa']:.3g} MPa"
+            + (f", with up to {load:g} kg on it" if load > 0.0 else "")
+        )
     return things
 
 
@@ -362,6 +382,21 @@ def generate_ros2_safety_package(
             "of the measured robot on `~/clearance_mm`, and the filter's state on `~/status`. "
             "Without fresh joint states or commands the node brakes and holds.",
             "",
+            *(
+                [
+                    "The stress in the carried part for the motion sent, as a share of its limit, "
+                    "comes out on `~/part_stress_share`. It is computed from the motion and the "
+                    f"part's model, with 0 to {guard['part']['carried_kg'][1]:g} kg on it, not "
+                    "measured: a heavier load or a knock from outside is not in it. The status "
+                    "`eased_for_part` says that the filter slowed the robot for the part. If your "
+                    "controller plans moves that are too fast for the part, the filter also brakes "
+                    "it later than planned, and the robot can go past its target: send slower "
+                    "moves, such as the one `control.robot_mpc_track` plans for the part.",
+                    "",
+                ]
+                if guard.get("part")
+                else []
+            ),
             "On `robot_not_following` the robot is far from where it was sent (blocked, switched "
             "off or moved by hand) and the node holds its last target. Find out why, then restart "
             "the node: it starts from where the robot stands.",

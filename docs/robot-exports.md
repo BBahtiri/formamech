@@ -128,7 +128,8 @@ clearance of the measured robot on `~/clearance_mm` and what the filter is doing
 **The node runs the filter you tested.** Drive the robot with `control.robot_mpc_track` and
 `filter_type: "fast"` first ([how that filter works](bring-your-own-robot.md#the-fast-filter-the-one-that-goes-on-the-robot)).
 The run saves the filter as `robots/<name>.guard.json`: the joint chain, the limits, the floor, the
-keep-out sphere and the links that must stay apart. The package ships that file and the same filter
+keep-out sphere, the links that must stay apart and, if the run had `part_health`, the stress limit of
+the part the robot carries ([how](bring-your-own-robot.md#the-part-on-an-arm)). The package ships that file and the same filter
 code, byte for byte, at the rate it was tested at.
 
 ```bash
@@ -138,8 +139,12 @@ formamech agent invoke control.robot_mpc_track --workspace ./study --args-json '
 formamech agent invoke export.ros2_robot_safety_package --workspace ./study
 ```
 
+- With a part in it, the node publishes the part's stress as a share of its limit on
+  `~/part_stress_share`. It is computed from the motion sent and the part's model, not measured: a
+  load heavier than the tested range, or a knock from outside, is not in it.
 - The export refuses when the robot changed after the test, when it touched something in the test,
-  or when you ask for another rate, margin or limit than the tested one: change it in the run and
+  when the part went over its limit in the test, when the part's design brief changed since, or when
+  you ask for another rate, margin or limit than the tested one: change it in the run and
   test it again.
 - Without such a run, or with `tested_filter: false`, the node knows the joint limits
   (`margin_fraction`, `velocity_limits`, `acceleration_limits`) and the robot's own links, but no floor
@@ -180,8 +185,8 @@ and checks the C code before it writes anything:
 3. The C code drives the simulated robot itself through the whole run, and with `mujoco_check` once
    more in MuJoCo, on another floor and with another integrator.
 
-The export refuses when the robot changed or the sole pad was measured again after the test, and when
-the C code does not do what was tested. It needs `gcc` or `clang` for the check. Without one it
+The export refuses when the robot changed, the sole pad was measured again or the design brief of the
+carried part changed after the test, and when the C code does not do what was tested. It needs `gcc` or `clang` for the check. Without one it
 writes the folder, and the result says that the code was not compiled.
 
 | In `exports/controller/<name>/` | |
@@ -198,6 +203,10 @@ What the C code does by itself:
   that is not flat, or a robot that moves gives `FMC_FAULT_START` and no torque.
 - The [step gate](bring-your-own-robot.md#walking-a-humanoid) is in it: a foot stays on the floor when
   lifting it would be unsafe.
+- If the run had [`part_health`](bring-your-own-robot.md#the-part-on-a-walking-robot), the part you
+  mounted stays below its stress limit here too. Every step says how much of the limit the motion
+  uses (`part_stress`) and what the controller keeps it below (`part_allowed`), so the robot's
+  program can log it or slow down.
 - When the robot falls or a state is not a number, it switches the torques off, and the drives only
   damp until you call `fmc_init` again.
 
@@ -226,7 +235,8 @@ of the G1 moving it walks two steps of 60 mm on both floors, in 0.3 ms per contr
   file names, and watches the floor and the sphere at the link origins, not the link shapes.
 - The C controller is tested in simulation, not on a robot. There it got the exact pose and velocity
   of the base; on the robot they come from a state estimator that you provide. It keeps the effort
-  limits but does not know the joints' position and speed limits, it does not watch the stress in a
-  mounted part, and the walk is part of the code: test another one and export it again.
+  limits but does not know the joints' position and speed limits, and the walk is part of the code:
+  test another one and export it again. The part's stress in it is what the planned motion causes,
+  not a measurement: a strain gauge on the part would see the touchdowns too.
 - Contact and the robot's own link compliance are not exported. Dry joint friction is, in URDF and
   MJCF.

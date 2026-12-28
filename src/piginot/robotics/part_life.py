@@ -45,12 +45,15 @@ from piginot.robotics.humanoid_walk import (
     set_up_walk,
     simulate_walk,
 )
+from piginot.robotics.part_bound import build_part_bound
 from piginot.robotics.part_health import (
     PLANE_NORMALS,
-    QUASI_STATIC_RATIO,
+    SOFTER_MOUNT,
     STRESS_JUMP_TOLERANCE,
+    VIBRATION_TOLERANCE,
     PartHealthModel,
     PartStressGate,
+    felt_loads,
     part_health_report,
     plane_damage,
 )
@@ -171,29 +174,50 @@ def middle_walk(ranges: WalkRanges) -> DrawnWalk:
 
 @dataclass(frozen=True, slots=True)
 class PartWithPayload:
-    """The part's stress model for any mass on it between two that were solved.
+    """The part's stress model for any mass on it, from the lightest to the heaviest of a few that
+    were solved (:func:`payloads_to_solve`).
 
-    The mass adds its weight and inertia to the loads and nothing to the stiffness, so the stress
-    goes in a straight line from one to the other. The first natural frequency ``f`` does not. By
-    Rayleigh's quotient ``1 / f^2`` is the largest of many straight lines in the mass, one for each
-    shape the part can take, so a straight line between the ends gives an ``f`` that is never too
-    high.
+    The mass adds its weight and inertia to the loads and nothing to the stiffness, so stress and
+    deflection go in a straight line with it. What rings after each load follows from that: the
+    load's work is a square and what moves with it a cube of the mass, which four masses fix. The
+    part's first natural frequency ``f`` is neither. By Rayleigh's quotient ``1 / f^2`` is the
+    largest of many straight lines in the mass, one for each shape the part can take, so a straight
+    line between two solved masses gives an ``f`` that is never too high.
     """
 
-    light: PartHealthModel
-    heavy: PartHealthModel
+    solved: tuple[PartHealthModel, ...]  # the lightest payload first
+
+    @property
+    def heavy(self) -> PartHealthModel:
+        return self.solved[-1]
 
     def at(self, payload_kg: float) -> PartHealthModel:
-        a, b = self.light.basis, self.heavy.basis
-        mass_t = payload_kg * 1.0e-3
-        room = b.payload_t - a.payload_t
-        if room <= 0.0:  # the part itself carries the same in every walk
+        if len(self.solved) == 1:  # the part itself carries the same in every walk
             return self.heavy
-        share = (mass_t - a.payload_t) / room
-        if not -1.0e-9 <= share <= 1.0 + 1.0e-9:
+        mass_t = payload_kg * 1.0e-3
+        masses = np.array([m.basis.payload_t for m in self.solved])
+        if not masses[0] <= mass_t * (1.0 + 1.0e-9) or not mass_t <= masses[-1] * (
+            1.0 + 1.0e-9
+        ):
             raise ValueError(
                 f"the part was not solved for a payload of {payload_kg:g} kg"
             )
+        k = int(np.clip(np.searchsorted(masses, mass_t), 1, len(masses) - 1))
+        a, b = self.solved[k - 1].basis, self.solved[k].basis
+        share = (mass_t - a.payload_t) / (b.payload_t - a.payload_t)
+        # Lagrange's polynomial through all solved masses.
+        weights = np.array(
+            [
+                np.prod(
+                    np.delete(mass_t - masses, j) / np.delete(masses[j] - masses, j)
+                )
+                for j in range(len(masses))
+            ]
+        )
+        work = np.array([m.basis.load_work_n_mm for m in self.solved])
+        moving = (
+            work / np.array([m.basis.load_frequencies_hz for m in self.solved]) ** 2
+        )
         basis = replace(
             b,
             stress=a.stress + share * (b.stress - a.stress),
@@ -203,8 +227,17 @@ class PartWithPayload:
             first_frequency_hz=_between(
                 a.first_frequency_hz, b.first_frequency_hz, share
             ),
+            load_frequencies_hz=np.sqrt((weights @ work) / (weights @ moving)),
+            load_work_n_mm=weights @ work,
         )
         return replace(self.heavy, basis=basis)
+
+
+def payloads_to_solve(most_kg: float) -> tuple[float, ...]:
+    """The payloads that :class:`PartWithPayload` needs for all from none to ``most_kg``."""
+    return (
+        (0.0, most_kg / 3.0, 2.0 * most_kg / 3.0, most_kg) if most_kg > 0.0 else (0.0,)
+    )
 
 
 def _between(
@@ -221,13 +254,18 @@ class _Walked:
     push: Push | None
     on_part_kg: float  # none when the robot carries the payload elsewhere
     run: dict[str, Any]
-    coefficients: FloatArray  # (T, 12) loads on the part
+    felt: FloatArray  # (T, 12) loads on the part with its own vibration
     health: dict[str, Any]
     seconds: float  # from the first lift-off to the last landing
 
     @property
     def steps(self) -> int:
         return int(self.run["steps_completed"])
+
+    @property
+    def softer_mount_changes(self) -> float:
+        """How much the peak stress would change on a softer mount with less damping."""
+        return float(self.health["evidence"]["softer_mount_changes"])
 
     @property
     def counts(self) -> bool:
@@ -248,6 +286,7 @@ def part_life(
     payload_link: str,
     payload_offset_m: tuple[float, float, float] = (0.0, 0.0, 0.0),
     gate_m: float = 0.02,
+    controller_margin: float | None = None,
     walks: int = 24,
     seed: int = 0,
     stop_at: float = math.inf,
@@ -256,8 +295,9 @@ def part_life(
     """Walk ``model`` with the part on it ``walks`` times and add up what they do to the part.
 
     ``setup``: the arguments of :func:`~piginot.robotics.humanoid_walk.set_up_walk` that all walks
-    share. ``stop_at``: a reading of ``clock`` after which no walk starts; the walks done by then
-    count.
+    share. With ``controller_margin`` the balance controller keeps the part below its stress limit
+    in every walk, less this share. ``stop_at``: a reading of ``clock`` after which no walk starts;
+    the walks done by then count.
     """
     began = clock()
     if not FEWEST_WALKS <= walks <= 200:
@@ -305,6 +345,11 @@ def part_life(
             dt_s=dt_s,
             gate_m=gate_m,
             part_gate=gate,
+            part_bound=None
+            if controller_margin is None
+            else build_part_bound(
+                there, PART_LINK_NAME, margin_share=controller_margin
+            ),
             push=push,
         )
         loads = gate.coefficients()
@@ -314,7 +359,8 @@ def part_life(
         )
         plan = ready.plan.steps
         seconds = plan[done - 1].touchdown_s - plan[0].liftoff_s if done else 0.0
-        return _Walked(walk, push, on_part_kg, run, loads, health, seconds)
+        felt, _ = felt_loads(loads, dt_s, there.basis.load_frequencies_hz)
+        return _Walked(walk, push, on_part_kg, run, felt, health, seconds)
 
     single = go(middle_walk(ranges))
     done: list[_Walked] = []
@@ -368,7 +414,7 @@ def _add_up(part: PartWithPayload, counted: Sequence[_Walked], seed: int) -> _Da
     histories: list[FloatArray] = []  # one (T, places, 6) for each walk
     for w in counted:
         stress = part.at(w.on_part_kg).basis.stress[:, rows, :]
-        histories.append(np.einsum("tk,knv->tnv", w.coefficients, stress))
+        histories.append(np.einsum("tk,knv->tnv", w.felt, stress))
     done = np.array(
         [
             [[d for d, _, _ in plane_damage(h[:, n], spec)] for n in range(len(rows))]
@@ -488,23 +534,30 @@ def _report(
             f"by up to {100.0 * jump:.0f}% (limit {100.0 * STRESS_JUMP_TOLERANCE:.0f}%). "
             "Refine the mesh there, or round a sharp corner"
         )
-    rings = [
-        (float(r), w)
-        for w in counted
-        if (r := w.health["evidence"]["quasi_static_ratio"]) is not None
-    ]
-    ratio, ringing = min(rings, key=lambda r: r[0], default=(None, hardest))
-    if part.heavy.basis.first_frequency_hz is None:
-        refused.append("the part's first natural frequency was not computed")
-    elif ratio is not None and ratio < QUASI_STATIC_RATIO:
-        low = sum(r < QUASI_STATIC_RATIO for r, _ in rings)
+    ringing = max(counted, key=lambda w: abs(w.softer_mount_changes))
+    changes = ringing.softer_mount_changes
+    unsure = sum(abs(w.softer_mount_changes) > VIBRATION_TOLERANCE for w in counted)
+    if unsure:
+        rung, at_hz = ringing.health, ringing.health["part"]["first_frequency_hz"]
         refused.append(
-            f"in {low} of {len(counted)} walks the part would vibrate: with "
-            f"{ringing.on_part_kg:.3g} kg on it, it rings at "
-            f"{ringing.health['part']['first_frequency_hz']:.4g} Hz, only {ratio:.2g} times the "
-            f"{ringing.health['loads']['load_band_hz']:.3g} Hz below which 95% of its load "
-            f"varies (at least {QUASI_STATIC_RATIO:g} needed). Stiffen the part, or model it as "
-            "a flexible body (robotics.reduce_flexible_part)"
+            f"in {unsure} of {len(counted)} walks the part rings with its load: with "
+            f"{ringing.on_part_kg:.3g} kg on it"
+            + ("" if at_hz is None else f", at {at_hz:.4g} Hz")
+            + f", its peak stress is {rung['peak']['von_mises_mpa']:.4g} MPa, and "
+            f"{rung['evidence']['on_a_softer_mount_mpa']:.4g} MPa on a mount that is "
+            f"{100.0 * (1.0 - SOFTER_MOUNT):.0f}% softer in frequency, with half the damping. "
+            "Nobody has measured either. Stiffen the part, or model it as a flexible body "
+            "(robotics.reduce_flexible_part)"
+        )
+    softest = max(
+        (w.health["evidence"]["on_a_softer_mount_mpa"] for w in counted), default=0.0
+    )
+    if not unsure and peak["utilisation"] <= 1.0 and softest > spec.stress_limit_mpa:
+        refused.append(
+            f"the part rings with its load: on a mount that is "
+            f"{100.0 * (1.0 - SOFTER_MOUNT):.0f}% softer in frequency, with half the damping, "
+            f"its peak stress would go to {softest:.4g} MPa, over the limit "
+            f"{spec.stress_limit_mpa:.4g} MPa. Stiffen the part, or give it a wider margin"
         )
     if got_there < ENOUGH_WALKS * len(done):
         refused.append(
@@ -611,14 +664,15 @@ def _report(
         "evidence": {
             "stress_jump_rel": round(jump, 6),
             "stress_jump_tolerance": STRESS_JUMP_TOLERANCE,
-            "quasi_static_ratio": None if ratio is None else round(ratio, 4),
-            "quasi_static_required": QUASI_STATIC_RATIO,
+            "softer_mount_changes": round(changes, 6),
+            "softer_mount_tolerance": VIBRATION_TOLERANCE,
         },
         "provenance": dict(part.heavy.provenance),
         "claim_level": "discrete FEM verification",
         "scope": (
-            "Rigid-body walks on a flat floor inside the ranges given, and quasi-static "
-            "linear-elastic FEM of the part held rigidly at its mount faces. Stairs, falls, "
+            "Rigid-body walks on a flat floor inside the ranges given, and linear-elastic FEM "
+            "of the part held rigidly at its mount faces, whose own vibration is counted as one "
+            "oscillator for each load, with an assumed damping. Stairs, falls, "
             "running and other motions are not in it. The likely range says how much the life "
             "changes with other walks like these. It does not cover the scatter of the "
             "material, which alone is a factor of two and more. Not a validation against a "
@@ -664,4 +718,5 @@ __all__ = (
     "draw_walks",
     "middle_walk",
     "part_life",
+    "payloads_to_solve",
 )

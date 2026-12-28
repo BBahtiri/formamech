@@ -224,6 +224,25 @@ def _joint_resolution(tree: KinematicTree, spec: SensorSpec) -> FloatArray:
     )
 
 
+def base_imu(
+    time_s: FloatArray, q: FloatArray, qd: FloatArray
+) -> tuple[FloatArray, FloatArray]:
+    """What an IMU without noise at the base link's origin reads over a run, in the base's axes.
+
+    The angular velocity (rad/s), and the acceleration over the step up to each sample less gravity
+    (m/s^2), from the free tree's coordinates and rates ``(T, 6 + joints)``. The run starts from rest
+    at time zero; a sample at that time is the rest itself.
+    """
+    dt = np.diff(np.concatenate([[0.0], time_s]))
+    if dt[0] < 0.0 or np.any(dt[1:] <= 0.0):
+        raise ValueError("the trace's times must increase from 0")
+    rot = euler_rotation(q[:, 3], q[:, 4], q[:, 5])
+    change = np.diff(qd[:, :3], axis=0, prepend=np.zeros((1, 3)))
+    acceleration = change / np.where(dt > 0.0, dt, 1.0)[:, None]
+    specific: FloatArray = np.einsum("tji,tj->ti", rot, acceleration - _G_VEC)
+    return body_rates(q, qd), specific
+
+
 def simulate_sensors(
     tree: KinematicTree,
     points: Sequence[ContactPoint],
@@ -238,18 +257,13 @@ def simulate_sensors(
     rng = np.random.default_rng(spec.seed)
     t = trace.time_s
     steps = t.shape[0]
-    dt = np.diff(np.concatenate([[0.0], t]))
-    if np.any(dt <= 0.0):
-        raise ValueError("the trace's times must increase from 0")
     q, qd = trace.q, trace.qd
+    rates, specific = base_imu(t, q, qd)
+    dt = np.diff(np.concatenate([[0.0], t]))
     rot = euler_rotation(q[:, 3], q[:, 4], q[:, 5])
     vel = qd[:, :3]
-    prev = np.vstack([np.zeros((1, 3)), vel[:-1]])
-    acc_world = (vel - prev) / dt[:, None]
-    specific = np.einsum("tji,tj->ti", rot, acc_world - _G_VEC)
     gyro_bias = _random_bias(rng, math.radians(spec.gyro_bias_deg_s))
     accel_bias = _random_bias(rng, spec.accel_bias_m_s2)
-    rates = body_rates(q, qd)
     gyro = (
         rates
         + gyro_bias
@@ -601,4 +615,5 @@ __all__ = (
     "foot_offsets_in_base",
     "sense_and_estimate",
     "simulate_sensors",
+    "base_imu",
 )

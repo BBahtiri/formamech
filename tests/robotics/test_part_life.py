@@ -18,7 +18,8 @@ from piginot.robotics.part_health import (
     PartHealthModel,
     PartHealthSpec,
     PartMaterial,
-    build_part_health_model,
+    build_part_health_models,
+    felt_loads,
     plane_damage,
 )
 from piginot.robotics.part_life import (
@@ -29,6 +30,7 @@ from piginot.robotics.part_life import (
     draw_walks,
     middle_walk,
     part_life,
+    payloads_to_solve,
 )
 from piginot.robotics.robot_import import load_builtin_robot
 from piginot.robotics.robot_model import RobotModel
@@ -48,24 +50,26 @@ RANGES = WalkRanges(
 )
 
 
-def _part(payload_kg: float, **spec: Any) -> PartHealthModel:
-    limits = {"allowable_von_mises_mpa": 276.0, "safety_factor": 1.5, "fatigue": ROUGH}
-    return build_part_health_model(
+def _parts(*payloads_kg: float, at_mm: Any = TIP) -> tuple[PartHealthModel, ...]:
+    return build_part_health_models(
         MESH,
         material=AL,
         spec=PartHealthSpec(
-            **{**limits, "stop_when_overstressed": False, **spec},
+            allowable_von_mises_mpa=276.0,
+            safety_factor=1.5,
+            fatigue=ROUGH,
+            stop_when_overstressed=False,
         ),
         mount_faces=("x_min",),
         tool_faces=("x_max",),
-        payload_kg=payload_kg,
-        payload_point_mm=TIP,
+        payloads_kg=payloads_kg,
+        payload_point_mm=at_mm,
     )
 
 
 @pytest.fixture(scope="module")
 def part() -> PartWithPayload:
-    return PartWithPayload(_part(0.0), _part(1.5))
+    return PartWithPayload(_parts(*payloads_to_solve(1.5)))
 
 
 @pytest.fixture(scope="module")
@@ -120,23 +124,29 @@ def test_ranges_that_make_no_sense_are_refused(
         replace(RANGES, **change)
 
 
-def test_a_payload_between_two_that_were_solved_needs_no_solve(
-    part: PartWithPayload,
+@pytest.mark.parametrize("at_mm", [TIP, (60.0, 6.0, 45.0)])
+@pytest.mark.parametrize("kg", [0.05, 0.6, 1.4])
+def test_a_payload_between_those_that_were_solved_needs_no_solve(
+    at_mm: tuple[float, float, float], kg: float
 ) -> None:
-    solved, between = _part(0.6).basis, part.at(0.6).basis
+    part = PartWithPayload(_parts(*payloads_to_solve(1.5), at_mm=at_mm))
+    solved, between = _parts(kg, at_mm=at_mm)[0].basis, part.at(kg).basis
     np.testing.assert_allclose(between.stress, solved.stress, atol=1e-9)
     np.testing.assert_allclose(
         between.displacement_mm, solved.displacement_mm, atol=1e-11
     )
-    assert between.payload_t == pytest.approx(0.6e-3)
-    # Never above the real frequency, so the check for vibration stays on the safe side.
+    np.testing.assert_allclose(
+        between.load_frequencies_hz, solved.load_frequencies_hz, rtol=1e-6
+    )
+    assert between.payload_t == pytest.approx(kg * 1.0e-3)
+    # Never above the real one.
     assert between.first_frequency_hz is not None and solved.first_frequency_hz
     ratio = between.first_frequency_hz / solved.first_frequency_hz
-    assert 0.98 < ratio <= 1.0 + 1e-9
+    assert 0.95 < ratio <= 1.0 + 1e-9
     with pytest.raises(ValueError, match="was not solved for a payload of 2 kg"):
         part.at(2.0)
-    same = PartWithPayload(part.light, part.light)
-    assert same.at(0.0) is part.light
+    alone = PartWithPayload(part.solved[:1])
+    assert payloads_to_solve(0.0) == (0.0,) and alone.at(0.0) is part.solved[0]
 
 
 @pytest.fixture(scope="module")
@@ -182,16 +192,16 @@ def test_the_hard_walks_decide_how_long_the_part_lasts(life: dict[str, Any]) -> 
 
 def _walked(damage_mpa: list[float], part: PartWithPayload, **run: Any) -> Any:
     """A walk whose loads swing the part up and down, once for every value."""
+    # Slowly enough that the part does not ring.
     loads = np.zeros((2 * len(damage_mpa) + 1, 12))
     loads[1::2, 2] = damage_mpa
     health = module.part_health_report(
         part.at(1.0),
         loads,
-        np.arange(len(loads)) * 0.01,
-        dt_s=0.01,
+        np.arange(len(loads)) * 1.0,
+        dt_s=1.0,
         steps_completed=1,
     )
-    health["evidence"]["quasi_static_ratio"] = 50.0
     walk = DrawnWalk(1.0, 0.06, 0.6, 0.0, 0.0, 0.0)
     done = {"fell": None, "stopped": None, "walked": True, "steps_completed": 1}
     return module._Walked(walk, None, 1.0, {**done, **run}, loads, health, 0.8)
@@ -259,9 +269,7 @@ def test_the_verdict_follows_the_stress_and_the_damage(
     says: str,
 ) -> None:
     limits = replace(part.heavy.spec, **{"service_steps": 100.0, **spec})
-    changed = PartWithPayload(
-        replace(part.light, spec=limits), replace(part.heavy, spec=limits)
-    )
+    changed = PartWithPayload(tuple(replace(m, spec=limits) for m in part.solved))
     doc = _said(robot, changed, [_walked([30.0], changed)] * 10)
     assert doc["verdict"] == verdict, doc["reasons"]
     assert says in " ".join(doc["reasons"])
@@ -277,9 +285,7 @@ def test_a_verdict_is_refused_when_the_walks_do_not_carry_it(
     # A service life between the two ends of the likely range.
     planned = 0.5 * math.sqrt(life["likely_from"] * life["steps_to_crack"])
     limits = replace(part.heavy.spec, service_steps=planned)
-    changed = PartWithPayload(
-        replace(part.light, spec=limits), replace(part.heavy, spec=limits)
-    )
+    changed = PartWithPayload(tuple(replace(m, spec=limits) for m in part.solved))
     doc = _said(robot, changed, mixed)
     assert doc["verdict"] == "REFUSED"
     assert "on both sides of the budget" in doc["reasons"][0]
@@ -294,16 +300,47 @@ def test_a_verdict_is_refused_when_the_walks_do_not_carry_it(
     assert doc["walks"][-1]["damage_share"] is None
 
 
-def test_a_part_that_would_vibrate_in_a_walk_is_not_judged(
+def test_a_part_that_rings_in_a_walk_is_not_judged(
     robot: RobotModel, part: PartWithPayload
 ) -> None:
-    rings = _walked([20.0], part)
-    rings.health["evidence"]["quasi_static_ratio"] = 2.0
-    doc = _said(robot, part, [_walked([20.0], part)] * 9 + [rings])
-    assert doc["evidence"]["quasi_static_ratio"] == 2.0
-    assert "in 1 of 10 walks the part would vibrate: with 1 kg on it" in " ".join(
+    calm, rings = _walked([20.0], part), _walked([20.0], part)
+    assert calm.softer_mount_changes == pytest.approx(0.0, abs=1e-3)
+    rings.health["evidence"]["softer_mount_changes"] = -0.4
+    doc = _said(robot, part, [calm] * 9 + [rings])
+    assert doc["evidence"]["softer_mount_changes"] == -0.4
+    assert doc["verdict"] == "REFUSED"
+    assert "in 1 of 10 walks the part rings with its load: with 1 kg on it" in " ".join(
         doc["reasons"]
     )
+    # A small change is enough when it takes the part over its limit.
+    rings.health["evidence"].update(
+        softer_mount_changes=0.1, on_a_softer_mount_mpa=190.0
+    )
+    doc = _said(robot, part, [calm] * 9 + [rings])
+    assert "would go to 190 MPa, over the limit 184 MPa" in doc["reasons"][0]
+
+
+def test_the_life_counts_the_vibration_of_the_part(
+    robot: RobotModel, part: PartWithPayload
+) -> None:
+    there, dt_s = part.at(1.0), 0.002
+    # A jolt of a hundredth of a second, and then rest.
+    loads = np.zeros((200, 12))
+    loads[10:15, 2] = 20.0
+    felt, _ = felt_loads(loads, dt_s, there.basis.load_frequencies_hz)
+    health = module.part_health_report(
+        there, loads, np.arange(200) * dt_s, dt_s=dt_s, steps_completed=1
+    )
+    walk = DrawnWalk(1.0, 0.06, 0.6, 0.0, 0.0, 0.0)
+    done = {"fell": None, "stopped": None, "walked": True, "steps_completed": 1}
+    rung = module._Walked(walk, None, 1.0, done, felt, health, 0.8)
+    still = replace(rung, felt=loads)
+    lasts, longer = (
+        _said(robot, part, [w] * 10)["life"]["steps_to_crack"] for w in (rung, still)
+    )
+    # The same as one walk's own check says, and less than without its ringing.
+    assert lasts == pytest.approx(health["fatigue"]["steps_to_crack"], rel=0.05)
+    assert lasts < 0.5 * longer
 
 
 def test_a_part_without_damage_lasts_longer_than_anyone_counts(
@@ -334,8 +371,8 @@ def test_the_time_of_the_call_and_the_number_of_walks_are_kept(
     def walk(*_: Any, part_gate: Any, **__: Any) -> dict[str, Any]:
         now[0] += 10.0
         swing = _walked([20.0], part)
-        part_gate.history = list(swing.coefficients)
-        part_gate.times_s = [0.01 * k for k in range(len(swing.coefficients))]
+        part_gate.history = list(swing.felt)
+        part_gate.times_s = [0.01 * k for k in range(len(swing.felt))]
         return {"fell": None, "stopped": None, "walked": True, "steps_completed": 2}
 
     monkeypatch.setattr(module, "simulate_walk", walk)

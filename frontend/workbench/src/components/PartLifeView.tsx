@@ -85,7 +85,6 @@ export function PartLifeView({ result, onLookAtWorst }: { result: PartLife; onLo
   const v = lifeVerdict(result);
   const { life, one_walk: one, peak, part, wear, evidence } = result;
   const most = wear[0];
-  const ratio = evidence.quasi_static_ratio;
   return (
     <Card featured>
       <div className="stack">
@@ -138,9 +137,9 @@ export function PartLifeView({ result, onLookAtWorst }: { result: PartLife; onLo
           </Card>
           <Card>
             <Stat
-              label="Does the part vibrate?"
-              value={ratio === null ? "–" : `${formatNumber(ratio)}×`}
-              hint={`its first natural frequency over the load's, in the walk where they are closest; at least ${formatNumber(evidence.quasi_static_required)}× needed`}
+              label="Its own vibration"
+              value={`${pct(Math.abs(evidence.softer_mount_changes))} ${evidence.softer_mount_changes < 0 ? "less" : "more"}`}
+              hint={`stress on a slightly softer mount with half the damping, in the walk where that changes most. The vibration counts in the life; beyond ${pct(evidence.softer_mount_tolerance)} the life is not judged`}
             />
           </Card>
         </div>
@@ -184,6 +183,7 @@ export function PartLifeView({ result, onLookAtWorst }: { result: PartLife; onLo
           <Button variant="tertiary" onClick={() => downloadText("part_life_walks.csv", walksCsv(result))}>
             Download every walk as CSV
           </Button>
+          <RobotStepLink capability="robotics.part_life_used">Keep count while the robot works</RobotStepLink>
         </div>
         <Notes items={result.warnings} label="Warnings about the life of the part" />
         <p className="muted" style={{ margin: 0 }}>

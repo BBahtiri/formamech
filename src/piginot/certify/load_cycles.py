@@ -53,7 +53,11 @@ class LoadCycles:
 
         A preset material brings its own S-N curve. For any other one the numbers are needed.
         """
-        from piginot.robotics.part_health import FatigueSpec, fatigue_spec_for
+        from piginot.robotics.part_health import (
+            FatigueSpec,
+            alloy_family_of,
+            fatigue_spec_for,
+        )
 
         if stated.get("planned_cycles") is None:
             raise ValueError("load_cycles needs planned_cycles")
@@ -61,12 +65,15 @@ class LoadCycles:
         given: dict[str, Any]
         if isinstance(saved, Mapping):
             given = dict(stated.get("given") or {})
+            source = str(saved.get("source", "given"))
             curve = FatigueSpec(
                 ultimate_tensile_mpa=float(saved["ultimate_tensile_mpa"]),
                 fatigue_strength_coeff_mpa=float(saved["fatigue_strength_coeff_mpa"]),
                 fatigue_strength_exp=float(saved["fatigue_strength_exp"]),
                 endurance_limit_mpa=float(saved.get("endurance_limit_mpa", 0.0)),
-                source=str(saved.get("source", "given")),
+                source=source,
+                family=given.get("alloy_family") or alloy_family_of(material_name),
+                estimated=source.startswith("estimate"),
             )
         else:
             given = {k: stated[k] for k in SN_CURVE_KEYS if stated.get(k) is not None}
