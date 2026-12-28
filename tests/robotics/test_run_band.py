@@ -200,6 +200,53 @@ def test_the_band_holds_the_share_it_promises_for_any_distribution() -> None:
         rb.tube(runs(60), 0.99)
 
 
+def test_a_joint_that_no_shaping_robot_moves_does_not_widen_every_band(
+    model: RobotModel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usual = rb.draw_robots
+
+    def few_move(*args: Any) -> rb.Robots:
+        # Friction holds the elbow in every robot but the last five, none of which shapes the band.
+        robots = usual(*args)
+        robots.coulomb[:, 2] = 10.0 * LIMITS[2]
+        robots.coulomb[-5:, 2] = 0.0
+        return robots
+
+    monkeypatch.setattr(rb, "draw_robots", few_move)
+    band = rb.band_of(_run(model), count=60, level=0.9, seed=1)
+
+    for row in band.document["series"]["joints"]:
+        wide = np.subtract(row["off"]["high"], row["off"]["low"])
+        # In mm for the rail, in degrees for the hinges. The run moves them 500 mm and 52 deg.
+        assert wide.max() < (200.0 if row["unit"] == "mm" else 110.0), row["joint"]
+    held = [{"joint": "elbow", "robots": 55, "apart": True}]
+    assert band.document["held_still"] == held
+
+
+def test_a_signal_that_stands_apart_does_not_set_the_width() -> None:
+    rng = np.random.default_rng(0)
+    runs = rng.normal(0.0, 1.0, (40, 30, 2))
+    runs[:, :, 1] = 0.0
+    runs[-3:, :, 1] = 5.0  # no robot of the first half moves the second signal
+
+    together = rb.tube(runs, 0.9)
+    apart = rb.tube(runs, 0.9, apart=np.array([False, True]))
+
+    assert together.half[:, 0].max() > 1.0e9
+    assert apart.half[:, 0].max() < 20.0
+    assert apart.half[:, 1] == pytest.approx(5.0)
+
+
+def test_a_band_wider_than_a_joint_can_move_is_refused(model: RobotModel) -> None:
+    run = _run(model)
+    path = run.ticks()[1]
+    q = path + np.random.default_rng(0).normal(0.0, 1.0e-3, (40, *path.shape))
+    q[-10:, :, 2] += 30.0  # robots that end up where no joint of this robot can be
+
+    with pytest.raises(ValueError, match="no band can be given"):
+        rb._bands(run, path, rb.Driven(0.01, q, q, q), 0.9)
+
+
 def test_a_late_tool_is_on_its_path_and_one_beside_it_is_not() -> None:
     x = np.linspace(0.0, 1.0, 101)
     way = np.column_stack([x, 0.0 * x, 0.0 * x])

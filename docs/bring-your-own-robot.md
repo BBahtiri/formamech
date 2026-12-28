@@ -1041,6 +1041,11 @@ One half of the robots gives the shape of the band, the other half says how wide
 the whole run of one more such robot stays inside with the chance you asked for (`level`, 0.9 unless you
 change it). That holds for any distribution, but only for robots that differ in the ways of this table.
 
+Friction can hold a light joint still although the run moves it, above all where the robot file has no
+friction and large effort limits. The result then warns and names the joint. Where every robot of the
+first half holds it, its band is drawn around all the simulated robots, does not set the width of the
+others, and the stated chance does not cover it. Give the friction or fit the drives to narrow this.
+
 ### Does the real robot fit?
 
 Run the same motion on the robot, log each joint's position and torque, and hold the log against the

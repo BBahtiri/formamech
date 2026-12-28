@@ -395,6 +395,16 @@ def _run_band(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]
         log=log,
         stop_at=ctx.stop_at,
     )
+    stuck = [row for row in doc["held_still"] if row["robots"] > 0.1 * doc["robots"]]
+    if stuck:
+        named = ", ".join(f"{r['joint']} in {r['robots']}" for r in stuck)
+        apart = ", ".join(r["joint"] for r in stuck if r["apart"])
+        warnings.append(
+            f"Friction holds joints (almost) still that the run moves: {named} of {doc['robots']} "
+            "simulated robots. Their band says little about where the real joint goes"
+            + (f", and the stated chance does not cover {apart}" if apart else "")
+            + ". Give the joints' friction, or fit the drives to a log of the robot."
+        )
     known = {u["what"]: u["fitted"] for u in unknowns}
     for row in doc["makes_it_wide"]:
         do, step = _NARROWER[row["what"]]
