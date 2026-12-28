@@ -54,12 +54,12 @@ what it is held at, the load and the material. `break_with` in its answer holds 
 From there it is a part like any other: check it, export it, mount it on a robot.
 
 The solver starts with a fine mesh at the three places the judge named, and finds the load and the place itself.
-That makes the answer safer rather than faster. By itself the solver refines the place that is stretched the
-most, and sees a weaker one elsewhere late. Ten DeepJEB brackets were solved both ways: started by the judge,
-five of them broke at another place, at a load 3 % to 5 % lower, and no load came out more than 1 % higher. One of
-the five was repeated on a finer mesh, and there the solver's own search ended at the judge's place too.
+Without a judge it names its own places from a first solve of the part
+([When you know where it breaks](breaking-load.md#when-you-know-where-it-breaks)) and gets about the same answer:
+ten DeepJEB brackets were solved both ways, and the two loads were within 2 % of each other at places no more than
+3 mm apart. The judge is for choosing which of many designs to solve, not for a better solve.
 
-When the part is stretched more somewhere else, the solver goes back to its own search and says so. The result
+When the part is stretched more somewhere else, the solver looks for itself after all and says so. The result
 tells what the judge had expected, how far off the place was and whether the breaking load lies in the band.
 `judged_start: "off"` leaves the judge out. If you know the place yourself, from a test or an
 earlier solve, give it as [`starts_near_mm`](breaking-load.md#when-you-know-where-it-breaks).

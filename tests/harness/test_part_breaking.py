@@ -97,6 +97,11 @@ def test_a_cast_iron_arm_says_at_which_load_it_breaks(broken: dict[str, Any]) ->
     assert found["highest_load_n"] == pytest.approx(500.0 * factor)
     assert f"{factor:.3g} times the stated load" in broken["meaning"]
     assert "The crack starts at" in broken["meaning"] and "x_min" in broken["meaning"]
+    checked = len(broken["findings"]["places_checked_mm"])
+    assert 1 <= checked <= 3
+    assert (f"{checked} places were nearly as stressed" in broken["meaning"]) is (
+        checked > 1
+    )
     # Taken from the material of the brief, and said so.
     assert settings["tensile_strength_mpa"] == 250.0
     assert settings["fracture_energy_n_per_mm"] == 1.9
