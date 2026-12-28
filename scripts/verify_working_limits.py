@@ -213,7 +213,7 @@ def one_move(seed: int) -> dict[str, Any] | None:
     start, end = np.radians(HOME_DEG + rng.uniform(-1.0, 1.0, (2, 6)) * SPREAD_DEG)
     tree = KinematicTree(model, payload_link=PART_LINK_NAME, payload_point_m=POINT_M)
     move = Move(tree, start, end, PART_LINK_NAME, POINT_M)
-    part = CarriedPart(move, _limit(solved, float(rng.uniform(30.0, 276.0))), True)
+    part = CarriedPart(_limit(solved, float(rng.uniform(30.0, 276.0))), True, move)
     top = float(rng.uniform(1.0, 6.0)) * np.array(
         [float(j.velocity_limit or math.inf) for j in model.moving_joints]
     )

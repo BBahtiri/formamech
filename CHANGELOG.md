@@ -6,6 +6,22 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (the evidence for a robot, for the person who judges its safety)
+
+- **One page and one ZIP.** `export.robot_evidence_package` collects your requirements with the checks that answer them, and every check with its answer, its assumptions, the model it holds for and the run behind it ([Evidence for a safety engineer](docs/bring-your-own-robot.md#evidence-for-a-safety-engineer)). Nothing is computed again, and the package can be checked with `sha256sum`.
+- **What is open comes first.** Checks that said no, requirements without a check, results that are out of date, and what no check looked at, each with the step that closes it. Earlier runs on the same robot that did not hold are named too, also when a newer one holds.
+- **It claims no more than there is.** A requirement gets at most *its checks hold*, a log counts as the real robot's only when it was given as one, and no clause of a standard is named.
+- **The credibility table knows the robot.** The life that your part has used on the robot is a third statement in it, with the evidence for each ASME V&V 40 factor.
+- **Workbench.** Step 29 on Robotics, linked from Deliver. The robot card says when newer runs are not in the package. Lists of rows in every form can have their own names, and choices show their labels.
+
+### Added (how far your real robot may be off from the plan)
+
+- **A band instead of one simulation.** `robotics.run_band` drives a planned run of an arm with 200 robots that could all be the real one, and says how far the tool may leave its path, how close the joints and your part may come to their limits, and which unknown makes the band wide, so that you know what is worth measuring ([How far the real robot may be off](docs/bring-your-own-robot.md#how-far-the-real-robot-may-be-off)). Fitted drives, the payload and the part come from the project.
+- **A log of the real robot against it.** The torque is predicted along the motion that was measured. When it does not fit, the result names what explains it, such as a payload that is 1.3 kg too heavy or an elbow that drags, and what to do.
+- **Checked against MuJoCo.** Of 400 hidden robots, 367 stayed within the distance that was stated for 90% of them, and all 400 logs fit. A payload that was too heavy was found in 78 of 80 logs, a joint that rubs in 63 of 63.
+- **Workbench.** Step 28 on Robotics shows the band, the log in it and what to do next, and hands the log on to the life of your part. The robot card says whether the robot fits.
+- **A check that anyone can repeat** (`scripts/verify_run_band.py`).
+
 ### Fixed (where a brittle part breaks)
 
 - **The breaking load no longer misses a weak place beside a sharper one.** The solver made its mesh fine where one point was stretched the most, and left the mesh elsewhere stiffer than the part. It now averages the energy that opens a crack over the length of the crack, makes the mesh fine at every place that is nearly as stressed as the first one, up to three, and lets the solve find which gives way ([When you know where it breaks](docs/breaking-load.md#when-you-know-where-it-breaks)). On 20 jet engine brackets, with meshes that start within 60,000 nodes, the load is now lower than or the same as before, by 3 % in the median and up to 9 %, in about the same time. At the default of 12,000 nodes, six of them changed by about 1 % at most, up or down. `places_checked_mm` names the places.

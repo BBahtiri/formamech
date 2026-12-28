@@ -144,6 +144,8 @@ the inertia the links put on it, so a 1 % error in the arm's masses would move i
 The pose check, MPC and the exports read the rotor inertia and friction from the robot file.
 `robotics.motor_heat` reads the drives file: the friction loss heats each motor's housing, next to
 the copper loss of the run's torques. See [Your robot's motors](motor-heat.md).
+`robotics.run_band` reads how well the log fixed each value, and says how far the real robot may still be
+off from a planned run ([How far the real robot may be off](bring-your-own-robot.md#how-far-the-real-robot-may-be-off)).
 
 ## Scope
 

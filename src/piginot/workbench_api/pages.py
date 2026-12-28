@@ -47,6 +47,7 @@ _EXACT: Final[dict[str, str]] = {
     "design.bushing_for_hysteresis": "bushing",
     "design.adopt_bushing_design": "bushing",
     "export.robot_model": "robotics",
+    "export.robot_evidence_package": "robotics",
     "export.ros2_robot_safety_package": "robotics",
     "export.humanoid_controller_c99": "robotics",
 }

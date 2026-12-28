@@ -68,12 +68,13 @@ def test_describe_shows_needs_and_produces() -> None:
         "part_answers",
         "answer_checks",
         "sensor_twin",
+        "part_life_record",
     ]
     # All but the first two are read when they are there and never block the call.
     assert [n.get("side_input", False) for n in doc["artifacts"]["needs"]] == [
         False,
         False,
-        *[True] * 6,
+        *[True] * 7,
     ]
     assert [p["kind"] for p in doc["artifacts"]["produces"]] == [
         "part_check",

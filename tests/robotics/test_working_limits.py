@@ -243,7 +243,7 @@ def test_the_part_holds_back_a_heavy_payload(
 ) -> None:
     model, solved = arm
     move = _arm_move(model)
-    part = CarriedPart(move, solved, carries=True)
+    part = CarriedPart(solved, True, move)
     # Standing still in the first pose: the stress of the FEM model for that pull.
     held = part.loads(1.0e6)
     peak, node, _ = part.peak(8.0, held, 1.0e6 / 160.0)
@@ -262,7 +262,7 @@ def test_the_part_holds_back_a_heavy_payload(
         for kg in (2.0, 6.0)
     ]
     assert edges[0] is not None and edges[1] is not None and edges[0] < edges[1]
-    empty = CarriedPart(move, solved, carries=False)
+    empty = CarriedPart(solved, False, move)
     assert empty.check(8.0, 0.5) == empty.check(0.0, 0.5)
 
 
@@ -322,7 +322,7 @@ def test_the_report_names_the_limit_and_its_edge_holds_when_driven(
         move,
         checks,
         limits=limits,
-        part_for=lambda _kg: CarriedPart(move, solved, True),
+        part_for=lambda _kg: CarriedPart(solved, True, move),
         most_kg=12.0,
         points=4,
     )
@@ -345,7 +345,7 @@ def test_the_report_names_the_limit_and_its_edge_holds_when_driven(
         kg,
         0.8 * times[-1],
         limits=limits,
-        part=CarriedPart(move, solved, True),
+        part=CarriedPart(solved, True, move),
     )
     assert not beyond["holds"] and beyond["part_stress_share"] > 1.0
 

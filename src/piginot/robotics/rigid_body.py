@@ -25,6 +25,7 @@ and contact are not modelled here.
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -311,6 +312,33 @@ class KinematicTree:
                 f"expected a configuration of {self.n} joints, got {tuple(t.shape)}"
             )
         return t
+
+    def many(
+        self,
+        body_inertia6: FloatArray,
+        *,
+        armature: FloatArray,
+        damping: FloatArray,
+        friction: FloatArray,
+    ) -> KinematicTree:
+        """The same robot ``B`` times, each with its own masses and drives.
+
+        ``body_inertia6`` is :func:`spatial_inertia` of every moving body, ``(B, n, 6, 6)``, and
+        the others are ``(B, n)``. Batch entry ``b`` of a call is then robot ``b``. Without the
+        leading axis it is one robot, for any batch.
+        """
+
+        def tensor(value: FloatArray) -> Tensor:
+            return torch.tensor(value, dtype=DTYPE, device=self.device)
+
+        out = copy.copy(self)
+        out._poses_memo, out._points_cache = None, {}
+        # By body first, as the recursions take them.
+        out._inertia6 = tensor(np.moveaxis(np.asarray(body_inertia6), -3, 0))
+        out.armature, out.damping = tensor(armature), tensor(damping)
+        out.friction = tensor(friction)
+        out.has_friction = bool(np.any(np.asarray(friction) > 0.0))
+        return out
 
     def massless_bodies(self) -> tuple[str, ...]:
         """Moving bodies whose whole subtree carries neither mass nor inertia.
@@ -684,7 +712,7 @@ class KinematicTree:
             .index_add(1, self._mass_mirror_index, values[:, self._mass_mirror_pick])
             .reshape(b, self.n, self.n)
         )
-        return h + torch.diag(self.armature)
+        return h + torch.diag_embed(self.armature)
 
     def bias_forces(
         self,
@@ -823,7 +851,7 @@ def semi_implicit_euler_step(
     rhs = (m @ qdb[:, :, None])[..., 0] + dt_s * (
         taub - tree.bias_forces(qb, qdb, gravity=gravity, payload_kg=payload_kg)
     )
-    lhs = m + dt_s * torch.diag(tree.damping)
+    lhs = m + dt_s * torch.diag_embed(tree.damping)
     chol, info = torch.linalg.cholesky_ex(lhs)
     if bool((info != 0).any()):
         raise DynamicsUnavailableError(
@@ -835,7 +863,7 @@ def semi_implicit_euler_step(
         if bool((scale < 0.0).any()):
             raise ValueError("friction_scale must be non-negative")
         qd_next, _ = solve_with_dry_friction(
-            lhs, rhs, dt_s * scale[:, None] * tree.friction[None, :]
+            lhs, rhs, dt_s * scale[:, None] * tree.friction
         )
     else:
         qd_next = torch.cholesky_solve(rhs[:, :, None], chol)[..., 0]

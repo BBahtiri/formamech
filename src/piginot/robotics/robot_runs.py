@@ -873,6 +873,9 @@ class JointServo:
     It knows the robot and the payload it expects, so it feeds forward the torque that the sent
     motion needs, and corrects the rest with the gains of :func:`hold_torque`. What it does not
     know, the difference to the real payload and the joints' friction, shows as lag and sag.
+
+    It can drive many robots at once, each with its own state ``(B, n)``, that are sent the same
+    positions. ``stiffness`` then makes each robot's servo stiffer or softer than those gains.
     """
 
     def __init__(
@@ -884,8 +887,10 @@ class JointServo:
         limits: FloatArray,
         lightest_kg: float,
         expected_kg: float,
+        stiffness: FloatArray | float = 1.0,
     ) -> None:
         self.tree, self.dt_s, self.limits = tree, dt_s, limits
+        self.stiffness = stiffness
         self.lightest_kg, self.expected_kg = lightest_kg, expected_kg
         self.sent = np.array(q)
         self.speed = np.zeros_like(self.sent)
@@ -901,28 +906,32 @@ class JointServo:
         self.taken_up = real - known
 
     def torque(self, target: FloatArray, q: FloatArray, qd: FloatArray) -> FloatArray:
-        """The torque ``(n,)`` for this tick; ``target`` is where the joints should be after it."""
+        """The torque for this tick, shaped like ``q``; ``target`` is where the joints should be
+        after it."""
         speed = (target - self.sent) / self.dt_s
         gain = 1.0 / self.dt_s
         wanted = (speed - self.speed) * gain
-        off = _HOLD_STIFFNESS_SHARE * gain**2 * (
-            self.sent - q
-        ) + _HOLD_DAMPING_SHARE * gain * (self.speed - qd)
-        qt = torch.as_tensor(q[None, :], dtype=torch.float64)
-        qdt = torch.as_tensor(qd[None, :], dtype=torch.float64)
-        known = self.tree.mass_matrix(qt, payload_kg=self.expected_kg)[0].numpy()
-        light = self.tree.mass_matrix(qt, payload_kg=self.lightest_kg)[0].numpy()
-        bias = self.tree.bias_forces(qt, qdt, payload_kg=self.expected_kg)[0].numpy()
+        qt = torch.as_tensor(np.atleast_2d(q), dtype=torch.float64)
+        qdt = torch.as_tensor(np.atleast_2d(qd), dtype=torch.float64)
+        off = (_HOLD_STIFFNESS_SHARE * self.stiffness) * gain**2 * (
+            self.sent - qt.numpy()
+        ) + (_HOLD_DAMPING_SHARE * np.sqrt(self.stiffness)) * gain * (
+            self.speed - qdt.numpy()
+        )
+        known = self.tree.mass_matrix(qt, payload_kg=self.expected_kg).numpy()
+        light = (
+            known
+            if self.lightest_kg == self.expected_kg
+            else self.tree.mass_matrix(qt, payload_kg=self.lightest_kg).numpy()
+        )
+        bias = self.tree.bias_forces(qt, qdt, payload_kg=self.expected_kg).numpy()
         damping = self.tree.damping.numpy() * speed
         self.sent, self.speed = np.array(target), speed
+        pull = (light @ off[:, :, None])[..., 0]
+        tau = self.taken_up + bias + damping + known @ wanted + pull
         return np.asarray(
-            np.clip(
-                self.taken_up + bias + damping + known @ wanted + light @ off,
-                -self.limits,
-                self.limits,
-            ),
-            dtype=np.float64,
-        )
+            np.clip(tau, -self.limits, self.limits), dtype=np.float64
+        ).reshape(np.shape(q))
 
 
 def _steady_move(
