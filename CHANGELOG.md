@@ -20,6 +20,7 @@ FormaMech is now one flow for your own part and your own robot, with a browser W
 - `formamech ui` opens the Workbench. The classic Streamlit interface is `formamech ui --legacy`, with the `ui` extra.
 - The MCP server over HTTP now needs a bearer token and refuses unlisted origins.
 - Topology optimisation is checked again on finer meshes, so its compliance and displacement numbers differ from 0.4.0.
+- `optimize.ffd_shape_3d` in 0.4.0 could shrink a pressure-loaded face and so lower the total load without saying so. 0.5.0 keeps the force, so a displacement limit that a shape kept in 0.4.0 may now be reported as not kept. Run such results again.
 
 **Known limits:**
 
