@@ -24,6 +24,7 @@ FormaMech is now one flow for your own part and your own robot, with a browser W
 **Known limits:**
 
 - A breaking load can come out too high on a coarse mesh. On a notched mortar beam it was 26 % high with the default mesh, and the result warned. Allow more nodes when it warns.
+- A fatigue curve estimated from the tensile strength can give a life that is off by a factor of about 3, and nothing warns about it. For 6061-T6 it gave 3.05 million cycles where test bars broke by 1.7 million. Enter a measured fatigue curve for real decisions.
 - Load identification can name the wrong load positions when its calibration test is short, and nothing warns about it. Calibrated on a third of a test, it named the wrong jacks in 3 of 12 cases.
 - On a recorded robot arm motion, one wrist joint was up to 0.8 degrees outside its predicted band.
 - The walking robot has not been tested end to end against real data.
