@@ -6,6 +6,25 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (optimised designs are solved again on finer meshes)
+
+- **The optimisers no longer call the numbers of their own mesh verified.** An optimiser works on a coarse mesh that gives way less in bending than the part. On small test blocks in bending, the same shape moved about three times as far on a fine mesh. `optimize.topology_simp_3d` and `optimize.ffd_shape_3d` now solve the shape they end with on finer meshes until the displacement and the compliance change by 5 % or less (`mesh_check`). This is not a proven bound on the error.
+- **What you see when it does not hold.** The call keeps `ok` true and gets `LIMIT_EXCEEDED_ON_FINER_MESH`, `STILL_CHANGES_ON_FINER_MESH` or `NOT_CHECKED_ON_FINER_MESH`. A topology result then claims `NOT_VERIFIED`.
+- **A topology result that is not one piece is no longer called verified.** Some results were held together only along edges or at corners. They now get `NOT_CHECKED_ON_FINER_MESH`, and the hint says which settings to change. The agent example under `examples/` had such a result and now uses settings that give one piece.
+- **A limit that the shape optimiser's mesh kept and the finer mesh broke** comes with `design_mesh_limit_mm`, which holds the optimiser's own mesh to less while your limit is still what is checked.
+- **Topology numbers are different from before.** `certified_fem_compliance_mj` and `certified_max_displacement_mm` are now those of the finest mesh. Numbers saved from an earlier version are too small.
+- **Workbench.** The page of an optimiser run shows the design, the verdict and the table of the finer meshes.
+
+### Added (which way of answering many loads is cheapest?)
+
+- **FormaMech picks how to answer your loads, by accuracy and cost.** `surrogate.choose_method_3d` compares FEM, FEM started from a prediction, interpolation between solved loads and a reduced-order model for the number of loads you expect and the error you allow. With few loads it says to solve them, without spending a solve. Otherwise it picks a model by how it does on the loads it learns from, measures the pick on new loads, and keeps it for quick answers ([Which way is cheapest](docs/quick-answers.md#which-way-is-cheapest)). For other shapes of a template part it compares the neural operator with FEM.
+- **Interpolation as a quick-answer model**, a thin-plate spline between solved loads, with the same error bands, checks and fallback to the solver as the reduced-order model.
+- **Workbench.** *Choose how to answer many loads* on Surrogate: each way with its error, time per load, solves, and why it was or was not chosen. The quick answers below say which model answers.
+
+### Fixed (a run that stops at the time limit)
+
+- The next step offered after `TRAINING_STOPPED_AT_TIME_LIMIT` is the capability that stopped. It was *Teach the solver your part* also when something else had run out of time, such as measuring the error bands of a part.
+
 ### Changed (your first visit)
 
 - **A short README with a runnable example at the top.** `python -m examples.first_prediction` asks a shipped model two questions: it answers one with error bounds and refuses the other. The long material is now in the docs: [install](docs/installation.md), [capabilities](docs/capabilities.md), [what FormaMech reads, writes and runs](docs/compatibility.md), [validation studies](docs/validation.md) and [use from an AI agent](docs/agents.md).

@@ -116,6 +116,16 @@ def keep_solve_time(ws: Workbench3DWorkspace, result: FemResult3D) -> None:
 _SOLVE_TIME: Final = "latest_solve_time.json"
 
 
+def latest_solve(ws: Workbench3DWorkspace) -> dict[str, Any] | None:
+    """What :func:`keep_solve_time` noted last, or ``None``."""
+    try:
+        kept = json.loads((ws.results_dir / _SOLVE_TIME).read_text(encoding="utf-8"))
+        float(kept["seconds"]), kept["mesh_id"], kept["from_undeformed_part"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return dict(kept)
+
+
 # -- what a call will do ---------------------------------------------------------------------
 
 

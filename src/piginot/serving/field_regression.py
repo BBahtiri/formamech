@@ -4,6 +4,9 @@ The examples are written in their own main shapes (proper orthogonal decompositi
 which a dozen usually carry everything, and how much of each shape is there is found by
 Gaussian process regression over the numbers. A few dozen examples are enough for that, it
 is fitted in about a second on a laptop, and it knows how sure it is.
+
+:class:`FieldInterpolation` is the plain alternative that it has to beat: it goes through every
+example and has no shapes and no length scales to learn.
 """
 
 from __future__ import annotations
@@ -12,10 +15,12 @@ import itertools
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
-from typing import Final
+from functools import cached_property
+from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.interpolate import RBFInterpolator  # type: ignore[import-untyped]
 from scipy.linalg import (  # type: ignore[import-untyped]
     cho_factor,
     cho_solve,
@@ -143,6 +148,71 @@ class FieldRegression:
         )
 
 
+@dataclass(frozen=True, eq=False)
+class FieldInterpolation:
+    """A thin-plate spline with a linear trend through every example.
+
+    A part that responds linearly to its inputs is exact. It can stand wherever a
+    :class:`FieldRegression` does.
+    """
+
+    inputs: FloatArray  # (n, d)
+    fields: FloatArray  # (n, m)
+
+    @classmethod
+    def fit(cls, inputs: FloatArray, fields_seen: FloatArray) -> FieldInterpolation:
+        x = np.asarray(inputs, dtype=np.float64)
+        if len(x) < x.shape[1] + 3:
+            raise ValueError(
+                f"{len(x)} examples are too few to interpolate between in "
+                f"{x.shape[1]} inputs"
+            )
+        return cls(inputs=x, fields=np.asarray(fields_seen, dtype=np.float64))
+
+    def __call__(self, x: FloatArray) -> FloatArray:
+        """The field for one set of inputs."""
+        at = np.asarray(x, dtype=np.float64).reshape(1, -1)
+        return np.asarray(self._spline(at)[0])
+
+    def expected_error(self, x: FloatArray) -> float:
+        """How far off a field is likely to be, relative to its size. The same everywhere."""
+        return self._typical_error
+
+    def left_one_out(self) -> FloatArray:
+        """Relative error on each example when it is predicted from the others."""
+        missed = []
+        for i, seen in enumerate(self.fields):
+            others = np.arange(len(self.fields)) != i
+            said = _thin_plate(self.inputs[others], self.fields[others])(
+                self.inputs[i : i + 1]
+            )[0]
+            size = max(float(np.linalg.norm(said)), 1.0e-300)
+            missed.append(float(np.linalg.norm(said - seen)) / size)
+        return np.asarray(missed)
+
+    def arrays(self) -> dict[str, FloatArray]:
+        """Everything it consists of, by name."""
+        return {f.name: np.asarray(getattr(self, f.name)) for f in fields(self)}
+
+    @classmethod
+    def from_arrays(cls, arrays: Mapping[str, FloatArray]) -> FieldInterpolation:
+        return cls(
+            **{f.name: np.asarray(arrays[f.name], np.float64) for f in fields(cls)}
+        )
+
+    @cached_property
+    def _spline(self) -> Any:
+        return _thin_plate(self.inputs, self.fields)
+
+    @cached_property
+    def _typical_error(self) -> float:
+        return float(np.median(self.left_one_out()))
+
+
+def _thin_plate(x: FloatArray, values: FloatArray) -> Any:
+    return RBFInterpolator(x, values, kernel="thin_plate_spline", degree=1)
+
+
 def _noisy(x: FloatArray, lengths: FloatArray, noise: float) -> FloatArray:
     return _kernel(x, x, lengths) + (noise + 1.0e-12) * np.eye(len(x))
 
@@ -199,4 +269,4 @@ def _likely_scales(
     return np.asarray(np.exp(best[:-1])), math.exp(float(best[-1]))
 
 
-__all__ = ("FieldRegression",)
+__all__ = ("FieldInterpolation", "FieldRegression")

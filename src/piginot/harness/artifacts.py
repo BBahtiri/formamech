@@ -57,6 +57,7 @@ class ArtifactKind(StrEnum):
     SUDDEN_LOAD = "sudden_load"
     TAUGHT_SOLVER = "taught_solver"
     PART_ANSWERS = "part_answers"
+    METHOD_CHOICE = "method_choice"
     ANSWER_CHECKS = "answer_checks"
     ANSWERED_LOADS = "answered_loads"
     HEATING_MAP = "heating_map"
@@ -236,6 +237,11 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         "part_answers_3d/answer_bands.json",
         follows_geometry=True,
         with_files=("model.npz", "report.json"),
+    ),
+    ArtifactKind.METHOD_CHOICE: KindInfo(
+        "choice of how to answer many loads",
+        "part_answers_3d/method_choice.json",
+        follows_geometry=True,
     ),
     ArtifactKind.ANSWER_CHECKS: KindInfo(
         "later checks of the error bands of quick answers",
@@ -599,6 +605,12 @@ def _on_part(*required: ArtifactNeed) -> tuple[ArtifactNeed, ...]:
 
 def _given(name: str) -> Callable[[Mapping[str, Any]], bool]:
     return lambda a: bool(a.get(name))
+
+
+def _unless_given(name: str, need: ArtifactNeed) -> ArtifactNeed:
+    """``need``, for the calls that do not give ``name``."""
+    first = need.when
+    return replace(need, when=lambda a: not a.get(name) and (first is None or first(a)))
 
 
 def _lacks(*names: str) -> Callable[[Mapping[str, Any]], bool]:
@@ -1419,11 +1431,33 @@ BUILTIN_ARTIFACT_IO: Final[
         ),
         produces(K.PART_ANSWERS),
     ),
+    "surrogate.choose_method_3d": (
+        needs(
+            # About the part's loads, unless a bundle is named.
+            *(_unless_given("bundle_dir", n) for n in _LOADED_PART),
+            ArtifactNeed(K.TAUGHT_SOLVER, when=_lacks("bundle_dir"), side_input=True),
+            ArtifactNeed(K.PART_ANSWERS, when=_lacks("bundle_dir"), side_input=True),
+            ArtifactNeed(K.ANSWER_CHECKS, when=_lacks("bundle_dir"), side_input=True),
+            ArtifactNeed(
+                K.SURROGATE_BUNDLE_3D, path_arg="bundle_dir", when=_given("bundle_dir")
+            ),
+            *(
+                replace(n, when=_given("bundle_dir"))
+                for n in _bundle_reports("bundle_dir", K.ERROR_BANDS)
+            ),
+        ),
+        produces(
+            ArtifactOutput(K.METHOD_CHOICE, when=_lacks("bundle_dir")),
+            # The model it keeps. With few loads it keeps none.
+            ArtifactOutput(K.PART_ANSWERS, when=_lacks("bundle_dir")),
+        ),
+    ),
     "surrogate.predict_part_3d": (
         needs(
             *_LOADED_PART,
             _TAUGHT_SOLVER,
             ArtifactNeed(K.PART_ANSWERS, side_input=True),
+            ArtifactNeed(K.METHOD_CHOICE, side_input=True),
             ArtifactNeed(K.ANSWER_CHECKS, side_input=True),
             # The allowed stress and the safety factor.
             _ANY_BRIEF,

@@ -98,13 +98,7 @@ class AnswerBands:
         """Compare the model with solved loads it has not seen: the bands and each gap."""
         if not 0.5 <= share_of_part <= 1.0:
             raise ValueError("share_of_part must be from 0.5 to 1")
-        part = LoadedPart3D(base)
-        gaps = []
-        for request, moved in tested:
-            there = part.under(request)
-            gaps.append(
-                _off_by(model, there, request, there.state(moved), share_of_part)
-            )
+        gaps = gaps_to_solver(model, base, tested, share_of_part=share_of_part)
         alpha = 1.0 - coverage
 
         def band(name: str) -> float:
@@ -177,6 +171,22 @@ class AnswerBands:
         if not path.is_file():
             return None
         return cls.from_document(json.loads(path.read_text(encoding="utf-8")))
+
+
+def gaps_to_solver(
+    model: PartModel3D,
+    base: FemRequest3D,
+    tested: Sequence[tuple[FemRequest3D, FloatArray]],
+    *,
+    share_of_part: float = 0.95,
+) -> list[dict[str, float]]:
+    """How far the model is from the solver on each solved load, relative to the answer."""
+    part = LoadedPart3D(base)
+    gaps = []
+    for request, moved in tested:
+        there = part.under(request)
+        gaps.append(_off_by(model, there, request, there.state(moved), share_of_part))
+    return gaps
 
 
 def _off_by(
@@ -411,4 +421,5 @@ __all__ = (
     "PartAnswer",
     "PartAnswers3D",
     "quantities_of",
+    "gaps_to_solver",
 )

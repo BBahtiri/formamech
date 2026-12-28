@@ -1,4 +1,4 @@
-"""What an agent is told when a nonlinear solve did not reach a solution.
+"""What an agent is told when a result is not one to build on.
 
 A capability that runs a nonlinear solve returns a ``convergence`` document (see
 :mod:`piginot.contracts.convergence`). When that document says the equations were not
@@ -9,6 +9,9 @@ what the next attempt is planned from. The envelope and the ledger entry then ca
 A capability declares the document in its output schema (:data:`NONLINEAR_SOLVE_OUTPUT`).
 When one that declares it returns a result without it, the result is marked
 ``CONVERGENCE_NOT_REPORTED`` rather than passed on as a solution.
+
+The optimisers report the same way when the design they found does not hold on a finer mesh
+of its shape (``mesh_check``, :mod:`piginot.certify.finer_mesh`).
 """
 
 from __future__ import annotations
@@ -149,10 +152,55 @@ def _how(suggested: Mapping[str, Any]) -> str:
     return " and ".join(f"{k}={v!r}" for k, v in suggested.items())
 
 
+# What to change so that an optimised design can be checked, by what ended the check.
+_UNHELD_ADVICE: Final = {
+    "budget": (
+        "Give the check more FEM solves, DOFs or time "
+        "(--max-fem-solves, --max-dofs, --max-call-seconds)."
+    ),
+    "shape": (
+        "Change the design so that the kept material is one piece on its supports and "
+        "loads: a lower threshold_density or a higher volume_fraction."
+    ),
+    "solver": "A finer mesh of this shape could not be solved: read result.mesh_check.",
+}
+
+
+def _unheld_design(spec: CapabilitySpec, check: Mapping[str, Any]) -> UnsolvedOutcome:
+    """An optimised design whose numbers do not hold on finer meshes of its shape."""
+    status = str(check["status"])
+    reason = str(check.get("reason") or "no reason given")
+    suggested = dict(check.get("suggested_arguments") or {})
+    if status == "EXCEEDS_LIMIT":
+        code, message = "LIMIT_EXCEEDED_ON_FINER_MESH", "The design breaks its limit"
+        advice = "Do not report this design as meeting the limit."
+        if suggested:
+            advice += f" Call it again with {_how(suggested)}."
+    else:
+        code, message = (
+            ("STILL_CHANGES_ON_FINER_MESH", "The numbers have not settled")
+            if status == "STILL_CHANGES"
+            else ("NOT_CHECKED_ON_FINER_MESH", "The design was not checked")
+        )
+        advice = "The numbers are not verified. " + _UNHELD_ADVICE.get(
+            str(check.get("stopped_by")), _UNHELD_ADVICE["solver"]
+        )
+    return UnsolvedOutcome(
+        code,
+        f"{message}: {reason}",
+        advice,
+        (spec.name, "discover.describe"),
+        suggested or None,
+    )
+
+
 def unsolved_outcome(
     spec: CapabilitySpec, args: Mapping[str, Any], result: Mapping[str, Any]
 ) -> UnsolvedOutcome | None:
     """What to report beside ``result``, or ``None`` when it is a solution."""
+    check = result.get("mesh_check")
+    if isinstance(check, Mapping) and check.get("status") != "HOLDS":
+        return _unheld_design(spec, check)
     report = result.get("convergence")
     if not isinstance(report, Mapping):
         if not declares_nonlinear_solve(spec):

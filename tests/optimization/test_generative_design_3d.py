@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from piginot.certify.finer_mesh import MeshCheckBudget
 from piginot.contracts import MaterialSpec, Quantity, Unit
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -15,7 +17,8 @@ from piginot.fem.backend_3d import (
     face_node_indices_3d,
 )
 from piginot.geometry.mesh3d import make_brick_tet4_mesh
-from piginot.harness import FormaMechAgentHarness
+from piginot.harness import FormaMechAgentHarness, HarnessBudget
+from piginot.harness.convergence import unsolved_outcome
 from piginot.optimization.ffd_shape_opt_3d import (
     FFDGrid3D,
     FfdMeshInversionError,
@@ -24,6 +27,7 @@ from piginot.optimization.ffd_shape_opt_3d import (
 from piginot.optimization.topology_opt_3d import (
     TopologyOpt3DConfig,
     TopologyOpt3DState,
+    _check_thresholded_solid,
     _precompute_tet4_linear_elements,
     optimize_3d_topology_simp,
     simp_3d_compliance_and_sensitivity,
@@ -173,6 +177,89 @@ def test_bernstein_ffd_refuses_inversion_and_reduces_3d_mass() -> None:
     assert len(res.receipt_sha256) == 64
 
 
+_CLAMP = (DirichletBC3D("clamp", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),)
+
+
+def test_simp_certifies_the_thresholded_solid_on_finer_meshes() -> None:
+    """The coarse mesh it was optimised on gives way less than the same solid does."""
+    mesh = make_brick_tet4_mesh(24.0, 12.0, 6.0, nx=4, ny=2, nz=1)
+    res = optimize_3d_topology_simp(
+        mesh,
+        dirichlet_bcs=_CLAMP,
+        traction_bcs=(TractionBC3D("shear", ("x_max",), (0.0, -1.0, 0.0)),),
+        config=TopologyOpt3DConfig(
+            volume_fraction=0.55,
+            filter_radius_mm=5.0,
+            max_iterations=12,
+            threshold_density=0.35,
+        ),
+    )
+    check = res.mesh_check
+    assert check is not None and check.holds, check
+    assert res.claim_level == "SINGLE_POINT_VERIFIED"
+    assert res.certified_max_displacement_mm == check.max_displacement_mm
+    assert res.certified_fem_compliance_mj == check.compliance_mj
+    # Linear tetrahedra lock in bending: the design mesh is far too stiff.
+    assert check.compliance_mj > 2.0 * check.design_compliance_mj
+    assert res.document()["mesh_check"]["status"] == "HOLDS"
+
+
+def test_simp_without_room_for_the_check_claims_nothing() -> None:
+    mesh = make_brick_tet4_mesh(24.0, 12.0, 6.0, nx=4, ny=2, nz=1)
+    res = optimize_3d_topology_simp(
+        mesh,
+        dirichlet_bcs=_CLAMP,
+        traction_bcs=(TractionBC3D("shear", ("x_max",), (0.0, -1.0, 0.0)),),
+        config=TopologyOpt3DConfig(
+            volume_fraction=0.55, max_iterations=4, threshold_density=0.35
+        ),
+        mesh_check_budget=MeshCheckBudget(max_solves=0),
+    )
+    assert res.mesh_check is not None and res.mesh_check.status == "NOT_CHECKED"
+    assert res.claim_level == "NOT_VERIFIED"
+    assert "not verified" in res.reason
+
+
+def test_ffd_says_when_the_finer_mesh_breaks_the_limit() -> None:
+    """A bent block: the optimiser's mesh keeps the limit, the same shape does not."""
+    mesh = make_brick_tet4_mesh(20.0, 8.0, 8.0, nx=3, ny=1, nz=1)
+    mat = MaterialSpec(
+        name="ffd-nh",
+        model="compressible_neo_hookean",
+        properties={
+            "elastic_modulus": Quantity(100.0, Unit.MPA).to_canonical(),
+            "poisson_ratio": Quantity(0.30, Unit.ONE).to_canonical(),
+        },
+    )
+    bend = (TractionBC3D("load", ("x_max",), (0.0, 0.02, 0.0)),)
+
+    def run(limit: float, held: float | None = None):
+        return optimize_3d_ffd_shape(
+            mesh,
+            mat,
+            dirichlet_bcs=_CLAMP,
+            traction_bcs=bend,
+            max_displacement_limit_mm=limit,
+            design_mesh_limit_mm=held,
+            iterations=4,
+        )
+
+    res = run(0.06)
+    assert res.optimized_max_displacement_mm <= 0.06
+    check = res.mesh_check
+    assert check is not None and check.status == "EXCEEDS_LIMIT"
+    assert check.max_displacement_mm > 2.0 * res.optimized_max_displacement_mm
+    # Asking again as suggested gives a shape that does keep the limit.
+    held = check.suggested_arguments["design_mesh_limit_mm"]
+    assert held < 0.06
+    again = run(0.06, held)
+    assert again.mesh_check.holds
+    assert again.mesh_check.max_displacement_mm <= 0.06
+    assert again.optimized_volume_mm3 > res.optimized_volume_mm3
+    # A generous limit holds on the finer mesh too.
+    assert run(0.6).mesh_check.holds
+
+
 def test_harness_invokes_v4_4_generative_design_capabilities(tmp_path: Path) -> None:
     """Autonomous agents can invoke 3D SIMP and FFD shape optimization via harness."""
     harness = FormaMechAgentHarness(tmp_path / "agent_v4_4")
@@ -191,9 +278,109 @@ def test_harness_invokes_v4_4_generative_design_capabilities(tmp_path: Path) -> 
 
     e2 = harness.invoke(
         "optimize.ffd_shape_3d",
-        {"iterations": 3, "max_displacement_limit_mm": 0.30},
+        {
+            "iterations": 3,
+            "max_displacement_limit_mm": 0.30,
+            "design_mesh_limit_mm": 0.29,
+        },
     )
     assert e2.ok and e2.result is not None and e2.result["min_det_j"] > 0.0
+    # Both results say what holds on a finer mesh, and every solve of it is counted.
+    spent = 0
+    for envelope in (e1, e2):
+        assert envelope.error_code is None, envelope.error_message
+        check = envelope.result["mesh_check"]
+        assert check["status"] == "HOLDS"
+        spent += 1 + check["fem_solves"]
+    assert harness.fem_solves_used == spent
+
+
+def test_a_load_whose_face_was_thresholded_away_is_not_checked() -> None:
+    """Without that load the finer meshes would solve a lighter job than the design."""
+    mesh = make_brick_tet4_mesh(12.0, 4.0, 4.0, nx=3, ny=1, nz=1)
+    centres = np.asarray(mesh.nodes)[np.asarray(mesh.cells)].mean(axis=1)
+    check = _check_thresholded_solid(
+        mesh,
+        centres[:, 0] < 8.0,
+        TopologyOpt3DConfig(),
+        _CLAMP,
+        (TractionBC3D("tip", ("x_max",), (0.0, -0.1, 0.0)),),
+        design_max_displacement_mm=0.1,
+        design_compliance_mj=0.1,
+        budget=None,
+    )
+    assert check.status == "NOT_CHECKED"
+    assert "every face that 'tip' is on" in check.reason
+
+
+def test_a_solid_that_only_touches_at_edges_is_not_checked() -> None:
+    """Pieces joined along a line have no stiffness that a finer mesh could confirm."""
+    mesh = make_brick_tet4_mesh(30.0, 12.0, 8.0, nx=4, ny=2, nz=2)
+    res = optimize_3d_topology_simp(
+        mesh,
+        dirichlet_bcs=_CLAMP,
+        traction_bcs=(TractionBC3D("load", ("x_max",), (0.0, -0.5, 0.0)),),
+        config=TopologyOpt3DConfig(
+            penalization=3.0,
+            filter_radius_mm=4.5,
+            max_iterations=8,
+            threshold_density=0.45,
+            youngs_modulus_mpa=2500.0,
+            poisson_ratio=0.35,
+        ),
+    )
+    check = res.mesh_check
+    assert check is not None and check.status == "NOT_CHECKED"
+    assert check.fem_solves == 0 and "only along edges or at corners" in check.reason
+    assert check.stopped_by == "shape"
+    assert res.claim_level == "NOT_VERIFIED"
+
+
+def test_harness_says_which_way_a_design_did_not_hold() -> None:
+    named = SimpleNamespace(name="optimize.ffd_shape_3d", output_schema={})
+    broken = unsolved_outcome(
+        named,  # type: ignore[arg-type]
+        {},
+        {
+            "mesh_check": {
+                "status": "EXCEEDS_LIMIT",
+                "reason": "too far",
+                "suggested_arguments": {"design_mesh_limit_mm": 0.02},
+            }
+        },
+    )
+    assert broken is not None
+    assert broken.error_code == "LIMIT_EXCEEDED_ON_FINER_MESH"
+    assert broken.suggested_arguments == {"design_mesh_limit_mm": 0.02}
+    assert "design_mesh_limit_mm=0.02" in broken.recovery_hint
+    moving = unsolved_outcome(
+        named,  # type: ignore[arg-type]
+        {},
+        {"mesh_check": {"status": "STILL_CHANGES", "reason": "12 %"}},
+    )
+    assert moving is not None
+    assert moving.error_code == "STILL_CHANGES_ON_FINER_MESH"
+    assert moving.suggested_arguments is None
+    joined = unsolved_outcome(
+        named,  # type: ignore[arg-type]
+        {},
+        {"mesh_check": {"status": "NOT_CHECKED", "stopped_by": "shape"}},
+    )
+    assert joined is not None
+    assert joined.error_code == "NOT_CHECKED_ON_FINER_MESH"
+    assert "volume_fraction" in joined.recovery_hint
+    assert unsolved_outcome(named, {}, {"mesh_check": {"status": "HOLDS"}}) is None  # type: ignore[arg-type]
+
+
+def test_harness_marks_a_design_that_was_not_checked(tmp_path: Path) -> None:
+    harness = FormaMechAgentHarness(
+        tmp_path / "small", budget=HarnessBudget(max_fem_solves=1)
+    )
+    envelope = harness.invoke("optimize.ffd_shape_3d", {"iterations": 2})
+    assert envelope.ok and envelope.result is not None
+    assert envelope.error_code == "NOT_CHECKED_ON_FINER_MESH"
+    assert "not verified" in envelope.recovery_hint
+    assert "--max-fem-solves" in envelope.recovery_hint
 
 
 def test_v4_4_audit_regressions_tet10_ffd_inversion_and_simp_guards() -> None:

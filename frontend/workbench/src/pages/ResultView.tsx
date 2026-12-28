@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import type { Envelope } from "../api/types";
 import { Button, Card, ReceiptChip, StatusBadge } from "../kit";
-import { noSolution } from "../lib/convergence";
+import { noSolution, unsolvedLabel } from "../lib/convergence";
 import { capabilityHref, capabilityLabel } from "../lib/labels";
 import { BandRecheckPlan } from "../components/BandChecks";
 import { ConvergencePanel } from "../components/ConvergencePanel";
@@ -11,6 +11,7 @@ import { PlanCheckView, StepInputsView, stepInputsOf } from "../components/PlanC
 import { CredibilityResult } from "../components/CredibilityTable";
 import { HeatingPlan } from "../components/HeatingMap";
 import { MoreSolves } from "../components/MoreSolves";
+import { MethodChoiceOfRun } from "../components/MethodChoiceResult";
 import { AnswersPlan } from "../components/PartAnswers";
 import { LessonPlan } from "../components/TaughtSolver";
 import type { PlanCheck } from "../api/types";
@@ -19,9 +20,7 @@ import type { PlanCheck } from "../api/types";
 export function outcomeLabel(env: Envelope): string {
   if (!env.ok) return "refused";
   if (env.dry_run) return stepInputsOf(env.result)?.ready === false ? "dry run: inputs missing" : "dry run passed";
-  if (noSolution(env)) {
-    return env.error_code === "LOAD_PATH_INCOMPLETE" ? "solved in part" : "did not converge";
-  }
+  if (noSolution(env)) return unsolvedLabel(env.error_code);
   return (env.result as { converged?: unknown } | null)?.converged === true ? "converged" : "completed";
 }
 
@@ -90,6 +89,7 @@ export function ResultView({
         {env.dry_run && stepInputsOf(env.result) ? <StepInputsView inputs={stepInputsOf(env.result)!} /> : null}
         <LessonPlan env={env} />
         <AnswersPlan env={env} />
+        <MethodChoiceOfRun env={env} />
         <HeatingPlan env={env} />
         <BandRecheckPlan env={env} />
         <CredibilityResult env={env} />

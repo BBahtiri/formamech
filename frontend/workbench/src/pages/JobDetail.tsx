@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, streamJob } from "../api/client";
 import { AnalysisResult } from "../components/AnalysisResult";
+import { DesignResult } from "../components/DesignResult";
 import { BandRecheckResult } from "../components/BandChecks";
 import { HeatingAnswersResult, HeatingMapResult } from "../components/HeatingMap";
 import { CalibrationResult, PartAnswersResult } from "../components/PartAnswers";
@@ -67,6 +68,7 @@ export default function JobDetail() {
       {job.result ? (
         <ResultView env={job.result} onRetry={retry}>
           {/^(fem|multiphysics)\./.test(job.capability) ? <AnalysisResult env={job.result} /> : null}
+          {job.capability.startsWith("optimize.") ? <DesignResult env={job.result} /> : null}
           {job.capability === TEACH_SOLVER && job.result.ok ? <TaughtSolverResult result={job.result.result} /> : null}
           {job.capability === CALIBRATE_PART && job.result.ok ? <CalibrationResult result={job.result.result} /> : null}
           {job.capability === PREDICT_PART && job.result.ok ? (

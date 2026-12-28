@@ -29,7 +29,7 @@ from piginot.fem.backend_3d import DirichletBC3D, FemRequest3D
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.geometry.point_location_3d import TetMeshInterpolator
 from piginot.physics import reference_modulus
-from piginot.serving.field_regression import FieldRegression
+from piginot.serving.field_regression import FieldInterpolation, FieldRegression
 
 FloatArray = NDArray[np.float64]
 
@@ -203,7 +203,9 @@ class PartModel3D:
     ranges: FloatArray  # (1 + q + 3, 2)
     #: Farthest the direction of the loads was from the part's own in training.
     farthest_turn: FloatArray  # ()
-    regression: FieldRegression
+    #: What the displacement is between the solved members: a regression, or the plain
+    #: interpolation that it is measured against.
+    regression: FieldRegression | FieldInterpolation
     #: How it was trained and how well it did on solves it had not seen.
     training: Mapping[str, Any]
     #: A finer mesh of the part, and what its solutions add to those of the coarse one.
@@ -217,6 +219,8 @@ class PartModel3D:
         members: Sequence[FemRequest3D],
         displacements_mm: Sequence[FloatArray],
         training: Mapping[str, Any] | None = None,
+        *,
+        field_model: type[FieldRegression | FieldInterpolation] = FieldRegression,
     ) -> PartModel3D:
         """Learn from solved ``members`` of the family of ``base``, on meshes like its own."""
         setup = PartSetup.of(base)
@@ -245,7 +249,7 @@ class PartModel3D:
             ranges=ranges,
             farthest_turn=np.max(np.linalg.norm(pushes, axis=1)),
             # Per unit of load, so that it is as good for small loads as for large ones.
-            regression=FieldRegression.fit(_scaled(numbers, ranges), u / size[:, None]),
+            regression=field_model.fit(_scaled(numbers, ranges), u / size[:, None]),
             training=dict(training or {}),
         )
 
@@ -425,24 +429,34 @@ class PartModel3D:
             turns=arrays["turns"],
             ranges=arrays["ranges"],
             farthest_turn=arrays["farthest_turn"],
-            regression=_regression("regression_", arrays),
+            regression=_regression(arrays),
             training=doc["training"],
             fine_nodes=arrays.get("fine_nodes"),
-            fine=_regression("fine_", arrays) if "fine_nodes" in arrays else None,
+            fine=FieldRegression.from_arrays(_under("fine_", arrays))
+            if "fine_nodes" in arrays
+            else None,
         )
         if model.sha256 != doc.get("model_sha256"):
             raise ValueError("the model does not have the hash its report gives")
         return model
 
 
-def _regression(prefix: str, arrays: Mapping[str, FloatArray]) -> FieldRegression:
-    return FieldRegression.from_arrays(
-        {
-            k.removeprefix(prefix): v
-            for k, v in arrays.items()
-            if k.startswith(prefix) and k != "fine_nodes"
-        }
-    )
+def _under(prefix: str, arrays: Mapping[str, FloatArray]) -> dict[str, FloatArray]:
+    return {
+        k.removeprefix(prefix): v
+        for k, v in arrays.items()
+        if k.startswith(prefix) and k != "fine_nodes"
+    }
+
+
+def _regression(
+    arrays: Mapping[str, FloatArray],
+) -> FieldRegression | FieldInterpolation:
+    kept = _under("regression_", arrays)
+    # Only the interpolation keeps the solved fields themselves.
+    if "fields" in kept:
+        return FieldInterpolation.from_arrays(kept)
+    return FieldRegression.from_arrays(kept)
 
 
 def _moved_to(bc: DirichletBC3D, vector: tuple[float, ...]) -> DirichletBC3D:

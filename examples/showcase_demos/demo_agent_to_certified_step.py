@@ -339,8 +339,13 @@ def run_agent_to_certified_step_demo(
     *,
     render_gif: bool = True,
     seed: int = 0,
+    max_call_rss_mb: int = 4096,
 ) -> dict[str, Any]:
-    """Execute Demo 2 end-to-end via FormaMechAgentHarness & FormaMechMcpServer."""
+    """Execute Demo 2 end-to-end via FormaMechAgentHarness & FormaMechMcpServer.
+
+    ``max_call_rss_mb`` counts the memory of the whole process, so a caller that
+    already holds a lot, such as a long test run, needs a higher limit.
+    """
     _ = seed
     t0 = time.perf_counter()
     out_dir = Path(output_dir)
@@ -352,7 +357,9 @@ def run_agent_to_certified_step_demo(
 
     harness = FormaMechAgentHarness(
         ws_dir,
-        budget=HarnessBudget(max_fem_solves=16, max_dofs=100_000),
+        budget=HarnessBudget(
+            max_fem_solves=16, max_dofs=100_000, max_call_rss_mb=max_call_rss_mb
+        ),
     )
     transcript: list[dict[str, Any]] = []
 
@@ -380,11 +387,11 @@ def run_agent_to_certified_step_demo(
         "nx": 4,
         "ny": 2,
         "nz": 2,
-        "volume_fraction": 0.55,
+        "volume_fraction": 0.65,
         "penalization": 3.0,
         "filter_radius_mm": 4.5,
         "max_iterations": 8,
-        "threshold_density": 0.45,
+        "threshold_density": 0.3,
         "youngs_modulus_mpa": 2500.0,
         "poisson_ratio": 0.35,
         "traction_y_mpa": -0.5,
@@ -470,12 +477,13 @@ def run_agent_to_certified_step_demo(
 
     # Step 5: Execute certified 3D SIMP topology optimization
     env_simp = harness.invoke("optimize.topology_simp_3d", simp_args)
-    assert env_simp.ok
+    assert env_simp.ok, f"{env_simp.error_code}: {env_simp.error_message}"
     simp_res = dict(env_simp.result)
     transcript.append(
         {
             "action": "optimize.topology_simp_3d",
-            "status": "CERTIFIED",
+            # An error code says that the numbers did not hold on finer meshes.
+            "status": env_simp.error_code or "CERTIFIED",
             "note": (
                 f"State={simp_res.get('state', 'CERTIFIED')}, "
                 f"exact FEM={float(simp_res.get('certified_fem_compliance_mj', 0.0)):.2f} mJ "

@@ -36,6 +36,15 @@ from scipy.sparse import coo_matrix, csr_matrix, eye  # type: ignore[import-unty
 from scipy.sparse.csgraph import connected_components  # type: ignore[import-untyped]
 from scipy.spatial import cKDTree  # type: ignore[import-untyped]
 
+from piginot.certify.finer_mesh import (
+    MeshCheck,
+    MeshCheckBudget,
+    MeshSolution,
+    check_on_finer_meshes,
+    not_checked,
+    pieces_of,
+    solid_part_of,
+)
 from piginot.contracts import canonical_json_bytes
 from piginot.contracts.state_machine import (
     StateMachineSpec,
@@ -57,6 +66,7 @@ from piginot.fem.linear_solvers import (
 )
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 from piginot.optimization.dfm_constraints import DfmAuditReport, DfmConstraintSet
+from piginot.optimization.linear_part_3d import LinearPart
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -216,6 +226,8 @@ class TopologyOpt3DResult:
     wall_time_s: float
     dfm_audit: DfmAuditReport | None = None
     brep_step_path: str | None = None
+    #: The thresholded solid solved again on finer meshes; the certified numbers are its.
+    mesh_check: MeshCheck | None = None
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
@@ -247,6 +259,8 @@ class TopologyOpt3DResult:
             doc["dfm_audit"] = self.dfm_audit.document()
         if self.brep_step_path is not None:
             doc["brep_step_path"] = self.brep_step_path
+        if self.mesh_check is not None:
+            doc["mesh_check"] = self.mesh_check.document()
         return doc
 
 
@@ -432,6 +446,85 @@ def _has_floating_solid_island(
     return False
 
 
+def _check_thresholded_solid(
+    mesh: CanonicalMesh3D,
+    solid_mask: NDArray[np.bool_],
+    config: TopologyOpt3DConfig,
+    dirichlet_bcs: Sequence[DirichletBC3D],
+    traction_bcs: Sequence[TractionBC3D],
+    *,
+    design_max_displacement_mm: float,
+    design_compliance_mj: float,
+    budget: MeshCheckBudget | None,
+) -> MeshCheck:
+    """The kept solid on finer meshes, held and loaded as the design was.
+
+    Where the threshold took away part of a loaded face, what is left of it carries the
+    same total force.
+    """
+    from piginot.certify.part_check import face_areas_mm2
+
+    part = solid_part_of(mesh, solid_mask)
+    whole, left = face_areas_mm2(mesh), face_areas_mm2(part)
+
+    def unchecked(reason: str) -> MeshCheck:
+        return not_checked(
+            part,
+            reason,
+            design_max_displacement_mm=design_max_displacement_mm,
+            design_compliance_mj=design_compliance_mj,
+        )
+
+    pieces = pieces_of(part)
+    if pieces > 1:
+        return unchecked(
+            f"the kept material is {pieces} pieces that touch only along edges or at "
+            "corners"
+        )
+    conditions: tuple[DirichletBC3D | TractionBC3D, ...] = (
+        *dirichlet_bcs,
+        *traction_bcs,
+    )
+    for held_or_loaded in conditions:
+        tags = held_or_loaded.face_tags
+        if sum(whole.get(t, 0.0) for t in tags) > 0.0 and not any(
+            left.get(t, 0.0) > 0.0 for t in tags
+        ):
+            return unchecked(
+                f"the threshold took away every face that {held_or_loaded.name!r} is on"
+            )
+    loads: list[TractionBC3D] = []
+    for bc in traction_bcs:
+        kept = sum(left.get(tag, 0.0) for tag in bc.face_tags)
+        share = sum(whole.get(tag, 0.0) for tag in bc.face_tags) / max(kept, 1.0e-30)
+        tx, ty, tz = (float(v) * share for v in bc.traction_mpa)
+        loads.append(TractionBC3D(bc.name, bc.face_tags, (tx, ty, tz)))
+
+    def solve(fine: CanonicalMesh3D) -> MeshSolution | None:
+        model = LinearPart(
+            fine,
+            youngs_modulus_mpa=config.youngs_modulus_mpa,
+            poisson_ratio=config.poisson_ratio,
+            dirichlet_bcs=dirichlet_bcs,
+            load_cases=(loads,),
+        )
+        u = model.displacements()[0]
+        work = float(model.loads[0] @ u.reshape(-1))
+        if not (math.isfinite(work) and work > 0.0):
+            return None
+        return MeshSolution(float(np.max(np.linalg.norm(u, axis=1))), work, u)
+
+    return check_on_finer_meshes(
+        part,
+        solve,
+        design_max_displacement_mm=design_max_displacement_mm,
+        design_compliance_mj=design_compliance_mj,
+        youngs_modulus_mpa=config.youngs_modulus_mpa,
+        poisson_ratio=config.poisson_ratio,
+        budget=budget,
+    )
+
+
 def optimize_3d_topology_simp(
     mesh: CanonicalMesh3D,
     *,
@@ -440,8 +533,9 @@ def optimize_3d_topology_simp(
     config: TopologyOpt3DConfig | None = None,
     dfm_constraints: DfmConstraintSet | None = None,
     emit_brep_step_path: Path | str | None = None,
+    mesh_check_budget: MeshCheckBudget | None = None,
 ) -> TopologyOpt3DResult:
-    """Run verified 3D SIMP topology optimization with mandatory final exact FEM check."""
+    """Run 3D SIMP topology optimization and certify the thresholded solid on finer meshes."""
     t0 = time.perf_counter()
     cfg = TopologyOpt3DConfig() if config is None else config
     n_nodes = len(mesh.nodes)
@@ -663,6 +757,34 @@ def optimize_3d_topology_simp(
                 history.append(TOPOLOGY_OPT_MACHINE.snapshot(state))
                 reason = f"final exact FEM certification refused: {exc}"
 
+    check: MeshCheck | None = None
+    if state is TopologyOpt3DState.CERTIFIED:
+        assert certified_comp is not None and certified_max_u is not None
+        check = _check_thresholded_solid(
+            mesh,
+            solid_mask,
+            cfg,
+            dirichlet_bcs,
+            traction_bcs,
+            design_max_displacement_mm=certified_max_u,
+            design_compliance_mj=certified_comp,
+            budget=mesh_check_budget,
+        )
+        if check.compliance_mj is not None:
+            certified_comp = check.compliance_mj
+            certified_max_u = check.max_displacement_mm
+        if check.holds:
+            reason = (
+                "thresholded 3D solid passed FEM on finer meshes of its shape: "
+                f"{check.reason}"
+            )
+        else:
+            claim_level = "NOT_VERIFIED"
+            reason = (
+                "thresholded 3D solid solves, but its numbers are not verified: "
+                f"{check.reason}"
+            )
+
     mask_sha256 = hashlib.sha256(
         np.packbits(solid_mask.astype(np.uint8)).tobytes()
     ).hexdigest()
@@ -680,6 +802,7 @@ def optimize_3d_topology_simp(
         "certified_fem_compliance_mj": certified_comp,
         "achieved_volume_fraction": float(achieved_vf),
         "retained_element_fraction": float(retained_frac),
+        "mesh_check": None if check is None else check.document(),
     }
     receipt_sha256 = hashlib.sha256(canonical_json_bytes(receipt_payload)).hexdigest()
 
@@ -721,6 +844,7 @@ def optimize_3d_topology_simp(
         wall_time_s=time.perf_counter() - t0,
         dfm_audit=dfm_audit,
         brep_step_path=emitted_step,
+        mesh_check=check,
     )
 
 
