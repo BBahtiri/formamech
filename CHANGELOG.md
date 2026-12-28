@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (which of your designs breaks first?)
+
+- **Many designs of a brittle part ranked by the load at which they break, from their STL files and without a solve.** `surrogate.judge_designs_3d` gives each one its breaking load with an error band and the three places where the crack is most likely to start ([Which of your designs breaks first?](docs/judge-designs.md)). A neural operator has learned the stress in such parts. A design with other holes or a shape unlike the lessons gets no load, and the reason.
+- **From the ranking to the solver.** `design.adopt_judged_design_3d` makes a design a part of its own, held and loaded as its family is. The breaking load then starts with a fine mesh at the places the judge named (`judged_start`), which finds weaker places that the solver's own search can miss, and says how far off the judge was. If you know the place yourself, give it as `starts_near_mm`.
+- **A judge for your own part.** `surrogate.teach_design_judge_3d` learns from your designs with FormaMech's own solvers, breaks some of them for the error band, and goes on where it stopped.
+- **Workbench.** *Rank your designs by the load that breaks them* on Surrogate: the ranking against the load you need, each design in 3D with its places, and the solve that confirms it.
+- **Study 5** ([open data](docs/open-source-3d-studies.md)): on 45 jet engine brackets of the DeepJEB dataset that it had not seen, the judge was 3.8 % off the solver's breaking load in the median, and 41 of 45 broke within 10 mm of a place it named.
+
 ### Added (how heavy and how fast your robot can work)
 
 - **The edge of what the robot can do, and what is behind it.** `robotics.working_limits` finds for each payload the fastest move of an arm or the fastest walk of a humanoid, the heaviest payload, and which limit stops the robot there: joint speed, torque, motor heat, the part you mounted, the grip or balance ([How heavy and how fast it can work](docs/bring-your-own-robot.md#how-heavy-and-how-fast-it-can-work)). It takes all of them from the project and names what is missing.

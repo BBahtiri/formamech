@@ -62,6 +62,8 @@ class ArtifactKind(StrEnum):
     HEATING_MAP = "heating_map"
     HEATING_CHECKS = "heating_checks"
     ANSWERED_HEATING = "answered_heating"
+    DESIGN_JUDGE = "design_judge"
+    JUDGED_DESIGNS = "judged_designs"
     SENSOR_READINGS = "sensor_readings"
     SENSOR_LAYOUT = "sensor_layout"
     SENSOR_LOG = "sensor_log"
@@ -261,6 +263,15 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         "results_3d/answered_self_heating.json",
         follows_geometry=True,
         with_files=("answered_self_heating.npz",),
+    ),
+    ArtifactKind.DESIGN_JUDGE: KindInfo(
+        "judge of designs, with its error band",
+        "design_judge_3d/judge.json",
+        with_files=("network.safetensors",),
+    ),
+    ArtifactKind.JUDGED_DESIGNS: KindInfo(
+        "designs ranked by the load at which they break",
+        "results_3d/design_judgements.json",
     ),
     ArtifactKind.SENSOR_READINGS: KindInfo(
         "sensor readings", "identification/simulated_readings.csv"
@@ -708,6 +719,19 @@ def _bundle_reports(arg: str, *kinds: ArtifactKind) -> tuple[ArtifactNeed, ...]:
 
 def _bundle_report(kind: ArtifactKind) -> ArtifactOutput:
     return ArtifactOutput(kind, path_arg="bundle_dir", find=_in_current_bundle(kind))
+
+
+def _judged_part(kind: ArtifactKind) -> PathFinder:
+    """A file of the part that a judged design becomes."""
+
+    def find(args: Mapping[str, Any], project: ProjectAt) -> str | None:
+        from piginot.harness.domains.part_judging import judged_design_folder
+
+        if not args.get("design"):
+            return None
+        return f"{judged_design_folder(args)}/{KIND_INFO[kind].workspace_file}"
+
+    return find
 
 
 def _adopted(kind: ArtifactKind) -> PathFinder:
@@ -1381,6 +1405,34 @@ BUILTIN_ARTIFACT_IO: Final[
         ),
         produces(K.ANSWERED_HEATING),
     ),
+    "surrogate.teach_design_judge_3d": (
+        needs(*_LOADED_PART),
+        produces(K.DESIGN_JUDGE),
+    ),
+    "surrogate.judge_designs_3d": (
+        needs(
+            ArtifactNeed(K.DESIGN_JUDGE, when=lambda a: not a.get("judge_dir")),
+            # Without files, it is about the part of the project.
+            ArtifactNeed(K.PART_MESH, when=lambda a: not a.get("designs")),
+        ),
+        produces(
+            K.JUDGED_DESIGNS, ArtifactOutput(K.DESIGN_JUDGE, when=_given("judge_dir"))
+        ),
+    ),
+    "design.adopt_judged_design_3d": (
+        needs(K.JUDGED_DESIGNS, K.DESIGN_JUDGE),
+        produces(
+            *(
+                ArtifactOutput(k, find=_judged_part(k))
+                for k in (
+                    K.PART_MESH,
+                    K.DESIGN_BRIEF,
+                    K.LOADS_AND_SUPPORTS,
+                    K.DESIGN_JUDGE,
+                )
+            )
+        ),
+    ),
     "surrogate.recheck_bands_3d": (
         needs(
             *_LOADED_PART,
@@ -1429,7 +1481,17 @@ BUILTIN_ARTIFACT_IO: Final[
         produces(ArtifactOutput(K.PAST_YIELD, when=_given("workspace_dir"))),
     ),
     "multiphysics.solve_phase_field_fracture_3d": (
-        needs(*_PART_OR_TEST_PIECE),
+        needs(
+            *_PART_OR_TEST_PIECE,
+            # It says where to look for the crack.
+            ArtifactNeed(
+                K.DESIGN_JUDGE,
+                when=lambda a: (
+                    bool(a.get("workspace_dir")) and a.get("judged_start") != "off"
+                ),
+                side_input=True,
+            ),
+        ),
         produces(ArtifactOutput(K.BREAKING_LOAD, when=_given("workspace_dir"))),
     ),
     "multiphysics.solve_fatigue_life_3d": (

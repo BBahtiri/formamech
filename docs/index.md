@@ -37,6 +37,7 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 | How every nonlinear 3D solve reports whether it converged, how far it got and what to try next | [Did the solve converge?](convergence.md) |
 | Whether your part yields, how a tool or another part dents it, how rubber softens, and what a sudden load does | [Bend, squeeze, dent or hit your own part](analyses-on-your-part.md) |
 | At which load a part breaks, brittle or after it has yielded, or a cut in a rubber part tears on, and which way the crack goes | [At which load does your part break?](breaking-load.md) |
+| Which of many designs breaks first and where, from their shapes, before any of them is solved | [Which of your designs breaks first?](judge-designs.md) |
 | How many load cycles a part takes until a crack starts and until it breaks, and how long a cracked one lasts | [How many load cycles does your part take?](load-cycles.md) |
 | How to make every further solve of a part take a third of the iterations | [Teach the solver your part](teach-the-solver.md) |
 | What other loads do to a part, and how warm it gets, at once and with an error band | [Try other loads without a solve](quick-answers.md) |
@@ -55,7 +56,7 @@ FormaMech spans **2D planar profiles and 3D volumetric solids** across finite-st
 | Validation & Domain Suite | Guide |
 | :--- | :--- |
 | ASME V&V 10 experimental grounding & active lab-test reduction (Attia 2020 batteries & NIST AM-Bench 2022 IN718 bridge) | [Real-World Experimental Validation](real-world-validation.md) |
-| Open-source 3D PI-GINOT studies: 55k-node CHT cold plate, 3-family cross-topology CAD, 694 Hz `SUM4Re` crane twin & `CARPIUC` fracture with a predicted start | [Open-Source 3D PI-GINOT Studies (Studies 1–4)](open-source-3d-studies.md) |
+| Open-source 3D PI-GINOT studies: 55k-node CHT cold plate, 3-family cross-topology CAD, 694 Hz `SUM4Re` crane twin `CARPIUC` fracture with a predicted start & which of 45 unseen jet engine brackets breaks first | [Open-Source 3D PI-GINOT Studies (Studies 1–5)](open-source-3d-studies.md) |
 | 3D SDF contact, Cosserat tendons, follower pressure, passive PHNN QP-MPC + Conformal CBF, MuJoCo/ROS 2 bridges | [Robotics Physics AI (V6)](v6-robotics.md) |
 | 3D Prony+Mullins hysteresis, online `ACP-CQR` CBF, operator CLIK, 2-probe `PANO` tissue ID, C-ABI live coupling & 1M-node scaling | [Adaptive Hysteresis, CLIK, Coupling & 1M Scaling (V7)](v7-robotics.md) |
 | Twelve real-data robotics & stress-test validation studies (`R1`–`R10`, `26/26` V7 gates) | [Real-Data Robotics Validation Studies (R1–R10)](robotics-studies.md) |

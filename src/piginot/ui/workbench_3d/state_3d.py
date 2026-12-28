@@ -198,6 +198,7 @@ class Workbench3DWorkspace:
         self.part_model_dir = self.root / "part_model_3d"
         self.part_answers_dir = self.root / "part_answers_3d"
         self.heating_map_dir = self.root / "heating_map_3d"
+        self.design_judge_dir = self.root / "design_judge_3d"
         self.state_path = self.root / "state_3d.json"
         self.active_material_path = self.root / "active_material.json"
         self.preview_path = self.geometry_dir / "preview_3d.json"

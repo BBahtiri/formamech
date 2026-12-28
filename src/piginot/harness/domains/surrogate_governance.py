@@ -21,6 +21,8 @@ from piginot.harness.domains.credibility import (
 )
 from piginot.harness.domains.edge_export import register_edge_export_capabilities
 from piginot.harness.domains.part_answers import register_part_answers
+from piginot.harness.domains.part_judge_teaching import register_part_judge_teaching
+from piginot.harness.domains.part_judging import register_part_judging
 from piginot.harness.domains.part_learning import register_part_learning
 from piginot.harness.domains.reference_solver import (
     register_capabilities as register_reference_solver_capabilities,
@@ -2032,6 +2034,8 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     register_bundle_3d_capabilities(reg)
     register_part_learning(reg)
     register_part_answers(reg)
+    register_part_judge_teaching(reg)
+    register_part_judging(reg)
     register_band_checks(reg)
     register_credibility(reg)
     register_edge_export_capabilities(reg)

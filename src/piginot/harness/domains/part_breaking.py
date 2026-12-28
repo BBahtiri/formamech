@@ -21,6 +21,7 @@ from piginot.harness.domains.part_inputs import (
     ONLY_WITH_KEY,
     PART_MATERIAL_PROPERTIES,
 )
+from piginot.harness.domains.part_judging import JUDGED_START, expected_break
 from piginot.harness.domains.part_load_histories import (
     YIELD_PROPERTIES,
     OpenPart,
@@ -35,6 +36,7 @@ from piginot.harness.domains.part_pressing import with_round_faces_of
 from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
+    from piginot.harness.domains.part_judging import ExpectedBreak
     from piginot.stateful.crack_mesh_3d import FlatCrack
     from piginot.stateful.crack_models import BrittleMaterial
     from piginot.stateful.ductile_metal import MetalDatasheet
@@ -230,6 +232,29 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
             "that the tightened bolt presses on. Default: the length scale of the crack, "
             "which changes with the mesh."
         ),
+    },
+    "starts_near_mm": {
+        "type": "array",
+        "title": "Where it may start (mm)",
+        "items": {
+            "type": "array",
+            "items": {"type": "number"},
+            "minItems": 3,
+            "maxItems": 3,
+        },
+        "minItems": 1,
+        "maxItems": 12,
+        "description": (
+            "Places where you expect the crack, from an earlier run of a similar part or "
+            "from a quicker estimate. Small elements are put there at once, without a "
+            "search for the most stretched place. If the part is stretched more "
+            "elsewhere, it is searched after all."
+        ),
+        ONLY_WITH_KEY: {"with_crack": [False, None], **_NOT_DUCTILE},
+    },
+    "judged_start": {
+        **JUDGED_START,
+        ONLY_WITH_KEY: {"with_crack": [False, None], **_NOT_DUCTILE},
     },
     "follow_until_share": {
         "type": "number",
@@ -788,6 +813,59 @@ def load_the_metal_until_it_tears(
     )
 
 
+def _judged(
+    ctx: HarnessContext, part: OpenPart, material: BrittleMaterial
+) -> ExpectedBreak | None:
+    """Where the project's judge of designs expects the crack, if it knows such parts."""
+    from piginot.serving.design_judge_3d import BrittleLaw
+
+    if material.tensile_strength_mpa is None:
+        return None
+    expected, why_not = expected_break(
+        ctx,
+        part,
+        BrittleLaw(
+            material.youngs_modulus_mpa,
+            material.poisson_ratio,
+            material.toughness_n_per_mm,
+            material.tensile_strength_mpa,
+        ),
+    )
+    if why_not is not None:
+        part.warnings.append(
+            "The judge of designs in this project was not asked where the crack starts: "
+            f"{why_not}."
+        )
+    return expected
+
+
+def _breaks_at(history: PartHistory) -> list[float] | None:
+    """Where the crack starts, or where the part is damaged most at its highest load."""
+    from piginot.stateful.part_fracture_3d import DAMAGE_FIELD
+
+    at = history.findings["crack_starts_at_mm"]
+    peak = next((s for s in history.states if s.id == "highest_load"), None)
+    if at is not None or peak is None:
+        return at if at is None else [float(v) for v in at]
+    worst = int(np.argmax(peak.fields.extra[DAMAGE_FIELD]))
+    return [float(v) for v in history.mesh.nodes[worst]]
+
+
+def _beside_the_judge(judged: Mapping[str, Any]) -> str:
+    away = judged["started_mm_from_nearest_place"]
+    if judged["within_band"] is None or away is None:
+        return ""
+    return (
+        f" The judge of designs expected {short(judged['load_factor'])} times, "
+        f"{short(judged['low'])} to {short(judged['high'])}, "
+        + (
+            f"and the part breaks {short(away)} mm from a place it named."
+            if away < 15.0
+            else "and named other places."
+        )
+    )
+
+
 def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     """Raise the loads of the part's setup until it breaks."""
     from dataclasses import replace
@@ -805,6 +883,11 @@ def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str,
     intact, within = faces_to_keep(part, args)
     length = args.get("length_scale_lc_mm")
     max_nodes = nodes_to_start_within(ctx, part, int(args.get("max_nodes", 12_000)))
+    places = args.get("starts_near_mm") or ()
+    expected = None
+    if crack is None and not places and args.get("judged_start") != "off":
+        expected = _judged(ctx, part, material)
+        places = () if expected is None else expected.places_mm
     ctx.consume_fem_solves(1)
     history = break_part(
         part.mesh,
@@ -820,11 +903,24 @@ def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str,
             follow_until=float(args.get("follow_until_share", 0.5)),
             stop_at=ctx.stop_at,
         ),
+        starts_near_mm=places,
     )
+    if history.findings.get("started_at_places") is False:
+        part.warnings.append(
+            "The part is stretched more elsewhere than at the places "
+            + ("given in starts_near_mm" if expected is None else "the judge named")
+            + ", so the place where it starts was searched for."
+        )
     early = _yields_first(part, history)
     if early is not None:
         history = replace(history, warnings=(early, *history.warnings))
     says, holds = _in_words(part, history, crack is not None)
+    if expected is not None:
+        compared = expected.against(
+            history.findings["highest_load_factor"], _breaks_at(history)
+        )
+        history = replace(history, findings={**history.findings, "judged": compared})
+        says += _beside_the_judge(compared)
     return finish(
         ctx,
         part,

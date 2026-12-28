@@ -1,10 +1,10 @@
-# Open-Source 3D PI-GINOT Studies (Studies 1–4)
+# Open-Source 3D PI-GINOT Studies (Studies 1–5)
 
-This page documents four reproducible 3D physics-informed neural operator (PI-GINOT)
-studies run with FormaMech on **five open-source, commercial-clean (`CC0-1.0` and
-`CC-BY-4.0`) public datasets** spanning 3D conjugate heat transfer, cross-topology
-3D structural mechanics, blind 3D physical digital twinning, and what a predicted
-start does for a 3D phase-field fracture solve.
+This page documents five reproducible 3D neural operator studies run with FormaMech on
+**six open-source, commercial-clean (`CC0-1.0`, `CC-BY-4.0` and `ODC-By-1.0`) public
+datasets** spanning 3D conjugate heat transfer, cross-topology 3D structural mechanics,
+blind 3D physical digital twinning, what a predicted start does for a 3D phase-field
+fracture solve, and which of many jet engine brackets breaks first.
 
 > **Pure-MIT Repository Hygiene & Third-Party Licences:** Raw external dataset files
 > (`.npz`, `.zip`, `.xlsx`, `.csv`) and trained checkpoints derived from external
@@ -28,6 +28,7 @@ start does for a 3D phase-field fracture solve.
 | **Study 2 — Cross-Geometry 3D Mechanics** | `HaomingLuo/AgentFEM-Bracket-Elasticity` & `AgentFEM-Pipe-Components` (`CC-BY-4.0`) | Unified `832K`-param `MultiTopologyOperator3D` across **3 CAD families** (zero family IDs) | Unseen brackets **`5.24%`** (`4.55×` lower than v1), elbows **`2.09%`**, pipes **`1.84%`**; **`0.0 mm`** clamp error; **`100%` OOD refusal (`7/7`)**; **`5.2 s`** 3D LoRA on `3.2 m` industrial elbows | Numerical verification vs. blind held-out external 3D FEM geometries (`experimental_validation = False`) |
 | **Study 3 — 3D Structural Digital Twin** | `SUM4Re` FOS Steel Beam ([doi:10.5281/zenodo.22686007](https://doi.org/10.5281/zenodo.22686007), `CC-BY-4.0`) | `4,551`-node (`13,653`-DOF) `TET10` reclaimed `IPE 200` crane beam (`L = 4,900 mm`), trained on **0 lab labels** | **`1.44 ms/frame` (`694 Hz`, `3,287×` vs. `4.73 s` 3D FEM)**; unseen 3D FEM `1.70%` u / `0.19%` peak VM; **strictly blind on `21,327` real FOS samples (`TEST2 & TEST3`): `10.71 µε` RMSE (`3.18%` NRMSE, `R² = 0.9750`)**, inverse load `0.92 kN` (`R² = 0.897`), `92.9%` prop-removal detection | Dual separation: numerical `HOLDOUT_VERIFIED` on 8 unseen 3D FEM cases + blind physical validation on `21,327` real FOS samples (`TEST1` used only to localize 4 gauge x-coords) |
 | **Study 4 — 3D Phase-Field Fracture With a Predicted Start** | `CARPIUC` Mortar Fracture ([doi:10.5281/zenodo.3233491](https://doi.org/10.5281/zenodo.3233491), `CC-BY-4.0`) | `496`-node (`1,488`-DOF) 3D AT2 Miehe spectral-split fracture (`70×70×280 mm`, `a₀ = 35 mm`) vs. **6 physical coupons** | On unseen Bažant `G_f0 = 0.04584 N/mm`: the same crack (damage within `1.6e-4`) and the same highest load (`3,198 N`) from either start, **no reliable gain in solves** (`267 → 277` on one mesh, `421 → 173` on another), and another crack once it has run through ([corrected in December 2026](#what-was-corrected)) | Two converged 3D AT2 solves compared with each other + transparent physical comparison against 6 RILEM 50-FMC coupons |
+| **Study 5 — Which Jet Engine Bracket Breaks First?** | `DeepJEB` ([doi:10.1115/1.4067089](https://doi.org/10.1115/1.4067089), `ODC-By-1.0`) | Neural operator with `5.2 M` weights from the shape of a bracket to the stress in it, on `58 × 96 × 36` cells, taught on `1,843` brackets | Median error of the breaking load **`3.8 %`** on `45` unseen brackets (simpler methods from the same lessons: `7.2 %` and more); **`41 of 45`** break within `10 mm` of a place it named; `44 of 45` within its 90 % band; **`0.9 s`** a bracket, without a mesh | Numerical verification vs. FormaMech's own phase-field solves of the unseen brackets (`experimental_validation = False`) |
 
 ---
 
@@ -149,11 +150,35 @@ Until December 2026 this page said that the operator saves 22.3 % of the solves 
 - **Aggregate summary:** `docs/assets/studies_3d/study4_phase_field_3d_summary.json`
 - **Reproduce locally:** `python scripts/studies_3d/study4_phase_field_3d.py`
 
+## Study 5 — Which Jet Engine Bracket Breaks First? (`DeepJEB`)
+
+- **Upstream dataset (`ODC-By-1.0`):** DeepJEB, 2,138 jet engine brackets that a generative model made, each with four bolt holes and a pin at the same places, and their elastic stress under four loads: S. Hong, Y. Kwon, D. Shin, J. Park, N. Kang, *J. Mech. Des.* 147(4), 041703 (2025), [doi:10.1115/1.4067089](https://doi.org/10.1115/1.4067089), [on Hugging Face](https://huggingface.co/datasets/KAIST-SmartDesignLab/DeepJEB).
+- **Question:** cast in grey iron (GJL-250) instead of printed in titanium, at which pull on the pin does each bracket break, and where? The [phase-field solver](breaking-load.md) needs minutes for each.
+- **Setup:** a [judge of designs](judge-designs.md) learned the elastic stress in 1,843 brackets. 58 others, broken by the solver, set its factor and its error band. The exam is 45 brackets out of DeepJEB's own test split. Which ones was written down before the operator was trained, and it was asked about each once.
+
+### 45 brackets the operator had not seen
+
+| What says it | Error of the breaking load, median | 90 % of brackets within | Breaks within 10 mm of the first place | ... of one of its places |
+|---|---:|---:|---:|---:|
+| **The judge** (operator, no solve) | 3.8 % | 10 % | 32 of 45 | 41 of 45 |
+| One elastic solve of the bracket itself, on a mesh of its own | 3.6 % | 9.7 % | 31 of 45 | 43 of 45 |
+| Regression on 40 shape modes, from the same lessons | 7.2 % | 27 % | 7 of 45 |  |
+| The most similar bracket among the lessons | 14 % | 40 % | 13 of 45 |  |
+| The same answer for every bracket | 23 % | 46 % | 9 of 45 |  |
+
+- **The band held** 44 of 45 of the breaking loads, and promises 90 % (−20 % to +24 %).
+- **The place comes with the load.** The simpler methods guess the load from the shape as a whole, and mostly miss where a bracket is weak.
+- **One elastic solve of the same bracket is more accurate than the operator,** because the operator learns from such solves. What the operator saves is the mesh and the solve: 0.9 s for each bracket, from the STL file.
+- **The solver gains from the operator as well.** Ten of the brackets behind the band were solved twice on the same mesh: with the solver's own search for the place, and with a fine mesh at the operator's three places from the start. Five broke at another place then, at a load 3 % to 5 % lower. The other five broke within 4 mm of the same place, between 6 % lower and 1 % higher. The first bracket was repeated with 160,000 instead of 60,000 nodes to start within: now the search ended at the operator's place as well.
+- **What it is not:** nobody cast and broke these brackets. The errors are against FormaMech's phase-field solver on meshes that start within 60,000 nodes. On two brackets, 100,000 nodes gave a load 2.4 % and 4.8 % higher.
+- **Aggregate summaries:** `docs/assets/studies_3d/study5_bracket_judge_3d_summary.json`, `docs/assets/studies_3d/study5_bracket_starts_3d_summary.json`
+- **Reproduce locally:** `python scripts/studies_3d/study5_bracket_judge_3d.py lessons`, then `teach`, `break`, `exam` and `starts`. It streams 122 GB and takes most of a day on four processor cores.
+
 ---
 
-## Reproducing All Four Studies Locally
+## Reproducing All Five Studies Locally
 
-All four runners are pure-MIT Python scripts under `scripts/studies_3d/` and write
+All five runners are pure-MIT Python scripts under `scripts/studies_3d/` and write
 all caches, meshes, checkpoints, and outputs strictly inside gitignored
 `.formamech-runs/`:
 
@@ -169,6 +194,12 @@ python scripts/studies_3d/study1_multiphysics_3d.py
 python scripts/studies_3d/study2_cross_geometry_3d.py
 python scripts/studies_3d/study3_digital_twin_3d.py
 python scripts/studies_3d/study4_phase_field_3d.py
+
+# 4. Study 5 fetches DeepJEB itself, and takes most of a day on four processor cores
+python -m pip install -e ".[cad-skin]"
+for stage in lessons teach break exam; do
+  python scripts/studies_3d/study5_bracket_judge_3d.py $stage
+done
 ```
 
 ---
@@ -187,6 +218,7 @@ licence:
 | **AgentFEM-Pipe-Components** | Haoming Luo et al. | [huggingface.co/datasets/HaomingLuo/AgentFEM-Pipe-Components](https://huggingface.co/datasets/HaomingLuo/AgentFEM-Pipe-Components) | `CC-BY-4.0` | Attributed to Haoming Luo et al. under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Raw meshes/NPZs not redistributed or modified; Study 2 figures plot FormaMech evaluation metrics. |
 | **SUM4Re: FOS steel beam dataset** | Jose Carlos Jimenez Fernandez & Mikel Ezquerro (EU SUM4Re / MOYUA) | [doi:10.5281/zenodo.22686007](https://doi.org/10.5281/zenodo.22686007) | `CC-BY-4.0` | Attributed to J. C. Jimenez Fernandez & M. Ezquerro under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Raw `.xlsx` & embedded figures not redistributed; Study 3 plots derived digital-twin validation curves. |
 | **CARPIUC Mortar Fracture Benchmark** | Martin Poncelet & A. Carpiuc-Prisacari (LMT, ENS Paris-Saclay / CNRS UMR 8535) | [doi:10.5281/zenodo.3233491](https://doi.org/10.5281/zenodo.3233491) | `CC-BY-4.0` | Attributed to M. Poncelet & A. Carpiuc-Prisacari under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Raw coupon CSVs/PDFs not redistributed; Study 4 plots FormaMech 3D phase-field results alongside aggregate coupon envelopes. |
+| **DeepJEB** | S. Hong, Y. Kwon, D. Shin, J. Park & N. Kang (KAIST), *J. Mech. Des.* 147(4), 041703 | [huggingface.co/datasets/KAIST-SmartDesignLab/DeepJEB](https://huggingface.co/datasets/KAIST-SmartDesignLab/DeepJEB) · [doi:10.1115/1.4067089](https://doi.org/10.1115/1.4067089) | `ODC-By-1.0` | Contains information from DeepJEB, which is made available under the [ODC Attribution License](https://opendatacommons.org/licenses/by/1-0/). Shapes, stress fields and the operator trained on them are not redistributed; Study 5 gives errors and breaking loads of single brackets by their number. |
 
 See also [Real-world experimental validation (V&V 10)](real-world-validation.md) for
 Attia et al. (*Nature* 2020) and NIST AM-Bench 2022 benchmarks, and

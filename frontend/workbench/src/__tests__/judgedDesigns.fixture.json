@@ -1,0 +1,218 @@
+{
+ "schema": "formamech.design-judgements-3d-v1",
+ "workspace_dir": "links",
+ "meaning": "3 of 4 designs judged in 0.061 s. 16 kN are carried by 1, break 1, and are too close to tell for 1. The other one was not judged, and the list says why. stout comes out best.",
+ "judge": {
+  "family": "links",
+  "sha256": "f8533ed513415f74d7e85a8b50baeb0c06a54a89038a2d466971caae90ad008e",
+  "about": {
+   "lessons": 48,
+   "source": "nominal stress of links"
+  },
+  "band": {
+   "lower": -0.15911,
+   "upper": 0.18922,
+   "coverage": 0.9,
+   "confidence": 0.9,
+   "designs": 32,
+   "median_error": 0.026049,
+   "first_place_right": 1.0,
+   "one_place_right": 1.0
+  },
+  "tensile_strength_mpa": 250.0
+ },
+ "load": {
+  "name": "pull",
+  "force_n": [
+   10000.0,
+   0.0,
+   0.0
+  ]
+ },
+ "needed_load_n": 16000.0,
+ "unit": "mm",
+ "rank_by": "load",
+ "designs": [
+  {
+   "name": "stout",
+   "file": "designs/stout.stl",
+   "sha256": "4f7d93b22d67aff31352db7d301c4809b1275f33976150cfe3e5660da7d3b0a8",
+   "answered_by": "model",
+   "doubts": [],
+   "volume_cm3": 7.0108,
+   "breaks_at_n": {
+    "value": 20547.0,
+    "lower": 17278.0,
+    "upper": 24435.0
+   },
+   "carries_the_load": "yes",
+   "starts_near_mm": [
+    [
+     27.0,
+     -5.0,
+     7.0
+    ],
+    [
+     23.0,
+     5.0,
+     1.0
+    ],
+    [
+     55.0,
+     7.0,
+     1.0
+    ]
+   ],
+   "stress_shares": [
+    1.0,
+    0.80487,
+    0.70027
+   ]
+  },
+  {
+   "name": "even",
+   "file": "designs/even.stl",
+   "sha256": "627468104a360b121d667de0b71c7d0ae129e4b0f0a115e66d5bbf22cb43df1d",
+   "answered_by": "model",
+   "doubts": [],
+   "volume_cm3": 6.8263,
+   "breaks_at_n": {
+    "value": 15971.0,
+    "lower": 13430.0,
+    "upper": 18993.0
+   },
+   "carries_the_load": "open",
+   "starts_near_mm": [
+    [
+     25.0,
+     -3.0,
+     7.0
+    ],
+    [
+     19.0,
+     7.0,
+     3.0
+    ],
+    [
+     55.0,
+     7.0,
+     5.0
+    ]
+   ],
+   "stress_shares": [
+    1.0,
+    0.56658,
+    0.54597
+   ]
+  },
+  {
+   "name": "slim",
+   "file": "designs/slim.stl",
+   "sha256": "6319313e096a2fce01e5e361e368dffe8ed67b88f3f5313f59a7756e336be5cc",
+   "answered_by": "model",
+   "doubts": [],
+   "volume_cm3": 6.6011,
+   "breaks_at_n": {
+    "value": 10499.0,
+    "lower": 8828.5,
+    "upper": 12486.0
+   },
+   "carries_the_load": "no",
+   "starts_near_mm": [
+    [
+     19.0,
+     1.0,
+     5.0
+    ],
+    [
+     55.0,
+     7.0,
+     5.0
+    ],
+    [
+     39.0,
+     -7.0,
+     1.0
+    ]
+   ],
+   "stress_shares": [
+    1.0,
+    0.36364,
+    0.35344
+   ]
+  },
+  {
+   "name": "other",
+   "file": "designs/other.stl",
+   "sha256": "8eb7b5580781b2264289d30617e6ad48900498820d57f39f770c7dde091be7bd",
+   "answered_by": "nobody",
+   "doubts": [
+    "it has no hole of 8 mm diameter at (0, 0, 0) mm (held)"
+   ],
+   "volume_cm3": 7.1757,
+   "breaks_at_n": null,
+   "carries_the_load": "open",
+   "starts_near_mm": []
+  }
+ ],
+ "counts": {
+  "judged": 3,
+  "unknown": 1,
+  "carry": 1,
+  "break": 1,
+  "open": 1
+ },
+ "seconds": 0.060548,
+ "trust_receipt": {
+  "schema": "formamech.trust-receipt-v1",
+  "mode": "fast",
+  "serving_path": "design_judge",
+  "claim_level": "NOT_VERIFIED",
+  "verification_tier": "CONFORMAL_BOUNDED",
+  "epistemic_scope": {
+   "syntax_integrity": true,
+   "physics_admissibility": true,
+   "marginal_statistical_coverage": true,
+   "discrete_fem_agreement": false,
+   "experimental_validation": false
+  },
+  "artifact_digests": {
+   "bundle_manifest_sha256": null,
+   "weights_sha256": "f8533ed513415f74d7e85a8b50baeb0c06a54a89038a2d466971caae90ad008e",
+   "cad_source_sha256": null,
+   "mesh_id": "e286548a8604d0eb74ccf39af308954a96c5807906547719cb76390e779bf7d5",
+   "problem_hash": null,
+   "request_hash": null,
+   "solver_backend_id": null,
+   "solver_tolerances": null
+  },
+  "evidence": {
+   "tier0_admissibility": {
+    "passed": true,
+    "designs": 3
+   },
+   "tier1_conformal": {
+    "refused": false,
+    "statement": "surrogate_within_conformal_bound",
+    "alpha": 0.1,
+    "gamma": 0.0,
+    "confidence": 0.9,
+    "test_designs": 32,
+    "log_width": 0.17329,
+    "checks": []
+   },
+   "tier1_dwr": null,
+   "tier2_fem": null,
+   "test_time_adaptation": null
+  },
+  "reason": "within the error bands",
+  "receipt_sha256": "ce7152db8f52561241a3ded69cf66867572f1d2e72582d4241585a9142a6cec6"
+ },
+ "warnings": [],
+ "limits": [
+  "Of designs like those it was measured on, 90 % break within the band, with 90 % confidence.",
+  "This is a learned estimate and no solve. Confirm the designs you choose with multiphysics.solve_phase_field_fracture_3d, which starts at the places named here.",
+  "It is for brittle material that breaks at once under the load that was learned, held and loaded at the holes of the family.",
+  "The band holds for designs like those it was measured on. When the best of many designs are picked, expect them to come out a little lower than judged."
+ ]
+}
