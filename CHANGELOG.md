@@ -21,6 +21,14 @@ FormaMech is now one flow for your own part and your own robot, with a browser W
 - The MCP server over HTTP now needs a bearer token and refuses unlisted origins.
 - Topology optimisation is checked again on finer meshes, so its compliance and displacement numbers differ from 0.4.0.
 
+### Fixed (breaking load of a part on two supports)
+
+- **A part on two supports could get a breaking load far too high, with no warning.** Where the load sits on
+  the section that breaks, as on a beam bent in the middle, the width of the crack came from a section four
+  times too large: a notched mortar beam came out at 2,610 N, and the tests broke at 1,605 N. The right
+  section is taken now, which gives 2,020 N with the default mesh and 1,730 N with 40,000 nodes. The result
+  says when the crack is wide for the section that it has to break through.
+
 ### Fixed (optimised designs are solved again on finer meshes)
 
 - **The optimisers no longer call the numbers of their own mesh verified.** An optimiser works on a coarse mesh that gives way less in bending than the part. On small test blocks in bending, the same shape moved about three times as far on a fine mesh. `optimize.topology_simp_3d` and `optimize.ffd_shape_3d` now solve the shape they end with on finer meshes until the displacement and the compliance change by 5 % or less (`mesh_check`). This is not a proven bound on the error.

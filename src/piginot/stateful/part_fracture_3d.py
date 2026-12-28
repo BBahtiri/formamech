@@ -46,6 +46,7 @@ from piginot.stateful.crack_mesh_3d import (
     fine_where_it_starts,
     opening_density,
     section_to_break_mm2,
+    stands_on_two,
     stressed_places,
     whole_part,
 )
@@ -511,7 +512,11 @@ def break_part(
             places,
         )
         chosen = choose_length(
-            material, area, max_nodes, crack_depth_mm=depth_mm(crack, mesh)
+            material,
+            area,
+            max_nodes,
+            crack_depth_mm=depth_mm(crack, mesh),
+            on_two=stands_on_two(mesh, dirichlet_bcs),
         )
         length_scale_mm, followed = chosen.length_scale_mm, chosen.material
         warnings.extend(chosen.warnings)
