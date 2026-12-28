@@ -37,7 +37,7 @@ The claim level says how far the checking got. This model is only `DEVELOPMENT_V
 
 ## Does it hold up?
 
-A rubber bracket was asked 200 new loads in a repeatable study ([how well it does](docs/quick-answers.md#how-well-it-does)):
+A rubber bracket was asked 200 new loads in a repeatable study ([how well it does](docs/quick-answers.md#how-well-it-does)). You can [replay every load in your browser](https://bbahtiri.github.io/formamech/) without installing anything; the page shows saved results.
 
 | | Result |
 | --- | --- |
