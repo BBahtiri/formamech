@@ -240,6 +240,7 @@ def test_a_known_place_saves_the_search_and_gives_the_same_load(
         config=CrackGrowthConfig(follow_until=0.3), starts_near_mm=[(0.0, 5.0, HEIGHT)]
     )
     assert known.findings["started_at_places"] is True
+    assert "places_checked_mm" not in known.findings
     assert known.findings["highest_load_factor"] == pytest.approx(
         broken.findings["highest_load_factor"], rel=0.03
     )
@@ -256,6 +257,37 @@ def test_a_wrong_place_is_noticed(broken: PartHistory) -> None:
     assert known.findings["highest_load_factor"] == pytest.approx(
         broken.findings["highest_load_factor"], rel=0.03
     )
+
+
+def test_places_that_are_nearly_as_stressed_are_all_looked_at(
+    broken: PartHistory,
+) -> None:
+    # One clamp, one place: on the stretched side of the beam next to it.
+    ((x, _, z),) = broken.findings["places_checked_mm"]
+    assert x < 8.0 and z > HEIGHT - 2.0
+    # Clamped at both ends and pushed down all along, a beam is stressed alike at both.
+    both = break_part(
+        BEAM,
+        BRITTLE,
+        dirichlet_bcs=[
+            CLAMPED,
+            DirichletBC3D("far", ("x_max",), ("x", "y", "z"), (0.0, 0.0, 0.0)),
+        ],
+        traction_bcs=[TractionBC3D("push", ("z_max",), (0.0, 0.0, -1.0))],
+        max_nodes=4_000,
+        config=CrackGrowthConfig(max_steps=1),
+    )
+    ends = sorted(x for x, _, _ in both.findings["places_checked_mm"])
+    assert len(ends) >= 2 and ends[0] < 8.0 and ends[-1] > LENGTH - 8.0
+
+
+def test_no_place_is_looked_at_near_a_face_that_stays_intact() -> None:
+    kept = _break(
+        intact_faces=["x_min"],
+        intact_within_mm=7.0,
+        config=CrackGrowthConfig(max_steps=1),
+    )
+    assert all(x > 7.0 for x, _, _ in kept.findings["places_checked_mm"])
 
 
 def test_places_that_make_no_sense_are_refused() -> None:
