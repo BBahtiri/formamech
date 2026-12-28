@@ -57,7 +57,7 @@ pip install "formamech[all-mit,ui]"                  # add the classic 2D interf
 | `verify` | FEM solves, training and certification | permissive |
 | `all-mit` | `verify` plus mesh and DXF files, plots, MCP, ONNX export | permissive |
 | `workbench` | the browser Workbench; install it together with `verify` or `all-mit` | permissive |
-| `ui` | the classic Streamlit interface for 2D studies, `formamech ui --legacy` on `main` | permissive |
+| `ui` | the classic Streamlit interface for 2D studies, `formamech ui --legacy` | permissive |
 | `cad-gpl` | the Gmsh mesher for STEP and DXF import and 3D meshing | GPL-2.0-or-later |
 | `cad-occ` | the OpenCASCADE B-Rep kernel (build123d) | Apache-2.0 and LGPL |
 | `cad-skin` | volume meshes for STL files and other skin-only parts | MPL-2.0 |
