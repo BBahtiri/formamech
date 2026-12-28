@@ -276,6 +276,29 @@ def test_fitted_drives_make_the_band_narrower(tmp_path: Any) -> None:
     assert width(after) < 0.6 * width(before)
 
 
+def test_a_joint_that_friction_holds_still_is_warned_of(tmp_path: Any) -> None:
+    h = FormaMechAgentHarness(tmp_path)
+    imported = _ok(h.invoke("robotics.import_robot", {"builtin": "demo_arm_6dof"}))
+    names = [j.name for j in _model(h, imported).moving_joints]
+    t = np.linspace(0.0, 2.0, 101)
+    s = (t / 2.0) ** 3 * (10.0 - 7.5 * t + 1.5 * t**2)
+    # A small move: with no friction in the file, up to 10% of the effort limit can hold the wrist.
+    plan = s[:, None] * np.radians([20.0, 15.0, 15.0, 3.0, 3.0, 3.0])
+    (tmp_path / "plan.csv").write_text(
+        joint_log_csv(names, t, plan, np.zeros_like(plan)), encoding="utf-8"
+    )
+
+    out = _ok(h.invoke(BAND, {**FEW, "run_path": "plan.csv"}))
+
+    held = {row["joint"] for row in out["held_still"]}
+    assert held >= {"wrist_1", "wrist_2", "wrist_3"}
+    said = next(w for w in out["warnings"] if w.startswith("Friction holds joints"))
+    assert "wrist_3 in " in said and "Give the joints' friction" in said
+    for joint in out["series"]["joints"]:
+        wide = np.subtract(joint["off"]["high"], joint["off"]["low"])
+        assert wide.max() < 90.0, joint["joint"]
+
+
 def test_the_headline_names_the_limit_that_some_robots_reach() -> None:
     def row(over: int) -> dict[str, Any]:
         return {"over": over, "robots": 200}
