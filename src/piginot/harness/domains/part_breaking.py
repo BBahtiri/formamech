@@ -246,9 +246,9 @@ BREAKING_PROPERTIES: Final[Mapping[str, Any]] = {
         "maxItems": 12,
         "description": (
             "Places where you expect the crack, from an earlier run of a similar part or "
-            "from a quicker estimate. Small elements are put there at once, without a "
-            "search for the most stretched place. If the part is stretched more "
-            "elsewhere, it is searched after all."
+            "from a quicker estimate. Small elements are put there, in place of those "
+            "that the solver names itself. If the part is stretched more elsewhere, "
+            "it looks for itself after all."
         ),
         ONLY_WITH_KEY: {"with_crack": [False, None], **_NOT_DUCTILE},
     },
@@ -418,6 +418,12 @@ def _in_words(part: OpenPart, history: PartHistory, cracked: bool) -> tuple[str,
         verb = "goes on from" if cracked else "starts at"
         says += f" The crack {verb} ({place}) mm"
         says += f", at {' and '.join(faces[:2])}." if faces else ", inside the part."
+    checked = len(found.get("places_checked_mm") or ())
+    if checked > 1:
+        says += (
+            f" {checked} places were nearly as stressed, and the mesh was made fine at "
+            "all of them."
+        )
     softer = found["softer_at_highest_load"]
     if softer is not None:
         more = (
@@ -909,7 +915,7 @@ def break_the_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str,
         part.warnings.append(
             "The part is stretched more elsewhere than at the places "
             + ("given in starts_near_mm" if expected is None else "the judge named")
-            + ", so the place where it starts was searched for."
+            + ", so the solve looked for the places itself."
         )
     early = _yields_first(part, history)
     if early is not None:

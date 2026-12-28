@@ -2,8 +2,8 @@
 
 The elements at a crack must be small beside the length over which it is smeared
 (:class:`~piginot.stateful.crack_models.CrackLaw`). Nobody knows beforehand where it will
-go, so the mesh of a part is made fine at its most stretched places, and then ahead of the
-crack while it grows. The nodes that are there keep their places, so the damage and the
+go, so the mesh of a part is made fine at the places that are stressed most, and then ahead
+of the crack while it grows. The nodes that are there keep their places, so the damage and the
 displacement are the same fields on the finer mesh.
 """
 
@@ -27,7 +27,10 @@ from piginot.fem.backend_3d import (
     assemble_surface_tractions_3d,
     face_node_indices_3d,
 )
-from piginot.fem.interface_stiffness_3d import elastic_operators_3d
+from piginot.fem.interface_stiffness_3d import (
+    elastic_operators_3d,
+    elastic_stress_3d,
+)
 from piginot.fem.linear_solvers import (
     DisplacementUnknowns,
     LinearSolverConfig,
@@ -99,6 +102,20 @@ _ELASTIC_ENOUGH: Final = 0.95
 #: Of the nodes allowed, those of a mesh that is made for known places. The search for them
 #: needs the rest.
 _NODES_AT_PLACES: Final = 0.4
+#: Share of the largest averaged energy from which on another place is looked at too, and
+#: how many are looked at.
+_NEARLY_AS_STRESSED: Final = 0.85
+_MOST_PLACES: Final = 3
+#: Length scales between two places.
+_APART: Final = 4.0
+#: Points that the average is taken around, at most, and the share of the largest energy
+#: of one point from which on they are.
+_MOST_AVERAGED: Final = 4000
+_WORTH_AVERAGING: Final = 0.15
+#: Balls that are gathered at once. Each can hold much of a part that is small beside them.
+_BALLS_AT_ONCE: Final = 200
+#: Parts to which the longest edge of a triangle is cut, at most, to tell distances from it.
+_MOST_STEPS: Final = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -588,7 +605,11 @@ class StartMesh:
 def fine_where_it_starts(
     mesh: CanonicalMesh3D, setup: CrackSetup, crack: FlatCrack | None
 ) -> StartMesh:
-    """Small elements at the most stretched places, or along the crack that is there."""
+    """Small elements at the most stretched places, or along the crack that is there.
+
+    A part that is followed to its breaking load without a crack starts on
+    :func:`stressed_places` instead.
+    """
     length, size = setup.law.length_scale_mm, setup.longest_edge_mm
     quadratic = mesh.cell_type is CellType3D.TET10
     exact = curved_solution(mesh if quadratic else elevate_to_tet10(mesh), setup)[1]
@@ -636,6 +657,90 @@ def fine_where_it_starts(
             break
         mesh = finer
     return StartMesh(linear, number, share)
+
+
+def _close_to_faces(
+    mesh: CanonicalMesh3D, faces: Sequence[str], points: FloatArray, within_mm: float
+) -> NDArray[np.bool_]:
+    """Which points are within a distance of faces of the part."""
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    triangles = np.asarray(mesh.surface_triangles, dtype=np.int64)
+    picked = [i for tag in faces for i in mesh.semantic_face_tags[tag]]
+    corners = nodes[triangles[picked][:, :3]]
+    longest = np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2).max(axis=1)
+    # Points spread over each triangle, close enough to tell the distance from it.
+    steps = np.clip(np.ceil(2.0 * longest / within_mm), 1, _MOST_STEPS).astype(np.int64)
+    on = []
+    for n in np.unique(steps):
+        i, j = np.meshgrid(np.arange(n + 1), np.arange(n + 1), indexing="ij")
+        inside = i + j <= n
+        shares = np.column_stack((i[inside], j[inside], n - i[inside] - j[inside])) / n
+        on.append(np.einsum("qa,tai->tqi", shares, corners[steps == n]).reshape(-1, 3))
+    away = cKDTree(np.concatenate(on)).query(points)[0]
+    return np.asarray(away <= within_mm)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class StressedPlaces:
+    """Where a whole part is stressed most for its crack, the most stressed place first."""
+
+    at_mm: FloatArray
+    #: Of each place, the average energy that opens a crack, as a share of the first one.
+    share_of_most: FloatArray
+    #: Stored energy of the whole part (N mm) with quadratic elements.
+    elastic_energy_n_mm: float
+
+
+def stressed_places(mesh: CanonicalMesh3D, setup: CrackSetup) -> StressedPlaces:
+    """The places at which the crack of a part without one may start.
+
+    A crack that is smeared over a length feels the energy around it and not at a point. So
+    the energy that opens one, of a solve with quadratic elements, is averaged over balls
+    with the length scale as their radius. A sharp corner, at which one point has much of
+    it and its surroundings little, counts for what it is then. Every place with nearly as
+    much as the first one is named too: which of them gives way first is for the solve.
+    """
+    law = setup.law
+    curved = mesh if mesh.cell_type is CellType3D.TET10 else elevate_to_tet10(mesh)
+    moved, energy = curved_solution(curved, setup)
+    points, volumes, stress = elastic_stress_3d(
+        curved, moved, law.youngs_modulus_mpa, law.poisson_ratio
+    )
+    nu = law.poisson_ratio
+    trace = np.trace(stress, axis1=1, axis2=2)[:, None, None]
+    strain = ((1.0 + nu) * stress - nu * trace * np.eye(3)) / law.youngs_modulus_mpa
+    density = law.opening_energy(strain)
+    for faces, within in (
+        (setup.intact_faces, setup.kept_within_mm),
+        (setup.untrue_edges, law.length_scale_mm),
+    ):
+        if faces:
+            density[_close_to_faces(mesh, faces, points, within)] = 0.0
+    largest = float(np.max(density, initial=0.0))
+    if not largest > 0.0:
+        raise ValueError("no load on this part opens a crack")
+    order = np.argsort(-density, kind="stable")[:_MOST_AVERAGED]
+    order = order[density[order] >= _WORTH_AVERAGING * largest]
+    tree = cKDTree(points)
+    averaged = np.empty(len(order))
+    for first in range(0, len(order), _BALLS_AT_ONCE):
+        balls = tree.query_ball_point(
+            points[order[first : first + _BALLS_AT_ONCE]], law.length_scale_mm
+        )
+        for k, ball in enumerate(balls, first):
+            averaged[k] = volumes[ball] @ density[ball] / volumes[ball].sum()
+    chosen: list[int] = []
+    for k in np.argsort(-averaged, kind="stable"):
+        if averaged[k] < _NEARLY_AS_STRESSED * averaged.max():
+            break
+        away = np.linalg.norm(points[order[chosen]] - points[order[k]], axis=1)
+        if np.all(away > _APART * law.length_scale_mm):
+            chosen.append(int(k))
+        if len(chosen) == _MOST_PLACES:
+            break
+    return StressedPlaces(
+        points[order[chosen]], averaged[chosen] / averaged.max(), energy
+    )
 
 
 def fine_at_places(
@@ -790,6 +895,7 @@ __all__ = (
     "MeshSetup",
     "OwnNumbers",
     "StartMesh",
+    "StressedPlaces",
     "breaks_elsewhere",
     "choose_length",
     "corner_mesh",
@@ -802,5 +908,6 @@ __all__ = (
     "fine_where_it_starts",
     "opening_density",
     "section_to_break_mm2",
+    "stressed_places",
     "whole_part",
 )
