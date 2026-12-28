@@ -174,6 +174,11 @@ function Shape({ r }: { r: R }) {
           { label: "FEM evaluations", value: val(num(r, "fem_evaluations")) },
         ]}
       />
+      {(Array.isArray(r["warnings"]) ? (r["warnings"] as string[]) : []).map((w) => (
+        <div key={w} className="banner" role="note">
+          {w}
+        </div>
+      ))}
       {/* Where it does not hold, the banner above the result already says why. */}
       {check?.status === "HOLDS" ? <p className="muted">{sentence(check.reason)}</p> : null}
       {check ? <MeshSolves check={check} /> : null}

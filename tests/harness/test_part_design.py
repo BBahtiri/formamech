@@ -100,6 +100,41 @@ def test_the_corner_the_check_named_gets_its_radius_and_the_brief_stays(
     assert not again.ok and "earlier geometry" in (again.error_message or "")
 
 
+def test_a_radius_that_eats_into_a_loaded_face_keeps_the_force(
+    bracket: FormaMechAgentHarness,
+) -> None:
+    said = bracket.invoke(
+        "cad.set_design_brief_3d",
+        {
+            **BRIEF,
+            "faces": [
+                BRIEF["faces"][0],
+                {"face_tag": CORNER[0], "role": "loaded", "pressure_mpa": 0.5},
+            ],
+        },
+    )
+    assert said.ok, said.error_message
+
+    def loaded_area() -> tuple[float, float]:
+        """The area of the pressed face and the pressure on it."""
+        listed = bracket.invoke("cad.list_faces_3d", {"workspace_dir": "bracket"})
+        area = {f["face_tag"]: f["area_mm2"] for f in listed.result["faces"]}
+        (pushed,) = (f for f in _faces(bracket).values() if f["role"] == "loaded")
+        return area[pushed["face_tag"]], pushed["pressure_mpa"]
+
+    before, _ = loaded_area()
+    env = bracket.invoke(
+        "design.round_corners_3d",
+        {"workspace_dir": "bracket", "corners": [{"faces": CORNER, "radius_mm": 4.0}]},
+    )
+    assert env.ok, env.error_message
+    after, pressure = loaded_area()
+    assert after < 0.95 * before
+    assert pressure * after == pytest.approx(0.5 * before, rel=1e-6)
+    (warning,) = env.result["warnings"]
+    assert "smaller" in warning and env.result["brief"]["warnings"] == [warning]
+
+
 def test_a_radius_of_your_own(bracket: FormaMechAgentHarness) -> None:
     _part_check(bracket, 0.28)
     env = bracket.invoke(

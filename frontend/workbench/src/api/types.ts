@@ -557,7 +557,7 @@ export interface SharpCornerDoc {
 /** What became of the design brief when a part was replaced by a changed version of it. */
 export type ImportedBrief =
   | { status: "none" }
-  | { status: "carried"; faces: Record<string, string[]> }
+  | { status: "carried"; faces: Record<string, string[]>; warnings?: string[] }
   | { status: "lost"; reason: string };
 
 /** The peak stress followed onto finer meshes. */

@@ -175,6 +175,14 @@ def test_bernstein_ffd_refuses_inversion_and_reduces_3d_mass() -> None:
     assert res.optimized_volume_mm3 < res.initial_volume_mm3
     assert res.optimized_max_displacement_mm <= 0.25
     assert len(res.receipt_sha256) == 64
+    # The loaded end got narrower, and carries the force it had on the block all the same.
+    (load,) = res.document()["loads"]
+    assert load["area_mm2"][0] == pytest.approx(64.0)
+    assert load["area_mm2"][1] < 0.9 * 64.0
+    assert load["force_n"] == pytest.approx([0.3 * 64.0, 0.3 * 64.0])
+    assert load["traction_mpa"][1] == pytest.approx(0.3 * 64.0 / load["area_mm2"][1])
+    (warning,) = res.document()["warnings"]
+    assert "smaller" in warning and "same 19.2 N" in warning
 
 
 _CLAMP = (DirichletBC3D("clamp", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0)),)
@@ -244,17 +252,19 @@ def test_ffd_says_when_the_finer_mesh_breaks_the_limit() -> None:
             iterations=4,
         )
 
-    res = run(0.06)
-    assert res.optimized_max_displacement_mm <= 0.06
+    # With the whole load on the narrower end. 0.06 mm cannot be kept that way: the shape
+    # that used to keep it had an end of 36 instead of 64 mm2, and so 44 % less load.
+    res = run(0.12)
+    assert res.optimized_max_displacement_mm <= 0.12
     check = res.mesh_check
     assert check is not None and check.status == "EXCEEDS_LIMIT"
     assert check.max_displacement_mm > 2.0 * res.optimized_max_displacement_mm
     # Asking again as suggested gives a shape that does keep the limit.
     held = check.suggested_arguments["design_mesh_limit_mm"]
-    assert held < 0.06
-    again = run(0.06, held)
+    assert held < 0.12
+    again = run(0.12, held)
     assert again.mesh_check.holds
-    assert again.mesh_check.max_displacement_mm <= 0.06
+    assert again.mesh_check.max_displacement_mm <= 0.12
     assert again.optimized_volume_mm3 > res.optimized_volume_mm3
     # A generous limit holds on the finer mesh too.
     assert run(0.6).mesh_check.holds

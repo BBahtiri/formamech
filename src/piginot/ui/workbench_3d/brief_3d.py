@@ -32,6 +32,8 @@ from piginot.certify.part_check import (
     PartRequirement,
     face_areas_mm2,
     face_outward_normals,
+    load_note,
+    pressure_for,
 )
 from piginot.certify.same_place import NotAtSamePlace, faces_at_same_place
 from piginot.contracts import canonical_json_bytes
@@ -478,40 +480,87 @@ def apply_design_brief(
 
 
 def brief_at_same_place(
-    brief: DesignBrief3D, before: CanonicalMesh3D, after: CanonicalMesh3D
+    brief: DesignBrief3D,
+    before: CanonicalMesh3D,
+    after: CanonicalMesh3D,
+    *,
+    keep_push: bool = True,
 ) -> tuple[DesignBrief3D, dict[str, list[str]]]:
     """The brief of a part for the same part after its shape was changed.
 
     Every clamped, supported and loaded face is found again by where it lies, and a force
-    keeps its total. Also returns which new faces each old one became. Raises
+    keeps its total. A pressure on a face that got smaller is raised so that the face
+    carries the total it carried before: a design step must not lighten the load it is
+    judged by. ``keep_push=False`` leaves every pressure as stated, for a file that the
+    user changed. Also returns which new faces each old one became. Raises
     :class:`BriefError` with the face that is not there any more.
     """
     try:
         found = faces_at_same_place(before, [f.face_tag for f in brief.faces], after)
     except NotAtSamePlace as exc:
         raise BriefError(f"the brief does not fit the changed part: {exc}") from exc
+    old_areas = face_areas_mm2(before)
     areas = face_areas_mm2(after)
     faces: list[FaceRole] = []
     for role in brief.faces:
         tags = found[role.face_tag]
         total = sum(areas[t] for t in tags)
+        pressure = role.pressure_mpa
+        if pressure is not None and keep_push:
+            pressure = pressure_for(pressure, old_areas[role.face_tag], total)
         for tag in tags:
             force = role.force_n
             if force is not None and len(tags) > 1:
                 share = areas[tag] / total
                 force = (force[0] * share, force[1] * share, force[2] * share)
-            faces.append(replace(role, face_tag=tag, force_n=force))
+            faces.append(
+                replace(role, face_tag=tag, force_n=force, pressure_mpa=pressure)
+            )
     changed = replace(brief, geometry_id=after.mesh_id, faces=tuple(faces))
     return changed, {tag: list(tags) for tag, tags in found.items()}
 
 
+def changed_load_notes(
+    brief: DesignBrief3D,
+    before: CanonicalMesh3D,
+    changed: DesignBrief3D,
+    after: CanonicalMesh3D,
+    found: Mapping[str, Sequence[str]],
+) -> list[str]:
+    """What to tell about every face with a pressure whose area a new shape changed."""
+    old_areas = face_areas_mm2(before)
+    areas = face_areas_mm2(after)
+    now_mpa = {f.face_tag: f.pressure_mpa for f in changed.faces}
+    notes = []
+    for role in brief.faces:
+        if role.pressure_mpa is None:
+            continue
+        tags = found[role.face_tag]
+        note = load_note(
+            f"the loaded face {role.face_tag}",
+            old_areas[role.face_tag],
+            sum(areas[t] for t in tags),
+            role.pressure_mpa,
+            now_mpa[tags[0]] or 0.0,
+        )
+        if note:
+            notes.append(note)
+    return notes
+
+
 def import_with_brief(
-    ws: Workbench3DWorkspace, step: Path, **import_options: Any
+    ws: Workbench3DWorkspace,
+    step: Path,
+    *,
+    keep_push: bool = False,
+    **import_options: Any,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Imports a STEP file and keeps the brief of the part that was there before.
 
     Returns the preview, and what became of the brief: ``status`` is ``none`` when there
     was none, ``carried`` with the brief that is applied now, or ``lost`` with the reason.
+    A carried brief has ``warnings`` when a face with a pressure changed its area.
+    ``keep_push`` is for a design step, see :func:`brief_at_same_place`.
     """
     before = ws.load_mesh()
     had = load_design_brief(ws)
@@ -522,11 +571,17 @@ def import_with_brief(
     if had is None or before is None or after is None:
         return preview, {"status": "none"}
     try:
-        brief, faces = brief_at_same_place(had[0], before, after)
+        brief, faces = brief_at_same_place(had[0], before, after, keep_push=keep_push)
+        notes = changed_load_notes(had[0], before, brief, after, faces)
         doc = apply_design_brief(ws, brief)
     except BriefError as exc:
         return preview, {"status": "lost", "reason": str(exc)}
-    return preview, {"status": "carried", "faces": faces, "brief": doc}
+    return preview, {
+        "status": "carried",
+        "faces": faces,
+        "brief": doc,
+        **({"warnings": notes} if notes else {}),
+    }
 
 
 def load_design_brief(
@@ -618,6 +673,7 @@ __all__ = (
     "MaterialBrief",
     "apply_design_brief",
     "brief_at_same_place",
+    "changed_load_notes",
     "brief_in_sync",
     "brief_status",
     "derive_tractions_mpa",
