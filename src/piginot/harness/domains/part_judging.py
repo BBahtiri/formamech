@@ -326,8 +326,9 @@ def _judged_in_words(
         )
     said = {k: sum(e["carries_the_load"] == k for e in judged) for k in ("yes", "no")}
     close = len(judged) - said["yes"] - said["no"]
+    took = f"{seconds:.0f}" if seconds >= 10.0 else f"{seconds:.2g}"
     words = (
-        f"{len(judged)} of {len(entries)} designs judged in {seconds:.2g} s. "
+        f"{len(judged)} of {len(entries)} designs judged in {took} s. "
         f"{_force(needed_n)} are carried by {said['yes']}, break {said['no']}, and are "
         f"too close to tell for {close}."
     )

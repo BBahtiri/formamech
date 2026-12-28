@@ -14,8 +14,8 @@ iron. What is between the holes may look any way it likes.
 
 ## Rank your designs
 
-In the Workbench, open **Surrogate**, go to **Which of your designs breaks first?**, add the STL files and run
-it. On the command line:
+In the Workbench, open **Surrogate**, go to **Rank your designs by the load that breaks them**, add the STL
+files and run it. On the command line:
 
 ```bash
 formamech agent invoke surrogate.judge_designs_3d --workspace ./study --args-json '{
