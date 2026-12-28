@@ -69,8 +69,11 @@ better than 0.1 %.
 
 On top sits a bounded data correction: a low-order polynomial in log amplitude and log frequency
 on the stiffness and on the loss factor, capped at 25 %, and used only inside the calibrated
-amplitude and frequency range. Outside it, the twin falls back to the physics part, and the
-Workbench says so.
+amplitude and frequency range. The range allows 2 % beyond each bound, because measured amplitudes
+and frequencies sit slightly off the nominal settings. Outside it, the twin falls back to the
+physics part for everything it reports (stiffness, loss factor, heat power and the temperature
+rise at that operating point), and the Workbench says so. The fallback is an extrapolation of the
+physics part, not a validated prediction.
 
 The split is decided by position before any fit: the *amplitude-interleaved* split holds out the
 interior amplitudes 0.08, 0.12 and 0.20 mm (63 of 168 runs); the *frequency-interleaved* split holds
@@ -82,7 +85,11 @@ specimen are not exchangeable in the strict sense.
 ## 3. Results on the published data
 
 Targets: dynamic stiffness within 5 % and loss factor within 10 % on runs the twin did not see.
-Amplitude-interleaved split (`python scripts/benchmark_paderborn_bushings.py`):
+The table and the counts below are written from the results by
+`python scripts/benchmark_paderborn_bushings.py --write`, and a test fails when they differ. The table is the
+amplitude-interleaved split.
+
+<!-- benchmark:begin, written by scripts/benchmark_paderborn_bushings.py -->
 
 | Bushing | Specimen | Stiffness max (%) | Loss factor max (%) | Loss factor runs within 10 % | Physics only: stiffness max (%) | loss factor max (%) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -105,21 +112,44 @@ What this shows:
 
 - **Dynamic stiffness meets the 5 % target on every held-out run of all 14 specimen and direction
   sets** (largest error 4.0 %). A test keeps it that way.
-- **The loss factor meets 10 % on every held-out run in 8 of the 14 sets**, and on 86 to 98 % of the
+- **The loss factor meets 10 % on every held-out run in 9 of the 14 sets**, and on 86 to 98 % of the
   runs in the others. 15 of the 18 missed runs are at 80 Hz or above, where the measured loss
-  factor of some specimens bends away from its trend (bush2 DYN1 and bush3 DYN2_Y, up to 38 %); the twin follows
+  factor of some specimens bends away from its trend (bush3 DYN2_Y and bush2 DYN1, up to 38 %); the twin follows
   the trend. Whether that is the rubber or the rig is not something this data can decide.
-- The data correction earns its place: the physics part alone misses the stiffness target in 11 of
+- The data correction improves on the physics part, which alone misses the stiffness target in 11 of
   the 14 sets.
 - The frequency-interleaved split gives the same picture (stiffness within 4.8 % everywhere).
 - **Specimen to specimen is outside the targets.** Calibrated on one specimen and checked on its
   siblings, the stiffness error reaches 3 to 11 % and the loss factor error 9 to 71 %: two
   nominally identical bushings differ by more than the targets. A twin is a twin of the part it was
-  calibrated on.
-- **Extrapolation fails, and is shown failing.** The quasi-static loops (about 1 mm at 0.05 Hz, far
-  outside the calibrated range) are drawn against the physics part, which gives 13 kN/mm against a
-  measured 17 to 19 kN/mm, and a loss angle of 14° against 5 to 12°. The quasi-static loss angle
-  also falls from 12° to 5° over repeated runs, a sign of conditioning.
+  calibrated on. (2 sibling runs fall outside the calibrated range and get the physics part alone.)
+
+### Against plain interpolation
+
+The baseline draws a straight line between the two calibration runs next to each held-out run, along the
+amplitude or frequency that was held out. It has no model and answers nothing outside the tested settings.
+
+| Held out | Method | Runs meeting both targets | Mean stiffness error (%) | Mean loss factor error (%) |
+| --- | --- | --- | --- | --- |
+| Three amplitudes | Physics part alone | 810 of 882 | 2.36 | 4.02 |
+| Three amplitudes | Twin (hybrid) | 864 of 882 | 0.62 | 2.77 |
+| Three amplitudes | Interpolation | 877 of 882 | 0.77 | 1.02 |
+| Every third frequency | Physics part alone | 674 of 784 | 2.53 | 4.50 |
+| Every third frequency | Twin (hybrid) | 764 of 784 | 0.54 | 2.29 |
+| Every third frequency | Interpolation | 772 of 784 | 0.33 | 1.31 |
+
+**Plain interpolation meets both targets on more held-out runs than the twin, on both splits.** If
+you only need stiffness and loss factor between the settings of a full test grid, interpolate. The twin
+is what the workflow builds its hysteresis loops and solver material card on.
+
+<!-- benchmark:end -->
+
+### Outside the calibrated range
+
+**Extrapolation fails, and is shown failing.** The quasi-static loops (about 1 mm at 0.05 Hz, far
+outside the calibrated range) are drawn against the physics part, which gives 13 kN/mm against a
+measured 17 to 19 kN/mm, and a loss angle of 14° against 5 to 12°. The quasi-static loss angle also
+falls from 12° to 5° over repeated runs, a sign of conditioning.
 
 ## 4. From the twin to a material card, and the temperature
 
@@ -154,7 +184,7 @@ card and the temperature field takes about 15 s on the default mesh (13,000 degr
 | `<name>_abaqus.inp` | Abaqus: `*HYPERELASTIC, NEO HOOKE, MODULI=INSTANTANEOUS` and `*VISCOELASTIC, TIME=PRONY`, no user code |
 | `<name>_umat.f90` | The same law as a small-strain Abaqus-interface UMAT (exact exponential update per branch, consistent tangent, six state variables per branch) |
 | `<name>_calculix.inp` | CalculiX deck snippet: material `ABAQUS_<NAME>` for CalculiX's small-strain Abaqus adapter, with `*DEPVAR` |
-| `<name>_twin.json` | The twin with its calibrated range and claim, for multibody force elements |
+| `<name>_twin.json` | The twin with its calibrated range, the rule for using it and its claim, for multibody force elements |
 
 With gfortran on the path the UMAT is compiled and driven along a strain path next to a NumPy
 implementation of the same update; the stresses agree to about 1e-16. That checks the generated

@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (elastomer bushing)
+
+- **The data correction of the bushing twin stops at its calibrated range.** Outside it (2 % allowed at each bound) the twin now answers with its physics part alone, as the guide promised: stiffness, loss factor, heat power and temperature rise. For bush1 DYN1 at 0.5 mm and 20 Hz it gave 15,679 N/mm where the physics part gives 17,647 N/mm. The design view says when a target curve leaves its twin's band.
+- **The guide's count of sets that meet the loss factor target is 9 of 14, not 8.** The results section of the [bushing guide](docs/elastomer-bushing.md) is now written from the benchmark, and a test fails when it differs.
+
+### Added (does your bushing need a model at all?)
+
+- **Plain interpolation as a baseline.** `validate.calibrate_bushing_twin` scores linear interpolation of the calibration runs on the same held-out runs, and the Workbench shows it next to the twin. On the published data it meets both targets on more runs than the twin: 877 against 864 of 882 with amplitudes held out, 772 against 764 of 784 with frequencies held out.
+
 ### Added (which of your designs breaks first?)
 
 - **Many designs of a brittle part ranked by the load at which they break, from their STL files and without a solve.** `surrogate.judge_designs_3d` gives each one its breaking load with an error band and the three places where the crack is most likely to start ([Which of your designs breaks first?](docs/judge-designs.md)). A neural operator has learned the stress in such parts. A design with other holes or a shape unlike the lessons gets no load, and the reason.

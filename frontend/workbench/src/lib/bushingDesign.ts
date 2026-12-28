@@ -114,6 +114,8 @@ export interface DesignResult {
     designEta: number[];
     targetK: number[] | null;
     targetEta: number[] | null;
+    /** Part of the target curve lies outside its twin's calibrated band. */
+    targetOutside: boolean;
   } | null;
   loops: Loop[];
   offDesign: OffDesign[];
@@ -247,6 +249,7 @@ export function parseDesign(result: unknown): DesignResult | null {
           designEta: nums(curves["design_loss_factor"]),
           targetK: Array.isArray(curves["target_dynamic_stiffness_n_per_mm"]) ? nums(curves["target_dynamic_stiffness_n_per_mm"]) : null,
           targetEta: Array.isArray(curves["target_loss_factor"]) ? nums(curves["target_loss_factor"]) : null,
+          targetOutside: arr(curves["target_in_range"]).includes(false),
         }
       : null,
     loops: arr(r["loops"]).flatMap((l) => {

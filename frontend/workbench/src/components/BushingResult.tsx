@@ -7,6 +7,56 @@ import { XYChart, type XYSeries } from "./XYChart";
 
 const COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 
+/** The twin next to its physics part and to plain interpolation, on the same held-out runs. */
+function Comparison({ r }: { r: Bushing }) {
+  const skipped = r.interpolationUnanswered;
+  const rows = [
+    ["Twin", r.hybrid, ""],
+    ["Physics part alone", r.physicsOnly, ""],
+    ["Interpolation of the calibration runs", r.interpolation, skipped > 0 ? ` (${skipped} with no answer)` : ""],
+  ] as const;
+  const total = r.hybrid.n;
+  const interpolationWins = (r.interpolation?.withinBoth ?? 0) > (r.hybrid.withinBoth ?? Infinity);
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <span className="eyebrow">The same held-out runs, compared</span>
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Method</th>
+            <th>Runs meeting both targets</th>
+            <th>Largest stiffness error</th>
+            <th>Largest loss factor error</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([name, m, note]) =>
+            m ? (
+              <tr key={name}>
+                <td>{name}</td>
+                <td>{m.withinBoth === null ? "–" : `${m.withinBoth} of ${total}${note}`}</td>
+                <td>{pct(m.stiffnessMax)}</td>
+                <td>{pct(m.lossMax)}</td>
+              </tr>
+            ) : null,
+          )}
+        </tbody>
+      </table>
+      {interpolationWins ? (
+        <p style={{ margin: 0 }}>
+          Plain interpolation meets both targets on more held-out runs than the twin here. If you only need stiffness and loss factor between
+          tested settings, interpolation is enough.
+        </p>
+      ) : null}
+      {r.interpolationUnavailable ? (
+        <p className="muted" style={{ margin: 0 }}>
+          No interpolation baseline: {r.interpolationUnavailable}.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function TargetRow({ label, value, target, share }: { label: string; value: number; target: number; share: number }) {
   const ok = value <= target;
   return (
@@ -146,9 +196,10 @@ export function BushingResult({ result }: { result: unknown }) {
             <TargetRow label="Loss factor" value={chosen.lossMax} target={r.targets.loss} share={chosen.shareLoss} />
           </tbody>
         </table>
+        <Comparison r={r} />
         <p className="muted" style={{ margin: 0 }}>
-          Physics part alone (spring, Maxwell arms and friction sliders, no data correction): stiffness within{" "}
-          {pct(r.physicsOnly.stiffnessMax)}, loss factor within {pct(r.physicsOnly.lossMax)}. Split: {r.split.name.replace(/-/g, " ")}
+          The physics part is the spring, Maxwell arms and friction sliders without the data correction. Split:{" "}
+          {r.split.name.replace(/-/g, " ")}
           {r.split.heldOutAmplitudes.length > 0 ? `, held-out amplitudes ${r.split.heldOutAmplitudes.map((a) => formatNumber(a)).join(", ")} mm` : ""}
           {r.split.calibrationSpecimen !== null
             ? `, calibrated on ${r.split.calibrationSpecimen}, checked on ${r.split.heldOutSpecimens.join(", ")}`
@@ -157,6 +208,9 @@ export function BushingResult({ result }: { result: unknown }) {
           Data: {r.data.source}
           {r.data.bushing ? `, ${r.data.bushing} ${r.data.specimens.join(", ")} (${r.data.direction})` : ""}, {r.data.nCalibration} runs to
           calibrate and {r.data.nHeldOut} to check.
+          {r.nExtrapolated > 0
+            ? ` Held-out runs outside the calibrated range, answered by the physics part alone: ${r.nExtrapolated}.`
+            : ""}
         </p>
 
         <CharacteristicCharts r={r} />
@@ -179,7 +233,8 @@ export function BushingResult({ result }: { result: unknown }) {
             </div>
             {!r.operating.inRange ? (
               <div className="banner" role="alert">
-                The operating point lies outside the calibrated amplitudes or frequencies: the numbers are an extrapolation.
+                The operating point lies outside the calibrated amplitudes or frequencies: the numbers come from the physics part alone,
+                without the data correction, and are an extrapolation.
               </div>
             ) : null}
           </div>

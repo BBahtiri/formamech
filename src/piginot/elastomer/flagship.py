@@ -12,7 +12,9 @@ CLI harness and the MCP server all run the same flow:
 3. **Twin.** The generalised Berg model (spring, Maxwell arms, slip elements) plus an optional
    bounded smooth correction (:mod:`piginot.elastomer.twin`), fitted on the calibration runs only.
 4. **Held-out check.** Errors of dynamic stiffness and loss factor on the held-out runs, for the
-   physics core alone and for the hybrid, against the targets (5 % and 10 % by default).
+   physics core alone and for the hybrid, against the targets (5 % and 10 % by default). Plain
+   linear interpolation between calibration runs is scored on the same runs as a baseline: when it
+   does as well, the twin is not needed for those two numbers.
 5. **Bounds.** Split-conformal error bounds, calibrated by leave-one-group-out refits inside the
    calibration runs, and their coverage on the held-out runs.
 6. **Loops and heat.** Measured against predicted hysteresis loops; the quasi-static loops at
@@ -32,7 +34,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 import numpy as np
@@ -50,6 +52,8 @@ FloatArray = NDArray[np.float64]
 
 FLAGSHIP_SCHEMA: Final = "formamech.bushing-flagship-v1"
 SPLITS: Final = ("amplitude-interleaved", "frequency-interleaved", "specimen")
+# The splits that hold out an amplitude or a frequency, so held-out runs can be interpolated.
+INTERPOLATED_SPLITS: Final = SPLITS[:2]
 CLAIM_LEVEL: Final = "calibrated-and-held-out"
 CANNOT_TEST: Final = (
     "Prediction from geometry and coupon tests: the dataset has no part geometry and no compound data.",
@@ -161,6 +165,77 @@ def _metrics(ek: FloatArray, el: FloatArray, opts: FlagshipOptions) -> dict[str,
         "share_within_loss_factor_target": float(within_l.mean()),
         "meets_stiffness_target_everywhere": bool(within_k.all()),
         "meets_loss_factor_target_everywhere": bool(within_l.all()),
+        "n_within_both_targets": int((within_k & within_l).sum()),
+    }
+
+
+def interpolate_held_out(
+    train: Sequence[CharacteristicPoint], point: CharacteristicPoint, split: str
+) -> tuple[float, float] | None:
+    """Dynamic stiffness and loss factor of a held-out run from its neighbouring calibration runs.
+
+    Linear interpolation along the variable the split held out (measured amplitude or frequency),
+    among the calibration runs of the same specimen at the same nominal setting of the other one.
+    Repeated settings are averaged. ``None`` when the run does not lie between two of them: the
+    baseline never extrapolates.
+    """
+    if split not in INTERPOLATED_SPLITS:
+        raise ValueError(f"the {split} split holds out no amplitude or frequency")
+    by_amplitude = split == "amplitude-interleaved"
+
+    def setting(p: CharacteristicPoint) -> tuple[str, float]:
+        other = p.frequency_nominal_hz if by_amplitude else p.amplitude_nominal_mm
+        return p.specimen, round(other, 6)
+
+    def along(p: CharacteristicPoint) -> float:
+        return p.displacement_amplitude_mm if by_amplitude else p.frequency_hz
+
+    near = [p for p in train if setting(p) == setting(point)]
+    x = along(point)
+    if not near or not min(map(along, near)) <= x <= max(map(along, near)):
+        return None
+    xs, inverse = np.unique([along(p) for p in near], return_inverse=True)
+    runs = np.bincount(inverse)
+    stiffness, loss = (
+        float(np.interp(x, xs, np.bincount(inverse, weights=values) / runs))
+        for values in (
+            [p.dynamic_stiffness_n_per_mm for p in near],
+            [p.loss_factor for p in near],
+        )
+    )
+    return stiffness, loss
+
+
+def _interpolation_baseline(
+    train: Sequence[CharacteristicPoint],
+    test: Sequence[CharacteristicPoint],
+    opts: FlagshipOptions,
+) -> dict[str, Any]:
+    if opts.split not in INTERPOLATED_SPLITS:
+        return {
+            "available": False,
+            "reason": "no amplitude or frequency is held out, so there is nothing to interpolate",
+        }
+    ek: list[float] = []
+    el: list[float] = []
+    for p in test:
+        value = interpolate_held_out(train, p, opts.split)
+        if value is not None:
+            ek.append(abs(value[0] / p.dynamic_stiffness_n_per_mm - 1.0))
+            el.append(abs(value[1] / p.loss_factor - 1.0))
+    if not ek:
+        return {
+            "available": False,
+            "reason": "no held-out run lies between two calibration runs at the same setting",
+        }
+    return {
+        "available": True,
+        "method": (
+            "linear interpolation between the two neighbouring calibration runs at the same "
+            "setting; no model and no extrapolation"
+        ),
+        "n_unanswered": len(test) - len(ek),
+        **_metrics(np.asarray(ek), np.asarray(el), opts),
     }
 
 
@@ -210,6 +285,9 @@ def _conformal(
         fold = fit_bushing_twin(
             [_sample(p) for p in fit_pts], hybrid=opts.hybrid, tolerances=tol
         )
+        # The refit stands in for the twin in use, so it answers over that twin's range: the
+        # box of its own measured amplitudes and frequencies can be a few per cent narrower.
+        fold = replace(fold, calibrated=twin.calibrated)
         ek, el = _errors(fold, out_pts, physics_only=False)
         sk.extend(ek.tolist())
         sl.extend(el.tolist())
@@ -260,8 +338,7 @@ def _loop_entry(
     freq = float(loop["frequency_hz"])
     u_phys, f_phys = twin.physics.steady_loop(amp, freq, cycles=4, steps_per_cycle=240)
     inside = twin.check_range(amp, freq)
-    # The data correction is never evaluated outside the box it was fitted on.
-    k = twin.complex_stiffness(amp, freq, physics_only=not inside)
+    k = twin.complex_stiffness(amp, freq)
     eu, ef = _ellipse(k, amp)
     measured_k = loop.get("dynamic_stiffness_n_per_mm")
     measured_angle = loop.get("loss_angle_deg")
@@ -450,6 +527,7 @@ def run_bushing_flagship(
         "physics_only": _metrics(ek_p, el_p, opts),
         "calibration_fit": _metrics(ek_tr, el_tr, opts),
         "n_extrapolated": int(sum(1 for r in in_range if not r)),
+        "interpolation": _interpolation_baseline(train, test, opts),
     }
     chosen = held_out["hybrid" if opts.hybrid else "physics_only"]
 
@@ -543,6 +621,15 @@ def run_bushing_flagship(
         f"({100 * chosen['share_within_loss_factor_target']:.0f} % of runs within the "
         f"{100 * opts.loss_factor_target_rel:.0f} % target)."
     )
+    baseline = held_out["interpolation"]
+    if baseline["available"]:
+        unanswered = baseline["n_unanswered"]
+        gap = f" (it has no answer for {unanswered} of them)" if unanswered else ""
+        statement += (
+            f" Both targets together are met on {chosen['n_within_both_targets']} of "
+            f"{len(test)} held-out runs by the twin, and by plain linear interpolation between "
+            f"the calibration runs on {baseline['n_within_both_targets']}{gap}."
+        )
     return {
         "schema": FLAGSHIP_SCHEMA,
         "claim": {
@@ -773,8 +860,10 @@ __all__ = (
     "CANNOT_TEST",
     "CLAIM_LEVEL",
     "FLAGSHIP_SCHEMA",
+    "INTERPOLATED_SPLITS",
     "SPLITS",
     "FlagshipOptions",
+    "interpolate_held_out",
     "prony_card",
     "run_bushing_flagship",
     "split_points",

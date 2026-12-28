@@ -50,15 +50,22 @@ function Characteristics({ r }: { r: DesignResult }) {
     eSeries.push({ label: who, x: r.curves.frequency, y: r.curves.targetEta, color: "var(--chart-2)", dashed: true });
   }
   return (
-    <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))" }}>
-      <div className="stack" style={{ gap: 8 }}>
-        <span className="eyebrow">Dynamic stiffness against frequency ({CASE_LABEL[r.curves.case] ?? r.curves.case})</span>
-        <XYChart series={kSeries} xLabel="Frequency (Hz)" yLabel="Dynamic stiffness (N/mm)" ariaLabel="Target and designed dynamic stiffness" />
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))" }}>
+        <div className="stack" style={{ gap: 8 }}>
+          <span className="eyebrow">Dynamic stiffness against frequency ({CASE_LABEL[r.curves.case] ?? r.curves.case})</span>
+          <XYChart series={kSeries} xLabel="Frequency (Hz)" yLabel="Dynamic stiffness (N/mm)" ariaLabel="Target and designed dynamic stiffness" />
+        </div>
+        <div className="stack" style={{ gap: 8 }}>
+          <span className="eyebrow">Loss factor against frequency</span>
+          <XYChart series={eSeries} xLabel="Frequency (Hz)" yLabel="Loss factor tan δ" ariaLabel="Target and designed loss factor" />
+        </div>
       </div>
-      <div className="stack" style={{ gap: 8 }}>
-        <span className="eyebrow">Loss factor against frequency</span>
-        <XYChart series={eSeries} xLabel="Frequency (Hz)" yLabel="Loss factor tan δ" ariaLabel="Target and designed loss factor" />
-      </div>
+      {r.curves.targetOutside ? (
+        <p className="muted" style={{ margin: 0 }}>
+          Outside its calibrated band the target curve comes from the target twin's physics part alone, without its data correction.
+        </p>
+      ) : null}
     </div>
   );
 }

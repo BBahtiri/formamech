@@ -815,6 +815,9 @@ def design_bushing_for_hysteresis(
             kt = [target_twin.complex_stiffness(opts.amplitude_mm, f) for f in grid]
             curves["target_dynamic_stiffness_n_per_mm"] = [abs(k) for k in kt]
             curves["target_loss_factor"] = [k.imag / k.real for k in kt]
+            curves["target_in_range"] = [
+                bool(target_twin.check_range(opts.amplitude_mm, f)) for f in grid
+            ]
         for t, a in zip(targets, best["achieved"], strict=True):
             k_d = (
                 a["achieved_dynamic_stiffness_n_per_mm"]
@@ -863,7 +866,7 @@ def design_bushing_for_hysteresis(
             }
             if target_twin is not None:
                 inside = bool(target_twin.check_range(a, f_t))
-                k_t = target_twin.complex_stiffness(a, f_t, physics_only=not inside)
+                k_t = target_twin.complex_stiffness(a, f_t)
                 entry["target_dynamic_stiffness_n_per_mm"] = abs(k_t)
                 entry["target_loss_factor"] = k_t.imag / k_t.real
                 entry["target_in_range"] = inside

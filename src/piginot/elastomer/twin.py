@@ -11,7 +11,8 @@ The correction multiplies the dynamic stiffness and the loss factor of the physi
 the training residuals. It is a describing-function correction: it acts on the first-harmonic
 quantities the tests measure, not on the time-domain force. Two guards keep it honest:
 
-* it is only evaluated inside the box of amplitudes and frequencies it was fitted on; outside,
+* it is only evaluated inside the box of amplitudes and frequencies it was fitted on (plus
+  ``RANGE_ALLOWANCE_REL`` at each bound); outside, the physics core answers alone,
   :meth:`BushingTwin.check_range` says so and the flagship reports the point as extrapolated;
 * each factor is capped (``cap_rel``, 25 % by default), and its size on the training data is
   reported, so a correction that does most of the work is visible.
@@ -39,6 +40,9 @@ from piginot.elastomer.component_model import (
 
 FloatArray = NDArray[np.float64]
 TWIN_SCHEMA: Final = "formamech.bushing-twin-v1"
+# The calibrated box is built from measured amplitudes and frequencies, which sit slightly off
+# the nominal settings a user asks for. This much beyond each bound still counts as inside.
+RANGE_ALLOWANCE_REL: Final = 0.02
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +106,11 @@ class CalibratedRange:
     frequency_hz: tuple[float, float]
 
     def contains(
-        self, amplitude_mm: float, frequency_hz: float, *, slack: float = 0.02
+        self,
+        amplitude_mm: float,
+        frequency_hz: float,
+        *,
+        slack: float = RANGE_ALLOWANCE_REL,
     ) -> bool:
         a0, a1 = self.amplitude_mm
         f0, f1 = self.frequency_hz
@@ -126,8 +134,13 @@ class BushingTwin:
     def complex_stiffness(
         self, amplitude_mm: float, frequency_hz: float, *, physics_only: bool = False
     ) -> complex:
+        """``K' + iK''``. The data correction applies only where :meth:`check_range` holds."""
         k = self.physics.complex_stiffness(amplitude_mm, frequency_hz)
-        if physics_only or self.correction is None:
+        if (
+            physics_only
+            or self.correction is None
+            or not self.check_range(amplitude_mm, frequency_hz)
+        ):
             return k
         fk, fl = self.correction.factors(amplitude_mm, frequency_hz)
         mag = abs(k) * fk
@@ -264,6 +277,7 @@ def fit_bushing_twin(
 
 
 __all__ = (
+    "RANGE_ALLOWANCE_REL",
     "TWIN_SCHEMA",
     "BushingTwin",
     "CalibratedRange",
