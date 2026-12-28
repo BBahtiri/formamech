@@ -1,0 +1,5300 @@
+{
+ "schema": "formamech.run-band-check-v1",
+ "mujoco": "4.2.0",
+ "level": 0.9,
+ "band": {
+  "runs": 40,
+  "robots within the distance from the path": {
+   "of": 400,
+   "yes": 367,
+   "share": 0.917
+  },
+  "robots within the torque band over the whole run": {
+   "of": 400,
+   "yes": 396,
+   "share": 0.99
+  },
+  "what makes it wide": {
+   "servo": 33,
+   "friction": 6,
+   "payload": 1
+  }
+ },
+ "log": {
+  "logs of such robots that fit": {
+   "of": 400,
+   "yes": 400,
+   "share": 1.0
+  },
+  "payload heavier than its range": {
+   "found": {
+    "of": 80,
+    "yes": 78,
+    "share": 0.975
+   },
+   "named first": {
+    "of": 80,
+    "yes": 78,
+    "share": 0.975
+   },
+   "median_error_kg": 0.096
+  },
+  "one joint rubs harder": {
+   "found": {
+    "of": 63,
+    "yes": 63,
+    "share": 1.0
+   },
+   "that joint named first": {
+    "of": 63,
+    "yes": 63,
+    "share": 1.0
+   }
+  }
+ },
+ "a user's way": {
+  "robots": 16,
+  "logs that fit": {
+   "of": 16,
+   "yes": 16,
+   "share": 1.0
+  },
+  "within the distance from the path after the fit": {
+   "of": 16,
+   "yes": 15,
+   "share": 0.938
+  },
+  "median torque band after the fit over before": 0.249
+ },
+ "rows": {
+  "runs": [
+   {
+    "seed": 0,
+    "payload_kg": 6.859234212700555,
+    "duration_s": 1.56,
+    "most_off_mm": 0.699,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.7155459120278072,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.838,
+      "heavier payload": {
+       "more_kg": 1.7301887306429702,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.523
+      },
+      "joint that rubs": {
+       "joint": "wrist_3",
+       "extra_of_effort_limit": 0.18267537714611448,
+       "top_speed_rad_s": 0.18229501434145312,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_3"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.4424958627457981,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.954,
+      "heavier payload": {
+       "more_kg": 1.4323756317060408,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ],
+        [
+         "friction",
+         "wrist_3"
+        ]
+       ],
+       "found_kg": 1.291
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.1100316830597913,
+       "top_speed_rad_s": 0.32938400311814503,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.2902612505027414,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.851
+     },
+     {
+      "off_mm": 0.3191885457980716,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.94
+     },
+     {
+      "off_mm": 0.24538334534432735,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.754
+     },
+     {
+      "off_mm": 0.313000133679413,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.731
+     },
+     {
+      "off_mm": 0.21461144424650702,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.987
+     },
+     {
+      "off_mm": 0.4485022525049505,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.975
+     },
+     {
+      "off_mm": 0.47040830342913414,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.909
+     },
+     {
+      "off_mm": 0.4170970330370577,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.895
+     }
+    ]
+   },
+   {
+    "seed": 1,
+    "payload_kg": 2.6378537319927373,
+    "duration_s": 2.91,
+    "most_off_mm": 1.018,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.7288393390272202,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.004,
+      "heavier payload": {
+       "more_kg": 1.8430551398011419,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ],
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ],
+       "found_kg": 1.7665
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.0942889815856107,
+       "top_speed_rad_s": 1.0056698607597838,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.6424699769267619,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.994,
+      "heavier payload": {
+       "more_kg": 1.189424353288711,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.2386
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.07849999146790389,
+       "top_speed_rad_s": 0.8660382192122286,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.7815409778860622,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.935
+     },
+     {
+      "off_mm": 0.5591515591908537,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.954
+     },
+     {
+      "off_mm": 0.5093365880819358,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.988
+     },
+     {
+      "off_mm": 0.4590079310033533,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.913
+     },
+     {
+      "off_mm": 0.6683592124082713,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.866
+     },
+     {
+      "off_mm": 0.9267282335229636,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.988
+     },
+     {
+      "off_mm": 0.4187897546135302,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.038
+     },
+     {
+      "off_mm": 0.6330260790665286,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.963
+     }
+    ]
+   },
+   {
+    "seed": 2,
+    "payload_kg": 3.4610463264382973,
+    "duration_s": 2.7,
+    "most_off_mm": 0.922,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.3787009592547613,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.935,
+      "heavier payload": {
+       "more_kg": 2.15487370567618,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.1811
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.1344784929995499,
+       "top_speed_rad_s": 0.08309069785402771,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.8121969142657723,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.882,
+      "heavier payload": {
+       "more_kg": 1.0248299398946736,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 0.8672
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.19432309249240376,
+       "top_speed_rad_s": 0.06223843731123748,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.7183120522127904,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.941
+     },
+     {
+      "off_mm": 0.4126891479864289,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.821
+     },
+     {
+      "off_mm": 0.7464387179541003,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.982
+     },
+     {
+      "off_mm": 0.3436138156478505,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.809
+     },
+     {
+      "off_mm": 0.3597406002364245,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.788
+     },
+     {
+      "off_mm": 0.43567570249480386,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.941
+     },
+     {
+      "off_mm": 0.5026434305164905,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.876
+     },
+     {
+      "off_mm": 0.8067346956363362,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.861
+     }
+    ]
+   },
+   {
+    "seed": 3,
+    "payload_kg": 3.4450241633134224,
+    "duration_s": 2.55,
+    "most_off_mm": 0.639,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.3881826409963303,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.878,
+      "heavier payload": {
+       "more_kg": 1.042811495428798,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.1866
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.15015770575913617,
+       "top_speed_rad_s": 0.012468353494862562,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.24957160286141028,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.865,
+      "heavier payload": {
+       "more_kg": 1.315903528799816,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.5396
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.1319837568453246,
+       "top_speed_rad_s": 0.5822959392235065,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.6149973739639929,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.972
+     },
+     {
+      "off_mm": 0.82715050214255,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.803
+     },
+     {
+      "off_mm": 0.43394828007924885,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.714
+     },
+     {
+      "off_mm": 0.308511632377129,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.893
+     },
+     {
+      "off_mm": 0.2953139565911481,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.661
+     },
+     {
+      "off_mm": 0.37835906229654503,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.053
+     },
+     {
+      "off_mm": 0.45416554508536583,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.914
+     },
+     {
+      "off_mm": 0.3273214380203715,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.88
+     }
+    ]
+   },
+   {
+    "seed": 4,
+    "payload_kg": 3.443970221835305,
+    "duration_s": 2.92,
+    "most_off_mm": 0.61,
+    "makes_it_wide": "friction",
+    "robots": [
+     {
+      "off_mm": 0.5287522196266443,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.946,
+      "heavier payload": {
+       "more_kg": 0.8575321163758067,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.0476
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.05685796209589161,
+       "top_speed_rad_s": 0.35788157467161086,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.3793017581418555,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.966,
+      "heavier payload": {
+       "more_kg": 2.256389111338266,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.3968
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.09513347983901213,
+       "top_speed_rad_s": 0.35788157467161086,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.4193932061795249,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.749
+     },
+     {
+      "off_mm": 0.2412484583194903,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.889
+     },
+     {
+      "off_mm": 0.6097598479317923,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.893
+     },
+     {
+      "off_mm": 0.3320951371021007,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.873
+     },
+     {
+      "off_mm": 0.4012294237897955,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.924
+     },
+     {
+      "off_mm": 0.35049330336545637,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.005
+     },
+     {
+      "off_mm": 0.20568264789817406,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.864
+     },
+     {
+      "off_mm": 0.20367695022351895,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.76
+     }
+    ]
+   },
+   {
+    "seed": 5,
+    "payload_kg": 3.4795804178011362,
+    "duration_s": 3.25,
+    "most_off_mm": 1.119,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.8125844458283762,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.857,
+      "heavier payload": {
+       "more_kg": 1.2629049823530485,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.3809
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.09851215275444378,
+       "top_speed_rad_s": 0.0022090209830083643,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.48242068961147316,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.778,
+      "heavier payload": {
+       "more_kg": 1.091344516579544,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.1557
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.0638609116735244,
+       "top_speed_rad_s": 0.3239143786380104,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.593781659916397,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.79
+     },
+     {
+      "off_mm": 0.7701225402295951,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.93
+     },
+     {
+      "off_mm": 0.5560098012240363,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.885
+     },
+     {
+      "off_mm": 0.4651683315571935,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.878
+     },
+     {
+      "off_mm": 0.7689459680207407,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.755
+     },
+     {
+      "off_mm": 1.1413482908455606,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.875
+     },
+     {
+      "off_mm": 1.118116744483881,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.931
+     },
+     {
+      "off_mm": 1.204335116457375,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.922
+     }
+    ]
+   },
+   {
+    "seed": 6,
+    "payload_kg": 0.0711664442834774,
+    "duration_s": 3.26,
+    "most_off_mm": 1.613,
+    "makes_it_wide": "friction",
+    "robots": [
+     {
+      "off_mm": 1.0401161712754614,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.937,
+      "heavier payload": {
+       "more_kg": 0.6857329240202876,
+       "fits": true,
+       "named": [],
+       "found_kg": null
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.09897690534437542,
+       "top_speed_rad_s": 0.09165231935705859,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 1.1195232346883548,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.066,
+      "heavier payload": {
+       "more_kg": 2.003756240111828,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ],
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ],
+       "found_kg": 1.9065
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.15445363583229016,
+       "top_speed_rad_s": 0.07990464900576255,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 1.1557386855343386,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.981
+     },
+     {
+      "off_mm": 0.7536250880696163,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.023
+     },
+     {
+      "off_mm": 0.8455418317868766,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.911
+     },
+     {
+      "off_mm": 0.619281459087723,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.925
+     },
+     {
+      "off_mm": 1.0318203958167085,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.95
+     },
+     {
+      "off_mm": 0.7340647982657722,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.016
+     },
+     {
+      "off_mm": 1.2081469014021824,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.89
+     },
+     {
+      "off_mm": 0.852217071241596,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.046
+     }
+    ]
+   },
+   {
+    "seed": 7,
+    "payload_kg": 2.0389567012329968,
+    "duration_s": 2.3,
+    "most_off_mm": 1.323,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.5970549614036305,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.87,
+      "heavier payload": {
+       "more_kg": 1.2330383655768102,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.1287
+      },
+      "joint that rubs": {
+       "joint": "wrist_3",
+       "extra_of_effort_limit": 0.11563551369599125,
+       "top_speed_rad_s": 1.3954341377566857,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_3"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.9027856414391423,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.849,
+      "heavier payload": {
+       "more_kg": 1.0771390068602087,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.072
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.061849321412707395,
+       "top_speed_rad_s": 1.4692434989850987,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.6650428136982122,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.966
+     },
+     {
+      "off_mm": 0.6550224550979981,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.974
+     },
+     {
+      "off_mm": 0.5551789297085669,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.833
+     },
+     {
+      "off_mm": 1.0893750530592725,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.895
+     },
+     {
+      "off_mm": 0.647258329034398,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.915
+     },
+     {
+      "off_mm": 0.7262228125079799,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.987
+     },
+     {
+      "off_mm": 0.9553876094866787,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.973
+     },
+     {
+      "off_mm": 1.5389410253569762,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.937
+     }
+    ]
+   },
+   {
+    "seed": 8,
+    "payload_kg": 1.4778524546753191,
+    "duration_s": 1.84,
+    "most_off_mm": 0.642,
+    "makes_it_wide": "friction",
+    "robots": [
+     {
+      "off_mm": 0.36835464483542246,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.861,
+      "heavier payload": {
+       "more_kg": 1.7970684888565613,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.948
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.19938402120848753,
+       "top_speed_rad_s": 0.28812039685032076,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.2706687823709841,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.867,
+      "heavier payload": {
+       "more_kg": 1.4318930777594217,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.4737
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.09121042027254739,
+       "top_speed_rad_s": 0.1463532104451344,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.3766038969371405,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.985
+     },
+     {
+      "off_mm": 0.44631737823964013,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.847
+     },
+     {
+      "off_mm": 0.266212877158892,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.859
+     },
+     {
+      "off_mm": 0.3449768238955608,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.893
+     },
+     {
+      "off_mm": 0.2356867894413011,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.763
+     },
+     {
+      "off_mm": 0.3875490619221537,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.946
+     },
+     {
+      "off_mm": 0.23194902398003142,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.901
+     },
+     {
+      "off_mm": 0.35081616093567286,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.002
+     }
+    ]
+   },
+   {
+    "seed": 9,
+    "payload_kg": 0.045008405435143395,
+    "duration_s": 2.99,
+    "most_off_mm": 3.09,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 2.4282128270599057,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.901,
+      "heavier payload": {
+       "more_kg": 1.37680726817517,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.4844
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.12840922731590185,
+       "top_speed_rad_s": 1.5376783341497107,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 2.0980454992625046,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.973,
+      "heavier payload": {
+       "more_kg": 1.0117198649205512,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 0.7551
+      },
+      "joint that rubs": {
+       "joint": "wrist_3",
+       "extra_of_effort_limit": 0.09737615459077308,
+       "top_speed_rad_s": 0.3760549458426485,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_3"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 1.7663803948386987,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.924
+     },
+     {
+      "off_mm": 3.9638670247627563,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.938
+     },
+     {
+      "off_mm": 2.206947983047893,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.887
+     },
+     {
+      "off_mm": 3.0103592700636805,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.003
+     },
+     {
+      "off_mm": 3.38982043819553,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.922
+     },
+     {
+      "off_mm": 3.1543260756066616,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.996
+     },
+     {
+      "off_mm": 2.39656834887697,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.965
+     },
+     {
+      "off_mm": 3.358289072466984,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.877
+     }
+    ]
+   },
+   {
+    "seed": 10,
+    "payload_kg": 4.606084383556109,
+    "duration_s": 2.85,
+    "most_off_mm": 1.004,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.3664270511085246,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.877,
+      "heavier payload": {
+       "more_kg": 1.052867133965071,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.0688
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.17705272233062874,
+       "top_speed_rad_s": 0.05134039108667029,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.8648048326040105,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.978,
+      "heavier payload": {
+       "more_kg": 1.195611122627266,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.1269
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.06019526891976567,
+       "top_speed_rad_s": 0.05134039108667029,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.5254218843658658,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.759
+     },
+     {
+      "off_mm": 0.4919245977959664,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.942
+     },
+     {
+      "off_mm": 0.7714553365091305,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.895
+     },
+     {
+      "off_mm": 0.3510269706206496,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.78
+     },
+     {
+      "off_mm": 0.8823631664065447,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.897
+     },
+     {
+      "off_mm": 0.32702073152399963,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.824
+     },
+     {
+      "off_mm": 1.000372862137323,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.836
+     },
+     {
+      "off_mm": 0.3628507290295832,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.768
+     }
+    ]
+   },
+   {
+    "seed": 11,
+    "payload_kg": 5.302743620134394,
+    "duration_s": 1.99,
+    "most_off_mm": 0.581,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.5741110567972605,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.761,
+      "heavier payload": {
+       "more_kg": 2.195538541242036,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.0254
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.1563543733899141,
+       "top_speed_rad_s": 2.9283684271748447,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.8778891179055556,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.743,
+      "heavier payload": {
+       "more_kg": 1.2182817660182774,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.0846
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.07336499421686148,
+       "top_speed_rad_s": 2.9283684271748447,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.2713106586018933,
+      "within the distance": true,
+      "within the torque band": false,
+      "log fits": true,
+      "most_use": 0.919
+     },
+     {
+      "off_mm": 0.2694269082366652,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.009
+     },
+     {
+      "off_mm": 0.27943443898679554,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.844
+     },
+     {
+      "off_mm": 0.3714340051688734,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.931
+     },
+     {
+      "off_mm": 0.2614182943254908,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.855
+     },
+     {
+      "off_mm": 0.470885560376415,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.749
+     },
+     {
+      "off_mm": 0.27038774976260743,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.723
+     },
+     {
+      "off_mm": 0.26950857128668193,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.77
+     }
+    ]
+   },
+   {
+    "seed": 12,
+    "payload_kg": 0.8548101921899196,
+    "duration_s": 1.96,
+    "most_off_mm": 1.276,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.8214521949770347,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.856,
+      "heavier payload": {
+       "more_kg": 0.8409391097179313,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 0.9009
+      },
+      "joint that rubs": {
+       "joint": "wrist_3",
+       "extra_of_effort_limit": 0.11712104729602689,
+       "top_speed_rad_s": 2.6501016953559398,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_3"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.5377286647646368,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.849,
+      "heavier payload": {
+       "more_kg": 0.9786986951612702,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 0.8189
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.08650858413451712,
+       "top_speed_rad_s": 0.48466311213525287,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.7553000470419463,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.909
+     },
+     {
+      "off_mm": 1.424830106427584,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.891
+     },
+     {
+      "off_mm": 1.5207878140749527,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.913
+     },
+     {
+      "off_mm": 0.7671348371435462,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.887
+     },
+     {
+      "off_mm": 0.6035433523666419,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.827
+     },
+     {
+      "off_mm": 1.280275311074388,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.851
+     },
+     {
+      "off_mm": 0.6340180414620856,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.895
+     },
+     {
+      "off_mm": 1.3934384659678536,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.831
+     }
+    ]
+   },
+   {
+    "seed": 13,
+    "payload_kg": 0.6592635510504659,
+    "duration_s": 2.28,
+    "most_off_mm": 2.108,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.8802382939438955,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.872,
+      "heavier payload": {
+       "more_kg": 1.663275089615782,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.7813
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.13023299448263992,
+       "top_speed_rad_s": 0.30269008958329435,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.8531973820100549,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.855,
+      "heavier payload": {
+       "more_kg": 1.4798923223090603,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.4688
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.13328300550929656,
+       "top_speed_rad_s": 0.10115922623961747,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 1.026150909365659,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.889
+     },
+     {
+      "off_mm": 1.0276549627714273,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.958
+     },
+     {
+      "off_mm": 1.324580977296985,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.01
+     },
+     {
+      "off_mm": 1.3247266405238052,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.759
+     },
+     {
+      "off_mm": 1.2508674138983404,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.094
+     },
+     {
+      "off_mm": 0.9406878761083528,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.942
+     },
+     {
+      "off_mm": 0.9373372825145359,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.804
+     },
+     {
+      "off_mm": 1.309707571699533,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.912
+     }
+    ]
+   },
+   {
+    "seed": 14,
+    "payload_kg": 5.175008341670992,
+    "duration_s": 2.82,
+    "most_off_mm": 0.861,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.46790165011642004,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.893,
+      "heavier payload": {
+       "more_kg": 1.8094490446834115,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.7076
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.15358964807994352,
+       "top_speed_rad_s": 0.35573602608553595,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.6297713184630149,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.98,
+      "heavier payload": {
+       "more_kg": 2.484787804177195,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ],
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ],
+       "found_kg": 2.6913
+      },
+      "joint that rubs": {
+       "joint": "wrist_3",
+       "extra_of_effort_limit": 0.18560930205085607,
+       "top_speed_rad_s": 0.6249685572915747,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_3"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.7505167591893795,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.961
+     },
+     {
+      "off_mm": 0.37377128053453534,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.974
+     },
+     {
+      "off_mm": 0.49049921337667185,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.952
+     },
+     {
+      "off_mm": 0.41659148133686924,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.954
+     },
+     {
+      "off_mm": 0.6158322680338328,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.028
+     },
+     {
+      "off_mm": 0.4297124501628619,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.026
+     },
+     {
+      "off_mm": 0.6173018890396409,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.952
+     },
+     {
+      "off_mm": 0.27918170452539837,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.881
+     }
+    ]
+   },
+   {
+    "seed": 15,
+    "payload_kg": 4.440915072598882,
+    "duration_s": 3.19,
+    "most_off_mm": 0.797,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.4045253858966964,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.774,
+      "heavier payload": {
+       "more_kg": 2.003329201585781,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.9891
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.1085072711967409,
+       "top_speed_rad_s": 0.052613423178498236,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.2815978351504216,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.601,
+      "heavier payload": {
+       "more_kg": 2.133414177321149,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.1046
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.16868285965141527,
+       "top_speed_rad_s": 0.010985994726332859,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.46981402367558467,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.759
+     },
+     {
+      "off_mm": 0.5833902722360048,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.873
+     },
+     {
+      "off_mm": 0.6736094364556442,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.875
+     },
+     {
+      "off_mm": 0.6742045551684913,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.012
+     },
+     {
+      "off_mm": 0.33410600308910277,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.849
+     },
+     {
+      "off_mm": 0.3611911045359751,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.704
+     },
+     {
+      "off_mm": 0.6226328258403002,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.721
+     },
+     {
+      "off_mm": 0.6164891800471738,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.938
+     }
+    ]
+   },
+   {
+    "seed": 16,
+    "payload_kg": 1.2400020389253337,
+    "duration_s": 2.74,
+    "most_off_mm": 1.088,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.6067176608567517,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.948,
+      "heavier payload": {
+       "more_kg": 1.0963441388155992,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.0482
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.13094821378764565,
+       "top_speed_rad_s": 0.3915424467820073,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.5096900888203516,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.89,
+      "heavier payload": {
+       "more_kg": 1.5992137218986997,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.6617
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.06104079847172423,
+       "top_speed_rad_s": 0.007141266475549377,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.8796692857290968,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.006
+     },
+     {
+      "off_mm": 0.6909548415993716,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.834
+     },
+     {
+      "off_mm": 1.1350381900250859,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.928
+     },
+     {
+      "off_mm": 0.5250589103095712,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.735
+     },
+     {
+      "off_mm": 1.002232143299389,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.869
+     },
+     {
+      "off_mm": 0.5895195637381672,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.89
+     },
+     {
+      "off_mm": 0.40299941542245965,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.797
+     },
+     {
+      "off_mm": 0.8960446686288888,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.858
+     }
+    ]
+   },
+   {
+    "seed": 17,
+    "payload_kg": 0.6698935574971454,
+    "duration_s": 3.29,
+    "most_off_mm": 1.233,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.5600538201200673,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.908,
+      "heavier payload": {
+       "more_kg": 1.7798535676034395,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.7529
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.09806170771135134,
+       "top_speed_rad_s": 0.2063491111818541,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.5897149921915974,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.868,
+      "heavier payload": {
+       "more_kg": 1.9480896321281902,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.9159
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.1453733752134119,
+       "top_speed_rad_s": 0.7976646039519649,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.46755242117305484,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.925
+     },
+     {
+      "off_mm": 0.3071232806602978,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.754
+     },
+     {
+      "off_mm": 0.9001002876863733,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.934
+     },
+     {
+      "off_mm": 0.5210609962786709,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.68
+     },
+     {
+      "off_mm": 0.42725915021272254,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.808
+     },
+     {
+      "off_mm": 0.5386411570473706,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.86
+     },
+     {
+      "off_mm": 0.6150828818891265,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.85
+     },
+     {
+      "off_mm": 0.8441207462239099,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.816
+     }
+    ]
+   },
+   {
+    "seed": 18,
+    "payload_kg": 7.259112264386653,
+    "duration_s": 3.09,
+    "most_off_mm": 0.532,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.2261664569262008,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.94,
+      "heavier payload": {
+       "more_kg": 1.5858508886557967,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.7191
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.16732852144123667,
+       "top_speed_rad_s": 0.2766682053177158,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.4981430668691898,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.825,
+      "heavier payload": {
+       "more_kg": 1.9689382218363125,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.2035
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.17681274345951858,
+       "top_speed_rad_s": 0.351124558758316,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.28903887436034703,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.913
+     },
+     {
+      "off_mm": 0.2733848774263665,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.782
+     },
+     {
+      "off_mm": 0.29912834463116816,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.81
+     },
+     {
+      "off_mm": 0.6118613866315806,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.908
+     },
+     {
+      "off_mm": 0.26605018414987547,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.824
+     },
+     {
+      "off_mm": 0.2731344503118342,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.86
+     },
+     {
+      "off_mm": 0.1827580995357729,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.938
+     },
+     {
+      "off_mm": 0.32054279114160167,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.685
+     }
+    ]
+   },
+   {
+    "seed": 19,
+    "payload_kg": 3.2775408193237467,
+    "duration_s": 2.6,
+    "most_off_mm": 1.11,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.68665698551485,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.827,
+      "heavier payload": {
+       "more_kg": 0.8956768250953342,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 0.7885
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.12513565950976802,
+       "top_speed_rad_s": 0.03033889870808217,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.5234780580278154,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.933,
+      "heavier payload": {
+       "more_kg": 1.0102186328450777,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 0.9202
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.16496413270536198,
+       "top_speed_rad_s": 1.7019193930926377,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.49054907929444985,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.861
+     },
+     {
+      "off_mm": 0.5590718744797063,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.038
+     },
+     {
+      "off_mm": 0.7485173825065102,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.704
+     },
+     {
+      "off_mm": 0.7601299509319444,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.829
+     },
+     {
+      "off_mm": 1.160335427821954,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.916
+     },
+     {
+      "off_mm": 0.5402916940621083,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.83
+     },
+     {
+      "off_mm": 0.8293691363031341,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.908
+     },
+     {
+      "off_mm": 0.7294752023539802,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.849
+     }
+    ]
+   },
+   {
+    "seed": 20,
+    "payload_kg": 2.414991735855698,
+    "duration_s": 1.63,
+    "most_off_mm": 0.897,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.5167142494271386,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.893,
+      "heavier payload": {
+       "more_kg": 0.8689179766801121,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 0.7857
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.17121304017344052,
+       "top_speed_rad_s": 0.2331134881014514,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ],
+        [
+         "payload",
+         null
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.5852976297129129,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.826,
+      "heavier payload": {
+       "more_kg": 1.8393525582480752,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.8417
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.10850937238931588,
+       "top_speed_rad_s": 0.2331134881014514,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.7241345429974517,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.829
+     },
+     {
+      "off_mm": 0.37557334825841737,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.858
+     },
+     {
+      "off_mm": 0.5671151002207677,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.717
+     },
+     {
+      "off_mm": 0.769680880984558,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.832
+     },
+     {
+      "off_mm": 0.7475678417902083,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.765
+     },
+     {
+      "off_mm": 0.353642558243839,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.703
+     },
+     {
+      "off_mm": 0.980871544215759,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.8
+     },
+     {
+      "off_mm": 0.3384358264160528,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.871
+     }
+    ]
+   },
+   {
+    "seed": 21,
+    "payload_kg": 7.941933021892743,
+    "duration_s": 1.87,
+    "most_off_mm": 0.765,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.6497966626115765,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.901,
+      "heavier payload": {
+       "more_kg": 2.2707523656106927,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.2573
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.1611916883676197,
+       "top_speed_rad_s": 1.540544014493351,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.3998417457659184,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.828,
+      "heavier payload": {
+       "more_kg": 2.2109195369568715,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.2328
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.13980118321740315,
+       "top_speed_rad_s": 0.2721880085713025,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.586452990142309,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.876
+     },
+     {
+      "off_mm": 0.46766729280820346,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.78
+     },
+     {
+      "off_mm": 0.39765217350835036,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.775
+     },
+     {
+      "off_mm": 0.5893643849644995,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.999
+     },
+     {
+      "off_mm": 0.3896185564183898,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.958
+     },
+     {
+      "off_mm": 0.6194307101366109,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.843
+     },
+     {
+      "off_mm": 0.4715850185826837,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.857
+     },
+     {
+      "off_mm": 0.41781272704418904,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.934
+     }
+    ]
+   },
+   {
+    "seed": 22,
+    "payload_kg": 3.8186236216578306,
+    "duration_s": 2.09,
+    "most_off_mm": 0.612,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.2917086181160315,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.884,
+      "heavier payload": {
+       "more_kg": 2.26313932388605,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.1451
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.08070539895436825,
+       "top_speed_rad_s": 0.38777828273073595,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.314612735093112,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.003,
+      "heavier payload": {
+       "more_kg": 1.7828898975356848,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.6551
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.09843798036498083,
+       "top_speed_rad_s": 0.38777828273073595,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.4484466526857225,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.925
+     },
+     {
+      "off_mm": 0.309531269520656,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.87
+     },
+     {
+      "off_mm": 0.5500639236179318,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.109
+     },
+     {
+      "off_mm": 0.4030490608969878,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.821
+     },
+     {
+      "off_mm": 0.2636551089774664,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.815
+     },
+     {
+      "off_mm": 0.3796226512328673,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.995
+     },
+     {
+      "off_mm": 0.3551044684554639,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.99
+     },
+     {
+      "off_mm": 0.5496465719629839,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.901
+     }
+    ]
+   },
+   {
+    "seed": 23,
+    "payload_kg": 0.5108300251495361,
+    "duration_s": 2.31,
+    "most_off_mm": 2.326,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 1.5622026394575999,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.97,
+      "heavier payload": {
+       "more_kg": 2.049879286070533,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.254
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.09638249439683673,
+       "top_speed_rad_s": 0.40763062686289236,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 1.704269514297811,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.861,
+      "heavier payload": {
+       "more_kg": 1.2960650540780265,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.556
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.171638971331532,
+       "top_speed_rad_s": 0.2149689930932126,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 1.1844518672909983,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.916
+     },
+     {
+      "off_mm": 1.1748733346900284,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.927
+     },
+     {
+      "off_mm": 1.2811916664010612,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.926
+     },
+     {
+      "off_mm": 0.9926823479614117,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.0
+     },
+     {
+      "off_mm": 1.1170488466751543,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.854
+     },
+     {
+      "off_mm": 1.1433568579009485,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.979
+     },
+     {
+      "off_mm": 1.2447808925128931,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.912
+     },
+     {
+      "off_mm": 2.322287865188119,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.976
+     }
+    ]
+   },
+   {
+    "seed": 24,
+    "payload_kg": 7.543630197242261,
+    "duration_s": 1.55,
+    "most_off_mm": 0.322,
+    "makes_it_wide": "friction",
+    "robots": [
+     {
+      "off_mm": 0.23678915468460196,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.809,
+      "heavier payload": {
+       "more_kg": 1.6711467123374897,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.9596
+      },
+      "joint that rubs": {
+       "joint": "wrist_3",
+       "extra_of_effort_limit": 0.170200843096873,
+       "top_speed_rad_s": 2.531374471892482,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_3"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.2721243568613135,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.837,
+      "heavier payload": {
+       "more_kg": 1.729793617996795,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.4119
+      },
+      "joint that rubs": {
+       "joint": "wrist_3",
+       "extra_of_effort_limit": 0.1437273014838612,
+       "top_speed_rad_s": 2.531374471892482,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_3"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.13866242741124765,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.834
+     },
+     {
+      "off_mm": 0.10279338797248318,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.842
+     },
+     {
+      "off_mm": 0.13881221740470234,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.929
+     },
+     {
+      "off_mm": 0.16149581611957853,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.854
+     },
+     {
+      "off_mm": 0.13858678849806358,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.775
+     },
+     {
+      "off_mm": 0.12722907768435995,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.755
+     },
+     {
+      "off_mm": 0.2288916946377442,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.835
+     },
+     {
+      "off_mm": 0.31830710923891486,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.873
+     }
+    ]
+   },
+   {
+    "seed": 25,
+    "payload_kg": 2.8305737139598577,
+    "duration_s": 2.91,
+    "most_off_mm": 0.327,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.13352750057143528,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.771,
+      "heavier payload": {
+       "more_kg": 0.7934917543040472,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 0.7832
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.064849899657576,
+       "top_speed_rad_s": 0.22786919095880456,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.15291306552421755,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.823,
+      "heavier payload": {
+       "more_kg": 1.8718934013836375,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.7655
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.16712518335458842,
+       "top_speed_rad_s": 0.25274267267035444,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.27135656872165953,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.831
+     },
+     {
+      "off_mm": 0.15060563407806016,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.666
+     },
+     {
+      "off_mm": 0.15688055364459338,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.841
+     },
+     {
+      "off_mm": 0.153910714772799,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.886
+     },
+     {
+      "off_mm": 0.14726906758249902,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.828
+     },
+     {
+      "off_mm": 0.37429432276777935,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.809
+     },
+     {
+      "off_mm": 0.1501104654308909,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.902
+     },
+     {
+      "off_mm": 0.24646713075689874,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.785
+     }
+    ]
+   },
+   {
+    "seed": 26,
+    "payload_kg": 7.699344225402847,
+    "duration_s": 2.43,
+    "most_off_mm": 0.525,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.4545730865176921,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.88,
+      "heavier payload": {
+       "more_kg": 1.8348817495719167,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.8627
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.07963078306070198,
+       "top_speed_rad_s": 0.104759203863888,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ],
+        [
+         "payload",
+         null
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.2818357246953502,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.902,
+      "heavier payload": {
+       "more_kg": 2.636726458017103,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.7351
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.1510973059955853,
+       "top_speed_rad_s": 0.15401443912636525,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ],
+        [
+         "payload",
+         null
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.25670247055515666,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.964
+     },
+     {
+      "off_mm": 0.26516132786185953,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.914
+     },
+     {
+      "off_mm": 0.5461792400344901,
+      "within the distance": false,
+      "within the torque band": false,
+      "log fits": true,
+      "most_use": 1.097
+     },
+     {
+      "off_mm": 0.2856628767714784,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.844
+     },
+     {
+      "off_mm": 0.45629429313937325,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.841
+     },
+     {
+      "off_mm": 0.3010386485666363,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.938
+     },
+     {
+      "off_mm": 0.2060296499261733,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.941
+     },
+     {
+      "off_mm": 0.20528790250934537,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.89
+     }
+    ]
+   },
+   {
+    "seed": 27,
+    "payload_kg": 6.883103298756095,
+    "duration_s": 3.13,
+    "most_off_mm": 0.734,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.3457197633721556,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.805,
+      "heavier payload": {
+       "more_kg": 1.7295374975986002,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.7591
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.1387077609849906,
+       "top_speed_rad_s": 0.017601219967579504,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.7932738253244168,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.957,
+      "heavier payload": {
+       "more_kg": 2.194548343226704,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.07
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.19619348891864058,
+       "top_speed_rad_s": 0.7180611540097644,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.6455589110319947,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.969
+     },
+     {
+      "off_mm": 0.43129346571221916,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.854
+     },
+     {
+      "off_mm": 0.5229029630004038,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.972
+     },
+     {
+      "off_mm": 0.6846646455578016,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.025
+     },
+     {
+      "off_mm": 0.6801912665050712,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.917
+     },
+     {
+      "off_mm": 0.7208029975680077,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.874
+     },
+     {
+      "off_mm": 0.3229116728039496,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.859
+     },
+     {
+      "off_mm": 0.39491062957516954,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.987
+     }
+    ]
+   },
+   {
+    "seed": 28,
+    "payload_kg": 6.533937109063531,
+    "duration_s": 1.63,
+    "most_off_mm": 0.756,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.5741953756821085,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.985,
+      "heavier payload": {
+       "more_kg": 2.5052340327443385,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.6888
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.07834892049295651,
+       "top_speed_rad_s": 3.601946286250362,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ],
+        [
+         "payload",
+         null
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.29587470686879674,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.718,
+      "heavier payload": {
+       "more_kg": 2.0605154310490583,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.2679
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.05377165052406457,
+       "top_speed_rad_s": 0.00043645648397636327,
+       "fits": true,
+       "named": []
+      }
+     },
+     {
+      "off_mm": 0.5108493452434151,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.887
+     },
+     {
+      "off_mm": 0.39037058566988936,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.916
+     },
+     {
+      "off_mm": 0.4760014589288608,
+      "within the distance": true,
+      "within the torque band": false,
+      "log fits": true,
+      "most_use": 0.945
+     },
+     {
+      "off_mm": 0.5041340540257729,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.87
+     },
+     {
+      "off_mm": 0.5627398453039489,
+      "within the distance": true,
+      "within the torque band": false,
+      "log fits": true,
+      "most_use": 0.981
+     },
+     {
+      "off_mm": 0.3539861430817246,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.941
+     },
+     {
+      "off_mm": 0.5036073996302273,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.003
+     },
+     {
+      "off_mm": 0.27621175639484385,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.798
+     }
+    ]
+   },
+   {
+    "seed": 29,
+    "payload_kg": 7.862346611577002,
+    "duration_s": 3.05,
+    "most_off_mm": 0.43,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.428336504876467,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.765,
+      "heavier payload": {
+       "more_kg": 1.566710629828683,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.7882
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.09092697975675465,
+       "top_speed_rad_s": 0.669148071441561,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.4623108618717906,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.79,
+      "heavier payload": {
+       "more_kg": 1.3108270404582827,
+       "fits": true,
+       "named": [],
+       "found_kg": null
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.055505063929409244,
+       "top_speed_rad_s": 0.6971867468979995,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.225453987680235,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.84
+     },
+     {
+      "off_mm": 0.20761029380663193,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.774
+     },
+     {
+      "off_mm": 0.30605839993667744,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.789
+     },
+     {
+      "off_mm": 0.46426798034764555,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.805
+     },
+     {
+      "off_mm": 0.18954488796366692,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.764
+     },
+     {
+      "off_mm": 0.20084554151198358,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.604
+     },
+     {
+      "off_mm": 0.43871711137931935,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.886
+     },
+     {
+      "off_mm": 0.34136054974237023,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.787
+     }
+    ]
+   },
+   {
+    "seed": 30,
+    "payload_kg": 7.218546552094,
+    "duration_s": 2.2,
+    "most_off_mm": 0.398,
+    "makes_it_wide": "payload",
+    "robots": [
+     {
+      "off_mm": 0.36991780912569006,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.889,
+      "heavier payload": {
+       "more_kg": 2.640536654418214,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.5476
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.12370750821155778,
+       "top_speed_rad_s": 1.000410652317229,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.14882138834467099,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.865,
+      "heavier payload": {
+       "more_kg": 2.3583757500655684,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.3609
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.06492991994977486,
+       "top_speed_rad_s": 0.09967145107356168,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_2"
+        ],
+        [
+         "payload",
+         null
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.2522181040548741,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.912
+     },
+     {
+      "off_mm": 0.20896619752582998,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.913
+     },
+     {
+      "off_mm": 0.140954375516918,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.929
+     },
+     {
+      "off_mm": 0.3091320962479193,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.845
+     },
+     {
+      "off_mm": 0.32573499390841426,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.84
+     },
+     {
+      "off_mm": 0.19924774438055182,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.797
+     },
+     {
+      "off_mm": 0.1641349557550838,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.905
+     },
+     {
+      "off_mm": 0.09934486988512703,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.883
+     }
+    ]
+   },
+   {
+    "seed": 31,
+    "payload_kg": 5.640686726318717,
+    "duration_s": 1.87,
+    "most_off_mm": 1.002,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.3084812071347838,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.88,
+      "heavier payload": {
+       "more_kg": 1.3616718574546063,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.3228
+      },
+      "joint that rubs": {
+       "joint": "wrist_3",
+       "extra_of_effort_limit": 0.10292642536129196,
+       "top_speed_rad_s": 0.5671358431771041,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_3"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.4659597900352535,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.855,
+      "heavier payload": {
+       "more_kg": 1.6622001656827115,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.7336
+      },
+      "joint that rubs": {
+       "joint": "wrist_2",
+       "extra_of_effort_limit": 0.11693000565445769,
+       "top_speed_rad_s": 1.0648569932329313,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.43428842217084684,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.916
+     },
+     {
+      "off_mm": 0.9687028357568476,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.933
+     },
+     {
+      "off_mm": 0.8733072701745642,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.799
+     },
+     {
+      "off_mm": 0.4925391530975022,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.81
+     },
+     {
+      "off_mm": 0.41490821689317814,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.941
+     },
+     {
+      "off_mm": 0.8772199619313953,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.811
+     },
+     {
+      "off_mm": 0.5147453275488915,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.839
+     },
+     {
+      "off_mm": 0.7425175692321878,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.866
+     }
+    ]
+   },
+   {
+    "seed": 32,
+    "payload_kg": 4.8097870080527745,
+    "duration_s": 3.14,
+    "most_off_mm": 0.509,
+    "makes_it_wide": "friction",
+    "robots": [
+     {
+      "off_mm": 0.19621789306282997,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.822,
+      "heavier payload": {
+       "more_kg": 1.7846246030528201,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.8144
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.17953344313225378,
+       "top_speed_rad_s": 0.2036536724633137,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.47601237522075535,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.89,
+      "heavier payload": {
+       "more_kg": 1.464030351382771,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.5054
+      },
+      "joint that rubs": {
+       "joint": "wrist_3",
+       "extra_of_effort_limit": 0.13545351638739514,
+       "top_speed_rad_s": 1.5093600829096387,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_3"
+        ],
+        [
+         "friction",
+         "wrist_2"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.2100802697334783,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.926
+     },
+     {
+      "off_mm": 0.3002818713291276,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.994
+     },
+     {
+      "off_mm": 0.4240710265639581,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.955
+     },
+     {
+      "off_mm": 0.3027557881295295,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.95
+     },
+     {
+      "off_mm": 0.5665297626583053,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.985
+     },
+     {
+      "off_mm": 0.26696380999657704,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.882
+     },
+     {
+      "off_mm": 0.14458063963899867,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.797
+     },
+     {
+      "off_mm": 0.23411993120131516,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.976
+     }
+    ]
+   },
+   {
+    "seed": 33,
+    "payload_kg": 0.9033473675264254,
+    "duration_s": 2.11,
+    "most_off_mm": 1.73,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.995822875126507,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.913,
+      "heavier payload": {
+       "more_kg": 1.086152680469057,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.2431
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.06692524008992093,
+       "top_speed_rad_s": 0.5968736335052524,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 1.7805513430826199,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.92,
+      "heavier payload": {
+       "more_kg": 1.0484087284009296,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.1723
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.1302325804810986,
+       "top_speed_rad_s": 0.1474681432373743,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.7684957842665167,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.936
+     },
+     {
+      "off_mm": 1.6414765611863262,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.863
+     },
+     {
+      "off_mm": 1.76814014165437,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.846
+     },
+     {
+      "off_mm": 0.798877470916749,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.87
+     },
+     {
+      "off_mm": 0.7333725021627425,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.886
+     },
+     {
+      "off_mm": 0.8868549957995056,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.79
+     },
+     {
+      "off_mm": 0.8281645091191235,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.816
+     },
+     {
+      "off_mm": 0.978259121386804,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.806
+     }
+    ]
+   },
+   {
+    "seed": 34,
+    "payload_kg": 6.087328630260538,
+    "duration_s": 1.82,
+    "most_off_mm": 0.591,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.3004498327574284,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.827,
+      "heavier payload": {
+       "more_kg": 1.9110783972113135,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.82
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.07619550197932212,
+       "top_speed_rad_s": 0.309037165101566,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.33692911139857284,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.719,
+      "heavier payload": {
+       "more_kg": 1.4235586472282051,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.4844
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.07765237318553594,
+       "top_speed_rad_s": 0.309037165101566,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.337600563686641,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.943
+     },
+     {
+      "off_mm": 0.4648671562475809,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.827
+     },
+     {
+      "off_mm": 0.21086890674036202,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.739
+     },
+     {
+      "off_mm": 0.5443949214305306,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.94
+     },
+     {
+      "off_mm": 0.6176625662282469,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.697
+     },
+     {
+      "off_mm": 0.4741631751749309,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.019
+     },
+     {
+      "off_mm": 0.3313995121261368,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.04
+     },
+     {
+      "off_mm": 0.3833560134909352,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.857
+     }
+    ]
+   },
+   {
+    "seed": 35,
+    "payload_kg": 7.83186106476925,
+    "duration_s": 2.14,
+    "most_off_mm": 0.584,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.35209632930544726,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.839,
+      "heavier payload": {
+       "more_kg": 1.9627890880706618,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.2216
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.16707827752657947,
+       "top_speed_rad_s": 0.10311788975005381,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ],
+        [
+         "payload",
+         null
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.2371587394013347,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.894,
+      "heavier payload": {
+       "more_kg": 1.9664353619598378,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.9234
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.08089952374270291,
+       "top_speed_rad_s": 0.10311788975005381,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.28005762749273966,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.918
+     },
+     {
+      "off_mm": 0.3446355735518495,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.817
+     },
+     {
+      "off_mm": 0.30872361916473884,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.687
+     },
+     {
+      "off_mm": 0.5916202254995668,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.898
+     },
+     {
+      "off_mm": 0.49446226573534313,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.901
+     },
+     {
+      "off_mm": 0.18649771609641133,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.677
+     },
+     {
+      "off_mm": 0.1653790212068672,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.825
+     },
+     {
+      "off_mm": 0.5991071535179803,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.871
+     }
+    ]
+   },
+   {
+    "seed": 36,
+    "payload_kg": 5.258007720118441,
+    "duration_s": 3.18,
+    "most_off_mm": 0.389,
+    "makes_it_wide": "friction",
+    "robots": [
+     {
+      "off_mm": 0.1585666967887884,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.864,
+      "heavier payload": {
+       "more_kg": 1.1762089427020692,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.1859
+      },
+      "joint that rubs": {
+       "joint": "wrist_1",
+       "extra_of_effort_limit": 0.16183014850373809,
+       "top_speed_rad_s": 0.03222726920563351,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_1"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.13610100727704372,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.982,
+      "heavier payload": {
+       "more_kg": 2.422772640884374,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.3288
+      },
+      "joint that rubs": {
+       "joint": "wrist_3",
+       "extra_of_effort_limit": 0.18803582820363535,
+       "top_speed_rad_s": 0.9953162037106349,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "wrist_3"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.13772602004811693,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.78
+     },
+     {
+      "off_mm": 0.16123482870687705,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.844
+     },
+     {
+      "off_mm": 0.16680489710802326,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.891
+     },
+     {
+      "off_mm": 0.10342559439692567,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.759
+     },
+     {
+      "off_mm": 0.21064022455295492,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.922
+     },
+     {
+      "off_mm": 0.20019945167055728,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.854
+     },
+     {
+      "off_mm": 0.377899188697974,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.928
+     },
+     {
+      "off_mm": 0.24451455105509828,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.876
+     }
+    ]
+   },
+   {
+    "seed": 37,
+    "payload_kg": 1.9573996586100106,
+    "duration_s": 1.73,
+    "most_off_mm": 1.419,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.6109204022035264,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.885,
+      "heavier payload": {
+       "more_kg": 1.3107179145543095,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.2552
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.11172079848509857,
+       "top_speed_rad_s": 0.5002035584697551,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.5700001694582821,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.84,
+      "heavier payload": {
+       "more_kg": 1.3354052254315327,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.2407
+      },
+      "joint that rubs": {
+       "joint": "shoulder_pan",
+       "extra_of_effort_limit": 0.0783748238036466,
+       "top_speed_rad_s": 0.8288038723131925,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_pan"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.6063017098457859,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.754
+     },
+     {
+      "off_mm": 0.9229552713121325,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.007
+     },
+     {
+      "off_mm": 0.547834276867259,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.85
+     },
+     {
+      "off_mm": 0.4805401428072847,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.844
+     },
+     {
+      "off_mm": 0.5799978238713792,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.846
+     },
+     {
+      "off_mm": 0.595493034617519,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.694
+     },
+     {
+      "off_mm": 1.2168986382796882,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.772
+     },
+     {
+      "off_mm": 0.6238797087820295,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.95
+     }
+    ]
+   },
+   {
+    "seed": 38,
+    "payload_kg": 5.884511481680664,
+    "duration_s": 2.7,
+    "most_off_mm": 0.805,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.9237273878760971,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.94,
+      "heavier payload": {
+       "more_kg": 1.3744879490197208,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.538
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.16801869076589868,
+       "top_speed_rad_s": 0.1959765823648866,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ],
+        [
+         "payload",
+         null
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.8313048345989688,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.853,
+      "heavier payload": {
+       "more_kg": 2.552453816347769,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 2.6067
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.07889221426702175,
+       "top_speed_rad_s": 0.06769299402975132,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.5435732272667975,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.86
+     },
+     {
+      "off_mm": 0.49590594292600565,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.81
+     },
+     {
+      "off_mm": 0.3086325625005378,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.902
+     },
+     {
+      "off_mm": 0.7094152156961038,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.81
+     },
+     {
+      "off_mm": 0.5576856588114772,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.827
+     },
+     {
+      "off_mm": 0.44290729280616414,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.865
+     },
+     {
+      "off_mm": 0.4309519749316377,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.825
+     },
+     {
+      "off_mm": 0.46669914599780304,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.714
+     }
+    ]
+   },
+   {
+    "seed": 39,
+    "payload_kg": 1.6958911761551896,
+    "duration_s": 1.91,
+    "most_off_mm": 1.126,
+    "makes_it_wide": "servo",
+    "robots": [
+     {
+      "off_mm": 0.48720113991691716,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.85,
+      "heavier payload": {
+       "more_kg": 1.384836270447659,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.5332
+      },
+      "joint that rubs": {
+       "joint": "shoulder_lift",
+       "extra_of_effort_limit": 0.16487388339176218,
+       "top_speed_rad_s": 0.20717872034406462,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "shoulder_lift"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.9375285124488288,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.044,
+      "heavier payload": {
+       "more_kg": 1.337309314386959,
+       "fits": false,
+       "named": [
+        [
+         "payload",
+         null
+        ]
+       ],
+       "found_kg": 1.2565
+      },
+      "joint that rubs": {
+       "joint": "elbow",
+       "extra_of_effort_limit": 0.12610280289057813,
+       "top_speed_rad_s": 0.37784613826236885,
+       "fits": false,
+       "named": [
+        [
+         "friction",
+         "elbow"
+        ]
+       ]
+      }
+     },
+     {
+      "off_mm": 0.8392655288611024,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.896
+     },
+     {
+      "off_mm": 1.4641264180372882,
+      "within the distance": false,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.984
+     },
+     {
+      "off_mm": 0.7014547883619605,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.911
+     },
+     {
+      "off_mm": 0.5571325623454828,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 1.007
+     },
+     {
+      "off_mm": 0.6858449677599037,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.898
+     },
+     {
+      "off_mm": 0.8122243718219911,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.882
+     },
+     {
+      "off_mm": 1.0607510744989204,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.953
+     },
+     {
+      "off_mm": 0.5959893834166685,
+      "within the distance": true,
+      "within the torque band": true,
+      "log fits": true,
+      "most_use": 0.887
+     }
+    ]
+   }
+  ],
+  "users": [
+   {
+    "seed": 0,
+    "payload_kg": 5.614888587406029,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.2497315992804614,
+    "most_off_mm before": 1.325,
+    "most_off_mm after": 0.467,
+    "real robot off_mm": 0.291,
+    "log fits": true,
+    "most_use": 0.811,
+    "named": []
+   },
+   {
+    "seed": 1,
+    "payload_kg": 2.4887433074912986,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.21828671601148805,
+    "most_off_mm before": 3.484,
+    "most_off_mm after": 1.172,
+    "real robot off_mm": 0.536,
+    "log fits": true,
+    "most_use": 0.924,
+    "named": []
+   },
+   {
+    "seed": 2,
+    "payload_kg": 2.145668293777658,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.24760210859703255,
+    "most_off_mm before": 3.056,
+    "most_off_mm after": 1.036,
+    "real robot off_mm": 0.441,
+    "log fits": true,
+    "most_use": 0.781,
+    "named": []
+   },
+   {
+    "seed": 3,
+    "payload_kg": 4.3828503699064605,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.23635565134176456,
+    "most_off_mm before": 2.226,
+    "most_off_mm after": 0.789,
+    "real robot off_mm": 0.569,
+    "log fits": true,
+    "most_use": 0.93,
+    "named": []
+   },
+   {
+    "seed": 4,
+    "payload_kg": 4.524632449140866,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.2092545523008168,
+    "most_off_mm before": 1.892,
+    "most_off_mm after": 0.401,
+    "real robot off_mm": 0.361,
+    "log fits": true,
+    "most_use": 0.88,
+    "named": []
+   },
+   {
+    "seed": 5,
+    "payload_kg": 0.8372394987905993,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.19098725394432509,
+    "most_off_mm before": 6.743,
+    "most_off_mm after": 1.639,
+    "real robot off_mm": 1.267,
+    "log fits": true,
+    "most_use": 0.886,
+    "named": []
+   },
+   {
+    "seed": 6,
+    "payload_kg": 1.307058248658312,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.26193662867550377,
+    "most_off_mm before": 4.208,
+    "most_off_mm after": 1.561,
+    "real robot off_mm": 1.39,
+    "log fits": true,
+    "most_use": 0.88,
+    "named": []
+   },
+   {
+    "seed": 7,
+    "payload_kg": 4.716903703509369,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.2260517890177045,
+    "most_off_mm before": 2.513,
+    "most_off_mm after": 0.99,
+    "real robot off_mm": 0.559,
+    "log fits": true,
+    "most_use": 0.937,
+    "named": []
+   },
+   {
+    "seed": 8,
+    "payload_kg": 4.886126819395634,
+    "joints fitted": 5,
+    "torque band after the fit over before": 0.3856220381063124,
+    "most_off_mm before": 1.652,
+    "most_off_mm after": 0.822,
+    "real robot off_mm": 0.472,
+    "log fits": true,
+    "most_use": 0.937,
+    "named": []
+   },
+   {
+    "seed": 9,
+    "payload_kg": 3.9108762411920175,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.2504482269664645,
+    "most_off_mm before": 2.107,
+    "most_off_mm after": 0.891,
+    "real robot off_mm": 0.6,
+    "log fits": true,
+    "most_use": 0.841,
+    "named": []
+   },
+   {
+    "seed": 10,
+    "payload_kg": 1.467210717197122,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.19923624485003974,
+    "most_off_mm before": 5.913,
+    "most_off_mm after": 0.995,
+    "real robot off_mm": 0.478,
+    "log fits": true,
+    "most_use": 0.887,
+    "named": []
+   },
+   {
+    "seed": 11,
+    "payload_kg": 4.6249856177040405,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.2884231819923084,
+    "most_off_mm before": 2.241,
+    "most_off_mm after": 0.773,
+    "real robot off_mm": 0.849,
+    "log fits": true,
+    "most_use": 0.871,
+    "named": []
+   },
+   {
+    "seed": 12,
+    "payload_kg": 2.562416126653413,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.31832404134976305,
+    "most_off_mm before": 3.264,
+    "most_off_mm after": 0.425,
+    "real robot off_mm": 0.198,
+    "log fits": true,
+    "most_use": 0.895,
+    "named": []
+   },
+   {
+    "seed": 13,
+    "payload_kg": 3.3721094533937395,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.28306277052277323,
+    "most_off_mm before": 1.688,
+    "most_off_mm after": 1.101,
+    "real robot off_mm": 0.436,
+    "log fits": true,
+    "most_use": 0.855,
+    "named": []
+   },
+   {
+    "seed": 14,
+    "payload_kg": 1.2408096249849656,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.31188303657989336,
+    "most_off_mm before": 5.91,
+    "most_off_mm after": 1.737,
+    "real robot off_mm": 1.265,
+    "log fits": true,
+    "most_use": 0.983,
+    "named": []
+   },
+   {
+    "seed": 15,
+    "payload_kg": 1.0655172193224398,
+    "joints fitted": 6,
+    "torque band after the fit over before": 0.15362897874873366,
+    "most_off_mm before": 5.279,
+    "most_off_mm after": 0.962,
+    "real robot off_mm": 0.491,
+    "log fits": true,
+    "most_use": 0.976,
+    "named": []
+   }
+  ]
+ }
+}

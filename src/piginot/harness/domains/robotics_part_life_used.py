@@ -445,9 +445,8 @@ def _report(
     from piginot.contracts.canonical import canonical_json_bytes
 
     passport = ctx.resolve_path(f"{part.workspace_dir}/{_PASSPORT}")
+    # Named, not read: a new passport changes nothing here.
     has_passport = passport.is_file()
-    if has_passport:
-        ctx.record_input(passport)
     doc: dict[str, Any] = {
         "schema": LIFE_USED_SCHEMA,
         "action": action,

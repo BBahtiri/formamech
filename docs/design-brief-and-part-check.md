@@ -204,7 +204,8 @@ sweep of directions.
 A safety factor is one number. Whoever has to rely on it asks what it rests on: is the mesh fine enough, did anybody
 check the inputs, was a real part ever tested? ASME V&V 40-2018 has 13 such questions, the credibility factors. Every
 part check puts what your project knows under each of them, for each statement that rests on it: the part check itself,
-and your [quick answers for other loads](quick-answers.md) if there are any.
+your [quick answers for other loads](quick-answers.md) if there are any, and the
+[life the part has used on a robot](bring-your-own-robot.md#what-the-part-has-been-through) if you count its logs.
 
 ![The credibility table of a part check: the reading, the statements, and the evidence with the next step for each factor](assets/workbench/workbench-credibility-table.png)
 
@@ -221,7 +222,7 @@ measure the peak stress. Readings that FormaMech simulated do not count, and nei
 computations.
 
 Evidence often comes after the check: more solves against the error bands, a proof load with strain gages, a colleague who
-signs the report off. *Update with the latest evidence* on Certify, or `governance.credibility_table_3d`, takes it in
+signs the report off, another log of the robot. *Update with the latest evidence* on Certify, or `governance.credibility_table_3d`, takes it in
 without a new solve. The report stays as it is, so a sign-off on it stays valid.
 
 ```bash

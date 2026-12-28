@@ -186,6 +186,8 @@ _CLOSE_ENERGY: Final = 0.1
 
 CHECK: Final = "part_check"
 ANSWERS: Final = "other_loads"
+LIFE: Final = "life_on_robot"
+_COUNT_LOGS: Final = "robotics.part_life_used"
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +231,9 @@ class Known:
     #: Calibration of the sensor twin with known loads, and ``intact`` when it still
     #: matches its receipt.
     twin: Mapping[str, Any] | None = None
+    #: Record of what the part went through on a robot (``part_life_used.json``), and
+    #: ``intact`` when it still matches its hash.
+    life: Mapping[str, Any] | None = None
     #: Last review of this very report: ``approved``, the ``role`` of the reviewer, and
     #: ``intact``. Of a ledger that was changed only the last is known.
     review: Mapping[str, Any] | None = None
@@ -251,6 +256,7 @@ def build_credibility_table(known: Known) -> dict[str, Any]:
         *_about_the_use(known, ids),
         *_about_the_model(known, ids),
         *_about_tests(known, ids),
+        *_about_the_life(known),
     ]
     factors = []
     for f in FACTORS:
@@ -369,7 +375,25 @@ def _claims(known: Known) -> list[dict[str, Any]]:
                 "found": None,
             }
         )
+    if known.life is not None:
+        claims.append(_life_claim(known.life))
     return claims
+
+
+def _life_claim(record: Mapping[str, Any]) -> dict[str, Any]:
+    if not record["intact"]:
+        text = "How much of its life the part has used on the robot cannot be said."
+        return {"id": LIFE, "text": text, "result": "UNPROVEN", "found": None}
+    life = record["life"]
+    return {
+        "id": LIFE,
+        "text": (
+            f"After {life['hours']:.3g} h on the robot the part has probably used no more "
+            f"than {_share_of_life(life['used_range'][1])} of its life."
+        ),
+        "result": str(life["state"]).upper(),
+        "found": f"most likely {_share_of_life(life['used'])}",
+    }
 
 
 def _safety_factor(check: Mapping[str, Any]) -> float | None:
@@ -793,6 +817,69 @@ def _about_tests(known: Known, ids: tuple[str, ...]) -> list[Evidence]:
     ]
 
 
+def _about_the_life(known: Known) -> list[Evidence]:
+    """What the record of the part's logs rests on."""
+    record, source = known.life, known.path("life")
+    if record is None:
+        return []
+
+    def said(
+        factor: str,
+        status: Status,
+        text: str,
+        then: tuple[str, str | None] | None = None,
+    ) -> Evidence:
+        return Evidence(factor, (LIFE,), status, text, source, then)
+
+    if not record["intact"]:
+        text = "The record of the logs was changed by hand, so its sum does not count."
+        then = ("Put the saved record back, or count the logs again.", _COUNT_LOGS)
+        return [said("use_error", Status.AGAINST, text, then)]
+    runs = record["entries"]
+    measured = sum(e["log"]["source"] == "measured" for e in runs)
+    jump = max((float(e["stress_jump_rel"]) for e in runs), default=0.0)
+    law = record["judged_by"]["fatigue_material"]["source"]
+    from_logs = (
+        f"{measured} of {len(runs)} logs {'is' if measured == 1 else 'are'} of the real "
+        "robot, the others are simulated runs."
+        if 0 < measured < len(runs)
+        else "All logs are of the real robot."
+        if measured
+        else "All logs are simulated runs. What the real robot does to the part is not in it."
+    )
+    found = [
+        said(
+            "discretization_error",
+            Status.PARTLY,
+            "The stress over the runs is that of one mesh. The elements that meet where it "
+            f"peaks differ by up to {_percent(jump)}.",
+        ),
+        said(
+            "numerical_solver_error",
+            Status.SHOWN,
+            "The stress is put together from linear solves with one factorisation, which "
+            "stop with an error when there is no solution.",
+        ),
+        said(
+            "model_form",
+            Status.PARTLY,
+            "The damage of every load cycle is added up (Miner) until a crack starts. Cracks "
+            "from flaws, corrosion, heat and wear are not in it.",
+        ),
+        said("model_inputs", Status.PARTLY, f"The S-N curve is from: {law}."),
+        said(
+            "model_inputs",
+            Status.PARTLY,
+            from_logs,
+            None if measured else ("Count a log of the real robot.", _COUNT_LOGS),
+        ),
+    ]
+    if known.review is not None and known.review["intact"]:
+        text = "The review was about the check, not about the life on the robot."
+        found.append(said("use_error", Status.PARTLY, text))
+    return found
+
+
 def _largest_test_load(
     cases: Sequence[Mapping[str, Any]], check: Mapping[str, Any]
 ) -> float | None:
@@ -836,15 +923,23 @@ def _reading(
             "No test of a real part is in this project, so nothing here says how close the "
             "model comes to it."
         )
-    if len(claims) > 1:
+    others = {
+        ANSWERS: "For the quick answers it speaks against them in",
+        LIFE: "For the life on the robot it speaks against it in",
+    }
+    for claim in claims[1:]:
         worst = [
-            f["name"].lower() for f in factors if f["status"][ANSWERS] == Status.AGAINST
+            f["name"].lower()
+            for f in factors
+            if f["status"][claim["id"]] == Status.AGAINST
         ]
         if worst:
-            said.append(
-                f"For the quick answers it speaks against them in: {', '.join(worst)}."
-            )
+            said.append(f"{others[claim['id']]}: {', '.join(worst)}.")
     return " ".join(said)
+
+
+def _share_of_life(share: float) -> str:
+    return "0.01 %" if share < 1.0e-4 else _percent(share)
 
 
 def _percent(share: float) -> str:
@@ -858,6 +953,7 @@ __all__ = (
     "CREDIBILITY_TABLE_SCHEMA",
     "FACTORS",
     "IN_WORDS",
+    "LIFE",
     "STANDARD",
     "Evidence",
     "Factor",

@@ -225,6 +225,26 @@ def test_the_robot_card_and_the_ledger_show_it(
     assert {RECORD, "arm/design_brief_3d.json"} <= used
 
 
+def test_the_credibility_table_of_the_part_takes_the_record_in(
+    biped: FormaMechAgentHarness, first: dict[str, Any]
+) -> None:
+    record = _ok(biped.invoke(USED, {}))
+    measured = any(e["log"]["source"] == "measured" for e in record["entries"])
+    _ok(biped.invoke("certify.check_part_3d", {"workspace_dir": "arm"}))
+    # The passport changed, not the part: what was counted still holds.
+    row = next(s for s in biped.robot_status(None)["steps"] if s["capability"] == USED)
+    assert row["state"] == "done"
+    doc = _ok(biped.invoke("governance.credibility_table_3d", {"workspace_dir": "arm"}))
+    table = doc["credibility_table"]
+    life = next(c for c in table["claims"] if c["id"] == "life_on_robot")
+    assert life["result"] == "FINE" and "0.01 %" in life["text"]
+    inputs = next(f for f in table["factors"] if f["id"] == "model_inputs")
+    assert inputs["status"]["life_on_robot"] == "PARTLY"
+    assert any("log" in e["text"] for e in inputs["evidence"])
+    assert measured or inputs["next"] is not None
+    assert RECORD in {r["path"] for r in biped.read_ledger()[-1]["used_files"]}
+
+
 def test_old_logs_are_not_read_with_the_part_somewhere_else(
     biped: FormaMechAgentHarness, first: dict[str, Any]
 ) -> None:

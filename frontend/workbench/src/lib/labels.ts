@@ -38,6 +38,7 @@ const OTHER_TITLES: Record<string, string> = {
   "cad.set_design_brief_3d": "State supports, loads and material",
   "cad.synthesize_brep_3d": "Build an exact CAD part",
   "certify.check_part_3d": "Check the part against its brief",
+  "certify.evaluate_contract_3d": "See which requirements the part meets",
   "control.filter_rollout_cbf": "Contact safety filter",
   "control.mpc_track": "Track a target (MPC)",
   "control.robot_mpc_track": "Drive your robot with MPC",
@@ -55,6 +56,7 @@ const OTHER_TITLES: Record<string, string> = {
   "export.fmu": "Export the surrogate as FMU",
   "export.humanoid_controller_c99": "Get the humanoid's controller as C code",
   "export.mujoco_compliance": "Export for MuJoCo",
+  "export.robot_evidence_package": "Collect the evidence for your robot",
   "export.robot_model": "Export your robot to URDF, MJCF and USD",
   "export.ros2_robot_safety_package": "Generate a ROS 2 safety node",
   "export.ros2_safety_node": "Export a ROS 2 safety node interface",
@@ -94,6 +96,7 @@ const OTHER_TITLES: Record<string, string> = {
   "robotics.part_life": "How long your part lasts on a walking robot",
   "robotics.part_life_used": "How much of its life your part has used",
   "robotics.working_limits": "How heavy and how fast your robot can work",
+  "robotics.run_band": "How far the real robot may be off",
   "robotics.reduce_flexible_part": "Make your part a flexible body",
   "robotics.robot_effective_mass": "Effective mass of your robot at the tool",
   "robotics.fingertip_pad": "Put your own soft fingertip on the robot",
@@ -151,6 +154,8 @@ export function capabilityHref(name: string): string {
   if (name === "surrogate.map_self_heating_3d" || name === "surrogate.predict_self_heating_3d") return "/p/surrogate#part-heating";
   if (name === "surrogate.recheck_bands_3d") return "/p/surrogate#part-loads";
   if (name === "governance.record_hitl_signoff") return "/p/certify#signoff";
+  if (name === "certify.check_part_3d") return "/p/certify";
+  if (name === "certify.evaluate_contract_3d") return "/p/certify#contract";
   return `/c/${encodeURIComponent(name)}`;
 }
 

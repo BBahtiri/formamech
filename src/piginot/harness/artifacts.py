@@ -87,6 +87,7 @@ class ArtifactKind(StrEnum):
     ROBOT_RUN = "robot_run"
     PART_LIFE_RECORD = "part_life_record"
     ROBOT_GUARD = "robot_guard"
+    ROBOT_EVIDENCE = "robot_evidence"
     HUMANOID_CONTROLLER = "humanoid_controller"
     WARM_UP_LOG = "warm_up_log"
     MOTOR_VALUES = "motor_values"
@@ -370,6 +371,9 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         None,
         beside_robot=".controller.json",
         follows_robot=True,
+    ),
+    ArtifactKind.ROBOT_EVIDENCE: KindInfo(
+        "evidence package", None, beside_robot=".evidence.json", follows_robot=True
     ),
     ArtifactKind.WARM_UP_LOG: KindInfo(
         "warm-up log",
@@ -862,7 +866,7 @@ _ANY_CHECK = ArtifactNeed(K.PART_CHECK, side_input=True)
 #: What a credibility table cites beside the part check.
 _EVIDENCE = tuple(
     ArtifactNeed(k, side_input=True)
-    for k in (K.PART_ANSWERS, K.ANSWER_CHECKS, K.SENSOR_TWIN)
+    for k in (K.PART_ANSWERS, K.ANSWER_CHECKS, K.SENSOR_TWIN, K.PART_LIFE_RECORD)
 )
 _ANY_CONTRACT = ArtifactNeed(K.REQUIREMENT_CONTRACT, side_input=True)
 _TAUGHT_SOLVER = ArtifactNeed(
@@ -914,6 +918,17 @@ def _adds_a_log(args: Mapping[str, Any]) -> bool:
 #: The mounted part's mesh and brief, for a run that checks the part.
 _PART_CHECK: Final = tuple(
     ArtifactNeed(kind, when=_given("part_health"), find=_mounted_part(kind))
+    for kind in (K.PART_MESH, K.DESIGN_BRIEF)
+)
+
+#: The same for one that looks at the part unless told not to.
+_MOUNTED_PART_CHECK: Final = tuple(
+    ArtifactNeed(
+        kind,
+        when=lambda a: a.get("check_part", True) is not False,
+        if_present=True,
+        find=_mounted_part(kind),
+    )
     for kind in (K.PART_MESH, K.DESIGN_BRIEF)
 )
 
@@ -1069,15 +1084,17 @@ ROBOT_ARTIFACT_IO: Final[
                 ArtifactNeed(k, if_present=True)
                 for k in (K.JOINT_DRIVES, K.MOTOR_VALUES)
             ),
-            *(
-                ArtifactNeed(
-                    k,
-                    when=lambda a: a.get("check_part", True) is not False,
-                    if_present=True,
-                    find=_mounted_part(k),
-                )
-                for k in (K.PART_MESH, K.DESIGN_BRIEF)
-            ),
+            *_MOUNTED_PART_CHECK,
+        ),
+        produces(),
+    ),
+    "robotics.run_band": (
+        needs(
+            _ROBOT,
+            ArtifactNeed(K.ROBOT_RUN, path_arg="run_path"),
+            ArtifactNeed(K.JOINT_LOG, path_arg="log_path", optional=True),
+            ArtifactNeed(K.JOINT_DRIVES, if_present=True),
+            *_MOUNTED_PART_CHECK,
         ),
         produces(),
     ),
@@ -1200,6 +1217,26 @@ ROBOT_ARTIFACT_IO: Final[
     "export.humanoid_controller_c99": (
         needs(_ROBOT, K.HUMANOID_CONTROLLER),
         produces(),
+    ),
+    "export.robot_evidence_package": (
+        needs(
+            _ROBOT,
+            # The requirements of the last package.
+            ArtifactNeed(
+                K.ROBOT_EVIDENCE,
+                when=_lacks("requirements", "intended_use"),
+                side_input=True,
+            ),
+            # What the part on the robot shows for itself.
+            *(
+                ArtifactNeed(k, find=_mounted_part(k), side_input=True)
+                for k in (
+                    *(K.PART_MESH, K.DESIGN_BRIEF),
+                    *(K.REQUIREMENT_CONTRACT, K.PART_CHECK),
+                )
+            ),
+        ),
+        produces(K.ROBOT_EVIDENCE),
     ),
     # Logs and built-in plants that need no robot
     "robotics.import_wrench_trace": (
