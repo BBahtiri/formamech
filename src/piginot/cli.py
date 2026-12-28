@@ -83,6 +83,7 @@ def _emit(document: object, output: Path | None) -> None:
     if output is None:
         print(text)
     else:
+        output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(text + "\n", encoding="utf-8")
 
 
@@ -218,12 +219,7 @@ def _attach_trust_report(
 
 def _predict(args: argparse.Namespace) -> int:
     from piginot.bundle import BundleIntegrityError, load_bundle, predict
-    from piginot.cad.parametric_adapter import (
-        PARAMETRIC_QUALIFICATION_SCHEMA,
-        is_parametric_bundle_dir,
-        load_parametric_bundle,
-        predict_parametric_cad,
-    )
+    from piginot.cad.parametric_marker import is_parametric_bundle_dir
 
     sig_path = getattr(args, "signature", None)
     if sig_path is not None:
@@ -255,6 +251,13 @@ def _predict(args: argparse.Namespace) -> int:
     if getattr(args, "cad_params", None) is not None or is_parametric_bundle_dir(
         args.bundle
     ):
+        # The parametric stack needs FEM; a fixed-geometry bundle does not.
+        from piginot.cad.parametric_adapter import (
+            PARAMETRIC_QUALIFICATION_SCHEMA,
+            load_parametric_bundle,
+            predict_parametric_cad,
+        )
+
         problem = _predict_option_error(args)
         if problem is not None:
             print(f"{_program(args)}: {problem}", file=sys.stderr)
@@ -1184,18 +1187,14 @@ def _ui_workbench(args: argparse.Namespace) -> int:
         f"flow, is available with `{_program(args)} ui --legacy`.",
         file=sys.stderr,
     )
-    wb_args = argparse.Namespace(
-        program=_program(args),
-        workspace=args.workspace or Path(".formamech-runs/workbench/demo-project"),
-        host="127.0.0.1",
-        port=8765 if args.port is None else int(args.port),
-        no_open=bool(args.headless),
-        no_auth=False,
-        allow_host=[],
-        static_dir=None,
-        max_fem_solves=32,
-        max_dofs=150_000,
-    )
+    # Start from the `workbench` command's own defaults, so a new option there
+    # can not be missing here.
+    wb_args = build_parser(prog=_program(args)).parse_args(["workbench"])
+    if args.workspace is not None:
+        wb_args.workspace = args.workspace
+    if args.port is not None:
+        wb_args.port = int(args.port)
+    wb_args.no_open = bool(args.headless)
     return _workbench(wb_args)
 
 

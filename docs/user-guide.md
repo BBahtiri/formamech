@@ -1,6 +1,6 @@
 # User guide
 
-This guide follows FormaMech 0.4.0, the version in `pyproject.toml`.
+This guide follows FormaMech 0.5.0.dev0, the version in `pyproject.toml`.
 Read the [limitations](limitations.md) when assessing numerical output.
 Predictions belong to a declared geometry, material and input envelope.
 
@@ -34,8 +34,8 @@ Activate the environment (`source .venv/bin/activate` on Linux and macOS,
 ```text
 python -m pip install -e ".[runtime]"       # predict with bundles
 python -m pip install -e ".[verify]"        # compiler training and FEM comparison
-python -m pip install -e ".[cad,verify]"    # add STEP/DXF import and meshing
-python -m pip install -e ".[dev,geometry,cad,physics,fem,ml,verify,plot]"  # contributors
+python -m pip install -e ".[cad-gpl,verify]"  # add STEP/DXF import and meshing (Gmsh, GPL)
+python -m pip install -e ".[dev,geometry,cad-gpl,physics,fem,ml,verify,plot]"  # contributors
 ```
 
 `formamech --version` reports the installed version. The commands above use

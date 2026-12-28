@@ -12,9 +12,12 @@ have a page built for them. It works on one project folder and everything it wri
 ## 1. Launch
 
 ```text
-python -m pip install -e ".[cad,verify,workbench]"
+python -m pip install -e ".[cad-gpl,verify,workbench]"
 formamech ui --workspace .formamech-runs/workbench/my-project
 ```
+
+`cad-gpl` adds Gmsh (GPL), which the sample block, STEP upload and 3D meshing need. The `workbench` extra is
+on `main` and not yet in a PyPI release; see [installation](installation.md).
 
 The command prints a local address and opens it. The address carries a one-time session token after `#token=`,
 and the API refuses requests without it. `--no-open` prints the address without opening a browser,
@@ -173,7 +176,7 @@ selection, zoom, and unapplied edits stay in the browser.
 Install the CAD, verification, and UI extras, then launch the Streamlit app.
 
 ```text
-python -m pip install -e ".[cad,verify,ui]"
+python -m pip install -e ".[cad-gpl,verify,ui]"
 formamech ui --legacy --workspace .formamech-runs/workbench/my-bracket --bundle bundles/notched-v1-cp-freeze
 ```
 

@@ -5,7 +5,7 @@ FormaMech includes five reproducible, pure-MIT demonstrations covering fail-clos
 All four CLI demos execute end-to-end in **~12–14 seconds on a standard CPU** with **zero GPU and zero external dataset downloads**, writing all generated files cleanly under gitignored `.formamech-runs/showcase-demos/`.
 
 ```bash
-python -m pip install -e ".[cad,verify,plot,mcp]"
+python -m pip install -e ".[cad-gpl,verify,plot,mcp]"
 python -m examples.showcase_demos --demo all --output .formamech-runs/showcase-demos
 ```
 
@@ -112,7 +112,7 @@ Explore all four demos, the 18-study 7-axis scorecard, an interactive `N*` break
 
 ```bash
 # Local browser launch
-python -m pip install -e ".[cad,verify,plot,ui,mcp]"
+python -m pip install -e ".[cad-gpl,verify,plot,ui,mcp]"
 formamech ui --legacy --workspace .formamech-runs/workbench-showcase
 # Choose Workflow mode -> "Showcase & Credibility Explorer"
 

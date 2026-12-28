@@ -10,8 +10,11 @@ comparison and portable candidate export. Each candidate retains
 From the current source checkout, install the CAD and numerical extras:
 
 ```text
-python -m pip install -e ".[cad,verify]"
+python -m pip install -e ".[cad-gpl,verify]"
 ```
+
+`cad-gpl` adds Gmsh (GPL, installed only when you ask for it). CAD import needs it;
+without it the command answers `REFUSED` and names the missing dependency.
 
 Run the following commands in a working folder outside the source checkout,
 or inside its ignored `.formamech-runs/` directory. Put your CAD file and

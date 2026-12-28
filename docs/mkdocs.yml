@@ -19,6 +19,11 @@ exclude_docs: |
 
 nav:
   - Home: index.md
+  - Install: installation.md
+  - Capabilities: capabilities.md
+  - Compatibility with other tools: compatibility.md
+  - Use from an AI agent: agents.md
+  - Validation studies: validation.md
   - Architecture and lineage: architecture.md
   - User guide: user-guide.md
   - Limitations: limitations.md

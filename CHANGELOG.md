@@ -6,6 +6,19 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed (your first visit)
+
+- **A short README with a runnable example at the top.** `python -m examples.first_prediction` asks a shipped model two questions: it answers one with error bounds and refuses the other. The long material is now in the docs: [install](docs/installation.md), [capabilities](docs/capabilities.md), [what FormaMech reads, writes and runs](docs/compatibility.md), [validation studies](docs/validation.md) and [use from an AI agent](docs/agents.md).
+- **The capability count and the solver table come from the code.** `scripts/sync_doc_facts.py` writes them, and a test fails when a page disagrees.
+- A source checkout now reports version `0.5.0.dev0`, so it can be told apart from the 0.4.0 release.
+
+### Fixed (first install)
+
+- `formamech ui` starts the Workbench again. It stopped with an `AttributeError`.
+- With only `formamech[runtime]` installed, `formamech predict` works again. It asked for SciPy.
+- `formamech predict --output` creates the folder for the result.
+- The install commands for CAD now use `cad-gpl`, which brings the mesher that CAD import needs. `cad` alone does not.
+
 ### Fixed (where a brittle part breaks)
 
 - **The breaking load no longer misses a weak place beside a sharper one.** The solver made its mesh fine where one point was stretched the most, and left the mesh elsewhere stiffer than the part. It now averages the energy that opens a crack over the length of the crack, makes the mesh fine at every place that is nearly as stressed as the first one, up to three, and lets the solve find which gives way ([When you know where it breaks](docs/breaking-load.md#when-you-know-where-it-breaks)). On 20 jet engine brackets, with meshes that start within 60,000 nodes, the load is now lower than or the same as before, by 3 % in the median and up to 9 %, in about the same time. At the default of 12,000 nodes, six of them changed by about 1 % at most, up or down. `places_checked_mm` names the places.

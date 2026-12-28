@@ -7,7 +7,7 @@ All four demos run end-to-end in **~14 seconds total on 1 CPU thread** with **ze
 ## Quickstart
 
 ```bash
-python -m pip install -e ".[cad,verify,plot,mcp]"
+python -m pip install -e ".[cad-gpl,verify,plot,mcp]"
 
 # Run all 4 showcase demos (JSON summaries, receipts, STEP/VTU/GLB, 2x Retina D3+SVG PNGs & dark-mode GIFs)
 python -m examples.showcase_demos --demo all --output .formamech-runs/showcase-demos
@@ -43,7 +43,7 @@ Pass `--no-gif` to skip animated GIF rendering for fast CI smoke runs. When `--r
 See [docs/showcase-demos.md](../../docs/showcase-demos.md) for embedded visuals and full walkthroughs, or launch the interactive browser explorer:
 
 ```bash
-python -m pip install -e ".[cad,verify,plot,ui,mcp]"
+python -m pip install -e ".[cad-gpl,verify,plot,ui,mcp]"
 formamech ui --legacy --workspace .formamech-runs/workbench-showcase
 # Select Workflow mode -> "Showcase & Credibility Explorer"
 ```
