@@ -190,6 +190,11 @@ project, so `export.vtu_or_glb_3d` and `export.usd_3d` take the files as `fields
   the breaking load comes out too low. The bracket above breaks at 0.48 times its load with 5,000 nodes and
   at 0.495 times with 20,000. A jet engine bracket with arms of 10 to 20 mm, in the same iron, broke at 1.05
   times its load with 12,000 nodes and 104 MPa, and at 1.36 times with 60,000 nodes and its full 250 MPa.
+- **"A crack is smeared over 15.5 mm".** The crack needs small elements, and `max_nodes` decides how small.
+  Where its width is much for the section that it has to break through, the breaking load can come out too
+  high, and the result says so. A part on two supports, which breaks in bending, is warned sooner. The notched
+  mortar beam of the table below, run as a part of a project, came out at 2,020 N with 12,000 nodes
+  (15.5 mm) and at 1,730 N with 40,000 (8 mm). The tests broke at 1,605 N.
 - **Leave a margin.** The model has the same strength everywhere. Real cast iron, concrete and ceramics
   break at their worst flaw, and their strength scatters.
 
