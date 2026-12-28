@@ -6,4 +6,5 @@ class CadImportError(ValueError):
 
     def __init__(self, rule: str, message: str) -> None:
         self.rule = rule
+        self.message = message
         super().__init__(f"[{rule}] {message}")

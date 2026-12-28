@@ -19,7 +19,7 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -29,6 +29,9 @@ from scipy.spatial import cKDTree  # type: ignore[import-untyped]
 
 from piginot.cad._errors import CadImportError
 from piginot.contracts import Unit
+
+if TYPE_CHECKING:
+    from piginot.geometry.mesh3d import CanonicalMesh3D
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -47,6 +50,8 @@ _WORTH_A_NAME: Final = 2.0e-3
 #: A skin takes seconds to minutes. One that takes longer than this (s) has a mesh size
 #: that is far too small for it.
 _LONGEST_S: Final = 1800.0
+#: Corners are one vertex when they agree within the size of the part over this.
+_PLACES: Final = 10_000_000
 _MM: Final = {Unit.MM: 1.0, Unit.CM: 10.0, Unit.M: 1000.0}
 
 
@@ -75,14 +80,22 @@ class Skin3D:
         size = float(np.max(np.ptp(points, axis=0)))
         if not size > 0.0:
             raise CadImportError("format", "all triangles of the file are at one place")
+        at = np.round((points - points.min(axis=0)) * (_PLACES / size)).astype(np.int64)
+        # One number for each place, as rows take much longer to sort.
+        _, line = np.unique(at[:, 0] * (_PLACES + 1) + at[:, 1], return_inverse=True)
         _, first, number = np.unique(
-            np.round(points / (1.0e-7 * size)).astype(np.int64),
-            axis=0,
-            return_index=True,
-            return_inverse=True,
+            line * (_PLACES + 1) + at[:, 2], return_index=True, return_inverse=True
         )
         skin = cls(points[first], number.reshape(-1, 3).astype(np.int64))
         return cls(skin.vertices, skin.triangles[skin.areas > 0.0])._outwards()
+
+    @classmethod
+    def of_mesh(cls, mesh: CanonicalMesh3D) -> Skin3D:
+        """The skin of a meshed part, with its triangles in the order of the mesh."""
+        return cls(
+            np.asarray(mesh.nodes, dtype=np.float64),
+            np.asarray(mesh.surface_triangles, dtype=np.int64)[:, :3],
+        )
 
     def _outwards(self) -> Skin3D:
         """The same with all triangles counted so that their normals point outwards."""
@@ -153,10 +166,12 @@ class Skin3D:
         pairs = np.sort(
             self.triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1
         )
+        n = len(self.vertices)
         edges, number, count = np.unique(
-            pairs, axis=0, return_inverse=True, return_counts=True
+            pairs[:, 0] * n + pairs[:, 1], return_inverse=True, return_counts=True
         )
-        return edges, count, number.reshape(-1, 3).astype(np.int64)
+        ends = np.stack((edges // n, edges % n), axis=1)
+        return ends, count, number.reshape(-1, 3).astype(np.int64)
 
     def neighbours(self) -> tuple[IntArray, IntArray]:
         """Pairs of triangles with an edge that no third one has, and which edge it is."""
@@ -205,10 +220,11 @@ class SkinFace:
     """A part of the skin that a person would pick as one face."""
 
     kind: str
-    #: Of a round face: is it a hole, its axis, and its radius (mm).
+    #: Of a round face: is it a hole, its axis, its radius and its middle (mm).
     hole: bool = False
     axis: tuple[float, float, float] | None = None
     radius_mm: float | None = None
+    middle_mm: tuple[float, float, float] | None = None
 
     @property
     def noun(self) -> str:
@@ -246,11 +262,25 @@ def _round_face(
     outwards = np.sum((middles @ across - (cx, cy)) * (normals @ across), axis=1)
     # Written with its largest share positive, so that it is the same on every machine.
     axis = axis * np.sign(axis[np.argmax(np.abs(axis))])
+    along = points @ axis
+    middle = across @ (cx, cy) + 0.5 * (along.min() + along.max()) * axis
     return SkinFace(
         "cylindrical",
         hole=bool(np.sum(outwards * areas) < 0.0),
         axis=(float(axis[0]), float(axis[1]), float(axis[2])),
         radius_mm=radius,
+        middle_mm=(float(middle[0]), float(middle[1]), float(middle[2])),
+    )
+
+
+def round_face(skin: Skin3D, triangles: IntArray) -> SkinFace | None:
+    """The cylinder that these triangles of a skin lie on, or ``None``."""
+    points = skin.vertices[np.unique(skin.triangles[triangles])]
+    return _round_face(
+        points,
+        skin.middles[triangles],
+        skin.normals[triangles],
+        skin.areas[triangles],
     )
 
 
@@ -442,7 +472,7 @@ def _outer_triangles(nodes: FloatArray, cells: IntArray) -> IntArray:
     return np.asarray(sides[np.sort(first[count == 1])], dtype=np.int64)
 
 
-def _spread_over(skin: Skin3D, spacing: float) -> tuple[FloatArray, IntArray]:
+def spread_over(skin: Skin3D, spacing: float) -> tuple[FloatArray, IntArray]:
     """Points on the skin about that far apart, and the triangle of each."""
     share = np.maximum(np.ceil(2.0 * skin.areas / spacing**2), 1.0).astype(np.int64)
     of = np.repeat(np.arange(len(share)), share)
@@ -486,8 +516,8 @@ def fill_skin(skin: Skin3D, mesh_size_mm: float) -> FilledSkin:
 
     outer = Skin3D(nodes, _outer_triangles(nodes, tets))
     face_of_triangle, faces = faces_of_skin(skin)
-    dense, of = _spread_over(skin, 0.25 * mesh_size_mm)
-    there, on = _spread_over(outer, 0.25 * mesh_size_mm)
+    dense, of = spread_over(skin, 0.25 * mesh_size_mm)
+    there, on = spread_over(outer, 0.25 * mesh_size_mm)
     tree = cKDTree(dense)
 
     def area_apart(one: Skin3D, triangle: IntArray, away: FloatArray) -> float:
@@ -542,4 +572,6 @@ __all__ = (
     "faces_of_skin",
     "fill_skin",
     "read_stl",
+    "round_face",
+    "spread_over",
 )

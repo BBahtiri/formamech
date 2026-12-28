@@ -41,6 +41,34 @@ interface Props {
   opensWith?: string;
   /** Surface around the crack inside the part. The part is see-through while it shows. */
   crack?: InnerSurface;
+  /** Places to number, the first one 1. They show through the part. */
+  marks?: number[][] | undefined;
+}
+
+/** A number in a ring that always faces the camera. */
+function numbered(n: number, size: number): THREE.Sprite {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 96;
+  const pen = canvas.getContext("2d");
+  if (pen) {
+    pen.beginPath();
+    pen.arc(48, 48, 42, 0, 2 * Math.PI);
+    pen.fillStyle = `#${surfaceColour().getHexString()}`;
+    pen.fill();
+    pen.lineWidth = 7;
+    pen.strokeStyle = pen.fillStyle = `#${tokenColour("--danger", "#f2585d").getHexString()}`;
+    pen.stroke();
+    pen.font = "600 52px Inter, sans-serif";
+    pen.textAlign = "center";
+    pen.textBaseline = "middle";
+    pen.fillText(String(n), 48, 51);
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false }));
+  sprite.scale.setScalar(size);
+  sprite.renderOrder = 100 - n;
+  return sprite;
 }
 
 /** How much of the part is left to see when one looks through it. */
@@ -57,6 +85,7 @@ export default function Viewer3D({
   trueScale: opensTrue = false,
   opensWith,
   crack,
+  marks,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -126,6 +155,12 @@ export default function Viewer3D({
       ? surface(inside.nodes_mm, inside.triangles, centre, (i, k) => (inside.displacement_mm?.[i]?.[k] ?? 0) * factor)
       : null;
     if (crackGeometry) scene.add(new THREE.Mesh(crackGeometry, crackMaterial));
+    const sprites = (marks ?? []).map((at, i) => {
+      const sprite = numbered(i + 1, 0.07 * b.size);
+      sprite.position.set(...(centre.map((c, k) => (at[k] ?? 0) - c) as [number, number, number]));
+      return sprite;
+    });
+    if (sprites.length) scene.add(...sprites);
     scene.add(new THREE.HemisphereLight(0xffffff, 0x303040, 1.6));
     const key = new THREE.DirectionalLight(0xffffff, 1.4);
     key.position.set(1, 1.5, 2);
@@ -163,11 +198,15 @@ export default function Viewer3D({
       material.dispose();
       crackGeometry?.dispose();
       crackMaterial.dispose();
+      sprites.forEach((s) => {
+        s.material.map?.dispose();
+        s.material.dispose();
+      });
       renderer.dispose();
       rendererRef.current = null;
       renderer.domElement.remove();
     };
-  }, [mesh, fieldSet, active, wire, factor, displacement, height, crack, showCrack]);
+  }, [mesh, fieldSet, active, wire, factor, displacement, height, crack, showCrack, marks]);
 
   // The background follows the light/dark switch without rebuilding the scene or resetting the camera.
   useEffect(() => {

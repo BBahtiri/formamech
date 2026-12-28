@@ -230,3 +230,41 @@ def test_the_first_step_is_long_only_where_it_keeps_the_highest_load(
         config=CrackGrowthConfig(follow_until=0.95),
     )
     assert pulled.findings["highest_load_n"] == pytest.approx(12.0, rel=0.005)
+
+
+def test_a_known_place_saves_the_search_and_gives_the_same_load(
+    broken: PartHistory,
+) -> None:
+    there = broken.findings["crack_starts_at_mm"]
+    known = _break(
+        config=CrackGrowthConfig(follow_until=0.3), starts_near_mm=[(0.0, 5.0, HEIGHT)]
+    )
+    assert known.findings["started_at_places"] is True
+    assert known.findings["highest_load_factor"] == pytest.approx(
+        broken.findings["highest_load_factor"], rel=0.03
+    )
+    begins = known.findings["crack_starts_at_mm"]
+    assert abs(begins[0] - there[0]) < 3.0 and abs(begins[2] - there[2]) < 3.0
+    assert "started_at_places" not in broken.findings
+
+
+def test_a_wrong_place_is_noticed(broken: PartHistory) -> None:
+    known = _break(
+        config=CrackGrowthConfig(follow_until=0.3), starts_near_mm=[(LENGTH, 5.0, 0.0)]
+    )
+    assert known.findings["started_at_places"] is False
+    assert known.findings["highest_load_factor"] == pytest.approx(
+        broken.findings["highest_load_factor"], rel=0.03
+    )
+
+
+def test_places_that_make_no_sense_are_refused() -> None:
+    with pytest.raises(ValueError, match="is not on the part"):
+        _break(starts_near_mm=[(0.0, 500.0, 0.0)])
+    with pytest.raises(ValueError, match="three coordinates"):
+        _break(starts_near_mm=[(0.0, 5.0)])
+    with pytest.raises(ValueError, match="leave starts_near_mm out"):
+        _break(
+            starts_near_mm=[(0.0, 5.0, HEIGHT)],
+            crack=FlatCrack((0.0, 5.0, HEIGHT), (1.0, 0.0, 0.0), 2.0),
+        )

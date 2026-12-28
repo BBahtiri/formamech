@@ -17,6 +17,7 @@ from typing import Any, Final, Generic
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial import cKDTree  # type: ignore[import-untyped]
 
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -36,10 +37,12 @@ from piginot.stateful.crack_mesh_3d import (
     MeshSetup,
     OwnNumbers,
     StartMesh,
+    breaks_elsewhere,
     choose_length,
     corner_mesh,
     cross_section_mm2,
     fine_ahead,
+    fine_at_places,
     fine_where_it_starts,
     opening_density,
     section_to_break_mm2,
@@ -65,6 +68,8 @@ STRENGTH_FIELD = "nodal_strength_used"
 #: the answer gets a warning, and from which on there is none.
 _MUCH_INTACT: Final = 1.0 / 3.0
 _ALL_INTACT: Final = 0.75
+#: How far from the part a place may be where its crack is said to start, over its size.
+_PLACE_OFF: Final = 0.05
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -229,8 +234,9 @@ def section_mm2(
     crack: FlatCrack | None,
     max_nodes: int,
     intact_within_mm: float | None = None,
+    places: FloatArray | None = None,
 ) -> float:
-    """Area (mm^2) that a crack has to go through."""
+    """Area (mm^2) that a crack has to go through. ``places``: where it may start."""
     linear, _ = corner_mesh(mesh)
     if crack is not None:
         area, _ = cross_section_mm2(
@@ -255,17 +261,22 @@ def section_mm2(
         max_nodes // 3,
         intact_within_mm=intact_within_mm,
     )
-    linear = fine_where_it_starts(mesh, setup, None).mesh
-    body = setup.body(linear)
-    nodes, cells = body.nodes, body.cells
-    density = opening_density(body, whole_part(body)[0])
     size = volume ** (1.0 / 3.0)
     hot: list[FloatArray] = []
-    for node in np.argsort(-density):
-        if density[node] < 0.4 * density.max() or len(hot) == 4:
-            break
-        if all(np.linalg.norm(nodes[node] - other) > 0.25 * size for other in hot):
-            hot.append(nodes[node])
+    if places is not None:
+        hot, linear = list(places), fine_at_places(mesh, setup, places).mesh
+    else:
+        linear = fine_where_it_starts(mesh, setup, None).mesh
+        body = setup.body(linear)
+        density = opening_density(body, whole_part(body)[0])
+        for node in np.argsort(-density):
+            if density[node] < 0.4 * density.max() or len(hot) == 4:
+                break
+            at = body.nodes[node]
+            if all(np.linalg.norm(at - other) > 0.25 * size for other in hot):
+                hot.append(at)
+    nodes = np.asarray(linear.nodes, dtype=np.float64)
+    cells = np.asarray(linear.cells, dtype=np.int64)
     held, loaded = (
         np.asarray(
             face_node_indices_3d(linear, [t for bc in bcs for t in bc.face_tags])
@@ -284,6 +295,24 @@ def section_mm2(
         )
         for at in hot
     )
+
+
+def _places(
+    mesh: CanonicalMesh3D, points: Sequence[Sequence[float]]
+) -> FloatArray | None:
+    """The places as numbers. ``None`` without any."""
+    if not len(points):
+        return None
+    given = np.asarray(points, dtype=np.float64)
+    if given.ndim != 2 or given.shape[1] != 3 or not np.all(np.isfinite(given)):
+        raise ValueError("give each place as three coordinates in mm")
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    away, _ = cKDTree(nodes).query(given)
+    most = _PLACE_OFF * float(np.linalg.norm(nodes.max(axis=0) - nodes.min(axis=0)))
+    if np.any(away > most):
+        far = ", ".join(f"{v:.3g}" for v in given[int(np.argmax(away))])
+        raise ValueError(f"the place ({far}) mm is not on the part")
+    return given
 
 
 def _room_to_crack(body: DamagedMesh3D, setup: MeshSetup[Any]) -> tuple[str, ...]:
@@ -432,6 +461,7 @@ def break_part(
     length_scale_mm: float | None = None,
     max_nodes: int = 12_000,
     config: CrackGrowthConfig | None = None,
+    starts_near_mm: Sequence[Sequence[float]] = (),
 ) -> PartHistory:
     """Raise the loads of a part until it breaks, and follow the crack.
 
@@ -442,9 +472,17 @@ def break_part(
     ``length_scale_mm``: over which the crack is smeared. Default: small beside the part,
     as far as ``max_nodes`` allows. The mesh starts within that number and may grow to
     twice as many nodes on the way.
+    ``starts_near_mm``: places at which the crack may start, such as those that a trained
+    operator names. The mesh is made fine there at once, without the search for them. When
+    the part is stretched more elsewhere, the search is made after all.
     """
     t0 = time.perf_counter()
     cfg = CrackGrowthConfig() if config is None else config
+    places = _places(mesh, starts_near_mm)
+    if places is not None and crack is not None:
+        raise ValueError(
+            "a crack that is there tells where it goes on: leave starts_near_mm out"
+        )
     if not traction_bcs:
         raise ValueError("the part has no load that could break it")
     if crack is None and material.tensile_strength_mpa is None:
@@ -456,7 +494,7 @@ def break_part(
         # Of the brittle models the one that stays whole away from the crack.
         material = replace(material, model=CrackModel.AT1)
     warnings: list[str] = []
-    followed = material
+    followed, length_scale_given = material, length_scale_mm
     if length_scale_mm is None:
         area = section_mm2(
             mesh,
@@ -467,6 +505,7 @@ def break_part(
             crack,
             max_nodes,
             intact_within_mm,
+            places,
         )
         chosen = choose_length(
             material, area, max_nodes, crack_depth_mm=depth_mm(crack, mesh)
@@ -482,24 +521,49 @@ def break_part(
         max_nodes,
         intact_within_mm=intact_within_mm,
     )
-    start = CrackStart.of(
-        mesh,
-        fine_where_it_starts(mesh, setup, crack),
-        setup,
-        crack,
-        tip_ahead=TIP_AHEAD_TO_BREAK[law.model],
-    )
+    start, moved = None, None
+    if places is not None:
+        start = CrackStart.of(mesh, fine_at_places(mesh, setup, places), setup, None)
+        moved, _ = whole_part(start.body)
+        stretched = opening_density(start.body, moved)
+        if breaks_elsewhere(start.body, setup, stretched, places):
+            history = break_part(
+                mesh,
+                material,
+                dirichlet_bcs=dirichlet_bcs,
+                traction_bcs=traction_bcs,
+                intact_faces=intact_faces,
+                intact_within_mm=intact_within_mm,
+                length_scale_mm=length_scale_given,
+                max_nodes=max_nodes,
+                config=config,
+            )
+            return replace(
+                history, findings={**history.findings, "started_at_places": False}
+            )
+    if start is None:
+        start = CrackStart.of(
+            mesh,
+            fine_where_it_starts(mesh, setup, crack),
+            setup,
+            crack,
+            tip_ahead=TIP_AHEAD_TO_BREAK[law.model],
+        )
     warnings.extend(start.warnings)
     # A crack that is there runs as soon as it sets off, so its first step is short.
     for long_first_step in (True, False) if crack is None else (False,):
         path = CrackPath3D(
             start.body, cfg, cracked=start.cracked, long_first_step=long_first_step
         )
+        if moved is not None:
+            path.displacement = moved.copy()
         record = PathRecord(path, material.tensile_strength_mpa)
         shots, begins = follow(record, setup)
         if not path.began_past_peak:
             break
     findings = findings_of(path, setup, begins)
+    if places is not None:
+        findings["started_at_places"] = True
     warnings.extend(starts_at_support(dirichlet_bcs, begins))
     warnings.extend(ended_early(path))
     return start.history(record, shots, findings, warnings, time.perf_counter() - t0)

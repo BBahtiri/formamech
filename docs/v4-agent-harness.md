@@ -169,6 +169,11 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
   not hold for goes to the solver ([Try other loads without a solve](quick-answers.md)).
   `surrogate.recheck_bands_3d` checks with new solves whether the bands still hold, and
   stops these answers when they do not.
+* **A judge of designs (`surrogate.judge_designs_3d`):** ranks many brittle designs with the
+  same holes by the load at which they break, from their shapes, and names the places where
+  the crack may start. `design.adopt_judged_design_3d` makes one of them a part, and the
+  phase-field solver starts at those places. `surrogate.teach_design_judge_3d` teaches a judge
+  for your own part ([Which of your designs breaks first?](judge-designs.md)).
 * **Credibility table (`governance.credibility_table_3d`):** the evidence of the project
   about a checked part, sorted by the 13 credibility factors of ASME V&V 40, with the
   next step where something is missing

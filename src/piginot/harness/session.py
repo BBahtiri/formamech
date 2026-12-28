@@ -256,6 +256,17 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
     progress = sys.modules.get("piginot.training.parametric_3d_progress")
     if progress is not None and isinstance(exc, progress.TrainingStoppedAtTimeLimit):
         done = exc.progress
+        if "designs_to_break" in done:
+            return (
+                "TRAINING_STOPPED_AT_TIME_LIMIT",
+                f"The time for one call ran out. {done['designs_solved']} of "
+                f"{done['designs_total']} designs are solved, {done['epochs_done']} of "
+                f"{done['epochs_total']} passes over them are done, and "
+                f"{done['designs_broken']} of {done['designs_to_break']} designs are "
+                "broken. All of it is kept. Call the same capability again with the same "
+                "arguments: it goes on from there.",
+                ("surrogate.teach_design_judge_3d", "governance.verify_session_ledger"),
+            )
         if "held_out_total" in done:
             solved = done["anchors_done"] + done["held_out_done"]
             wanted = done["anchors_total"] + done["held_out_total"]
@@ -1684,6 +1695,15 @@ class FormaMechAgentHarness:
             "design.adopt_candidate_3d": (
                 "certify.check_part_3d",
                 "fem.solve_3d_solid",
+            ),
+            "surrogate.teach_design_judge_3d": ("surrogate.judge_designs_3d",),
+            "surrogate.judge_designs_3d": (
+                "design.adopt_judged_design_3d",
+                "multiphysics.solve_phase_field_fracture_3d",
+            ),
+            "design.adopt_judged_design_3d": (
+                "multiphysics.solve_phase_field_fracture_3d",
+                "certify.check_part_3d",
             ),
             "validate.discover_neural_femu": (
                 "materials.admit_neural_pann",

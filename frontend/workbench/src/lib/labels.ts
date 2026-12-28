@@ -47,6 +47,7 @@ const OTHER_TITLES: Record<string, string> = {
   "control.steer_tendon_arm_clik": "Steer a tendon arm",
   "control.tactile_slip_sweep": "Tactile slip sweep",
   "design.adopt_candidate_3d": "Adopt a design candidate",
+  "design.adopt_judged_design_3d": "Make a judged design a part",
   "design.lighten_part_3d": "Lighten a part",
   "design.reshape_part_3d": "Reshape a part",
   "design.round_corners_3d": "Round the corners of a part",
@@ -116,12 +117,14 @@ const OTHER_TITLES: Record<string, string> = {
   "surrogate.check_regime_guards_3d": "Check regime guards",
   "surrogate.estimate_archive_breakeven": "Estimate the break-even",
   "surrogate.inspect_bundle": "Inspect a surrogate bundle",
+  "surrogate.judge_designs_3d": "Rank your designs by the load that breaks them",
   "surrogate.map_self_heating_3d": "Map how warm your part gets",
   "surrogate.predict_self_heating_3d": "How warm your part gets under a load",
   "surrogate.predict_parametric_3d": "Predict a new design",
   "surrogate.predict_part_3d": "Try other loads on your part",
   "surrogate.predict_verified": "Predict with a verified surrogate",
   "surrogate.qualify_parametric_3d": "Qualify a surrogate",
+  "surrogate.teach_design_judge_3d": "Teach a judge for your designs",
   "surrogate.teach_solver_3d": "Teach the solver your part",
   "surrogate.train_parametric_3d": "Train a surrogate",
   "validate.discover_neural_femu": "Discover a material model (FEMU)",
@@ -146,6 +149,7 @@ export function capabilityLabel(name: string): string {
 export function capabilityHref(name: string): string {
   if (ANALYSIS_TITLES[name]) return `/p/analysis?physics=${encodeURIComponent(name)}`;
   if (name === "surrogate.teach_solver_3d") return "/p/surrogate#teach-solver";
+  if (name === "surrogate.judge_designs_3d" || name === "surrogate.teach_design_judge_3d") return "/p/surrogate#judge-designs";
   if (name === "surrogate.calibrate_part_3d" || name === "surrogate.predict_part_3d") return "/p/surrogate#part-loads";
   if (name === "surrogate.map_self_heating_3d" || name === "surrogate.predict_self_heating_3d") return "/p/surrogate#part-heating";
   if (name === "surrogate.recheck_bands_3d") return "/p/surrogate#part-loads";

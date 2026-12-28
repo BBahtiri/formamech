@@ -134,7 +134,7 @@ repository, wheel, and sdist:
 - Aggregate numerical verification summaries (`docs/assets/studies_3d/*_summary.json`)
   and self-generated figures (`docs/assets/studies_3d/*.png`, `*.gif`) are
   original visualizations created by FormaMech that credit the upstream authors,
-  DOIs, and `CC-BY-4.0` / `CC0-1.0` licences below and indicate that upstream
+  DOIs, and `CC-BY-4.0` / `CC0-1.0` / `ODC-By-1.0` licences below and indicate that upstream
   files are neither redistributed nor modified.
 
 | Benchmark | Authors / Origin | DOI / Source | Upstream Licence | Repository Status |
@@ -144,6 +144,7 @@ repository, wheel, and sdist:
 | **AgentFEM-Pipe-Components** (Study 2) | Haoming Luo et al. | `https://huggingface.co/datasets/HaomingLuo/AgentFEM-Pipe-Components` | `CC-BY-4.0` | **Not redistributed**; fetched to `.formamech-runs/datasets/agentfem-pipe-3d/` |
 | **SUM4Re FOS Steel Beam Dataset** (Study 3) | Jose Carlos Jimenez Fernandez & Mikel Ezquerro (EU SUM4Re / MOYUA, Jolastokieta pilot site, Spain) | Zenodo `10.5281/zenodo.22686007` | `CC-BY-4.0` | **Not redistributed**; SHA-256-verified into `.formamech-runs/datasets/sum4re-fos-steel-beam/` |
 | **CARPIUC Concrete/Mortar Fracture Benchmark** (Study 4) | Martin Poncelet & A. Carpiuc-Prisacari (LMT, ENS Paris-Saclay / CNRS UMR 8535) | Zenodo `10.5281/zenodo.3233491` | `CC-BY-4.0` | **Not redistributed**; 6 coupon CSVs SHA-256-verified into `.formamech-runs/datasets/carpiuc-3d-fracture/` |
+| **DeepJEB Jet Engine Brackets** (Study 5) | S. Hong, Y. Kwon, D. Shin, J. Park & N. Kang (KAIST), *J. Mech. Des.* **147**(4), 041703 (2025) | `https://huggingface.co/datasets/KAIST-SmartDesignLab/DeepJEB` at `160424ca`; paper `10.1115/1.4067089` | `ODC-By-1.0` | **Not redistributed**, nor are the operator trained on it and its lessons; fetched to `.formamech-runs/datasets/deepjeb/` |
 | **Attia et al. Fast-Charging Batteries** (V&V 10 Case #1) | Peter M. Attia et al., *Nature* **578**, 397–402 (2020) | `https://github.com/chueh-ermon/battery-fast-charging-optimization` | `CC-BY-4.0` | **Not redistributed**; fetched to `.formamech-runs/datasets/` by `scripts/validate_attia_2020.py` |
 | **NIST AM-Bench 2022 (`AMB2022-01`)** (V&V 10 Case #2) | National Institute of Standards and Technology (NIST) | `10.18434/mds2-2607` (STEP), `10.18434/mds2-2711` (CHESS XRD & CMM) | US Public Domain | **Not redistributed**; fetched to `.formamech-runs/datasets/` by `scripts/validate_nist_ambench_2022.py` |
 | **FEATS GelSight Mini STEP CAD** (Robotics Study R1) | FEATS Authors (`feats-ai/feats`) | `https://github.com/feats-ai/feats` | `MIT` | **Not redistributed**; fetched on demand to `.formamech-runs/datasets/robotics/r1_tactile/` |

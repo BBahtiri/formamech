@@ -253,6 +253,7 @@ const FIELD_NAMES: Record<string, [string, string | null]> = {
   contact_pressure_mpa: ["Contact pressure", "MPa"],
   damage: ["Damage (1 is broken)", null],
   strength_used: ["Share of the strength used", null],
+  opening_stress_mpa: ["Stress that opens a crack, when it breaks", "MPa"],
   ductility_used: ["Share of the ductility used (1 is where it tears)", null],
   speed_mm_per_s: ["Speed", "mm/s"],
 };

@@ -137,6 +137,23 @@ def test_its_files_fit_the_part_and_hold_the_crack(
     assert {close_up["mesh"], close_up["cracks"][last]} <= set(made)
 
 
+def test_a_place_known_beforehand_is_taken_or_said_to_be_wrong(
+    project: FormaMechAgentHarness, broken: dict[str, Any]
+) -> None:
+    there = broken["findings"]["crack_starts_at_mm"]
+    load = broken["findings"]["highest_load_factor"]
+    for place, taken in ((there, True), ([35.0, there[1], there[2]], False)):
+        env = project.invoke(
+            BREAK, {"workspace_dir": "arm", **QUICK, "starts_near_mm": [place]}
+        )
+        assert env.result is not None and env.error_code is None, env.error_message
+        found = env.result["findings"]
+        assert found["started_at_places"] is taken
+        assert found["highest_load_factor"] == pytest.approx(load, rel=0.03)
+        said = any("starts_near_mm" in w for w in env.result["warnings"])
+        assert said is not taken
+
+
 @pytest.mark.parametrize(
     ("folder", "args", "said"),
     [
@@ -178,6 +195,12 @@ def test_its_files_fit_the_part_and_hold_the_crack(
             "arm",
             {"intact_faces": ["x_min"], "intact_within_mm": 38.0},
             "Too little is left that could break",
+        ),
+        ("arm", {"starts_near_mm": [[0.0, 900.0, 0.0]]}, "is not on the part"),
+        (
+            "arm",
+            {**CUT, "starts_near_mm": [[0.0, 0.0, 0.0]]},
+            "only with with_crack false",
         ),
         ("arm", {"load_steps": 4}, "only for the built-in test piece"),
         (

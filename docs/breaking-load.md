@@ -129,6 +129,26 @@ here, so a run starts with `max_nodes` / 8 corners and takes three to eight minu
 it that time with `--max-call-seconds 600`. The solve ends once the part carries 90 % of its highest load.
 `crack_model`, `softening`, `tension_split` and `tensile_strength_mpa` are not used.
 
+## When you know where it breaks
+
+By itself the solver makes its mesh fine where the whole part is stretched the most. The crack does not always
+start there: another place, a little less stretched but over a wider area, can give way first. Where the mesh is
+coarse the solver sees that late, and the breaking load comes out too high. If you know such places, from an
+earlier run of a similar part or from a broken one on your desk, name them:
+
+```bash
+formamech agent invoke multiphysics.solve_phase_field_fracture_3d --workspace ./study \
+  --args-json '{"workspace_dir": "bracket", "starts_near_mm": [[10, 10.8, 5.5]]}'
+```
+
+The small elements are put at all of them at once. The solver still finds the load and the place by itself, and
+when the part is stretched more somewhere else it goes back to its own search and says so.
+
+For many designs of one kind there is a quicker way to know the place: a
+[judge of designs](judge-designs.md) names the likely places from the shape. When the project has one that knows
+parts like yours, the solve starts there by itself (`judged_start`), and the result compares what the judge
+expected with what the solver found.
+
 ## Reading the result
 
 | In `findings` | Meaning |
@@ -143,6 +163,7 @@ it that time with `--max-call-seconds 600`. The solve ends once the part carries
 | `tears`, `tear_starts_load_factor`, `tear_starts_movement_mm` | For metals: whether it has torn, and when that began |
 | `crack_area_mm2`, `energy_taken_n_mm` | Cracked area at the end, and the energy that took |
 | `length_scale_mm`, `element_size_at_crack_mm`, `nodes` | How finely the crack was followed |
+| `judged` | With a [judge of designs](judge-designs.md): the load and the places it had named, whether the load is within its band, and how far off the place was |
 
 The Workbench draws the load over the travel with a dot for every solved step, and the crack as a surface
 inside the see-through part, at the highest load, while it breaks and at the end. The damage (0 is whole, 1
