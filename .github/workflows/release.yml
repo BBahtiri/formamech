@@ -220,6 +220,15 @@ jobs:
             echo "CHANGELOG.md has no section for $VERSION" >&2
             exit 1
           fi
+          # GitHub refuses a release body over 125,000 characters. A longer
+          # section keeps its summary (the text before the first "###").
+          if [ "$(wc -c < section.md)" -gt 100000 ]; then
+            awk '/^### /{exit} {print}' section.md > summary.md
+            {
+              cat summary.md
+              echo "Every change is listed in [CHANGELOG.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/v$VERSION/CHANGELOG.md)."
+            } > section.md
+          fi
           cat section.md >> notes.md
       - name: Create the release and mark it Latest
         env:

@@ -16,13 +16,13 @@ python -m venv .venv
 
 ## Source checkout or PyPI
 
-The two are not the same. These docs describe `main`.
+These docs describe `main`, which can be newer than the release on PyPI.
 
 | | Source checkout | PyPI |
 | :--- | :--- | :--- |
-| What you get | `main`, with everything these docs describe | the latest release, which has fewer capabilities |
+| What you get | `main`, with everything these docs describe | the latest release |
 | Shipped models, examples and benchmarks | yes | no, the wheel holds the code only |
-| Browser Workbench | `workbench` extra | releases up to 0.4.0 have no `workbench` extra; they have the classic `ui` extra |
+| Browser Workbench | `workbench` extra | `workbench` extra, from 0.5.0 on |
 
 The [changelog](https://github.com/BBahtiri/formamech/blob/main/CHANGELOG.md) lists what came after the latest
 release under *Unreleased*. `formamech --version` shows what you have.
@@ -43,7 +43,8 @@ Then `formamech ui` opens the Workbench. See [Workbench](workbench.md).
 
 ```bash
 pip install "formamech[all-mit]"      # FEM, training, verification, plots, MCP and export
-pip install "formamech[all-mit,ui]"   # the same with the classic 2D interface (formamech ui)
+pip install "formamech[all-mit,cad-gpl,workbench]"   # add 3D meshing and the browser Workbench
+pip install "formamech[all-mit,ui]"                  # add the classic 2D interface (formamech ui --legacy)
 ```
 
 ## Extras
@@ -55,15 +56,15 @@ pip install "formamech[all-mit,ui]"   # the same with the classic 2D interface (
 | `runtime` | prediction with a model bundle: NumPy, PyTorch, safetensors | permissive |
 | `verify` | FEM solves, training and certification | permissive |
 | `all-mit` | `verify` plus mesh and DXF files, plots, MCP, ONNX export | permissive |
-| `workbench` | the browser Workbench; install it together with `verify` or `all-mit` (source only until the next release) | permissive |
+| `workbench` | the browser Workbench; install it together with `verify` or `all-mit` | permissive |
 | `ui` | the classic Streamlit interface for 2D studies, `formamech ui --legacy` on `main` | permissive |
 | `cad-gpl` | the Gmsh mesher for STEP and DXF import and 3D meshing | GPL-2.0-or-later |
 | `cad-occ` | the OpenCASCADE B-Rep kernel (build123d) | Apache-2.0 and LGPL |
-| `cad-skin` | volume meshes for STL files and other skin-only parts (source only until the next release) | MPL-2.0 |
+| `cad-skin` | volume meshes for STL files and other skin-only parts | MPL-2.0 |
 | `gpu-fem` | sparse solves on a CUDA GPU, see [GPU FEM](gpu-fem-backend.md) | Apache-2.0 |
 | `trust-sign` | Sigstore signing of bundles | Apache-2.0 |
-| `sim-mujoco` | checking a robot in MuJoCo (source only until the next release) | permissive |
-| `realtime` | a compiled control step for the humanoid example (source only until the next release) | permissive |
+| `sim-mujoco` | checking a robot in MuJoCo | permissive |
+| `realtime` | a compiled control step for the humanoid example | permissive |
 
 `pip install "formamech[...]"` takes several at once, separated by commas. The default install contains no GPL
 code; [third-party licences](https://github.com/BBahtiri/formamech/blob/main/THIRD_PARTY_LICENSES.md) has the details.

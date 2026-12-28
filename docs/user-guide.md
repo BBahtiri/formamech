@@ -1,6 +1,6 @@
 # User guide
 
-This guide follows FormaMech 0.5.0.dev0, the version in `pyproject.toml`.
+This guide follows FormaMech 0.5.0, the version in `pyproject.toml`.
 Read the [limitations](limitations.md) when assessing numerical output.
 Predictions belong to a declared geometry, material and input envelope.
 

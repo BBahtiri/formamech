@@ -6,6 +6,21 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+FormaMech is now one flow for your own part and your own robot, with a browser Workbench in the released package.
+
+- **Workbench.** Install the `workbench` extra and run `formamech ui`.
+- **Your part.** Teach the solver your part, try other loads without a solve, and let FormaMech pick the cheapest accurate way to answer many loads. Ask at which load it breaks, how many load cycles it takes and which of your designs breaks first.
+- **Your robot.** Bring your own robot, find how heavy and fast it can work, keep the part on it within its limit, and take the controller out as C code or a ROS 2 package.
+- **Evidence.** Part checks against a design brief, a credibility table after ASME V&V 40, and the evidence for a robot for the person who judges its safety.
+
+**If you come from 0.4.0:**
+
+- `formamech ui` opens the Workbench. The classic Streamlit interface is `formamech ui --legacy`, with the `ui` extra.
+- The MCP server over HTTP now needs a bearer token and refuses unlisted origins.
+- Topology optimisation is checked again on finer meshes, so its compliance and displacement numbers differ from 0.4.0.
+
 ### Fixed (optimised designs are solved again on finer meshes)
 
 - **The optimisers no longer call the numbers of their own mesh verified.** An optimiser works on a coarse mesh that gives way less in bending than the part. On small test blocks in bending, the same shape moved about three times as far on a fine mesh. `optimize.topology_simp_3d` and `optimize.ffd_shape_3d` now solve the shape they end with on finer meshes until the displacement and the compliance change by 5 % or less (`mesh_check`). This is not a proven bound on the error.
@@ -29,7 +44,6 @@ All notable changes to this project are recorded here. The format follows
 
 - **A short README with a runnable example at the top.** `python -m examples.first_prediction` asks a shipped model two questions: it answers one with error bounds and refuses the other. The long material is now in the docs: [install](docs/installation.md), [capabilities](docs/capabilities.md), [what FormaMech reads, writes and runs](docs/compatibility.md), [validation studies](docs/validation.md) and [use from an AI agent](docs/agents.md).
 - **The capability count and the solver table come from the code.** `scripts/sync_doc_facts.py` writes them, and a test fails when a page disagrees.
-- A source checkout now reports version `0.5.0.dev0`, so it can be told apart from the 0.4.0 release.
 
 ### Fixed (first install)
 
