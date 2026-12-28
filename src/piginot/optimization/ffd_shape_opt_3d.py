@@ -18,6 +18,13 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import NDArray
 
+from piginot.certify.finer_mesh import (
+    DisplacementLimit,
+    MeshCheck,
+    MeshCheckBudget,
+    MeshSolution,
+    check_on_finer_meshes,
+)
 from piginot.contracts import MaterialSpec, canonical_json_bytes
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -26,6 +33,7 @@ from piginot.fem.backend_3d import (
     TractionBC3D,
     _tet_quadrature,
     _tet_shape_grads_ref,
+    assemble_surface_tractions_3d,
 )
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 
@@ -270,9 +278,11 @@ class FfdShapeOptResult:
     receipt_sha256: str
     wall_time_s: float
     snap_accelerated_evals: int = 0
+    #: The optimised shape solved again on finer meshes.
+    mesh_check: MeshCheck | None = None
 
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "schema": FFD_SHAPE_OPT_SCHEMA,
             "mesh_id": self.mesh_id,
             "initial_volume_mm3": float(self.initial_volume_mm3),
@@ -290,6 +300,55 @@ class FfdShapeOptResult:
             "receipt_sha256": self.receipt_sha256,
             "wall_time_s": float(self.wall_time_s),
         }
+        if self.mesh_check is not None:
+            doc["mesh_check"] = self.mesh_check.document()
+        return doc
+
+
+def _check_shape(
+    mesh: CanonicalMesh3D,
+    material: MaterialSpec,
+    dirichlet_bcs: Sequence[DirichletBC3D],
+    traction_bcs: Sequence[TractionBC3D],
+    *,
+    design_displacement: FloatArray,
+    design_max_displacement_mm: float,
+    limit_mm: float,
+    held_to_mm: float,
+    budget: MeshCheckBudget | None,
+) -> MeshCheck:
+    """The optimised shape on finer meshes, with the physics it was optimised with."""
+    backend = TorchFemBackend3D()
+
+    def solve(shape: CanonicalMesh3D) -> MeshSolution | None:
+        res = backend.solve(
+            FemRequest3D(
+                request_id="ffd-finer-mesh",
+                mesh=shape,
+                material=material,
+                dirichlet_bcs=tuple(dirichlet_bcs),
+                traction_bcs=tuple(traction_bcs),
+                load_steps=1,
+            )
+        )
+        if not res.converged or not math.isfinite(float(res.max_displacement_mm)):
+            return None
+        u = np.asarray(res.nodal_displacement, dtype=np.float64)
+        force = assemble_surface_tractions_3d(shape, traction_bcs)
+        return MeshSolution(float(res.max_displacement_mm), float(np.sum(force * u)), u)
+
+    # The work of the loads on the optimiser's own mesh, from the solve it kept.
+    work = assemble_surface_tractions_3d(mesh, traction_bcs) * design_displacement
+    return check_on_finer_meshes(
+        mesh,
+        solve,
+        design_max_displacement_mm=design_max_displacement_mm,
+        design_compliance_mj=float(np.sum(work)),
+        youngs_modulus_mpa=float(material.properties["elastic_modulus"].value),
+        poisson_ratio=float(material.properties["poisson_ratio"].value),
+        limit=DisplacementLimit(limit_mm, "design_mesh_limit_mm", held_to_mm),
+        budget=budget,
+    )
 
 
 def optimize_3d_ffd_shape(
@@ -299,20 +358,30 @@ def optimize_3d_ffd_shape(
     dirichlet_bcs: Sequence[DirichletBC3D],
     traction_bcs: Sequence[TractionBC3D],
     max_displacement_limit_mm: float,
+    design_mesh_limit_mm: float | None = None,
     grid_shape: tuple[int, int, int] = (3, 2, 2),
     max_move_fraction: float = 0.25,
     iterations: int = 8,
     snap_mode: str = "auto",
+    mesh_check_budget: MeshCheckBudget | None = None,
 ) -> FfdShapeOptResult:
     """Minimize 3D solid volume via Bernstein FFD subject to FEM displacement bound.
 
     Keeps the clamped ``i = 0`` control plane fixed and adjusts free transverse
-    control planes (``y, z`` taper) with fail-closed ``min_det_j > 0`` and exact
-    3D FEM verification on every accepted iterate.
+    control planes (``y, z`` taper) with fail-closed ``min_det_j > 0`` and a 3D FEM
+    solve of every accepted iterate. The shape it ends with is solved again on finer
+    meshes, and ``mesh_check`` says whether the limit holds there. Where it does not,
+    ``design_mesh_limit_mm`` holds the optimiser's mesh to less than the limit that is
+    checked.
     """
     t0 = time.perf_counter()
     if not math.isfinite(max_displacement_limit_mm) or max_displacement_limit_mm <= 0.0:
         raise ValueError("max_displacement_limit_mm must be finite and positive")
+    held = max_displacement_limit_mm
+    if design_mesh_limit_mm is not None:
+        if not math.isfinite(design_mesh_limit_mm) or design_mesh_limit_mm <= 0.0:
+            raise ValueError("design_mesh_limit_mm must be finite and positive")
+        held = min(held, design_mesh_limit_mm)
     if not math.isfinite(max_move_fraction) or not (0.0 < max_move_fraction < 0.95):
         raise ValueError("max_move_fraction must lie in (0, 0.95)")
     if type(iterations) is not int or iterations < 1:
@@ -432,7 +501,7 @@ def optimize_3d_ffd_shape(
                 v_cand = _total_mesh_volume(
                     np.asarray(m_cand.nodes, dtype=np.float64), cells, mesh.cell_type
                 )
-                if v_cand >= best_vol - 1.0e-9 and best_u <= max_displacement_limit_mm:
+                if v_cand >= best_vol - 1.0e-9 and best_u <= held:
                     continue
                 ok_cand, u_cand, nodal_cand = _eval(
                     m_cand, f"ffd-eval-{fem_evals}", best_nodal_u
@@ -441,11 +510,9 @@ def optimize_3d_ffd_shape(
                 if not ok_cand:
                     rejected_inv += 1
                     continue
-                feasible = u_cand <= max_displacement_limit_mm
+                feasible = u_cand <= held
                 # Accept if feasible with smaller volume, or reduces infeasibility
-                if feasible and (
-                    best_u > max_displacement_limit_mm or v_cand < best_vol
-                ):
+                if feasible and (best_u > held or v_cand < best_vol):
                     best_alphas = cand
                     best_mesh = m_cand
                     best_vol = v_cand
@@ -453,11 +520,7 @@ def optimize_3d_ffd_shape(
                     best_det_j = det_j
                     best_nodal_u = nodal_cand
                     improved = True
-                elif (
-                    (not feasible)
-                    and (best_u > max_displacement_limit_mm)
-                    and (u_cand < best_u)
-                ):
+                elif (not feasible) and (best_u > held) and (u_cand < best_u):
                     best_alphas = cand
                     best_mesh = m_cand
                     best_vol = v_cand
@@ -470,6 +533,18 @@ def optimize_3d_ffd_shape(
             if step < 1.0e-3:
                 break
 
+    check = _check_shape(
+        best_mesh,
+        material,
+        dirichlet_bcs,
+        traction_bcs,
+        design_displacement=np.asarray(best_nodal_u, dtype=np.float64),
+        design_max_displacement_mm=float(best_u),
+        limit_mm=float(max_displacement_limit_mm),
+        held_to_mm=float(held),
+        budget=mesh_check_budget,
+    )
+
     best_delta = _alphas_to_delta(best_alphas)
     delta_sha = hashlib.sha256(
         np.ascontiguousarray(best_delta + 0.0, dtype=np.float64).tobytes()
@@ -481,12 +556,14 @@ def optimize_3d_ffd_shape(
                 "source_mesh_id": mesh.mesh_id,
                 "mesh_id": best_mesh.mesh_id,
                 "max_displacement_limit_mm": float(max_displacement_limit_mm),
+                "design_mesh_limit_mm": float(held),
                 "delta_control_sha256": delta_sha,
                 "initial_volume_mm3": float(vol0),
                 "optimized_volume_mm3": float(best_vol),
                 "optimized_max_displacement_mm": float(best_u),
                 "min_det_j": float(best_det_j),
                 "fem_evaluations": fem_evals,
+                "mesh_check": check.document(),
             }
         )
     ).hexdigest()
@@ -505,6 +582,7 @@ def optimize_3d_ffd_shape(
         receipt_sha256=receipt,
         wall_time_s=time.perf_counter() - t0,
         snap_accelerated_evals=snap_evals,
+        mesh_check=check,
     )
 
 

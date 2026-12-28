@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import type { Envelope } from "../api/types";
 import { Button, Card, ReceiptChip, StatusBadge } from "../kit";
-import { noSolution } from "../lib/convergence";
+import { noSolution, unsolvedLabel } from "../lib/convergence";
 import { capabilityHref, capabilityLabel } from "../lib/labels";
 import { BandRecheckPlan } from "../components/BandChecks";
 import { ConvergencePanel } from "../components/ConvergencePanel";
@@ -20,9 +20,7 @@ import type { PlanCheck } from "../api/types";
 export function outcomeLabel(env: Envelope): string {
   if (!env.ok) return "refused";
   if (env.dry_run) return stepInputsOf(env.result)?.ready === false ? "dry run: inputs missing" : "dry run passed";
-  if (noSolution(env)) {
-    return env.error_code === "LOAD_PATH_INCOMPLETE" ? "solved in part" : "did not converge";
-  }
+  if (noSolution(env)) return unsolvedLabel(env.error_code);
   return (env.result as { converged?: unknown } | null)?.converged === true ? "converged" : "completed";
 }
 

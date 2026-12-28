@@ -8,7 +8,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
 
@@ -32,6 +32,9 @@ from piginot.harness.domains.reference_solver import resolve_for_call
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 from piginot.reference_solvers import REFERENCE_SOLVER_IDS
+
+if TYPE_CHECKING:
+    from piginot.certify.finer_mesh import MeshCheckBudget
 
 # Arguments that set what a bundle is (its geometry, mesh, material and load). With
 # base_bundle_dir they come from the base bundle, so giving them too is refused.
@@ -1350,6 +1353,19 @@ def _register_surrogate_opt_ingest_export_governance(reg: CapabilityRegistry) ->
     )
 
 
+def _mesh_check_budget(ctx: HarnessContext) -> MeshCheckBudget:
+    """What the finer-mesh check of an optimiser may spend of this call's budgets."""
+    from piginot.certify.finer_mesh import MOST_MESHES, MeshCheckBudget
+
+    # One solve of the budget is the optimiser's own.
+    left = ctx.harness.budget.max_fem_solves - ctx.harness.fem_solves_used - 1
+    return MeshCheckBudget(
+        max_dofs=ctx.max_dofs,
+        max_solves=min(MOST_MESHES, max(left, 0)),
+        deadline=ctx.stop_at,
+    )
+
+
 def _register_v4_generative_capabilities(reg: CapabilityRegistry) -> None:
     """Register V4-4 multi-topology OOD, 3D SIMP topology opt, and FFD shape opt."""
 
@@ -1372,6 +1388,7 @@ def _register_v4_generative_capabilities(reg: CapabilityRegistry) -> None:
             nz=int(args.get("nz", 1)),
         )
         ctx.check_dofs(len(mesh.nodes) * 3)
+        budget = _mesh_check_budget(ctx)
         ctx.consume_fem_solves(1)
         cfg = TopologyOpt3DConfig(
             volume_fraction=float(args.get("volume_fraction", 0.55)),
@@ -1395,7 +1412,10 @@ def _register_v4_generative_capabilities(reg: CapabilityRegistry) -> None:
                 ),
             ),
             config=cfg,
+            mesh_check_budget=budget,
         )
+        if res.mesh_check is not None:
+            ctx.consume_fem_solves(res.mesh_check.fem_solves)
         ctx.set_receipt(res.receipt_sha256)
         doc = res.document()
         if args.get("output_dir"):
@@ -1418,10 +1438,13 @@ def _register_v4_generative_capabilities(reg: CapabilityRegistry) -> None:
         CapabilitySpec(
             name="optimize.topology_simp_3d",
             domain=CapabilityDomain.OPTIMIZE,
-            summary="Run verified 3D SIMP topology optimization with mandatory final FEM check.",
+            summary="Run 3D SIMP topology optimization and check the result on finer meshes.",
             description=(
-                "Density-based 3D SIMP with cone filter, Heaviside projection, exact adjoint "
-                "sensitivities, and fail-closed final exact 3D FEM certification."
+                "Density-based 3D SIMP with cone filter, Heaviside projection and exact "
+                "adjoint sensitivities. The thresholded solid is solved again on finer "
+                "meshes of its shape until the numbers settle; the certified numbers are "
+                "those of the finest one, and mesh_check shows how far the coarse mesh "
+                "of the search was off."
             ),
             input_schema={
                 "type": "object",
@@ -1457,7 +1480,7 @@ def _register_v4_generative_capabilities(reg: CapabilityRegistry) -> None:
                 "additionalProperties": False,
             },
             cost_class=CostClass.SOLVER_ORACLE,
-            default_fem_solves=1,
+            default_fem_solves=6,
             tags=("topology-optimization", "simp", "generative", "3d"),
         ),
         _run_topology_simp_3d,
@@ -1480,6 +1503,7 @@ def _register_v4_generative_capabilities(reg: CapabilityRegistry) -> None:
             nz=int(args.get("nz", 1)),
         )
         ctx.check_dofs(len(mesh.nodes) * 3)
+        budget = _mesh_check_budget(ctx)
         ctx.consume_fem_solves(1)
         mat = MaterialSpec(
             name="ffd-nh",
@@ -1509,8 +1533,16 @@ def _register_v4_generative_capabilities(reg: CapabilityRegistry) -> None:
             max_displacement_limit_mm=float(
                 args.get("max_displacement_limit_mm", 0.25)
             ),
+            design_mesh_limit_mm=(
+                float(args["design_mesh_limit_mm"])
+                if "design_mesh_limit_mm" in args
+                else None
+            ),
             iterations=int(args.get("iterations", 4)),
+            mesh_check_budget=budget,
         )
+        if res.mesh_check is not None:
+            ctx.consume_fem_solves(res.mesh_check.fem_solves)
         ctx.set_receipt(res.receipt_sha256)
         doc = res.document()
         if args.get("output_dir"):
@@ -1534,7 +1566,12 @@ def _register_v4_generative_capabilities(reg: CapabilityRegistry) -> None:
             name="optimize.ffd_shape_3d",
             domain=CapabilityDomain.OPTIMIZE,
             summary="Optimize 3D solid shape via Bernstein FFD cage with det J > 0 & FEM guard.",
-            description="Minimizes 3D mass via Free-Form Deformation subject to FEM displacement bound.",
+            description=(
+                "Minimizes 3D mass via Free-Form Deformation subject to a FEM displacement "
+                "bound. The shape it ends with is solved again on finer meshes; where the "
+                "bound does not hold there, the call says so and suggests what to hold "
+                "the optimiser's own mesh to (design_mesh_limit_mm)."
+            ),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1556,13 +1593,22 @@ def _register_v4_generative_capabilities(reg: CapabilityRegistry) -> None:
                     },
                     "traction_x_mpa": {"type": "number"},
                     "max_displacement_limit_mm": {"type": "number", "minimum": 1.0e-5},
+                    "design_mesh_limit_mm": {
+                        "type": "number",
+                        "minimum": 1.0e-5,
+                        "description": (
+                            "Hold the optimiser's own mesh to less than the limit, "
+                            "where a finer mesh shows that it is too stiff. The limit "
+                            "is still what is checked."
+                        ),
+                    },
                     "iterations": {"type": "integer", "minimum": 1, "maximum": 20},
                     "output_dir": {"type": "string"},
                 },
                 "additionalProperties": False,
             },
             cost_class=CostClass.SOLVER_ORACLE,
-            default_fem_solves=1,
+            default_fem_solves=4,
             tags=("ffd", "shape-optimization", "generative", "3d"),
         ),
         _run_ffd_shape_3d,

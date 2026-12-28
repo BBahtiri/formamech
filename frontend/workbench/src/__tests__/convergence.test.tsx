@@ -1,14 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Envelope, Job, LedgerEntry } from "../api/types";
 import { ConvergencePanel, retryLabel } from "../components/ConvergencePanel";
 import { FractureResult } from "../components/FractureResult";
 import { JobCard } from "../components/JobCard";
 import { LedgerPanel } from "../components/LedgerPanel";
-import { noSolution, parseConvergence } from "../lib/convergence";
+import { noSolution, parseConvergence, unsolvedLabel } from "../lib/convergence";
+import JobDetail from "../pages/JobDetail";
 import { JobBadge } from "../pages/Jobs";
 import { ResultView } from "../pages/ResultView";
 
@@ -122,6 +123,23 @@ describe("ConvergencePanel", () => {
     expect(rows).toHaveLength(6);
     expect(rows[5]).toHaveTextContent("not finite");
     expect(rows[5]).toHaveTextContent("no");
+  });
+
+  it("names a limit that breaks on a finer mesh and offers the run that can keep it", async () => {
+    const onRetry = vi.fn().mockResolvedValue(undefined);
+    const env = envelope({
+      capability: "optimize.ffd_shape_3d",
+      result: {},
+      error_code: "LIMIT_EXCEEDED_ON_FINER_MESH",
+      error_message: "The design breaks its limit: on a mesh of 420 nodes the part moves 0.91 mm",
+      recovery_hint: "Do not report this design as meeting the limit.",
+      suggested_arguments: { design_mesh_limit_mm: 0.0178 },
+    });
+    wrap(<ConvergencePanel env={env} onRetry={onRetry} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("checks the same limit");
+    await userEvent.click(screen.getByRole("button", { name: "Run again with design mesh limit 0.0178 mm" }));
+    expect(onRetry).toHaveBeenCalledWith({ design_mesh_limit_mm: 0.0178 });
+    expect(unsolvedLabel(env.error_code)).toBe("over the limit on a finer mesh");
   });
 
   it("starts the run again with the suggested change and keeps a failure on the page", async () => {
@@ -246,6 +264,46 @@ describe("a job whose solve did not converge", () => {
         dry_run: false,
       },
     ]);
+  });
+});
+
+describe("the page of a finished optimiser job", () => {
+  it("shows the design result with its finer-mesh verdict", async () => {
+    const result = envelope({
+      capability: "optimize.ffd_shape_3d",
+      error_code: "STILL_CHANGES_ON_FINER_MESH",
+      error_message: "The numbers have not settled",
+      suggested_arguments: undefined,
+      result: {
+        schema: "formamech.ffd-shape-opt-3d-v1",
+        min_det_j: 0.4,
+        mesh_check: {
+          status: "STILL_CHANGES",
+          reason: "the numbers still changed",
+          design_mesh: { nodes: 45, max_displacement_mm: 0.3, compliance_mj: 2 },
+          meshes: [{ nodes: 200, max_displacement_mm: 0.9, compliance_mj: 6, change: null }],
+        },
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).includes("/events")
+          ? new Response(null, { status: 404 })
+          : new Response(JSON.stringify(job({ capability: "optimize.ffd_shape_3d", result })), { status: 200 }),
+      ),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={["/jobs/j1"]}>
+          <Routes>
+            <Route path="jobs/:jobId" element={<JobDetail />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("not verified, still changes on a finer mesh")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Solves on finer meshes" })).toBeInTheDocument();
   });
 });
 

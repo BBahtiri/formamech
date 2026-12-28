@@ -194,6 +194,20 @@ every FormaMech capability across 10 logical domains (`discover`, `cad`, `fem`,
 * **Bernstein FFD Shape Optimization (`piginot.optimization.ffd_shape_opt_3d`):**
   Trivariate Bernstein cage morphing enforcing `min_det_j > 0` (`FfdMeshInversionError`)
   coupled to exact 3D FEM displacement bounds.
+* **The finished design is solved again on finer meshes (`piginot.certify.finer_mesh`):**
+  an optimiser works on a coarse mesh that gives way less in bending than the part.
+  Both optimisers above solve the shape they end with on quadratic meshes, cut where the
+  stress changes most, until the largest displacement and the compliance change by 5 %
+  or less, and report it as `mesh_check`. It shows how far the numbers depend on the
+  mesh and is not a proven bound on the error. If it does not hold, `ok` stays true and
+  `error_code` is `LIMIT_EXCEEDED_ON_FINER_MESH`, `STILL_CHANGES_ON_FINER_MESH` or
+  `NOT_CHECKED_ON_FINER_MESH` (not enough FEM solves, DOFs or time, or a thresholded
+  solid whose pieces touch only along edges or at corners). For a broken limit
+  `suggested_arguments` holds `design_mesh_limit_mm`: the optimiser's own mesh is held
+  to that, and `max_displacement_limit_mm` is still what is checked. The idea of checking
+  an optimum apart from what it was optimised on follows Halilovic & Heinzel
+  ([arXiv:2612.36920](https://arxiv.org/abs/2612.36920)). The trust-region design loop
+  of the Python API still checks on its own mesh.
 
 ## 6. Continual Qualification & Fleet Orchestration (`V4-5`)
 
