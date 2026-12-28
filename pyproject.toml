@@ -39,6 +39,7 @@ dependencies = ["rfc8785>=0.1.4,<0.2"]
 [project.urls]
 Repository = "https://github.com/BBahtiri/formamech"
 Documentation = "https://github.com/BBahtiri/formamech/tree/main/docs"
+"Bracket study replay" = "https://bbahtiri.github.io/formamech/"
 
 [project.optional-dependencies]
 fem = [

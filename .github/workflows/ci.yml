@@ -120,6 +120,7 @@ jobs:
           npm --prefix frontend/workbench run typecheck
           npm --prefix frontend/workbench test
           npm --prefix frontend/workbench run build
+          npm --prefix frontend/workbench run build:replay
       - name: Built assets are committed and up to date
         run: git diff --exit-code -- src/formamech/_workbench_assets
 
