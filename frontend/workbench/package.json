@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
+    "dev:replay": "vite -c vite.replay.config.ts --open /replay.html",
+    "build:replay": "tsc --noEmit && vite build -c vite.replay.config.ts",
     "preview": "vite preview"
   },
   "dependencies": {

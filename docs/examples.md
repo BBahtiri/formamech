@@ -63,7 +63,7 @@ two asymmetric mounting holes, 2-branch Generalized Maxwell viscoelasticity),
 run:
 
 ```text
-python -m pip install -e ".[cad,verify,plot]"
+python -m pip install -e ".[cad-gpl,verify,plot]"
 python -m examples.viscoelastic_cad_showcase --output .formamech-runs/showcase
 ```
 
@@ -79,7 +79,7 @@ Newly generated showcase models retain `claim_level = "NOT_VERIFIED"` and
 ![Stage 5: P3 DWR active learning, P5 FEM-guarded CAD lightweighting trajectory, and initial vs optimized CAD shape](assets/examples/viscoelastic_showcase/05_p3_active_learning_and_p5_design_opt.png)
 
 See the [full showcase walkthrough and code guide](https://github.com/BBahtiri/formamech/blob/main/examples/viscoelastic_cad_showcase/README.md)
-(or the repository README) for all six plots, per-panel reading guides,
+for all six plots, per-panel reading guides,
 API call walkthroughs, and instructions on adapting the showcase to your own
 STEP profile and material.
 

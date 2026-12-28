@@ -161,3 +161,61 @@ describe("bushing result", () => {
   });
 });
 
+
+describe("bushing baseline and range", () => {
+  const show = (doc: unknown) =>
+    render(
+      <MemoryRouter>
+        <BushingResult result={doc} />
+      </MemoryRouter>,
+    );
+  const compared = (twin: number, interpolation: Record<string, unknown>) =>
+    result({
+      held_out: {
+        hybrid: { ...metrics(0.027, 0.155, false), n_within_both_targets: twin },
+        physics_only: { ...metrics(0.056, 0.171, false), n_within_both_targets: 1 },
+        n_extrapolated: 0,
+        interpolation,
+      },
+    });
+  const interpolation = { available: true, n_unanswered: 0, ...metrics(0.046, 0.262, false), n_within_both_targets: 4 };
+
+  it("compares the twin with plain interpolation and says when interpolation wins", () => {
+    show(compared(3, interpolation));
+    const row = screen.getByRole("row", { name: /Interpolation of the calibration runs/ });
+    expect(row).toHaveTextContent("4 of 4");
+    expect(screen.getByRole("row", { name: /^Twin/ })).toHaveTextContent("3 of 4");
+    expect(screen.getByText(/meets both targets on more held-out runs than the twin/)).toBeInTheDocument();
+  });
+
+  it("does not claim a win for interpolation when the twin does as well", () => {
+    show(compared(4, interpolation));
+    expect(screen.queryByText(/more held-out runs than the twin/)).not.toBeInTheDocument();
+  });
+
+  it("says how many runs interpolation could not answer", () => {
+    show(compared(3, { ...interpolation, n: 3, n_unanswered: 1, n_within_both_targets: 3 }));
+    expect(screen.getByRole("row", { name: /Interpolation of the calibration runs/ })).toHaveTextContent("3 of 4 (1 with no answer)");
+  });
+
+  it("says why there is no baseline", () => {
+    show(compared(3, { available: false, reason: "nothing to interpolate" }));
+    expect(screen.getByText(/No interpolation baseline: nothing to interpolate/)).toBeInTheDocument();
+  });
+
+  it("says an operating point outside the range is the physics part alone", () => {
+    show(
+      result({
+        operating_point: {
+          amplitude_mm: 0.5,
+          frequency_hz: 20,
+          in_calibrated_range: false,
+          dynamic_stiffness_n_per_mm: 17647,
+          loss_factor: 0.25,
+          heat_power_w: 67,
+        },
+      }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("physics part alone, without the data correction");
+  });
+});

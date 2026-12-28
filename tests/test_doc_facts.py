@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
+import re
 import shutil
 import sys
 import tomllib
@@ -48,7 +50,11 @@ def test_facts_come_from_the_registry_and_pyproject() -> None:
 
 def test_sync_rewrites_a_stale_count_and_release(tmp_path: Path) -> None:
     tool = _tool()
-    for rel in {*tool.CAPABILITY_COUNT_FILES, *tool.RELEASE_FILES}:
+    for rel in {
+        *tool.CAPABILITY_COUNT_FILES,
+        *tool.RELEASE_FILES,
+        *tool.TABLE_FILES,
+    }:
         dst = tmp_path / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / rel, dst)
@@ -77,6 +83,62 @@ def test_sync_rewrites_a_stale_count_and_release(tmp_path: Path) -> None:
     assert tool.stale_files(tmp_path, facts) == []
     assert f"same {n} capabilities" in readme.read_text(encoding="utf-8")
     assert f"FormaMech {facts.release}," in guide.read_text(encoding="utf-8")
+
+
+def test_no_page_states_another_capability_count() -> None:
+    tool = _tool()
+    n = tool.read_facts(ROOT).capability_count
+    stated = re.compile(r"\b(\d{2,4})\+? (?:harness |built-in )?capabilities\b")
+    wrong = [
+        f"{page.relative_to(ROOT)}: {match.group(0)}"
+        for page in [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
+        for match in stated.finditer(page.read_text(encoding="utf-8"))
+        if int(match.group(1)) != n
+    ]
+    assert not wrong, wrong
+
+
+def test_sync_rewrites_an_edited_solver_table(tmp_path: Path) -> None:
+    tool = _tool()
+    facts = tool.read_facts(ROOT)
+    for rel in {
+        *tool.CAPABILITY_COUNT_FILES,
+        *tool.RELEASE_FILES,
+        *tool.TABLE_FILES,
+    }:
+        dst = tmp_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, dst)
+    page = tmp_path / "docs" / "compatibility.md"
+    original = page.read_text(encoding="utf-8")
+    assert facts.solver_table in original
+    page.write_text(
+        original.replace("| Nastran |", "| Nastran (runs it) |"), encoding="utf-8"
+    )
+    assert tool.stale_files(tmp_path, facts) == ["docs/compatibility.md"]
+    for path, _old, new in tool._plan(tmp_path, facts):
+        path.write_text(new, encoding="utf-8")
+    assert page.read_text(encoding="utf-8") == original
+
+
+def test_solver_table_lists_every_solver_format_the_ingest_command_takes() -> None:
+    from formamech.cli import build_parser
+
+    tool = _tool()
+    commands = next(
+        a for a in build_parser()._actions if isinstance(a, argparse._SubParsersAction)
+    )
+    formats = next(
+        a for a in commands.choices["ingest"]._actions if a.dest == "format"
+    ).choices
+    assert formats is not None
+    # "auto", VTU and XDMF are solver-neutral; the table is about named solvers.
+    assert {row.ingest_format for row in tool.SOLVER_ROWS if row.ingest_format} == set(
+        formats
+    ) - {"auto", "vtu", "xdmf"}
+    for row in tool.SOLVER_ROWS:
+        python_only = bool(row.readers) and row.ingest_format is None
+        assert ("Python only" in row.reads) == python_only, row.name
 
 
 def test_contact_status_is_the_same_in_readme_and_limitations() -> None:

@@ -1,0 +1,31 @@
+/* The replay page only. Semantic variables of the theme, never hex values. */
+.replay { max-width: 1120px; margin: 0 auto; padding: var(--space-5) var(--space-4) var(--space-7); gap: var(--space-7); }
+.replay h1 { max-width: 24em; }
+.replay p { max-width: 68em; }
+.replay-brand { font-weight: 600; letter-spacing: -0.2px; }
+.replay-split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: var(--space-4); align-items: start; }
+.replay-scroll { overflow-x: auto; }
+.replay .table td.mono { white-space: nowrap; }
+.replay .table th, .replay .table td { padding-left: var(--space-2); padding-right: var(--space-2); }
+.replay-picker { width: 100%; height: auto; }
+.replay-picker text { fill: var(--ink-subtle); font: 11px var(--font-mono); }
+.replay-rule { stroke: var(--hairline); stroke-width: 1; }
+.replay-dot { cursor: pointer; }
+.replay-dot-model { fill: var(--success); }
+.replay-dot-solver { fill: var(--warning); }
+.replay-dot-missed { stroke: var(--danger); stroke-width: 3; }
+.replay-dot-chosen { stroke: var(--ink); stroke-width: 2; }
+.replay-inside { color: var(--success); }
+.replay-outside { color: var(--danger); }
+.replay footer code { overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .replay-split { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .replay .grid-3, .replay .grid-4 { grid-template-columns: minmax(0, 1fr); }
+  .replay .table th, .replay .table td { padding: 6px 4px; font-size: 12px; }
+  .replay .table td.mono { font-size: 11px; }
+  .replay-apart { display: none; }
+  .replay .card { padding: var(--space-4) var(--space-3); }
+}

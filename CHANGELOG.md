@@ -6,6 +6,19 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed (your first visit)
+
+- **A short README with a runnable example at the top.** `python -m examples.first_prediction` asks a shipped model two questions: it answers one with error bounds and refuses the other. The long material is now in the docs: [install](docs/installation.md), [capabilities](docs/capabilities.md), [what FormaMech reads, writes and runs](docs/compatibility.md), [validation studies](docs/validation.md) and [use from an AI agent](docs/agents.md).
+- **The capability count and the solver table come from the code.** `scripts/sync_doc_facts.py` writes them, and a test fails when a page disagrees.
+- A source checkout now reports version `0.5.0.dev0`, so it can be told apart from the 0.4.0 release.
+
+### Fixed (first install)
+
+- `formamech ui` starts the Workbench again. It stopped with an `AttributeError`.
+- With only `formamech[runtime]` installed, `formamech predict` works again. It asked for SciPy.
+- `formamech predict --output` creates the folder for the result.
+- The install commands for CAD now use `cad-gpl`, which brings the mesher that CAD import needs. `cad` alone does not.
+
 ### Added (the evidence for a robot, for the person who judges its safety)
 
 - **One page and one ZIP.** `export.robot_evidence_package` collects your requirements with the checks that answer them, and every check with its answer, its assumptions, the model it holds for and the run behind it ([Evidence for a safety engineer](docs/bring-your-own-robot.md#evidence-for-a-safety-engineer)). Nothing is computed again, and the package can be checked with `sha256sum`.
@@ -21,6 +34,20 @@ All notable changes to this project are recorded here. The format follows
 - **Checked against MuJoCo.** Of 400 hidden robots, 367 stayed within the distance that was stated for 90% of them, and all 400 logs fit. A payload that was too heavy was found in 78 of 80 logs, a joint that rubs in 63 of 63.
 - **Workbench.** Step 28 on Robotics shows the band, the log in it and what to do next, and hands the log on to the life of your part. The robot card says whether the robot fits.
 - **A check that anyone can repeat** (`scripts/verify_run_band.py`).
+
+### Fixed (elastomer bushing)
+
+- **The data correction of the bushing twin stops at its calibrated range.** Outside it (2 % allowed at each bound) the twin now answers with its physics part alone, as the guide promised: stiffness, loss factor, heat power and temperature rise. For bush1 DYN1 at 0.5 mm and 20 Hz it gave 15,679 N/mm where the physics part gives 17,647 N/mm. The design view says when a target curve leaves its twin's band.
+- **The guide's count of sets that meet the loss factor target is 9 of 14, not 8.** The results section of the [bushing guide](docs/elastomer-bushing.md) is now written from the benchmark, and a test fails when it differs.
+
+### Added (does your bushing need a model at all?)
+
+- **Plain interpolation as a baseline.** `validate.calibrate_bushing_twin` scores linear interpolation of the calibration runs on the same held-out runs, and the Workbench shows it next to the twin. On the published data it meets both targets on more runs than the twin: 877 against 864 of 882 with amplitudes held out, 772 against 764 of 784 with frequencies held out.
+
+### Added (see the bracket study without installing anything)
+
+- **A page that replays the study behind quick answers.** Every one of the 200 loads on the rubber bracket: what the model said, what FEM found, the stress on the part, and why 41 loads went to the solver. It also shows the 180 questions of other kinds that the model declined. The results are saved ones, and the page says so. It is built from the Workbench's own viewer and cards into one file that opens in any browser (`npm run build:replay` in `frontend/workbench`), and GitHub Pages publishes it.
+- `scripts/verify_part_answers.py --replay` records every load for it.
 
 ### Fixed (where a brittle part breaks)
 

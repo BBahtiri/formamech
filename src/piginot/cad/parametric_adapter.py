@@ -35,6 +35,10 @@ from piginot.cad.parametric import (
     TopologyStabilityGuard,
     sample_parametric_cad_doe,
 )
+from piginot.cad.parametric_marker import (
+    PARAMETRIC_BUNDLE_SCHEMA,
+    is_parametric_bundle_dir,
+)
 from piginot.compiler.adapters import (
     ENERGY_ARCHITECTURE,
     AdapterDescriptor,
@@ -88,7 +92,6 @@ from piginot.operators.geometry_tokenizer import (
 )
 
 PARAMETRIC_CAD_ADAPTER_ID: Final = "cad-parametric-v1"
-PARAMETRIC_BUNDLE_SCHEMA: Final = "formamech.parametric-bundle-v1"
 PARAMETRIC_PREDICTION_SCHEMA: Final = "formamech.parametric-prediction-v1"
 PARAMETRIC_QUALIFICATION_SCHEMA: Final = "formamech.parametric-qualification-v1"
 PredictMode = Literal["fast", "certified", "exact"]
@@ -971,18 +974,6 @@ def load_parametric_bundle(bundle_dir: Path) -> ParametricSurrogateBundle:
     if loaded.bundle_hash != manifest.get("bundle_hash"):
         raise ValueError("parametric bundle_hash mismatch")
     return loaded
-
-
-def is_parametric_bundle_dir(path: Path) -> bool:
-    """Return True if ``path/bundle.json`` carries ``PARAMETRIC_BUNDLE_SCHEMA``."""
-    manifest_path = Path(path) / "bundle.json"
-    if not manifest_path.is_file():
-        return False
-    try:
-        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    return isinstance(doc, dict) and doc.get("schema") == PARAMETRIC_BUNDLE_SCHEMA
 
 
 class ParametricPredictionStatus(StrEnum):

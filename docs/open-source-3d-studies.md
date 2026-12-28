@@ -184,7 +184,7 @@ all caches, meshes, checkpoints, and outputs strictly inside gitignored
 
 ```bash
 # 1. Install FormaMech with 3D CAD, verification, and ML dependencies
-python -m pip install -e ".[cad,verify,ml]"
+python -m pip install -e ".[cad-gpl,verify,ml]"
 
 # 2. Download and SHA-256-verify all 5 upstream datasets into .formamech-runs/datasets/
 python scripts/studies_3d/fetch_open_source_3d_datasets.py
