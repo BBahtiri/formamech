@@ -14,6 +14,8 @@ export interface ErrorMetrics {
   shareLoss: number;
   meetsStiffness: boolean;
   meetsLoss: boolean;
+  /** Runs within the stiffness and the loss factor target; null in results saved without it. */
+  withinBoth: number | null;
 }
 
 export interface BushingPoint {
@@ -96,6 +98,11 @@ export interface BushingResult {
   hybrid: ErrorMetrics;
   physicsOnly: ErrorMetrics;
   nExtrapolated: number;
+  /** Plain interpolation of the calibration runs, scored on the same held-out runs. */
+  interpolation: ErrorMetrics | null;
+  interpolationUnavailable: string | null;
+  /** Held-out runs that do not lie between two calibration runs, so interpolation skips them. */
+  interpolationUnanswered: number;
   conformal: {
     available: boolean;
     level: number;
@@ -145,6 +152,7 @@ function metrics(v: unknown): ErrorMetrics | null {
     shareLoss: n0(m.share_within_loss_factor_target),
     meetsStiffness: m.meets_stiffness_target_everywhere === true,
     meetsLoss: m.meets_loss_factor_target_everywhere === true,
+    withinBoth: num(m.n_within_both_targets),
   };
 }
 
@@ -211,6 +219,7 @@ export function parseBushing(result: unknown): BushingResult | null {
   const physicsOnly = metrics(held?.physics_only);
   if (!claim || !data || !split || !targets || !held || !hybrid || !physicsOnly) return null;
   const conf = obj(r.conformal);
+  const base = obj(held.interpolation);
   const op = obj(r.operating_point);
   const points: BushingPoint[] = (Array.isArray(r.points) ? r.points : []).flatMap((p) => {
     const o = obj(p);
@@ -280,6 +289,9 @@ export function parseBushing(result: unknown): BushingResult | null {
     hybrid,
     physicsOnly,
     nExtrapolated: n0(held.n_extrapolated),
+    interpolation: base?.available === true ? metrics(base) : null,
+    interpolationUnavailable: base?.available === false && typeof base.reason === "string" ? base.reason : null,
+    interpolationUnanswered: n0(base?.n_unanswered),
     conformal:
       conf && conf.available === true
         ? {

@@ -42,6 +42,8 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import NDArray
 
+from piginot.elastomer.twin import RANGE_ALLOWANCE_REL
+
 FloatArray = NDArray[np.float64]
 BUSHING_EXPORT_SCHEMA: Final = "formamech.bushing-export-v1"
 SCOPE: Final = (
@@ -433,6 +435,12 @@ def export_bushing(
             else "component twin (force element)"
         ),
         "twin": flagship.get("twin"),
+        "range_rule": (
+            None
+            if designed
+            else "apply twin.correction only inside twin.calibrated_range widened by "
+            f"{100 * RANGE_ALLOWANCE_REL:g} % at each bound; outside, use twin.physics alone"
+        ),
         "claim": flagship.get("claim"),
         "data": flagship.get("data"),
         "material_card": card,

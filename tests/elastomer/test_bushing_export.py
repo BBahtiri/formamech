@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 
@@ -99,5 +100,7 @@ def test_export_writes_every_file(tmp_path: Path) -> None:
     for path in report["files"].values():
         assert Path(path).is_file()
     assert report["parity"]["status"] == "not_run"
+    twin_card = json.loads(Path(report["files"]["twin"]).read_text(encoding="utf-8"))
+    assert "widened by 2 % at each bound" in twin_card["range_rule"]
     with pytest.raises(ValueError, match="material card"):
         export_bushing({"geometry": None}, tmp_path)

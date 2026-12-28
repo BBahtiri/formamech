@@ -141,6 +141,14 @@ describe("hysteresis-to-part results", () => {
     expect(bare?.curves).toBeNull();
   });
 
+  it("flags a target curve that leaves its twin's calibrated band", () => {
+    const flagged = { ...design().curves, target_in_range: [false, true, true] };
+    expect(parseDesign(design({ curves: flagged }))?.curves?.targetOutside).toBe(true);
+    expect(parseDesign(design())?.curves?.targetOutside).toBe(false);
+    wrap(<BushingDesignResult result={design({ curves: flagged })} />);
+    expect(screen.getByText(/target twin's physics part alone/)).toBeInTheDocument();
+  });
+
   it("names a part by its dimensions", () => {
     expect(geometryText({ innerRadius: 15, outerRadius: 20.94, length: 51.75, voidHalfAngle: 0 })).toBe("15.0 / 20.9 mm, 51.8 mm long");
     expect(geometryText({ innerRadius: 15, outerRadius: 21, length: 40, voidHalfAngle: 30 })).toContain("voids ±30°");

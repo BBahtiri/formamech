@@ -35,6 +35,15 @@ All notable changes to this project are recorded here. The format follows
 - **Workbench.** Step 28 on Robotics shows the band, the log in it and what to do next, and hands the log on to the life of your part. The robot card says whether the robot fits.
 - **A check that anyone can repeat** (`scripts/verify_run_band.py`).
 
+### Fixed (elastomer bushing)
+
+- **The data correction of the bushing twin stops at its calibrated range.** Outside it (2 % allowed at each bound) the twin now answers with its physics part alone, as the guide promised: stiffness, loss factor, heat power and temperature rise. For bush1 DYN1 at 0.5 mm and 20 Hz it gave 15,679 N/mm where the physics part gives 17,647 N/mm. The design view says when a target curve leaves its twin's band.
+- **The guide's count of sets that meet the loss factor target is 9 of 14, not 8.** The results section of the [bushing guide](docs/elastomer-bushing.md) is now written from the benchmark, and a test fails when it differs.
+
+### Added (does your bushing need a model at all?)
+
+- **Plain interpolation as a baseline.** `validate.calibrate_bushing_twin` scores linear interpolation of the calibration runs on the same held-out runs, and the Workbench shows it next to the twin. On the published data it meets both targets on more runs than the twin: 877 against 864 of 882 with amplitudes held out, 772 against 764 of 784 with frequencies held out.
+
 ### Fixed (where a brittle part breaks)
 
 - **The breaking load no longer misses a weak place beside a sharper one.** The solver made its mesh fine where one point was stretched the most, and left the mesh elsewhere stiffer than the part. It now averages the energy that opens a crack over the length of the crack, makes the mesh fine at every place that is nearly as stressed as the first one, up to three, and lets the solve find which gives way ([When you know where it breaks](docs/breaking-load.md#when-you-know-where-it-breaks)). On 20 jet engine brackets, with meshes that start within 60,000 nodes, the load is now lower than or the same as before, by 3 % in the median and up to 9 %, in about the same time. At the default of 12,000 nodes, six of them changed by about 1 % at most, up or down. `places_checked_mm` names the places.
