@@ -21,6 +21,10 @@ FormaMech is now one flow for your own part and your own robot, with a browser W
 - The MCP server over HTTP now needs a bearer token and refuses unlisted origins.
 - Topology optimisation is checked again on finer meshes, so its compliance and displacement numbers differ from 0.4.0.
 
+### Fixed (a new shape is judged with the whole load)
+
+- **A smaller loaded face no longer means a smaller load.** A pressure pushes on an area, so a design step that made a loaded face smaller also made the load smaller, and the new shape could pass for that reason. `design.reshape_part_3d`, the ranking and taking over of candidates and `design.round_corners_3d` now raise the pressure on such a face so that the total force stays, and state both. `optimize.ffd_shape_3d` keeps the force on its loaded end, which it used to narrow from 8 mm to 6 mm and so take 44 % of the load away, in 0.4.0 too. A displacement limit that its shape kept with the smaller load may now be reported as not kept.
+
 ### Fixed (breaking load of a part on two supports)
 
 - **A part on two supports could get a breaking load far too high, with no warning.** Where the load sits on

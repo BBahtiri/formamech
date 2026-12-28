@@ -52,6 +52,14 @@ describe("RoundCorners", () => {
     expect(again).toHaveBeenCalledOnce();
   });
 
+  it("says what a smaller loaded face did to the load", async () => {
+    const note = "The loaded face face-0002 is 17% smaller here. It was given 2.4 MPa instead of 2 MPa.";
+    server({ ok: true, result: rounded({ status: "carried", faces: {}, warnings: [note] }) });
+    wrap(<RoundCorners workspace="study_3d" count={1} />);
+    await userEvent.click(screen.getByRole("button", { name: "Round it in the CAD file" }));
+    expect(await screen.findByRole("note")).toHaveTextContent(note);
+  });
+
   it("sends a radius of your own, and none that is no radius", async () => {
     const sent = server({ ok: true, result: rounded({ status: "carried", faces: {} }, 2.5) });
     wrap(<RoundCorners workspace="study_3d" count={2} />);

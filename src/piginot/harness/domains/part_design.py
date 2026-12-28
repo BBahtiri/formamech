@@ -126,6 +126,7 @@ def _round(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     changed, brief = import_with_brief(
         ws,
         out,
+        keep_push=True,
         mesh_size_mm=float(preview.get("mesh_size_mm") or 6.0),
         element_type=CellType3D(str(preview["cell_type"])),
     )
@@ -153,6 +154,7 @@ def _round(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         "previous_geometry_id": mesh.mesh_id,
         "dof_count": n_dofs,
         "brief": brief,
+        "warnings": brief.get("warnings", []),
     }
 
 

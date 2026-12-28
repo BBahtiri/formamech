@@ -46,6 +46,8 @@ from piginot.certify.part_check import (
     StressBasis,
     face_areas_mm2,
     face_outward_normals,
+    load_note,
+    pressure_for,
     run_part_check,
 )
 from piginot.contracts import canonical_json_bytes
@@ -144,6 +146,8 @@ class LoadSelector:
     side: str
     force_n: tuple[float, float, float] | None = None
     pressure_mpa: float | None = None
+    #: The area of the side on the part whose brief states the pressure.
+    area_mm2: float | None = None
 
     def __post_init__(self) -> None:
         if self.side not in SIDES:
@@ -162,6 +166,7 @@ class LoadSelector:
             "pressure_mpa": None
             if self.pressure_mpa is None
             else float(self.pressure_mpa),
+            **({} if self.area_mm2 is None else {"area_mm2": float(self.area_mm2)}),
         }
 
     @classmethod
@@ -177,6 +182,7 @@ class LoadSelector:
             side=str(doc["side"]),
             force_n=force,
             pressure_mpa=None if raw_p is None else float(raw_p),
+            area_mm2=None if doc.get("area_mm2") is None else float(doc["area_mm2"]),
         )
 
 
@@ -231,8 +237,12 @@ def selectors_from_roles(
     roles: Sequence[Mapping[str, Any]],
     bbox_classification: Mapping[str, Sequence[str]],
     face_kinds: Mapping[str, str] | None = None,
+    face_areas: Mapping[str, float] | None = None,
 ) -> FaceSelectors:
     """Express the faces of a brief as bounding-box sides.
+
+    With ``face_areas`` a pressure remembers the area it was stated on, so that a part
+    with a smaller side carries the same total force.
 
     ``roles`` are the ``FaceRole.document()`` entries of the brief. Every face of a used
     side has to be in the brief with the same role, otherwise the side would clamp or
@@ -288,7 +298,15 @@ def selectors_from_roles(
                 raise SelectorError(
                     f"the {side} side carries different pressures on its faces"
                 )
-            loads.append(LoadSelector(side=side, pressure_mpa=values.pop()))
+            loads.append(
+                LoadSelector(
+                    side=side,
+                    pressure_mpa=values.pop(),
+                    area_mm2=None
+                    if face_areas is None
+                    else sum(face_areas[str(e["face_tag"])] for e in entries),
+                )
+            )
         else:
             raise SelectorError(
                 f"the {side} side mixes a force and a pressure on its faces"
@@ -310,6 +328,8 @@ class CandidateSetup:
     clamped_faces: tuple[str, ...]
     loaded_faces: tuple[str, ...]
     roles: tuple[dict[str, Any], ...] = field(default=())
+    #: What to tell about loads on faces whose area differs from the briefed part.
+    notes: tuple[str, ...] = ()
 
 
 def build_candidate_setup(
@@ -321,7 +341,8 @@ def build_candidate_setup(
 
     A force keeps its total: the traction is the force divided by the area of every
     matched face, so a wider face carries the same load at lower stress. A pressure
-    pushes into each matched face along its outward normal.
+    pushes into each matched face along its outward normal, and is raised where the side
+    is smaller than on the briefed part, so that the total does not fall.
     """
     areas = face_areas_mm2(mesh)
     tags_in_mesh = set(mesh.semantic_face_tags)
@@ -354,9 +375,22 @@ def build_candidate_setup(
         {"face_tag": tag, "role": "clamped", "force_n": None, "pressure_mpa": None}
         for tag in clamped
     ]
+    notes: list[str] = []
     for ld in selectors.loads:
         faces = loads_faces[ld.side]
         total_area = sum(areas[t] for t in faces)
+        pressure = ld.pressure_mpa
+        if pressure is not None and ld.area_mm2 is not None:
+            pressure = pressure_for(pressure, ld.area_mm2, total_area)
+            note = load_note(
+                f"the loaded {ld.side} side",
+                ld.area_mm2,
+                total_area,
+                float(ld.pressure_mpa or 0.0),
+                pressure,
+            )
+            if note:
+                notes.append(note)
         for tag in faces:
             share = areas[tag] / total_area
             roles.append(
@@ -366,12 +400,10 @@ def build_candidate_setup(
                     "force_n": None
                     if ld.force_n is None
                     else [float(v) * share for v in ld.force_n],
-                    "pressure_mpa": None
-                    if ld.pressure_mpa is None
-                    else float(ld.pressure_mpa),
+                    "pressure_mpa": None if pressure is None else float(pressure),
                 }
             )
-    return setup_from_roles(mesh, roles)
+    return replace(setup_from_roles(mesh, roles), notes=tuple(notes))
 
 
 def setup_from_roles(
@@ -485,6 +517,8 @@ class CandidateResult:
     #: Load cycles until a crack starts, when the brief says how often the load comes.
     cycles_until_crack: float | None = None
     rank: int | None = None
+    #: What changed about a pressure load on this version; part of ``reasons`` as well.
+    load_notes: tuple[str, ...] = ()
 
     @property
     def sf_per_cm3(self) -> float | None:
@@ -929,8 +963,9 @@ def _evaluated(
         label=cand.label,
         source=cand.source,
         verdict=str(doc["verdict"]),
-        reasons=tuple(str(r) for r in doc.get("reasons") or ()),
+        reasons=(*(str(r) for r in doc.get("reasons") or ()), *setup.notes),
         parameters=cand.parameters,
+        load_notes=setup.notes,
         step_file=cand.step_file,
         n_faces=len(cand.face_kinds),
         face_kind_counts=_kind_counts(cand.face_kinds),
@@ -1021,6 +1056,7 @@ def _warnings(
             f"The model cannot tell whether {_named(unproven)} carries the load. The "
             "reasons say why, and which radius a sharp inner corner needs."
         )
+    out.extend(f"{r.candidate_id}: {note}" for r in ranked for note in r.load_notes)
     best = next((r for r in ranked if r.verdict == "PASS"), None)
     if best is not None and best.peak_status == "NOT_CHECKED":
         out.append(
