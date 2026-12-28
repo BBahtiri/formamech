@@ -21,6 +21,13 @@ FormaMech is now one flow for your own part and your own robot, with a browser W
 - The MCP server over HTTP now needs a bearer token and refuses unlisted origins.
 - Topology optimisation is checked again on finer meshes, so its compliance and displacement numbers differ from 0.4.0.
 
+**Known limits:**
+
+- A breaking load can come out too high on a coarse mesh. On a notched mortar beam it was 26 % high with the default mesh, and the result warned. Allow more nodes when it warns.
+- Load identification can name the wrong load positions when its calibration test is short, and nothing warns about it. Calibrated on a third of a test, it named the wrong jacks in 3 of 12 cases.
+- On a recorded robot arm motion, one wrist joint was up to 0.8 degrees outside its predicted band.
+- The walking robot has not been tested end to end against real data.
+
 ### Fixed (how much further a lighter part gives way)
 
 - **`design.lighten_part_3d` could state a lighter part to be far softer than it is.** The number came from the model that the search for pockets works on, not from the part it cuts: a mounting plate 27 % lighter was said to give way 34.7 times as far, and its exact solves say 1.8 times. The number (`times_softer`) is now the ratio of the strain energies of the two exact solves, and is left out when one of the parts was not solved. Every candidate of a ranking states its `strain_energy_mj`.
