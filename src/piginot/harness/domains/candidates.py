@@ -12,11 +12,11 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
@@ -29,6 +29,9 @@ from piginot.harness.domains.part_brief import (
 from piginot.harness.domains.part_learning import TRAINED_START, taught_solver
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
+
+if TYPE_CHECKING:
+    from piginot.certify.candidate_ranking import CandidateResult
 
 FAMILIES: tuple[str, ...] = (
     "parametric-holed-block",
@@ -107,9 +110,11 @@ def rank_versions(
     started: float,
     made: Sequence[MadeVersion] = (),
     more: Mapping[str, Any] | None = None,
+    more_from: Callable[[Sequence[CandidateResult]], Mapping[str, Any]] | None = None,
 ) -> Mapping[str, Any]:
     """Checks and ranks candidates, for ``design.rank_candidates_3d`` and the steps that
-    make versions of the part. ``more`` is written into the ranking as well."""
+    make versions of the part. ``more`` is written into the ranking as well, and so is what
+    ``more_from`` says about the solved candidates."""
     from piginot.cad.importing_3d import classify_faces_by_bbox, import_cad_3d
     from piginot.cad.parametric_3d import sample_parametric_cad_3d_doe
     from piginot.certify.candidate_ranking import (
@@ -352,6 +357,7 @@ def rank_versions(
             "brief_sha256": str(brief_doc["brief_sha256"]),
             **(more or {}),
         },
+        extra_from=more_from,
         peak_check=str(args.get("peak_check", "auto")),  # type: ignore[arg-type]
         max_nodes=ctx.max_dofs // 3,
     )

@@ -519,6 +519,9 @@ class CandidateResult:
     rank: int | None = None
     #: What changed about a pressure load on this version; part of ``reasons`` as well.
     load_notes: tuple[str, ...] = ()
+    #: Under the stated loads, on the mesh the candidates share (not the finer one of a
+    #: followed peak). The ratio of two says how much further a part gives way.
+    strain_energy_mj: float | None = None
 
     @property
     def sf_per_cm3(self) -> float | None:
@@ -549,6 +552,7 @@ class CandidateResult:
             "safety_factor": _finite(self.safety_factor),
             "held_out_min_sf": _finite(self.held_out_min_sf),
             "peak_von_mises_mpa": _finite(self.peak_von_mises_mpa),
+            "strain_energy_mj": _finite(self.strain_energy_mj),
             "peak_status": self.peak_status,
             "sf_per_cm3": _finite(self.sf_per_cm3),
             **(
@@ -721,6 +725,7 @@ def rank_candidates(
     provenance: Mapping[str, str] | None = None,
     material_name: str = "part",
     extra_document: Mapping[str, Any] | None = None,
+    extra_from: Callable[[Sequence[CandidateResult]], Mapping[str, Any]] | None = None,
     peak_check: PeakCheckMode = "auto",
     max_nodes: int = 50_000,
 ) -> RankingReport:
@@ -734,6 +739,8 @@ def rank_candidates(
 
     ``no_selectors`` says why the brief cannot be carried to a part by its sides. A candidate
     that needs that is then UNMATCHED.
+
+    ``extra_from`` adds to the document what can only be said once the candidates are solved.
 
     With ``peak_check="auto"`` the leader is checked again with its peak stress followed onto
     finer meshes, until one keeps the lead or :data:`MOST_LEADERS_FOLLOWED` were checked. Only
@@ -880,7 +887,8 @@ def rank_candidates(
         if _only_not_followed(found, report.document, requirement):
             found = replace(found, verdict=lead.verdict, reasons=lead.reasons)
             not_followed = str(report.document["peak_stress"]["stopped"])
-        results[lead.index] = found
+        # The energy stays that of the first solve, on the mesh all candidates share.
+        results[lead.index] = replace(found, strain_energy_mj=lead.strain_energy_mj)
 
     ordered = sorted(results, key=lambda r: _sort_key(r, rank_by))
     ranked: list[CandidateResult] = []
@@ -911,6 +919,7 @@ def rank_candidates(
         "summary": summary,
         "warnings": warnings,
         **dict(extra_document or {}),
+        **(extra_from(ranked) if extra_from else {}),
     }
     receipt = ranking_receipt(document)
     document["receipt_sha256"] = receipt
@@ -983,6 +992,9 @@ def _evaluated(
         peak_von_mises_mpa=None
         if nominal is None
         else _finite(nominal.get("stress_for_sf_mpa")),
+        strain_energy_mj=None
+        if nominal is None
+        else _finite(nominal.get("total_strain_energy_mj")),
         hotspot_face=hotspot.get("face_tag"),
         hotspot_on_support=bool(
             hotspot.get("on_clamped_face") or hotspot.get("on_loaded_face")
