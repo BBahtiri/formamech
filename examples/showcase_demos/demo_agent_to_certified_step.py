@@ -380,11 +380,11 @@ def run_agent_to_certified_step_demo(
         "nx": 4,
         "ny": 2,
         "nz": 2,
-        "volume_fraction": 0.55,
+        "volume_fraction": 0.65,
         "penalization": 3.0,
         "filter_radius_mm": 4.5,
         "max_iterations": 8,
-        "threshold_density": 0.45,
+        "threshold_density": 0.3,
         "youngs_modulus_mpa": 2500.0,
         "poisson_ratio": 0.35,
         "traction_y_mpa": -0.5,
@@ -475,7 +475,8 @@ def run_agent_to_certified_step_demo(
     transcript.append(
         {
             "action": "optimize.topology_simp_3d",
-            "status": "CERTIFIED",
+            # An error code says that the numbers did not hold on finer meshes.
+            "status": env_simp.error_code or "CERTIFIED",
             "note": (
                 f"State={simp_res.get('state', 'CERTIFIED')}, "
                 f"exact FEM={float(simp_res.get('certified_fem_compliance_mj', 0.0)):.2f} mJ "

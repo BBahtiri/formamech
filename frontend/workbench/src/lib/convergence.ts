@@ -75,3 +75,15 @@ export function noSolution(env: Envelope): boolean {
   // Results kept by an older FormaMech have the flag and no error code.
   return env.error_code !== null || (env.result as { converged?: unknown } | null)?.converged === false;
 }
+
+const UNSOLVED_LABELS: Record<string, string> = {
+  LOAD_PATH_INCOMPLETE: "solved in part",
+  LIMIT_EXCEEDED_ON_FINER_MESH: "over the limit on a finer mesh",
+  STILL_CHANGES_ON_FINER_MESH: "still changes on a finer mesh",
+  NOT_CHECKED_ON_FINER_MESH: "not checked on a finer mesh",
+};
+
+/** The status word of a run that ended without a result to build on. */
+export function unsolvedLabel(errorCode: string | null | undefined): string {
+  return UNSOLVED_LABELS[errorCode ?? ""] ?? "did not converge";
+}

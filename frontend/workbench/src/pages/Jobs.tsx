@@ -3,6 +3,7 @@ import type { Job } from "../api/types";
 import { EmptyState, StatusBadge, type Tone } from "../kit";
 import { capabilityLabel, formatDuration, formatTime } from "../lib/labels";
 import { useCapabilities, useJobs, usePages } from "../lib/queries";
+import { unsolvedLabel } from "../lib/convergence";
 
 function jobTone(state: Job["state"]): Tone {
   switch (state) {
@@ -22,7 +23,7 @@ function jobTone(state: Job["state"]): Tone {
 /** The state of a job in one badge. A solve that ran to its end without a solution did not succeed. */
 export function JobBadge({ job }: { job: Job }) {
   if (job.state === "SUCCEEDED" && job.error_code) {
-    return <StatusBadge tone="fallback">{job.error_code === "LOAD_PATH_INCOMPLETE" ? "solved in part" : "did not converge"}</StatusBadge>;
+    return <StatusBadge tone="fallback">{unsolvedLabel(job.error_code)}</StatusBadge>;
   }
   return <StatusBadge tone={jobTone(job.state)}>{job.state.toLowerCase()}</StatusBadge>;
 }

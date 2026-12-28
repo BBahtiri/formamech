@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../api/client";
 import type { Envelope } from "../api/types";
-import { Button, Card, Stat, StatusBadge } from "../kit";
+import { Button, Card, Stat, StatusBadge, type Tone } from "../kit";
 import { formatNumber } from "../lib/run";
 import { DesignViewer } from "./DesignViewer";
 import { JobCard } from "./JobCard";
@@ -21,6 +21,70 @@ function Grid({ items }: { items: { label: string; value: string; hint?: string 
         </Card>
       ))}
     </div>
+  );
+}
+
+interface MeshRow {
+  nodes: number;
+  max_displacement_mm: number;
+  compliance_mj: number;
+  change?: number | null;
+}
+
+/** `formamech.mesh-check-v1`: the optimised shape solved again on finer meshes. */
+interface MeshCheck {
+  status: "HOLDS" | "EXCEEDS_LIMIT" | "STILL_CHANGES" | "NOT_CHECKED";
+  reason: string;
+  design_mesh: MeshRow;
+  meshes: MeshRow[];
+}
+
+const MESH_VERDICT: Record<MeshCheck["status"], { tone: Tone; text: string }> = {
+  HOLDS: { tone: "certified", text: "holds on finer meshes" },
+  EXCEEDS_LIMIT: { tone: "refused", text: "over the limit on a finer mesh" },
+  STILL_CHANGES: { tone: "fallback", text: "not verified, still changes on a finer mesh" },
+  NOT_CHECKED: { tone: "unverified", text: "not verified, not checked on a finer mesh" },
+};
+
+/** Null for results kept by an older FormaMech, which had no such check. */
+function meshCheckOf(r: R): MeshCheck | null {
+  const c = r["mesh_check"] as Partial<MeshCheck> | null | undefined;
+  if (!c || !c.status || !(c.status in MESH_VERDICT) || !c.design_mesh || !Array.isArray(c.meshes)) return null;
+  return c as MeshCheck;
+}
+
+const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+
+function MeshSolves({ check }: { check: MeshCheck }) {
+  return (
+    <details className="chart-data" open={check.status !== "HOLDS"}>
+      <summary>The same shape solved on finer meshes</summary>
+      <table className="table" aria-label="Solves on finer meshes">
+        <thead>
+          <tr>
+            <th>Mesh</th>
+            <th>Nodes</th>
+            <th>Max displacement (mm)</th>
+            <th>Compliance (mJ)</th>
+            <th>Change</th>
+          </tr>
+        </thead>
+        <tbody>
+          {[check.design_mesh, ...check.meshes].map((m, i) => (
+            <tr key={i}>
+              <td>{i === 0 ? "optimiser's" : `finer ${i}`}</td>
+              <td className="mono">{m.nodes}</td>
+              <td className="mono">{formatNumber(m.max_displacement_mm)}</td>
+              <td className="mono">{formatNumber(m.compliance_mj)}</td>
+              <td className="mono">{typeof m.change === "number" ? pct(m.change) : "–"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted">
+        This shows how far the numbers depend on the mesh. It is not a proven bound on the error.
+      </p>
+    </details>
   );
 }
 
@@ -48,43 +112,71 @@ function Topology({ r }: { r: R }) {
       </>
     );
   }
+  const check = meshCheckOf(r);
+  const holds = !check || check.status === "HOLDS";
+  const verdict = holds
+    ? { tone: "certified" as const, text: check ? "verified by FEM on finer meshes" : "verified by FEM" }
+    : MESH_VERDICT[check.status];
+  const design = check?.design_mesh;
   return (
     <>
       <div className="row">
-        <StatusBadge tone="certified">verified by FEM</StatusBadge>
+        <StatusBadge tone={verdict.tone}>{verdict.text}</StatusBadge>
         <span className="muted">claim: {String(r["claim_level"]).toLowerCase().replace(/_/g, " ")}</span>
       </div>
       <Grid
         items={[
           { label: "Material kept", value: pct(num(r, "achieved_volume_fraction")), hint: `target ${pct(num(r, "target_volume_fraction"))}` },
-          { label: "Verified compliance (FEM)", value: val(num(r, "certified_fem_compliance_mj"), "mJ"), hint: "lower is stiffer" },
-          { label: "Max displacement (FEM)", value: val(num(r, "certified_max_displacement_mm"), "mm") },
+          {
+            label: holds ? "Verified compliance (FEM)" : "Compliance, not verified",
+            value: val(num(r, "certified_fem_compliance_mj"), "mJ"),
+            hint: design ? `${val(design.compliance_mj, "mJ")} on the optimiser's mesh` : "lower is stiffer",
+          },
+          {
+            label: holds ? "Max displacement (FEM)" : "Max displacement, not verified",
+            value: val(num(r, "certified_max_displacement_mm"), "mm"),
+            ...(design ? { hint: `${val(design.max_displacement_mm, "mm")} on the optimiser's mesh` } : {}),
+          },
           { label: "Iterations", value: val(num(r, "iterations")) },
         ]}
       />
       <p className="muted">{String(r["reason"] ?? "")}</p>
+      {check ? <MeshSolves check={check} /> : null}
     </>
   );
 }
 
 function Shape({ r }: { r: R }) {
   const minDet = num(r, "min_det_j");
+  const check = meshCheckOf(r);
+  const finest = check?.meshes[check.meshes.length - 1];
+  const before = val(num(r, "initial_max_displacement_mm"), "mm");
   return (
     <>
       <div className="row">
         <StatusBadge tone={minDet !== null && minDet > 0 ? "ok" : "refused"}>
           {minDet !== null && minDet > 0 ? "valid shape, no inverted elements" : "inverted elements"}
         </StatusBadge>
+        {check ? <StatusBadge tone={MESH_VERDICT[check.status].tone}>{MESH_VERDICT[check.status].text}</StatusBadge> : null}
         <span className="muted">{val(num(r, "rejected_inversions"))} rejected inversions</span>
       </div>
       <Grid
         items={[
           { label: "Volume saved", value: pct(num(r, "volume_reduction_fraction")), hint: `${val(num(r, "initial_volume_mm3"), "mm³")} → ${val(num(r, "optimized_volume_mm3"), "mm³")}` },
-          { label: "Max displacement", value: val(num(r, "optimized_max_displacement_mm"), "mm"), hint: `was ${val(num(r, "initial_max_displacement_mm"), "mm")}` },
+          finest
+            ? {
+                label: "Max displacement, finest mesh",
+                value: val(finest.max_displacement_mm, "mm"),
+                hint: `optimiser's mesh: ${val(num(r, "optimized_max_displacement_mm"), "mm")}, before reshaping ${before}`,
+              }
+            : { label: "Max displacement", value: val(num(r, "optimized_max_displacement_mm"), "mm"), hint: `was ${before}` },
           { label: "Min det J", value: val(minDet), hint: "must stay above 0" },
           { label: "FEM evaluations", value: val(num(r, "fem_evaluations")) },
         ]}
       />
+      {/* Where it does not hold, the banner above the result already says why. */}
+      {check?.status === "HOLDS" ? <p className="muted">{sentence(check.reason)}</p> : null}
+      {check ? <MeshSolves check={check} /> : null}
     </>
   );
 }

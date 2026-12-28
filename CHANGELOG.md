@@ -6,6 +6,15 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (optimised designs are solved again on finer meshes)
+
+- **The optimisers no longer call the numbers of their own mesh verified.** An optimiser works on a coarse mesh that gives way less in bending than the part. On small test blocks in bending, the same shape moved about three times as far on a fine mesh. `optimize.topology_simp_3d` and `optimize.ffd_shape_3d` now solve the shape they end with on finer meshes until the displacement and the compliance change by 5 % or less (`mesh_check`). This is not a proven bound on the error.
+- **What you see when it does not hold.** The call keeps `ok` true and gets `LIMIT_EXCEEDED_ON_FINER_MESH`, `STILL_CHANGES_ON_FINER_MESH` or `NOT_CHECKED_ON_FINER_MESH`. A topology result then claims `NOT_VERIFIED`.
+- **A topology result that is not one piece is no longer called verified.** Some results were held together only along edges or at corners. They now get `NOT_CHECKED_ON_FINER_MESH`, and the hint says which settings to change. The agent example under `examples/` had such a result and now uses settings that give one piece.
+- **A limit that the shape optimiser's mesh kept and the finer mesh broke** comes with `design_mesh_limit_mm`, which holds the optimiser's own mesh to less while your limit is still what is checked.
+- **Topology numbers are different from before.** `certified_fem_compliance_mj` and `certified_max_displacement_mm` are now those of the finest mesh. Numbers saved from an earlier version are too small.
+- **Workbench.** The page of an optimiser run shows the design, the verdict and the table of the finer meshes.
+
 ### Fixed (where a brittle part breaks)
 
 - **The breaking load no longer misses a weak place beside a sharper one.** The solver made its mesh fine where one point was stretched the most, and left the mesh elsewhere stiffer than the part. It now averages the energy that opens a crack over the length of the crack, makes the mesh fine at every place that is nearly as stressed as the first one, up to three, and lets the solve find which gives way ([When you know where it breaks](docs/breaking-load.md#when-you-know-where-it-breaks)). On 20 jet engine brackets, with meshes that start within 60,000 nodes, the load is now lower than or the same as before, by 3 % in the median and up to 9 %, in about the same time. At the default of 12,000 nodes, six of them changed by about 1 % at most, up or down. `places_checked_mm` names the places.
