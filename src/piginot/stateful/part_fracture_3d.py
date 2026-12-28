@@ -46,6 +46,7 @@ from piginot.stateful.crack_mesh_3d import (
     fine_where_it_starts,
     opening_density,
     section_to_break_mm2,
+    stressed_places,
     whole_part,
 )
 from piginot.stateful.crack_models import BrittleMaterial, CrackModel
@@ -472,9 +473,11 @@ def break_part(
     ``length_scale_mm``: over which the crack is smeared. Default: small beside the part,
     as far as ``max_nodes`` allows. The mesh starts within that number and may grow to
     twice as many nodes on the way.
-    ``starts_near_mm``: places at which the crack may start, such as those that a trained
-    operator names. The mesh is made fine there at once, without the search for them. When
-    the part is stretched more elsewhere, the search is made after all.
+    The mesh of a part without a crack is made fine at the places that are stressed most,
+    all that are nearly as much as the first one (:func:`~piginot.stateful.crack_mesh_3d.stressed_places`),
+    and the solve finds which of them gives way. ``starts_near_mm``: other places for that,
+    such as those that a trained operator names. When the part is stretched more elsewhere
+    than at them, the solver looks for itself after all.
     """
     t0 = time.perf_counter()
     cfg = CrackGrowthConfig() if config is None else config
@@ -541,6 +544,14 @@ def break_part(
             return replace(
                 history, findings={**history.findings, "started_at_places": False}
             )
+    found = None
+    if start is None and crack is None:
+        found = stressed_places(mesh, setup)
+        fine = fine_at_places(mesh, setup, found.at_mm)
+        body = setup.body(fine.mesh)
+        moved, stored = whole_part(body)
+        share = stored / found.elastic_energy_n_mm
+        start = CrackStart.of(mesh, replace(fine, elastic_share=share), setup, None)
     if start is None:
         start = CrackStart.of(
             mesh,
@@ -564,6 +575,8 @@ def break_part(
     findings = findings_of(path, setup, begins)
     if places is not None:
         findings["started_at_places"] = True
+    if found is not None:
+        findings["places_checked_mm"] = found.at_mm.tolist()
     warnings.extend(starts_at_support(dirichlet_bcs, begins))
     warnings.extend(ended_early(path))
     return start.history(record, shots, findings, warnings, time.perf_counter() - t0)

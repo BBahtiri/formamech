@@ -131,10 +131,15 @@ it that time with `--max-call-seconds 600`. The solve ends once the part carries
 
 ## When you know where it breaks
 
-By itself the solver makes its mesh fine where the whole part is stretched the most. The crack does not always
-start there: another place, a little less stretched but over a wider area, can give way first. Where the mesh is
-coarse the solver sees that late, and the breaking load comes out too high. If you know such places, from an
-earlier run of a similar part or from a broken one on your desk, name them:
+By itself the solver makes its mesh fine at the places that are stressed most. It first solves the whole part
+with quadratic elements and averages, over the length of the crack, the energy that opens one, because a crack
+feels what is around it and not the peak at one point. A sharp corner with one hot point counts for little, a
+slightly lower stress over a wider area for more. Every place with at least 85 % as much as the first one is
+made fine too, up to three, and the solve finds which of them gives way. `places_checked_mm` in the findings
+names them.
+
+If you know better places, from an earlier run of a similar part or from a broken one on your desk, name them
+instead:
 
 ```bash
 formamech agent invoke multiphysics.solve_phase_field_fracture_3d --workspace ./study \
@@ -142,7 +147,7 @@ formamech agent invoke multiphysics.solve_phase_field_fracture_3d --workspace ./
 ```
 
 The small elements are put at all of them at once. The solver still finds the load and the place by itself, and
-when the part is stretched more somewhere else it goes back to its own search and says so.
+when the part is stretched more somewhere else it looks for itself after all and says so.
 
 For many designs of one kind there is a quicker way to know the place: a
 [judge of designs](judge-designs.md) names the likely places from the shape. When the project has one that knows
@@ -157,6 +162,7 @@ expected with what the solver found.
 | `highest_load_known` | `false` when the solve ended before the part broke. The load is then one that it still holds |
 | `breaks_suddenly` | The crack runs by itself once it goes, even if nothing moves the part further |
 | `crack_starts_at_mm`, `crack_starts_at_faces` | Where it starts |
+| `places_checked_mm` | The places that were nearly as stressed, at which the mesh was made fine from the start |
 | `softer_at_highest_load` | How much more the part gives way just before it breaks. Near 0, nothing warns you |
 | `yield_load_factor` | For metals: where the first spot begins to yield |
 | `movement_at_highest_load_mm`, `plastic_strain_at_highest_load` | For metals: how far the loaded faces have moved then, and the largest plastic strain |
@@ -196,8 +202,8 @@ own start and its own way.
 - **The load may go down.** Many parts snap: the longer the crack, the less load it needs. A solve that
   raises the load or the movement jumps over that. Here each step says how much energy the crack takes, and
   the load comes out. Every point of the curve is in balance.
-- **The mesh gets finer ahead of the crack by itself,** at the most stretched places at first and then
-  wherever the crack goes.
+- **The mesh gets finer ahead of the crack by itself,** at the places that are stressed most at first and
+  then wherever the crack goes.
 - **Cracks do not heal, and pressure does not open any.** `tension_split` says what counts as opening: the
   stretched principal directions (`spectral`), or growth in volume and shear (`volumetric_deviatoric`).
 - **Three models** (`crack_model`). `cohesive`, the default, starts a crack at the tensile strength and lets
@@ -217,7 +223,7 @@ not settle within 2,000 passes, and BFGS needed 321.
 | Notched plate in tension (1 mm, AT2, length scale 0.0075 mm), 0.0015 and 0.001 mm elements | 738 and 737 N, published 720 N |
 | The same plate (length scale 0.03 mm), 10 steps of movement | Staggered 652.31 N, monolithic 652.30 N |
 | L-shaped concrete panel (Winkler), cohesive | 7.3 kN, tests 6.8 to 7.6 kN |
-| The same panel run as a part of a project, 12,000 and 25,000 nodes at the start | 7.6 and 7.4 kN |
+| The same panel run as a part of a project, 12,000 and 25,000 nodes at the start | 7.4 and 7.3 kN |
 | Notched mortar beam (CARPIUC), length scale 10 and 5 mm | 1,512 and 1,381 N, tests 1,605 ± 142 N |
 | Strip with an edge crack, against the handbook formula | 0.97, 1.01 and 0.99 times that, with 6,000, 12,000 and 24,000 nodes |
 | Wide rubber strip cut along its middle, against the energy that a sharp cut gives off | Tears on at 1.02 to 1.07 times the tear energy, on two meshes |
