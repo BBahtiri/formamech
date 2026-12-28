@@ -16,6 +16,7 @@ import {
   toCsv,
   viewBounds,
 } from "../lib/robotics";
+import { PartHealthView, partHealthVerdict } from "./PartHealthView";
 import { MotorHeatLink } from "./MotorHeatLink";
 import { RobotStepLink } from "./RobotStepLink";
 import { MultiLineChart } from "./MultiLineChart";
@@ -515,6 +516,7 @@ export function RobotReachView({ run }: { run: RobotReach }) {
 }
 
 function LoopOutcome({ title, loop, hasConstraint }: { title: string; loop: RobotLoop; hasConstraint: boolean }) {
+  const past = Math.max(0, ...(loop.overshoot ?? []));
   return (
     <Card>
       <Stat
@@ -524,7 +526,7 @@ function LoopOutcome({ title, loop, hasConstraint }: { title: string; loop: Robo
             ? `${formatNumber(loop.min_clearance_mm)} mm closest`
             : `${formatNumber(loop.max_joint_error_final)} off target`
         }
-        hint={hasConstraint ? (loop.violated ? "went past the limit" : "stayed clear") : "largest final joint error, deg (mm for sliders)"}
+        hint={`${hasConstraint ? (loop.violated ? "went past the limit" : "stayed clear") : "largest final joint error, deg (mm for sliders)"}${past >= 1 ? `; swung ${formatNumber(past)} past its target (deg, mm for sliders)` : ""}`}
       />
     </Card>
   );
@@ -541,6 +543,9 @@ function TestedFilter({ run }: { run: RobotMpc }) {
   ].sort((a, b) => a.payload_kg - b.payload_kg);
   const closest = (r: (typeof rows)[number]) =>
     [r.min_clearance_mm, r.min_self_clearance_mm].filter((v): v is number => v != null);
+  const withPart = rows.some((r) => r.part_peak_utilisation !== undefined);
+  const overstressed = (guard.part_peak_utilisation ?? 0) > 1;
+  const tooHeavy = (guard.part_rest_utilisation ?? 0) > 1;
   return (
     <div className="stack">
       <h4 style={{ margin: 0 }}>The filter this run tested</h4>
@@ -557,6 +562,7 @@ function TestedFilter({ run }: { run: RobotMpc }) {
             <th>Closest</th>
             <th>Off target at the end</th>
             <th>Behind the filter&apos;s target, at most</th>
+            {withPart ? <th>Your part, share of its stress limit</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -569,6 +575,7 @@ function TestedFilter({ run }: { run: RobotMpc }) {
               </td>
               <td className="mono">{formatNumber(r.max_joint_error_final)}</td>
               <td className="mono">{formatNumber(Math.max(0, ...r.following_error))}</td>
+              {withPart ? <td className="mono">{pct(r.part_peak_utilisation)}</td> : null}
             </tr>
           ))}
         </tbody>
@@ -576,15 +583,20 @@ function TestedFilter({ run }: { run: RobotMpc }) {
       <p className="muted" style={{ margin: 0 }}>
         Joint errors in degrees (mm for sliders).
       </p>
-      {guard.acted ? null : (
+      {guard.acted || overstressed ? null : (
         <p style={{ margin: 0 }}>
-          The filter had nothing to do: this move is clear by itself. To see it work, put the floor or the keep-out sphere
-          in the way.
+          {withPart
+            ? "The filter had nothing to do: the controller planned a move that your part survives, and it is clear by itself."
+            : "The filter had nothing to do: this move is clear by itself. To see it work, put the floor or the keep-out sphere in the way."}
         </p>
       )}
       <p style={{ margin: 0 }}>
         {guard.file === null ? (
           "Joints were held still, so this filter does not know them and is not kept. Let every joint move and run it again to put it on the robot."
+        ) : tooHeavy ? (
+          `The weight alone takes your part to ${pct(guard.part_rest_utilisation)} of its stress limit at the start or the target, so no filter can keep it there and the ROS 2 node does not take this one. Carry less, stiffen the part or choose other poses, and run it again.`
+        ) : overstressed ? (
+          "Your part went over its stress limit behind this filter, so the ROS 2 node does not take it. Lower the acceleration limits or leave a larger filter margin, and run it again."
         ) : guard.clear ? (
           <>
             Saved as <span className="mono">{guard.file}</span>.{" "}
@@ -602,13 +614,17 @@ function TestedFilter({ run }: { run: RobotMpc }) {
 export function RobotMpcView({ run }: { run: RobotMpc }) {
   const loop = run.closed_loop;
   const bare = run.unfiltered;
-  const n = loop.joint_positions.length;
-  const t = Array.from({ length: n }, (_, i) => i * run.dt_s);
+  // A move that the filter eases takes longer than the one without it: both on one time axis.
+  const n = Math.max(loop.joint_positions.length, bare?.joint_positions.length ?? 0);
+  const time = Array.from({ length: n }, (_, i) => i * run.dt_s);
+  const t = time.slice(0, loop.joint_positions.length);
+  const overTime = (y: (number | null)[]) => [...y, ...Array<null>(n - y.length).fill(null)];
   const hasConstraint = loop.clearance_mm !== null;
   const selfChecked = run.self_collision?.checked === true && loop.self_clearance_mm != null;
   const anyLimit = hasConstraint || selfChecked;
   const exceeded = loop.velocity_limit_exceeded.some(Boolean);
   const leftLimits = loop.left_joint_limits.some(Boolean);
+  const part = run.part_health ? partHealthVerdict(run.part_health) : null;
   return (
     <Card featured>
       <div className="stack">
@@ -624,6 +640,8 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
                 {run.mujoco_replay.agrees ? "MuJoCo agrees" : "MuJoCo differs"}
               </StatusBadge>
             ) : null}
+            {part ? <StatusBadge tone={part.tone}>your part: {part.label}</StatusBadge> : null}
+            {loop.arrived === false ? <StatusBadge tone="fallback">did not get to its target</StatusBadge> : null}
             {exceeded ? <StatusBadge tone="fallback">faster than a joint&apos;s speed limit</StatusBadge> : null}
             {leftLimits ? <StatusBadge tone="fallback">left a joint&apos;s range</StatusBadge> : null}
             {loop.filter_covers_braking === false ? (
@@ -697,12 +715,12 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
         {hasConstraint ? (
           <MultiLineChart
             ariaLabel="Clearance over time"
-            x={t}
+            x={time}
             xLabel="Time (s)"
             yLabel="Clearance of the moving links (mm)"
             series={[
-              { label: bare ? "With the filter" : "Controlled", y: loop.clearance_mm ?? [], color: "var(--chart-2)" },
-              ...(bare?.clearance_mm ? [{ label: "Without the filter", y: bare.clearance_mm, color: "var(--chart-3)", dashed: true }] : []),
+              { label: bare ? "With the filter" : "Controlled", y: overTime(loop.clearance_mm ?? []), color: "var(--chart-2)" },
+              ...(bare?.clearance_mm ? [{ label: "Without the filter", y: overTime(bare.clearance_mm), color: "var(--chart-3)", dashed: true }] : []),
             ]}
             refs={[{ y: 0, label: "limit", color: "var(--danger)" }]}
           />
@@ -710,14 +728,29 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
         {selfChecked ? (
           <MultiLineChart
             ariaLabel="Clearance between the robot's own links over time"
-            x={t}
+            x={time}
             xLabel="Time (s)"
             yLabel="Closest between its own links (mm)"
             series={[
-              { label: bare ? "With the filter" : "Controlled", y: loop.self_clearance_mm ?? [], color: "var(--chart-5)" },
-              ...(bare?.self_clearance_mm ? [{ label: "Without the filter", y: bare.self_clearance_mm, color: "var(--chart-4)", dashed: true }] : []),
+              { label: bare ? "With the filter" : "Controlled", y: overTime(loop.self_clearance_mm ?? []), color: "var(--chart-5)" },
+              ...(bare?.self_clearance_mm ? [{ label: "Without the filter", y: overTime(bare.self_clearance_mm), color: "var(--chart-4)", dashed: true }] : []),
             ]}
             refs={[{ y: 0, label: "touching", color: "var(--danger)" }]}
+          />
+        ) : null}
+        {loop.part_utilisation ? (
+          <MultiLineChart
+            ariaLabel="Peak stress in your part over time, as a share of its limit"
+            x={time}
+            xLabel="Time (s)"
+            yLabel="Your part's peak stress (% of its limit)"
+            series={[
+              { label: bare ? "With the filter" : "Controlled", y: overTime(loop.part_utilisation.map((v) => 100 * v)), color: "var(--chart-2)" },
+              ...(bare?.part_utilisation
+                ? [{ label: "Without the filter", y: overTime(bare.part_utilisation.map((v) => 100 * v)), color: "var(--chart-3)", dashed: true }]
+                : []),
+            ]}
+            refs={[{ y: 100, label: "limit", color: "var(--danger)" }]}
           />
         ) : null}
         <MultiLineChart
@@ -751,7 +784,7 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
               downloadText(
                 "robot_mpc_run.csv",
                 toCsv([
-                  { header: "t_s", values: t },
+                  { header: "t_s", values: time },
                   ...run.joint_names.map((name, k) => ({
                     header: `${name}_${run.joint_units[k] ?? ""}`,
                     values: loop.joint_positions.map((row) => row[k] ?? 0),
@@ -764,6 +797,8 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
                   { header: "clearance_unfiltered_mm", values: bare?.clearance_mm ?? [] },
                   { header: "self_clearance_mm", values: loop.self_clearance_mm ?? [] },
                   { header: "self_clearance_unfiltered_mm", values: bare?.self_clearance_mm ?? [] },
+                  { header: "part_share_of_stress_limit", values: loop.part_utilisation ?? [] },
+                  { header: "part_share_of_stress_limit_unfiltered", values: bare?.part_utilisation ?? [] },
                 ]),
               )
             }
@@ -772,6 +807,7 @@ export function RobotMpcView({ run }: { run: RobotMpc }) {
           </Button>
           <ReceiptChip sha={run.receipt_sha256} />
         </div>
+        {run.part_health ? <PartHealthView health={run.part_health} jointsAlone={run.move_time_s} /> : null}
         <TestedFilter run={run} />
         <MotorHeatLink run={run.joint_run} what="repeating it" />
         <EpistemicBanner>

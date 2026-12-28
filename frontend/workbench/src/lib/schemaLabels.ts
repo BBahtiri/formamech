@@ -127,6 +127,10 @@ const CHOICES: Record<string, Record<string, string>> = {
     auto: "Yes, when it was taught this part",
     off: "No",
   },
+  task: {
+    move: "A move of the arm",
+    walk: "A walk",
+  },
   tool_shape: {
     ball: "Ball",
     roller: "Roller",

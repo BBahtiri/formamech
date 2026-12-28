@@ -73,8 +73,9 @@ export interface PartLife {
   evidence: {
     stress_jump_rel: number;
     stress_jump_tolerance: number;
-    quasi_static_ratio: number | null;
-    quasi_static_required: number;
+    /** Largest change of a walk's peak stress on a softer mount with less damping, as a share. */
+    softer_mount_changes: number;
+    softer_mount_tolerance: number;
   };
   provenance: { mounted_on?: string };
   payload_link: string;

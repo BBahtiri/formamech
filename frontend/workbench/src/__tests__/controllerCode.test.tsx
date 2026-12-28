@@ -53,4 +53,27 @@ describe("the humanoid controller as C code", () => {
     expect(screen.getByText(/^The tested run held 2 joints still/)).toBeInTheDocument();
     expect(screen.getByText("waist_yaw_joint, waist_roll_joint")).toBeInTheDocument();
   });
+
+  it("says that the code keeps the mounted part below its limit, and how close the run came", () => {
+    const part = {
+      link: "formamech_part",
+      material: "Aluminium 6061-T6",
+      limit_mpa: 7.3,
+      held_mpa: 6.18,
+      margin_share: 0.15,
+      peak_share: 0.996,
+      carried_kg: 0.5,
+      nodes: 4,
+      mesh_sha256: "",
+      provenance: {},
+    };
+    if (!code.checks.compiled) throw new Error("the fixture is a compiled run");
+    const checks = { ...code.checks, native: { ...code.checks.native, peak_part_share: 0.847 } };
+    const { unmount } = wrap(<ControllerCodeView result={{ ...code, part, checks }} />);
+    expect(screen.getByText("kept below 6.18 MPa")).toBeInTheDocument();
+    expect(screen.getByText(/at most 85% of the limit of 7.3 MPa; Aluminium 6061-T6, carrying 0.5 kg/)).toBeInTheDocument();
+    unmount();
+    wrap(<ControllerCodeView result={code} />);
+    expect(screen.queryByText("Your part's stress limit")).toBeNull();
+  });
 });

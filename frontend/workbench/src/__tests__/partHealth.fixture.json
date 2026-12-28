@@ -4,7 +4,7 @@
  "reasons": [],
  "warnings": [
   "The TET4 mesh was raised to quadratic TET10 on the same corners for the stress.",
-  "Within 6 mm of the mount and tool faces the stress reads up to 8.52 MPa (5% of the limit). There the part is held rigidly and loaded through its nodes, so that value depends on the mesh and is left out of the verdict: check the real joint (bolts, a clamp, a fillet) on its own."
+  "Within 6 mm of the mount and tool faces the stress reads up to 8.52 MPa (5% of the limit). There the part is held rigidly and loaded through its nodes, so that value depends on the mesh and is left out of the verdict: check the real joint (bolts, a clamp, a rounded corner) on its own."
  ],
  "limits": {
   "allowable_von_mises_mpa": 276.0,
@@ -109,8 +109,10 @@
   "stress_jump_rel": 0.027928,
   "stress_jump_tolerance": 0.15,
   "cells_at_hotspot": 12,
-  "quasi_static_ratio": 30.4245,
-  "quasi_static_required": 5.0,
+  "vibration_damping": 0.02,
+  "on_a_softer_mount_mpa": 7.69223,
+  "softer_mount_changes": 0.02,
+  "softer_mount_tolerance": 0.15,
   "load_energy_fraction": 0.95,
   "certificate": "none: FormaMech's Prager-Synge certificate balances surface loads only, and the part's inertia is a body force, so no energy bound is claimed"
  },
@@ -126,9 +128,9 @@
   },
   "service_steps": 10000000.0,
   "max_damage": 0.5,
-  "damage": 4.722237486784596e-19,
-  "damage_per_step": 4.7222374867845957e-26,
-  "steps_to_crack": 2.1176402135609383e+25,
+  "damage": 4.87791440653494e-19,
+  "damage_per_step": 4.8779144065349396e-26,
+  "steps_to_crack": 2.0500564722093124e+25,
   "node": 121,
   "xyz_mm": [
    10.0,
@@ -140,11 +142,11 @@
    0.0,
    0.0
   ],
-  "largest_range_mpa": 3.497137,
+  "largest_range_mpa": 3.507725,
   "cycles_in_run": 4,
   "nodes_checked": 12,
   "planes": 13,
-  "method": "ASTM E1049 rainflow of the normal stress on 13 planes per node, the run repeated as a block; Basquin S-N with Goodman mean-stress correction; Palmgren-Miner damage; the worst plane of the most loaded nodes"
+  "method": "ASTM E1049 rainflow of the normal stress on 13 planes per node, the run repeated as a block; Basquin S-N with Goodman mean-stress correction; Palmgren-Miner damage; the worst plane of the most loaded nodes; every stress raised by the share the part's vibration adds to the peak"
  },
  "loads": {
   "peak_specific_force_g": 1.3,
@@ -181,12 +183,31 @@
   ]
  },
  "gate": {
+  "kind": "walk",
   "stop_when_overstressed": true,
   "stopped_the_walk": false,
   "stopped_at": null,
   "peak_utilisation": 0.04,
+  "peak_during": "the landing of step 1",
+  "pace": null,
   "nodes_watched": 100,
-  "steps_observed": 1000
+  "steps_observed": 1000,
+  "controller": {
+   "limit_mpa": 184.0,
+   "held_mpa": 155.8,
+   "held_utilisation": 0.846739,
+   "margin_share": 0.15,
+   "nodes_in_controller": 4,
+   "planned_peak_utilisation": 0.04,
+   "largest_allowed_utilisation": 0.846739,
+   "held_back_share": 0.0,
+   "gave_way_share": 0.0,
+   "largest_excess": 0.0,
+   "without": null
+  }
+ },
+ "standing": {
+  "at the start": 0.031
  },
  "provenance": {
   "mesh_sha256": "abababababababababababababababababababababababababababababababab",
@@ -195,6 +216,6 @@
   "mounted_on": "pelvis"
  },
  "claim_level": "discrete FEM verification",
- "scope": "Quasi-static small-strain linear-elastic FEM of the part held rigidly at its mount faces, loaded by its own inertia and weight and by a mass on its tool faces, from the motion of its link in the rigid-body run. Peak stress and fatigue life are values of this model, not bounds, and the fatigue law is a median S-N estimate unless measured data was given. Not a validation against a physical test.",
- "receipt_sha256": "da90475c35022d724040b5c6db25c0a00f837aaa5fd84ce7ecf7c13b2aab18a6"
+ "scope": "Quasi-static small-strain linear-elastic FEM of the part held rigidly at its mount faces, loaded by its own inertia and weight and by a mass on its tool faces, from the motion of its link in the rigid-body run. The part's own vibration is an estimate with its first mode. Peak stress and fatigue life are values of this model, not bounds, and the fatigue law is a median S-N estimate unless measured data was given. Not a validation against a physical test.",
+ "receipt_sha256": "a702f6ce5d5c0288f7df76cb5af47f64e68f7aa5f929fb046a0a11fbaeb3737c"
 }

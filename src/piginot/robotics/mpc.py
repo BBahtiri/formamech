@@ -46,6 +46,7 @@ class CondensedQpMpcConfig:
     u_max: tuple[float, ...] = ()
     max_qp_iters: int = 80
     qp_tolerance: float = 1.0e-6
+    direct: bool = False  # exact as long as no bound is active, instead of max_qp_iters
 
     def __post_init__(self) -> None:
         if type(self.state_dim) is not int or self.state_dim < 1:
@@ -98,8 +99,17 @@ def _solve_box_qp(
     *,
     max_iters: int = 80,
     tol: float = 1.0e-6,
+    direct: bool = False,
 ) -> tuple[FloatArray, int, bool]:
-    """Fast FISTA / spectral projected gradient solver for strictly convex box QP."""
+    """Strictly convex box QP: FISTA / spectral projected gradient.
+
+    ``direct`` solves without the bounds first, which is the answer unless one of them is active.
+    """
+    if direct:
+        free: FloatArray = np.asarray(np.linalg.solve(h_mat, -g_vec), dtype=np.float64)
+        if bool(np.all((free >= u_lo) & (free <= u_hi))):
+            return free, 1, True
+        u_init = free
     # Exact Lipschitz step size L = lambda_max(H) via power iteration (fast for small H*m)
     dim = int(g_vec.size)
     v = np.ones(dim, dtype=np.float64) / math.sqrt(float(max(dim, 1)))
@@ -253,6 +263,7 @@ class CondensedQpMpcController:
             np.zeros(h * nu, dtype=np.float64),
             max_iters=cfg.max_qp_iters,
             tol=cfg.qp_tolerance,
+            direct=cfg.direct,
         )
 
         u_opt_seq = np.clip(

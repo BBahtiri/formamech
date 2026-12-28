@@ -61,10 +61,10 @@ def biped(tmp_path_factory: pytest.TempPathFactory) -> FormaMechAgentHarness:
 @pytest.fixture(scope="module")
 def life(biped: FormaMechAgentHarness) -> dict[str, Any]:
     dry = biped.invoke(LIFE, {}, dry_run=True)
-    assert dry.ok and dry.document()["result"]["estimated_fem_solves"] == 2
+    assert dry.ok and dry.document()["result"]["estimated_fem_solves"] == 1
     asked = {"walks": 8, "steps": 2, "payload_kg": [0.0, 1.0], "push": {"force_n": 60}}
     doc = _ok(biped.invoke(LIFE, asked))
-    assert biped.fem_solves_used == 2
+    assert biped.fem_solves_used == 1
     return doc
 
 

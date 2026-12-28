@@ -37,8 +37,20 @@ extern "C" {
  *
  * and qd their time derivatives. fmc_base_state fills the first six from a pose estimate. */
 #define FMC_N (6 + FMC_JOINTS)
-#define FMC_ROWS (FMC_N + 5 * FMC_POINTS)
-#define FMC_UNKNOWNS (FMC_N + 3 * FMC_POINTS)
+
+/* A part mounted on the robot (FMC_PART_NODES > 0) has its stress limit in the controller: rows for
+ * its most loaded nodes, FMC_PART_PLANES in the first solve of a step and as many in the second,
+ * and one more unknown, how far over the limit it goes. Without a part there is nothing of it. */
+#define FMC_PART_PLANES 4
+#if FMC_PART_NODES > 0
+#define FMC_PART_ROWS (2 * FMC_PART_PLANES + 1)
+#define FMC_PART_UNKNOWNS 1
+#else
+#define FMC_PART_ROWS 0
+#define FMC_PART_UNKNOWNS 0
+#endif
+#define FMC_ROWS (FMC_N + 5 * FMC_POINTS + FMC_PART_ROWS)
+#define FMC_UNKNOWNS (FMC_N + 3 * FMC_POINTS + FMC_PART_UNKNOWNS)
 
 typedef enum {
     FMC_STANDING = 0, /* both feet carry the robot: before, between and after the steps */
@@ -82,6 +94,11 @@ typedef struct {
     int steps_landed;     /* steps finished so far */
     int solver_steps;     /* linear solves this step took */
     int solver_converged; /* 0 when it stopped at the limit and used its last answer */
+    /* The part mounted on the robot, as shares of its stress limit (0 without one): the stress this
+     * step's motion puts in it, and what the controller keeps that below. It is above only when the
+     * robot could not keep its balance otherwise. */
+    double part_stress;
+    double part_allowed;
 } fmc_command;
 
 /* Everything the controller remembers and works in. Make it static: it is too large for most
@@ -147,6 +164,13 @@ typedef struct {
     double meets[2 * FMC_ROWS + 2];
     double wrench[6][3 * FMC_POINTS];
     double balanced[6][3 * FMC_POINTS];
+#if FMC_PART_NODES > 0
+    /* The mounted part: five numbers per node, whose length is the stress over the limit. */
+    double part_base[5 * FMC_PART_NODES]; /* with the joints' accelerations at zero */
+    double part_stress[5 * FMC_PART_NODES];
+    double part_slopes[6][FMC_N]; /* its own acceleration for each joint's */
+    double part_rest;             /* the stress in this pose at rest */
+#endif
 } fmc_controller;
 
 /* Joint names in the order of q[6..] and of a command, and the feet in the order of swing_foot. */

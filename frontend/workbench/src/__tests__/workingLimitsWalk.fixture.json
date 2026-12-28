@@ -1,0 +1,938 @@
+{
+ "schema": "formamech.working-limits-v1",
+ "task": "walk",
+ "robot": "formamech_demo_biped",
+ "payload_link": "formamech_part",
+ "payload_offset_mm": [
+  80.0,
+  5.0,
+  3.0
+ ],
+ "gait": {
+  "steps": 4,
+  "single_support_s": 0.6,
+  "double_support_s": 0.2,
+  "step_length_mm": [
+   50.0,
+   400.0
+  ]
+ },
+ "limits": [
+  {
+   "payload_kg": 0.0,
+   "step_length_mm": 287.84,
+   "speed_mm_s": 359.8,
+   "stopped_by": {
+    "what": "joint_speed",
+    "by": "right_knee_joint",
+    "text": "right_knee_joint is at its top speed"
+   },
+   "stopped_at_mm_s": 390.62,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.8037,
+     "by": "left_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.418,
+     "by": "right_hip_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.6427,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.0005,
+     "by": "3.67 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 3.0,
+   "step_length_mm": 312.5,
+   "speed_mm_s": 390.62,
+   "stopped_by": {
+    "what": "joint_torque",
+    "by": "right_hip_pitch_joint",
+    "text": "right_hip_pitch_joint runs out of torque"
+   },
+   "stopped_at_mm_s": 417.97,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.867,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.4758,
+     "by": "right_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.7597,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.2429,
+     "by": "3.67 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 6.0,
+   "step_length_mm": 312.5,
+   "speed_mm_s": 390.62,
+   "stopped_by": {
+    "what": "joint_torque",
+    "by": "left_hip_pitch_joint",
+    "text": "left_hip_pitch_joint runs out of torque"
+   },
+   "stopped_at_mm_s": 417.97,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.9464,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.4397,
+     "by": "right_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.8366,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.4683,
+     "by": "3.67 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 9.0,
+   "step_length_mm": 288.22,
+   "speed_mm_s": 360.27,
+   "stopped_by": {
+    "what": "joint_torque",
+    "by": "right_ankle_pitch_joint",
+    "text": "right_ankle_pitch_joint runs out of torque"
+   },
+   "stopped_at_mm_s": 374.22,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.9946,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.3912,
+     "by": "left_ankle_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.7541,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.6496,
+     "by": "3.44 s of the walk"
+    }
+   }
+  }
+ ],
+ "heaviest": {
+  "payload_kg": 9.0,
+  "stopped_by": null
+ },
+ "walks": [
+  {
+   "payload_kg": 0.0,
+   "step_length_mm": 50.0,
+   "speed_mm_s": 62.5,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.3227,
+     "by": "left_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.1769,
+     "by": "left_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.1552,
+     "by": "left_knee_joint"
+    },
+    "part": {
+     "share": 0.0004,
+     "by": "2.07 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 0.0,
+   "step_length_mm": 137.5,
+   "speed_mm_s": 171.88,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.5078,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.1895,
+     "by": "right_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.2227,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.0005,
+     "by": "3.67 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 0.0,
+   "step_length_mm": 225.0,
+   "speed_mm_s": 281.25,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.7841,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.3157,
+     "by": "right_hip_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.4692,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.0005,
+     "by": "3.67 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 0.0,
+   "step_length_mm": 312.5,
+   "speed_mm_s": 390.62,
+   "holds": false,
+   "stopped_by": {
+    "what": "joint_speed",
+    "by": "right_knee_joint",
+    "text": "right_knee_joint is at its top speed"
+   },
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 1.1123,
+     "by": "left_hip_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 1.7353,
+     "by": "right_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.7157,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.0009,
+     "by": "3.91 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 0.0,
+   "step_length_mm": 267.18,
+   "speed_mm_s": 333.97,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.8097,
+     "by": "left_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.3839,
+     "by": "right_hip_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.5989,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.0005,
+     "by": "3.67 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 0.0,
+   "step_length_mm": 287.84,
+   "speed_mm_s": 359.8,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.8037,
+     "by": "left_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.418,
+     "by": "right_hip_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.6427,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.0005,
+     "by": "3.67 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 3.0,
+   "step_length_mm": 50.0,
+   "speed_mm_s": 62.5,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.332,
+     "by": "left_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.1746,
+     "by": "left_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.1779,
+     "by": "left_knee_joint"
+    },
+    "part": {
+     "share": 0.2085,
+     "by": "3.50 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 3.0,
+   "step_length_mm": 137.5,
+   "speed_mm_s": 171.88,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.5157,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.1849,
+     "by": "right_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.2328,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.2128,
+     "by": "2.70 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 3.0,
+   "step_length_mm": 225.0,
+   "speed_mm_s": 281.25,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.7964,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.3062,
+     "by": "right_hip_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.4682,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.2164,
+     "by": "3.68 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 3.0,
+   "step_length_mm": 312.5,
+   "speed_mm_s": 390.62,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.867,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.4758,
+     "by": "right_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.7597,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.2429,
+     "by": "3.67 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 3.0,
+   "step_length_mm": 400.0,
+   "speed_mm_s": 500.0,
+   "holds": false,
+   "stopped_by": {
+    "what": "reach",
+    "by": "step_length_m 0.4 m is longer than this robot can reach from standing (about half its hip height, 0.354 m)",
+    "text": "the legs do not reach that far"
+   },
+   "uses": {
+    "reach": {
+     "share": null,
+     "by": "step_length_m 0.4 m is longer than this robot can reach from standing (about half its hip height, 0.354 m)"
+    }
+   }
+  },
+  {
+   "payload_kg": 3.0,
+   "step_length_mm": 356.25,
+   "speed_mm_s": 445.31,
+   "holds": false,
+   "stopped_by": {
+    "what": "reach",
+    "by": "step_length_m 0.35625 m is longer than this robot can reach from standing (about half its hip height, 0.354 m)",
+    "text": "the legs do not reach that far"
+   },
+   "uses": {
+    "reach": {
+     "share": null,
+     "by": "step_length_m 0.35625 m is longer than this robot can reach from standing (about half its hip height, 0.354 m)"
+    }
+   }
+  },
+  {
+   "payload_kg": 3.0,
+   "step_length_mm": 334.38,
+   "speed_mm_s": 417.97,
+   "holds": false,
+   "stopped_by": {
+    "what": "joint_torque",
+    "by": "right_hip_pitch_joint",
+    "text": "right_hip_pitch_joint runs out of torque"
+   },
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 1.1076,
+     "by": "right_hip_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 1.0725,
+     "by": "left_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.9062,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 1.004,
+     "by": "3.12 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 6.0,
+   "step_length_mm": 50.0,
+   "speed_mm_s": 62.5,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.3438,
+     "by": "left_knee_joint"
+    },
+    "joint_speed": {
+     "share": 0.1727,
+     "by": "left_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.2026,
+     "by": "left_knee_joint"
+    },
+    "part": {
+     "share": 0.4235,
+     "by": "3.51 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 6.0,
+   "step_length_mm": 137.5,
+   "speed_mm_s": 171.88,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.5249,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.1815,
+     "by": "right_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.2462,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.4304,
+     "by": "3.51 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 6.0,
+   "step_length_mm": 225.0,
+   "speed_mm_s": 281.25,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.8011,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.2985,
+     "by": "right_hip_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.4732,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.4328,
+     "by": "3.51 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 6.0,
+   "step_length_mm": 312.5,
+   "speed_mm_s": 390.62,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.9464,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.4397,
+     "by": "right_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.8366,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.4683,
+     "by": "3.67 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 6.0,
+   "step_length_mm": 400.0,
+   "speed_mm_s": 500.0,
+   "holds": false,
+   "stopped_by": {
+    "what": "reach",
+    "by": "step_length_m 0.4 m is longer than this robot can reach from standing (about half its hip height, 0.354 m)",
+    "text": "the legs do not reach that far"
+   },
+   "uses": {
+    "reach": {
+     "share": null,
+     "by": "step_length_m 0.4 m is longer than this robot can reach from standing (about half its hip height, 0.354 m)"
+    }
+   }
+  },
+  {
+   "payload_kg": 6.0,
+   "step_length_mm": 356.25,
+   "speed_mm_s": 445.31,
+   "holds": false,
+   "stopped_by": {
+    "what": "reach",
+    "by": "step_length_m 0.35625 m is longer than this robot can reach from standing (about half its hip height, 0.354 m)",
+    "text": "the legs do not reach that far"
+   },
+   "uses": {
+    "reach": {
+     "share": null,
+     "by": "step_length_m 0.35625 m is longer than this robot can reach from standing (about half its hip height, 0.354 m)"
+    }
+   }
+  },
+  {
+   "payload_kg": 6.0,
+   "step_length_mm": 334.38,
+   "speed_mm_s": 417.97,
+   "holds": false,
+   "stopped_by": {
+    "what": "part",
+    "by": "3.96 s of the walk",
+    "text": "the part reaches its stress limit at 3.96 s of the walk"
+   },
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 1.1116,
+     "by": "left_hip_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 1.5314,
+     "by": "right_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.9081,
+     "by": "left_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 2.0443,
+     "by": "3.96 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 9.0,
+   "step_length_mm": 50.0,
+   "speed_mm_s": 62.5,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.3582,
+     "by": "left_knee_joint"
+    },
+    "joint_speed": {
+     "share": 0.1712,
+     "by": "left_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.2325,
+     "by": "right_hip_roll_joint"
+    },
+    "part": {
+     "share": 0.6328,
+     "by": "3.52 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 9.0,
+   "step_length_mm": 137.5,
+   "speed_mm_s": 171.88,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.5354,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.1789,
+     "by": "right_knee_joint"
+    },
+    "motor_heat": {
+     "share": 0.2629,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.6429,
+     "by": "2.72 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 9.0,
+   "step_length_mm": 225.0,
+   "speed_mm_s": 281.25,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.8074,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.2925,
+     "by": "left_ankle_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.4837,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.6455,
+     "by": "3.51 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 9.0,
+   "step_length_mm": 312.5,
+   "speed_mm_s": 390.62,
+   "holds": false,
+   "stopped_by": {
+    "what": "joint_torque",
+    "by": "right_ankle_pitch_joint",
+    "text": "right_ankle_pitch_joint runs out of torque"
+   },
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 1.0181,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.4307,
+     "by": "left_ankle_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.8877,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.663,
+     "by": "3.44 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 9.0,
+   "step_length_mm": 299.38,
+   "speed_mm_s": 374.22,
+   "holds": false,
+   "stopped_by": {
+    "what": "joint_torque",
+    "by": "right_ankle_pitch_joint",
+    "text": "right_ankle_pitch_joint runs out of torque"
+   },
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 1.0109,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.4094,
+     "by": "left_ankle_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.8146,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.6572,
+     "by": "3.44 s of the walk"
+    }
+   }
+  },
+  {
+   "payload_kg": 9.0,
+   "step_length_mm": 288.22,
+   "speed_mm_s": 360.27,
+   "holds": true,
+   "stopped_by": null,
+   "uses": {
+    "balance": {
+     "share": 0.0,
+     "by": "gets there"
+    },
+    "joint_torque": {
+     "share": 0.9946,
+     "by": "right_ankle_pitch_joint"
+    },
+    "joint_speed": {
+     "share": 0.3912,
+     "by": "left_ankle_pitch_joint"
+    },
+    "motor_heat": {
+     "share": 0.7541,
+     "by": "right_ankle_pitch_joint"
+    },
+    "part": {
+     "share": 0.6496,
+     "by": "3.44 s of the walk"
+    }
+   }
+  }
+ ],
+ "walked_in_mujoco": true,
+ "warnings": [],
+ "wall_time_s": 102.315,
+ "claim_level": "numerical result of the robot and part models",
+ "scope": "Walks of the rigid-body model of the robot file on flat ground, with FormaMech's controller, and linear FEM of the part. Another controller, a push, a slope or stairs change the answer, and nothing here was measured on the robot. Not a rating and not a safety certificate.",
+ "model_sha256": "413c19ed3eeca68d1702ad982e616b39f23509f4c8e6797ec10071b08eab76ba",
+ "drives_file": null,
+ "checked": [
+  {
+   "what": "part",
+   "with": "184 MPa: 276 MPa over the safety factor 1.5 of its design brief, with its own vibration"
+  },
+  {
+   "what": "balance",
+   "with": "each walk, simulated with FormaMech's walking controller, and the fastest again on MuJoCo's softer floor"
+  },
+  {
+   "what": "joint_torque",
+   "with": "90% of the effort limits, the rest is for balance"
+  },
+  {
+   "what": "joint_speed",
+   "with": "the speed limits of the robot file"
+  },
+  {
+   "what": "motor_heat",
+   "with": "the saved motors"
+  }
+ ],
+ "not_checked": [],
+ "look_at": {
+  "capability": "control.humanoid_walk",
+  "arguments": {
+   "step_length_mm": 288.22,
+   "payload": {
+    "link": "formamech_part",
+    "mass_kg": 9.0,
+    "offset_mm": [
+     80.0,
+     5.0,
+     3.0
+    ]
+   },
+   "mujoco_check": true,
+   "part_health": true,
+   "part_health_settings": {
+    "slow_down": false
+   }
+  }
+ },
+ "receipt_sha256": "920bc4466290f99b87574e1cbe0a18eaeaac540574b8a3edc3bfe54b5bf8b3c8",
+ "robot_file": "robots/formamech_demo_biped.robot.json"
+}
