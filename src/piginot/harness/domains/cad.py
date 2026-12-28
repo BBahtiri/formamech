@@ -337,10 +337,12 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
         part_brief,
         part_design,
         requirements,
+        revision,
     )
 
     part_brief.register_capabilities(reg)
     requirements.register_capabilities(reg)
+    revision.register_capabilities(reg)
     candidates.register_capabilities(reg)
     part_design.register_capabilities(reg)
     identify.register_capabilities(reg)

@@ -28,13 +28,15 @@ export const ROLE_COLOR: Record<Role, Rgb> = {
 };
 
 /** Everything a face can be painted as: its role in the brief, or what a new version of the part does with it. */
-export type FacePaint = Role | "kept" | "outwards" | "inwards";
+export type FacePaint = Role | "kept" | "outwards" | "inwards" | "changed" | "added";
 
 export const FACE_COLOR: Record<FacePaint, Rgb> = {
   ...ROLE_COLOR,
   kept: [0.85, 0.75, 0.3],
   outwards: [0.85, 0.35, 0.6],
   inwards: [0.35, 0.75, 0.85],
+  changed: [0.85, 0.75, 0.3],
+  added: [0.85, 0.35, 0.6],
 };
 
 /** The colour of a face as CSS, for a key beside the picture. */

@@ -179,6 +179,134 @@ def requirement_in(
     return wanted
 
 
+def check_part(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, Any]:
+    """What ``certify.check_part_3d`` does, also for capabilities that check a part."""
+    from piginot.certify.part_check import run_part_check
+    from piginot.certify.passport import with_credibility_table
+    from piginot.contracts import canonical_json_bytes
+    from piginot.harness.domains.credibility import (
+        table_of_check,
+        write_passport,
+    )
+    from piginot.ui.workbench_3d.brief_3d import (
+        BriefError,
+        brief_in_sync,
+        load_design_brief,
+    )
+
+    ws = _workspace(ctx, args)
+    mesh = ws.load_mesh()
+    if mesh is None:
+        raise FileNotFoundError(
+            "no 3D mesh in this workspace; call cad.import_3d or cad.generate_sample_3d first"
+        )
+    loaded = load_design_brief(ws)
+    if loaded is None:
+        raise FileNotFoundError(
+            "no design brief for the imported part; call cad.set_design_brief_3d "
+            "to state the clamped faces, the loads and the material"
+        )
+    brief, brief_doc = loaded
+    if not brief_in_sync(ws, brief_doc):
+        raise BriefError(
+            "the supports and loads of this part were changed after the brief was "
+            "saved (for example in the classic interface), so the brief no longer "
+            "describes what would be solved; call cad.set_design_brief_3d again"
+        )
+    dirichlet_bcs, traction_bcs = ws.boundary_conditions()
+
+    requirement = requirement_in(ctx, args, brief)
+    ctx.record_resolved_argument("brief_sha256", str(brief_doc["brief_sha256"]))
+
+    ctx.check_dofs(len(mesh.nodes) * 3)
+    ctx.check_mesh_3d(mesh)
+    peak_check = str(args.get("peak_check", "auto"))
+    report = run_part_check(
+        mesh,
+        dirichlet_bcs=dirichlet_bcs,
+        traction_bcs=traction_bcs,
+        youngs_modulus_mpa=brief.material.youngs_modulus_mpa,
+        poisson_ratio=brief.material.poisson_ratio,
+        requirement=requirement,
+        density_g_per_cm3=brief.material.density_g_per_cm3,
+        held_out=bool(args.get("held_out", True)),
+        sensitivities=str(args.get("sensitivities", "auto")),  # type: ignore[arg-type]
+        max_sensitivity_faces=int(args.get("max_sensitivity_faces", 4)),
+        load_steps=int(args.get("load_steps", 2)),
+        risk_tier=str(args.get("risk_tier", "MEDIUM")),
+        artifact_name=brief.material.name,
+        provenance={
+            "brief_sha256": str(brief_doc["brief_sha256"]),
+            "geometry_id": brief.geometry_id,
+        },
+        charge=ctx.consume_fem_solves,
+        backend=taught_solver(ctx, ws, args),
+        peak_check=peak_check,  # type: ignore[arg-type]
+        finer=finer_mesh_of(ctx, ws, mesh) if peak_check == "auto" else None,
+        max_nodes=ctx.max_dofs // 3,
+        deadline=ctx.stop_at,
+        clock=time.perf_counter,
+    )
+    out_raw = args.get("output_dir")
+    out_dir = (
+        ctx.resolve_path(str(out_raw))
+        if isinstance(out_raw, str) and out_raw.strip()
+        else ws.root / "certification_3d"
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report_path = out_dir / "part_check.json"
+    doc = dict(report.document)
+    passport = doc.get("credibility_passport")
+    if isinstance(passport, Mapping):
+        # The receipt of the check leaves the passport out, so it can still be added to.
+        passport = with_credibility_table(
+            passport, table_of_check(ctx, ws, doc, report_path)
+        )
+        doc["credibility_passport"] = passport
+        doc["passport_sha256"] = passport["passport_sha256"]
+    report_path.write_bytes(canonical_json_bytes(doc) + b"\n")
+    ctx.record_artifact(report_path)
+    doc["report_path"] = ctx.relative_path(report_path)
+    if isinstance(passport, Mapping):
+        doc.update(write_passport(ctx, out_dir, passport))
+    nominal = report.nominal_result
+    # A nominal solve that did not converge has zero placeholder fields: the check
+    # refuses, and nothing is written that later reads as a result of the part.
+    if nominal is not None and nominal.converged:
+        ws.results_dir.mkdir(parents=True, exist_ok=True)
+        # The check's own copy stays put for the Certify page; "latest" is what
+        # export.vtu_or_glb_3d and the surrogate capabilities read, so a certified
+        # part can be exported and learned from without a second solve.
+        for name in ("part_check_fields.npz", "latest_fem_3d.npz"):
+            npz_path = ws.results_dir / name
+            np.savez(
+                npz_path,
+                nodal_displacement=nominal.nodal_displacement,
+                nodal_von_mises_mpa=nominal.nodal_von_mises_mpa,
+            )
+            ctx.record_artifact(npz_path)
+        doc["fields_npz"] = ctx.relative_path(ws.results_dir / "part_check_fields.npz")
+    doc["workspace_dir"] = ctx.relative_path(ws.root)
+    from piginot.certify.requirement_contract import ContractError
+    from piginot.harness.domains.requirements import (
+        contract_summary,
+        evaluate_workspace,
+    )
+
+    # With a requirement contract in the workspace, the agent sees at once which
+    # windows this check proved and what is still missing. A broken contract file
+    # does not undo a valid check; it is reported beside it.
+    try:
+        found = evaluate_workspace(ctx, ws, ctx.relative_path(report_path))
+    except ContractError as exc:
+        doc["contract"] = {"status": "INVALID", "reason": str(exc)}
+    else:
+        if found is not None:
+            doc["contract"] = contract_summary(found[1])
+    ctx.set_receipt(report.receipt_sha256)
+    return doc
+
+
 def _register(reg: CapabilityRegistry) -> None:
     def _list_faces(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.ui.workbench_3d.brief_3d import (
@@ -318,134 +446,6 @@ def _register(reg: CapabilityRegistry) -> None:
         _set_brief,
     )
 
-    def _check_part(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
-        from piginot.certify.part_check import run_part_check
-        from piginot.certify.passport import with_credibility_table
-        from piginot.contracts import canonical_json_bytes
-        from piginot.harness.domains.credibility import (
-            table_of_check,
-            write_passport,
-        )
-        from piginot.ui.workbench_3d.brief_3d import (
-            BriefError,
-            brief_in_sync,
-            load_design_brief,
-        )
-
-        ws = _workspace(ctx, args)
-        mesh = ws.load_mesh()
-        if mesh is None:
-            raise FileNotFoundError(
-                "no 3D mesh in this workspace; call cad.import_3d or cad.generate_sample_3d first"
-            )
-        loaded = load_design_brief(ws)
-        if loaded is None:
-            raise FileNotFoundError(
-                "no design brief for the imported part; call cad.set_design_brief_3d "
-                "to state the clamped faces, the loads and the material"
-            )
-        brief, brief_doc = loaded
-        if not brief_in_sync(ws, brief_doc):
-            raise BriefError(
-                "the supports and loads of this part were changed after the brief was "
-                "saved (for example in the classic interface), so the brief no longer "
-                "describes what would be solved; call cad.set_design_brief_3d again"
-            )
-        dirichlet_bcs, traction_bcs = ws.boundary_conditions()
-
-        requirement = requirement_in(ctx, args, brief)
-        ctx.record_resolved_argument("brief_sha256", str(brief_doc["brief_sha256"]))
-
-        ctx.check_dofs(len(mesh.nodes) * 3)
-        ctx.check_mesh_3d(mesh)
-        peak_check = str(args.get("peak_check", "auto"))
-        report = run_part_check(
-            mesh,
-            dirichlet_bcs=dirichlet_bcs,
-            traction_bcs=traction_bcs,
-            youngs_modulus_mpa=brief.material.youngs_modulus_mpa,
-            poisson_ratio=brief.material.poisson_ratio,
-            requirement=requirement,
-            density_g_per_cm3=brief.material.density_g_per_cm3,
-            held_out=bool(args.get("held_out", True)),
-            sensitivities=str(args.get("sensitivities", "auto")),  # type: ignore[arg-type]
-            max_sensitivity_faces=int(args.get("max_sensitivity_faces", 4)),
-            load_steps=int(args.get("load_steps", 2)),
-            risk_tier=str(args.get("risk_tier", "MEDIUM")),
-            artifact_name=brief.material.name,
-            provenance={
-                "brief_sha256": str(brief_doc["brief_sha256"]),
-                "geometry_id": brief.geometry_id,
-            },
-            charge=ctx.consume_fem_solves,
-            backend=taught_solver(ctx, ws, args),
-            peak_check=peak_check,  # type: ignore[arg-type]
-            finer=finer_mesh_of(ctx, ws, mesh) if peak_check == "auto" else None,
-            max_nodes=ctx.max_dofs // 3,
-            deadline=ctx.stop_at,
-            clock=time.perf_counter,
-        )
-        out_raw = args.get("output_dir")
-        out_dir = (
-            ctx.resolve_path(str(out_raw))
-            if isinstance(out_raw, str) and out_raw.strip()
-            else ws.root / "certification_3d"
-        )
-        out_dir.mkdir(parents=True, exist_ok=True)
-        report_path = out_dir / "part_check.json"
-        doc = dict(report.document)
-        passport = doc.get("credibility_passport")
-        if isinstance(passport, Mapping):
-            # The receipt of the check leaves the passport out, so it can still be added to.
-            passport = with_credibility_table(
-                passport, table_of_check(ctx, ws, doc, report_path)
-            )
-            doc["credibility_passport"] = passport
-            doc["passport_sha256"] = passport["passport_sha256"]
-        report_path.write_bytes(canonical_json_bytes(doc) + b"\n")
-        ctx.record_artifact(report_path)
-        doc["report_path"] = ctx.relative_path(report_path)
-        if isinstance(passport, Mapping):
-            doc.update(write_passport(ctx, out_dir, passport))
-        nominal = report.nominal_result
-        # A nominal solve that did not converge has zero placeholder fields: the check
-        # refuses, and nothing is written that later reads as a result of the part.
-        if nominal is not None and nominal.converged:
-            ws.results_dir.mkdir(parents=True, exist_ok=True)
-            # The check's own copy stays put for the Certify page; "latest" is what
-            # export.vtu_or_glb_3d and the surrogate capabilities read, so a certified
-            # part can be exported and learned from without a second solve.
-            for name in ("part_check_fields.npz", "latest_fem_3d.npz"):
-                npz_path = ws.results_dir / name
-                np.savez(
-                    npz_path,
-                    nodal_displacement=nominal.nodal_displacement,
-                    nodal_von_mises_mpa=nominal.nodal_von_mises_mpa,
-                )
-                ctx.record_artifact(npz_path)
-            doc["fields_npz"] = ctx.relative_path(
-                ws.results_dir / "part_check_fields.npz"
-            )
-        doc["workspace_dir"] = ctx.relative_path(ws.root)
-        from piginot.certify.requirement_contract import ContractError
-        from piginot.harness.domains.requirements import (
-            contract_summary,
-            evaluate_workspace,
-        )
-
-        # With a requirement contract in the workspace, the agent sees at once which
-        # windows this check proved and what is still missing. A broken contract file
-        # does not undo a valid check; it is reported beside it.
-        try:
-            found = evaluate_workspace(ctx, ws, ctx.relative_path(report_path))
-        except ContractError as exc:
-            doc["contract"] = {"status": "INVALID", "reason": str(exc)}
-        else:
-            if found is not None:
-                doc["contract"] = contract_summary(found[1])
-        ctx.set_receipt(report.receipt_sha256)
-        return doc
-
     reg.register(
         CapabilitySpec(
             name="certify.check_part_3d",
@@ -529,7 +529,7 @@ def _register(reg: CapabilityRegistry) -> None:
                 "model. Where that shows, it is set aside and named."
             ),
         ),
-        _check_part,
+        check_part,
     )
 
 
@@ -538,4 +538,4 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     _register(reg)
 
 
-__all__ = ("register_capabilities",)
+__all__ = ("check_part", "register_capabilities")

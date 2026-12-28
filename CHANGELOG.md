@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (check a new version of a part)
+
+- **Changed a part in CAD? FormaMech says which requirements it still meets.** `certify.check_revision_3d` takes the new STEP file, carries supports, loads, material and the requirement contract over to it, checks it where no saved result holds any more, and compares old against new: pass, review, fail, solve again or test needed ([CAD revisions](docs/cad-revisions.md)). The old version is not touched.
+- **Command line for CI.** `formamech check-revision new.step --project study --part box` prints the table and exits 3 when something needs a person.
+- **Workbench.** *Check a new version* on Certify: choose the new file and see the table and the changed faces.
+
 ### Fixed (optimised designs are solved again on finer meshes)
 
 - **The optimisers no longer call the numbers of their own mesh verified.** An optimiser works on a coarse mesh that gives way less in bending than the part. On small test blocks in bending, the same shape moved about three times as far on a fine mesh. `optimize.topology_simp_3d` and `optimize.ffd_shape_3d` now solve the shape they end with on finer meshes until the displacement and the compliance change by 5 % or less (`mesh_check`). This is not a proven bound on the error.

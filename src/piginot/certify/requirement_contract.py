@@ -600,6 +600,21 @@ def _scenario_value(qoi: str, s: Mapping[str, Any], f_net: float) -> float | Non
     return float(raw) if isinstance(raw, (int, float)) and math.isfinite(raw) else None
 
 
+def scenario_values(
+    qoi: str, report: Mapping[str, Any]
+) -> tuple[tuple[str, float], ...]:
+    """A quantity of every converged solve of a part check, by the name of its scenario."""
+    f_net = _net_force(report)
+    if qoi == "stiffness_n_per_mm" and f_net <= 1.0e-12:
+        return ()
+    out = []
+    for name, scenario in _scenarios(report).items():
+        value = _scenario_value(qoi, scenario, f_net)
+        if scenario.get("converged", False) and value is not None:
+            out.append((name, value))
+    return tuple(out)
+
+
 _RECHECK: Final = ("certify.check_part_3d",)
 _REMESH: Final = ("cad.import_3d", "cad.generate_sample_3d", "certify.check_part_3d")
 
@@ -1282,6 +1297,7 @@ __all__ = (
     "load_case_digest",
     "number_requirement_ids",
     "qoi_catalog",
+    "scenario_values",
     "verify_closure_document",
     "verify_part_check_receipt",
 )

@@ -699,7 +699,10 @@ def _choose_for_shapes(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str
 # -- the capability --------------------------------------------------------------------------
 
 
-def _choose(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+def run_method_choice(
+    ctx: HarnessContext, args: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    """What ``surrogate.choose_method_3d`` does, also for a revision of a part."""
     if args.get("bundle_dir"):
         return _choose_for_shapes(ctx, args)
     q = _question(ctx, args)
@@ -860,8 +863,13 @@ def register_method_choice(reg: CapabilityRegistry) -> None:
             ),
             tags=("surrogate", "3d", "conformal", "bands", "part", "method", "cost"),
         ),
-        _choose,
+        run_method_choice,
     )
 
 
-__all__ = ("CHOICE_SCHEMA", "CHOOSE_METHOD", "register_method_choice")
+__all__ = (
+    "CHOICE_SCHEMA",
+    "CHOOSE_METHOD",
+    "register_method_choice",
+    "run_method_choice",
+)

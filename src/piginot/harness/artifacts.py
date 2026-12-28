@@ -761,6 +761,20 @@ def _adopted(kind: ArtifactKind) -> PathFinder:
     return find
 
 
+def _revised(kind: ArtifactKind) -> PathFinder:
+    """A file of the folder that a new version of a part goes into."""
+
+    def find(args: Mapping[str, Any], project: ProjectAt) -> str | None:
+        from piginot.harness.domains.revision import revision_folder
+
+        # Not project.workspace: a plan has moved on by the second file it asks for.
+        workspace = str(args.get("workspace_dir") or project.workspace)
+        folder = revision_folder(args, project.root, workspace)
+        return f"{folder}/{KIND_INFO[kind].workspace_file}"
+
+    return find
+
+
 def _checked_part(args: Mapping[str, Any], project: ProjectAt) -> str | None:
     """The part the saved contact check was made on."""
     check = _read_json(project, str(KIND_INFO[K.CONTACT_CHECK].project_file))
@@ -1365,6 +1379,26 @@ BUILTIN_ARTIFACT_IO: Final[
             _ANY_PART,
         ),
         produces(K.CONTRACT_CLOSURE),
+    ),
+    "certify.check_revision_3d": (
+        needs(
+            K.PART_MESH,
+            K.DESIGN_BRIEF,
+            _LOADS,
+            ArtifactNeed(K.CAD_FILE, path_arg="step_path"),
+            _ANY_CONTRACT,
+            ArtifactNeed(K.PART_CHECK, side_input=True),
+            ArtifactNeed(K.FATIGUE_LIFE, side_input=True),
+            ArtifactNeed(K.BREAKING_LOAD, side_input=True),
+            ArtifactNeed(K.METHOD_CHOICE, side_input=True),
+            ArtifactNeed(K.SENSOR_TWIN, side_input=True),
+        ),
+        produces(
+            *(
+                ArtifactOutput(k, find=_revised(k))
+                for k in (K.PART_MESH, K.DESIGN_BRIEF, K.PART_CHECK)
+            )
+        ),
     ),
     "design.rank_candidates_3d": (
         needs(K.PART_MESH, K.DESIGN_BRIEF, _LOADS, _TAUGHT_SOLVER),

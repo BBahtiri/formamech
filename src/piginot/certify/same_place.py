@@ -49,6 +49,8 @@ class _Facets:
             np.asarray(mesh.surface_triangles, dtype=np.int64)[ids], dtype=np.int64
         ).reshape(-1, 3)
         corner = self.nodes[self.triangles]
+        flat_points = corner.reshape(-1, 3) if len(corner) else np.zeros((1, 3))
+        self.box = flat_points.min(axis=0), flat_points.max(axis=0)
         across = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
         twice = np.linalg.norm(across, axis=1)
         #: Each triangle in equal pieces, so that a coarse mesh says as much as a fine one.
@@ -92,6 +94,12 @@ class _Facets:
             return 0.0
         if self.flat != other.flat:
             return 0.0
+        # Faces whose boxes are apart share nothing, which saves measuring them.
+        reach = max(self.apart, other.apart) + 1.0e-9
+        if np.any(self.box[0] > other.box[1] + reach) or np.any(
+            other.box[0] > self.box[1] + reach
+        ):
+            return 0.0
         looks = self.normal[self.owner]
         found = FacetedSurface(other.triangles).distance(
             other.nodes, self.points, -looks
@@ -112,6 +120,33 @@ def _middles(n: int) -> FloatArray:
     return np.column_stack([1.0 - two.sum(axis=1), two])
 
 
+class Places:
+    """Where the faces of an old part are on a new one, the new faces read once."""
+
+    def __init__(self, before: CanonicalMesh3D, after: CanonicalMesh3D) -> None:
+        self.before, self.after = before, after
+        self.new = {
+            tag: _Facets(after, (tag,)) for tag in sorted(after.semantic_face_tags)
+        }
+
+    def of(self, tag: str) -> tuple[str, ...]:
+        """The new faces where ``tag`` lies, or :class:`NotAtSamePlace`."""
+        if tag not in self.before.semantic_face_tags:
+            raise NotAtSamePlace(tag, "is not a face of the part")
+        old = _Facets(self.before, (tag,))
+        # More than half: a new face can then belong to one old face only.
+        found = tuple(
+            k for k, facets in self.new.items() if facets.share_on(old) > _MOSTLY
+        )
+        if found and old.share_on(_Facets(self.after, found)) > _MOSTLY:
+            return found
+        if any(old.share_on(facets) > _MOSTLY for facets in self.new.values()):
+            raise NotAtSamePlace(
+                tag, "is one with other faces around it on the changed part"
+            )
+        raise NotAtSamePlace(tag, "is not at the same place on the changed part")
+
+
 def faces_at_same_place(
     before: CanonicalMesh3D, tags: Sequence[str], after: CanonicalMesh3D
 ) -> dict[str, tuple[str, ...]]:
@@ -120,24 +155,8 @@ def faces_at_same_place(
     An old face can be in several pieces on the new part. Raises :class:`NotAtSamePlace`
     when less than half of it is there, or when it is now the smaller part of another face.
     """
-    new = {tag: _Facets(after, (tag,)) for tag in sorted(after.semantic_face_tags)}
-    out: dict[str, tuple[str, ...]] = {}
-    for tag in tags:
-        if tag not in before.semantic_face_tags:
-            raise NotAtSamePlace(tag, "is not a face of the part")
-        old = _Facets(before, (tag,))
-        # More than half: a new face can then belong to one old face only.
-        found = tuple(k for k, facets in new.items() if facets.share_on(old) > _MOSTLY)
-        if found and old.share_on(_Facets(after, found)) > _MOSTLY:
-            out[tag] = found
-            continue
-        larger = [k for k, facets in new.items() if old.share_on(facets) > _MOSTLY]
-        if larger:
-            raise NotAtSamePlace(
-                tag, "is one with other faces around it on the changed part"
-            )
-        raise NotAtSamePlace(tag, "is not at the same place on the changed part")
-    return out
+    places = Places(before, after)
+    return {tag: places.of(tag) for tag in tags}
 
 
-__all__ = ("NotAtSamePlace", "faces_at_same_place")
+__all__ = ("NotAtSamePlace", "Places", "faces_at_same_place")

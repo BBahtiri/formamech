@@ -13,6 +13,7 @@ import { HeatingPlan } from "../components/HeatingMap";
 import { MoreSolves } from "../components/MoreSolves";
 import { MethodChoiceOfRun } from "../components/MethodChoiceResult";
 import { AnswersPlan } from "../components/PartAnswers";
+import { RevisionOfRun } from "../components/RevisionResult";
 import { LessonPlan } from "../components/TaughtSolver";
 import type { PlanCheck } from "../api/types";
 
@@ -90,6 +91,7 @@ export function ResultView({
         <LessonPlan env={env} />
         <AnswersPlan env={env} />
         <MethodChoiceOfRun env={env} />
+        <RevisionOfRun env={env} />
         <HeatingPlan env={env} />
         <BandRecheckPlan env={env} />
         <CredibilityResult env={env} />
