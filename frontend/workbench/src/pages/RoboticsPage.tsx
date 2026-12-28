@@ -34,11 +34,13 @@ import { ControllerCodeView } from "../components/ControllerCodeView";
 import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "../components/JointDriveResults";
 import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
 import { MotorHeatView, MotorThermalFitView, WarmUpLogView } from "../components/MotorHeatResults";
+import { countLog, isRunBand } from "../lib/runBand";
 import { isMotorHeat, isMotorThermalFit, isWarmUpLog } from "../lib/motorHeat";
 import { PartLifeView } from "../components/PartLifeView";
 import { isPartLife, lookAtWorst } from "../lib/partLife";
 import { PartLifeUsedView } from "../components/PartLifeUsedView";
 import { countAgain, isPartLifeUsed } from "../lib/partLifeUsed";
+import { RunBandView } from "../components/RunBandView";
 import { WorkingLimitsView } from "../components/WorkingLimitsView";
 import { isWorkingLimits, lookAtEdge } from "../lib/workingLimits";
 import { SoftRobotCards } from "../components/SoftRobotCards";
@@ -826,6 +828,23 @@ function YourRobotSteps() {
             />
           ) : null
         }
+      />
+      <CapabilityTool
+        capability="robotics.run_band"
+        title="28. See how far the real robot may be off, and check its log"
+        intro={
+          <>
+            Every step above simulates one robot, the one in the file. The real one rubs a little more, weighs a little
+            less and holds its joints more or less stiffly. This drives your last run with 200 robots that could all be the
+            real one and shows how far the tool can leave its path, how likely a joint or your part reaches its limit, and
+            what is worth measuring. Once the robot has run, name its joint log (time_s, and q_ and tau_ columns of every
+            joint that moved). You see whether it fits, and if not, what explains it best, such as a heavier payload or a
+            joint that rubs. For arms on a fixed base. About 2 s for each second of the run.
+          </>
+        }
+        initial={{}}
+        runLabel="Try many robots"
+        view={(r) => (isRunBand(r) ? <RunBandView key={r.receipt_sha256} result={r} onCount={() => setCounted((last) => countLog(r, last))} /> : null)}
       />
     </div>
   );

@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (how far your real robot may be off from the plan)
+
+- **A band instead of one simulation.** `robotics.run_band` drives a planned run of an arm with 200 robots that could all be the real one, and says how far the tool may leave its path, how close the joints and your part may come to their limits, and which unknown makes the band wide, so that you know what is worth measuring ([How far the real robot may be off](docs/bring-your-own-robot.md#how-far-the-real-robot-may-be-off)). Fitted drives, the payload and the part come from the project.
+- **A log of the real robot against it.** The torque is predicted along the motion that was measured. When it does not fit, the result names what explains it, such as a payload that is 1.3 kg too heavy or an elbow that drags, and what to do.
+- **Checked against MuJoCo.** Of 400 hidden robots, 367 stayed within the distance that was stated for 90% of them, and all 400 logs fit. A payload that was too heavy was found in 78 of 80 logs, a joint that rubs in 63 of 63.
+- **Workbench.** Step 28 on Robotics shows the band, the log in it and what to do next, and hands the log on to the life of your part. The robot card says whether the robot fits.
+- **A check that anyone can repeat** (`scripts/verify_run_band.py`).
+
 ### Added (how heavy and how fast your robot can work)
 
 - **The edge of what the robot can do, and what is behind it.** `robotics.working_limits` finds for each payload the fastest move of an arm or the fastest walk of a humanoid, the heaviest payload, and which limit stops the robot there: joint speed, torque, motor heat, the part you mounted, the grip or balance ([How heavy and how fast it can work](docs/bring-your-own-robot.md#how-heavy-and-how-fast-it-can-work)). It takes all of them from the project and names what is missing.

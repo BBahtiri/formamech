@@ -375,7 +375,7 @@ def _move_limits(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, A
             )
         )
         _judged_part(judged, solved)
-        return CarriedPart(move, solved, on_part)
+        return CarriedPart(solved, on_part, move)
 
     most = args.get("payload_kg")
     doc = move_limits(

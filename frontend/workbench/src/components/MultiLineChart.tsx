@@ -28,12 +28,23 @@ export interface Band {
   color: string;
 }
 
-/** Several curves on shared axes, with labelled horizontal reference lines (limits) and shaded stretches. */
+/** What lies between two curves, such as where a value stays in nine of ten cases. */
+export interface Area {
+  low: number[];
+  high: number[];
+  label: string;
+  color: string;
+}
+
+const AREA_OPACITY = 0.22;
+
+/** Several curves on shared axes, with labelled horizontal reference lines (limits), shaded stretches and areas. */
 export function MultiLineChart({
   x,
   series,
   refs = [],
   bands = [],
+  areas = [],
   logX = false,
   xLabel,
   yLabel,
@@ -43,6 +54,7 @@ export function MultiLineChart({
   series: Series[];
   refs?: RefLine[];
   bands?: Band[];
+  areas?: Area[];
   /** A logarithmic x axis, for values above 0 over several powers of ten. */
   logX?: boolean;
   xLabel: string;
@@ -51,7 +63,7 @@ export function MultiLineChart({
 }) {
   const drawn = series.filter((s) => s.y.length === x.length && x.length > 1);
   if (drawn.length === 0) return null;
-  const ys = [...drawn.flatMap((s) => s.y.filter((v) => v !== null)), ...refs.map((r) => r.y)];
+  const ys = [...drawn.flatMap((s) => s.y.filter((v) => v !== null)), ...refs.map((r) => r.y), ...areas.flatMap((a) => [...a.low, ...a.high])];
   const [yMin, yMax] = extent(ys);
   const pad = (yMax - yMin) * 0.08 || 1;
   const xMax = x[x.length - 1] ?? 1;
@@ -106,6 +118,14 @@ export function MultiLineChart({
         >
           {yLabel}
         </text>
+        {areas.map((a) => (
+          <path
+            key={a.label}
+            d={`${linePath(x, a.high, sx, sy)} ${linePath([...x].reverse(), [...a.low].reverse(), sx, sy).replace("M", "L")} Z`}
+            fill={a.color}
+            fillOpacity={AREA_OPACITY}
+          />
+        ))}
         {refs.map((r) => (
           <g key={r.label}>
             <line x1={M.l} x2={W - M.r} y1={sy(r.y)} y2={sy(r.y)} stroke={r.color} strokeDasharray="6 4" strokeWidth={1.5} />
@@ -127,6 +147,14 @@ export function MultiLineChart({
         ))}
       </svg>
       <figcaption className="row" style={{ gap: 16 }}>
+        {areas.map((a) => (
+          <span key={a.label} className="row" style={{ gap: 6 }}>
+            <svg width="22" height="10" aria-hidden style={{ flex: "none" }}>
+              <rect width="22" height="10" fill={a.color} fillOpacity={AREA_OPACITY} />
+            </svg>
+            <span className="muted">{a.label}</span>
+          </span>
+        ))}
         {drawn.map((s, i) => (
           <span key={s.label} className="row" style={{ gap: 6 }}>
             <Swatch color={s.color} dash={dashFor(i, s.dashed)} />
@@ -136,8 +164,12 @@ export function MultiLineChart({
       </figcaption>
       <ChartData
         caption={ariaLabel}
-        columns={[xLabel, ...drawn.map((s) => s.label)]}
-        rows={x.map((xv, i) => [xv, ...drawn.map((s) => s.y[i] ?? "–")])}
+        columns={[xLabel, ...drawn.map((s) => s.label), ...areas.flatMap((a) => [`${a.label}, from`, `${a.label}, to`])]}
+        rows={x.map((xv, i) => [
+          xv,
+          ...drawn.map((s) => s.y[i] ?? "–"),
+          ...areas.flatMap((a) => [a.low[i] ?? "–", a.high[i] ?? "–"]),
+        ])}
       />
     </figure>
   );

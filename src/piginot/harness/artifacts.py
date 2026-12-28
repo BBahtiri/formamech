@@ -893,6 +893,17 @@ _PART_CHECK: Final = tuple(
     for kind in (K.PART_MESH, K.DESIGN_BRIEF)
 )
 
+#: The same for one that looks at the part unless told not to.
+_MOUNTED_PART_CHECK: Final = tuple(
+    ArtifactNeed(
+        kind,
+        when=lambda a: a.get("check_part", True) is not False,
+        if_present=True,
+        find=_mounted_part(kind),
+    )
+    for kind in (K.PART_MESH, K.DESIGN_BRIEF)
+)
+
 #: What the robotics capabilities read and write. The saved robot is the hub: a part mounted on
 #: it or a drive fitted to it changes that one file, and every later step reads it.
 ROBOT_ARTIFACT_IO: Final[
@@ -1045,15 +1056,17 @@ ROBOT_ARTIFACT_IO: Final[
                 ArtifactNeed(k, if_present=True)
                 for k in (K.JOINT_DRIVES, K.MOTOR_VALUES)
             ),
-            *(
-                ArtifactNeed(
-                    k,
-                    when=lambda a: a.get("check_part", True) is not False,
-                    if_present=True,
-                    find=_mounted_part(k),
-                )
-                for k in (K.PART_MESH, K.DESIGN_BRIEF)
-            ),
+            *_MOUNTED_PART_CHECK,
+        ),
+        produces(),
+    ),
+    "robotics.run_band": (
+        needs(
+            _ROBOT,
+            ArtifactNeed(K.ROBOT_RUN, path_arg="run_path"),
+            ArtifactNeed(K.JOINT_LOG, path_arg="log_path", optional=True),
+            ArtifactNeed(K.JOINT_DRIVES, if_present=True),
+            *_MOUNTED_PART_CHECK,
         ),
         produces(),
     ),

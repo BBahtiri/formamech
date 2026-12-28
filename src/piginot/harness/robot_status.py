@@ -235,6 +235,27 @@ def _limits(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     return None, text
 
 
+def _band(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    """What a log of the real robot says, else how far the robot may be off."""
+    log = r["log"]
+    if log is not None:
+        whose = "a simulated log" if log["simulated"] else "the log of the real robot"
+        if log["fits"]:
+            return True, f"{whose} fits the band"
+        why = "; ".join(c["text"] for c in log["explained_by"])
+        return False, f"{whose} does not fit: {why or 'cause unknown'}"
+    text = (
+        f"within {_num(r['tool']['most_off_mm'])} mm of its path in "
+        f"{_num(100.0 * r['level'])} of 100 cases"
+    )
+    over = {k: c for k, c in r["limits"].items() if c["over"]}
+    if over:
+        what, most = max(over.items(), key=lambda kv: int(kv[1]["over"]))
+        limit = {"part": "your part's stress limit"}.get(what, f"a {what[6:]} limit")
+        text += f", but {most['over']} of {most['robots']} robots reach {limit}"
+    return (False if over else None), text
+
+
 def _heat(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     if r["verdict"] == "PASS":
         return True, "no motor reaches its limit"
@@ -406,6 +427,14 @@ FLOW: Final[tuple[FlowStep, ...]] = (
         "How heavy and how fast can it work, and what stops it?",
         _limits,
         optional=True,
+    ),
+    FlowStep(
+        "robotics.run_band",
+        "Real robot against the plan",
+        "How far may the real robot be off, and does its log fit?",
+        _band,
+        optional=True,
+        robots="arm",
     ),
     FlowStep(
         "robotics.contact_pressure_check",

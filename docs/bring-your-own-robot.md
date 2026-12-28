@@ -24,6 +24,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.part_life` | Walks the humanoid many times, each time with its own payload, steps, pace and push, and says how many steps the part mounted on it lasts, what wears it most and which walk was the hardest. See [Many walks instead of one](#many-walks-instead-of-one). |
 | `robotics.part_life_used` | Counts what the real robot, or a simulated run, did to the part: adds a joint log to the part's record and says how much of its life is used, how many hours are left and what to do. See [What the part has been through](#what-the-part-has-been-through). |
 | `robotics.working_limits` | Says how heavy and how fast the robot can work and what stops it: for each payload the fastest move of an arm or the fastest walk of a humanoid, against joint speed, torque, motor heat, your part, the grip and balance. See [How heavy and how fast it can work](#how-heavy-and-how-fast-it-can-work). |
+| `robotics.run_band` | Says how far the real robot may be off from a planned run, and whether a log of it fits: drives the run with many robots whose friction, masses, payload and position control differ as much as is known, names what is worth finding out, and what explains a log that does not fit. See [How far the real robot may be off](#how-far-the-real-robot-may-be-off). |
 | `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
 | `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. With `part_health` it also keeps the part you mounted below its stress limit. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
 | `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. With `part_health`, the walk slows down until the part mounted on the robot stays below its stress limit, the controller keeps its motion from overloading it, and the result says how long the part lasts. See [Walking a humanoid](#walking-a-humanoid), [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it) and [The part on a walking robot](#the-part-on-a-walking-robot). |
@@ -1000,6 +1001,90 @@ all 12 hold in both.
 It is an envelope of the models: not the rating on a robot's nameplate and not a safety certificate.
 Obstacles, the floor under an arm, its own links and cables are not looked at. For a humanoid, a push, a
 slope, stairs or another controller change the answer.
+
+## How far the real robot may be off
+
+A simulation drives one robot, the one in the robot file. The real one has other friction, slightly
+other masses and a payload that nobody weighed. `robotics.run_band` drives your planned run with 200
+robots that could all be the real one, and says where they end up:
+
+```bash
+formamech agent invoke robotics.run_band --workspace ./study --args-json '{}'
+```
+
+Without arguments it takes the last run of `control.robot_mpc_track`, with its payload and the part on
+the robot. Any other run can be named as `run_path`: a CSV with `time_s` and `q_<joint>_rad` columns, for
+example from your robot's own planner. For the demo arm that swings 4 kg on a bracket through 80° in
+1.4 s it says:
+
+- The tool leaves its path by at most **1.7 mm in 9 of 10 cases**, and stops at most 1.4 mm off its place.
+- None of the 200 robots comes to a torque or speed limit or takes the bracket over its stress limit, so
+  at most 1.5% of all such robots do (95% confidence).
+- The band is wide because of the joint friction. Knowing it makes the band half as wide. Knowing the
+  masses of the links better brings nothing for this run.
+
+So the next step is a [drive test](joint-drive-identification.md), not a set of scales.
+
+What differs from robot to robot comes from your project where it is known. The rest is assumed, stands
+in the result, and can be set:
+
+| Not known | Assumed |
+|---|---|
+| Joint friction | Fitted drives: the spread of the fit, and 5% for temperature and wear. Else the robot file's, give or take 30% (`friction_error`). A joint without friction in the file: anything up to 10% of its effort limit |
+| Rotor inertia | Fitted drives: the spread of the fit. Else the robot file's, give or take 10% (`rotor_error`) |
+| Masses of the links | 5% (`mass_error`), and each centre of mass 5 mm along each axis (`centre_error_mm`) |
+| Payload | 5% less and more than the robot expects, or the range you give (`payload_range_kg`) |
+| The robot's own position control | 10 Hz (`servo_frequency_hz`), its stiffness give or take 50% (`servo_error`) |
+
+One half of the robots gives the shape of the band, the other half says how wide it has to be, so that
+the whole run of one more such robot stays inside with the chance you asked for (`level`, 0.9 unless you
+change it). That holds for any distribution, but only for robots that differ in the ways of this table.
+
+### Does the real robot fit?
+
+Run the same motion on the robot, log each joint's position and torque, and hold the log against the
+band:
+
+```bash
+formamech agent invoke robotics.run_band --workspace ./study --args-json '{"log_path": "uploads/first_run.csv"}'
+```
+
+The columns are `time_s`, `q_<joint>_rad` and `tau_<joint>_nm`, 100 readings per second or more if you can.
+The torque that such robots need is computed for the motion that was measured. So the answer does not
+hang on how your robot's position control works, and a log of another motion can be checked too.
+
+When the log does not fit, the result names the few causes that explain it, each with what to do: *the
+payload is about 1.3 kg heavier than the robot expects*, or *elbow moves about 13 N m harder than
+expected*. When no payload, friction or rotor inertia explains it, it says that as well. Then look for a
+collision, a cable that pulls, or a torque that is logged with another sign or unit.
+
+In the Workbench this is step 28 on Robotics. From there the log also goes into the
+[life of your part](#what-the-part-has-been-through), and the robot card shows whether the robot fits.
+
+### How much the band is worth
+
+`scripts/verify_run_band.py` lets MuJoCo play the real robot. Friction, rotor inertia, masses, payload
+and position control are drawn at random and hidden from FormaMech, and the logs have noise. For 40
+random moves of the demo arm with 10 such robots each:
+
+| Asked | Result |
+|---|---|
+| Within the distance from the path that is stated for 90% | 367 of 400 robots (92%) |
+| Within the torque band over the whole run | 396 of 400 |
+| Logs of such robots that fit | 400 of 400 |
+| A payload 0.5 to 2 kg over its range: found, and named first | 78 of 80, the weight 0.1 kg off in the middle case |
+| A joint that rubs harder, by 5 to 20% of its effort limit: found, and named first | 63 of 63 |
+
+The last row counts joints that move. Of a joint that stands still, a log does not show the friction.
+
+For 16 more robots the whole way was gone: a band, a drive test of 8 s, the fit, and the band again. The
+torque band was then a quarter as wide, 15 of the 16 robots stayed within the distance from the path, and
+all their logs fit.
+
+These are simulated robots, and MuJoCo has the same kind of joint friction as FormaMech. A gearbox that
+gives way, play, a cable or a soft floor is in none of them. So the band says how far robots like these
+are off, and only a log of your robot says whether it is one of them. It is for robots on a fixed base,
+not for a humanoid on its feet.
 
 ## How it is computed
 

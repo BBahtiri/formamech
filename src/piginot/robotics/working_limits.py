@@ -319,19 +319,14 @@ class Drives:
 
 
 @dataclass(frozen=True, eq=False)
-class CarriedPart:
-    """The mounted part over a move. The payload hangs on it when it is the tool."""
+class PartOnTool:
+    """The mounted part under any load. The payload hangs on it when it is the tool."""
 
-    move: Move
     part: PartWithPayload
     carries: bool
 
     def at(self, payload_kg: float) -> PartHealthModel:
         return self.part.at(payload_kg if self.carries else 0.0)
-
-    def loads(self, time_s: float) -> FloatArray:
-        w, a, f = self.move.link_motion(PART_LINK_NAME, time_s)
-        return load_coefficients(w, a, f)
 
     def peak(
         self,
@@ -370,6 +365,17 @@ class CarriedPart:
             found = inside[sorted(kept)]
             object.__setattr__(self, "_nodes", found)
         return found
+
+
+@dataclass(frozen=True, eq=False)
+class CarriedPart(PartOnTool):
+    """The mounted part over a move."""
+
+    move: Move
+
+    def loads(self, time_s: float) -> FloatArray:
+        w, a, f = self.move.link_motion(PART_LINK_NAME, time_s)
+        return load_coefficients(w, a, f)
 
     def check(self, payload_kg: float, time_s: float) -> Use:
         dt = time_s / (_SAMPLES - 1)
@@ -582,7 +588,7 @@ def try_move(
     time_s: float,
     *,
     limits: FloatArray,
-    part: CarriedPart | None = None,
+    part: PartOnTool | None = None,
 ) -> dict[str, Any]:
     """Drive the move with the robot's position control against its limits and its friction.
 
