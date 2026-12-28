@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { CapabilityTool } from "../components/CapabilityTool";
 import { ContactLogSteps } from "../components/ContactLogSteps";
@@ -34,12 +34,16 @@ import { ControllerCodeView } from "../components/ControllerCodeView";
 import { JointDrivesFitView, JointExcitationView, SimulatedJointLogView } from "../components/JointDriveResults";
 import { isJointDrivesFit, isJointExcitation, isSimulatedJointLog } from "../lib/jointDrives";
 import { MotorHeatView, MotorThermalFitView, WarmUpLogView } from "../components/MotorHeatResults";
+import { useRobotStatus } from "../lib/queries";
+import { EVIDENCE, isRobotEvidence, requirementsOf } from "../lib/robotEvidence";
 import { countLog, isRunBand } from "../lib/runBand";
+import { useLatestResult } from "../lib/stiffness";
 import { isMotorHeat, isMotorThermalFit, isWarmUpLog } from "../lib/motorHeat";
 import { PartLifeView } from "../components/PartLifeView";
 import { isPartLife, lookAtWorst } from "../lib/partLife";
 import { PartLifeUsedView } from "../components/PartLifeUsedView";
 import { countAgain, isPartLifeUsed } from "../lib/partLifeUsed";
+import { RobotEvidenceView } from "../components/RobotEvidenceView";
 import { RunBandView } from "../components/RunBandView";
 import { WorkingLimitsView } from "../components/WorkingLimitsView";
 import { isWorkingLimits, lookAtEdge } from "../lib/workingLimits";
@@ -846,7 +850,37 @@ function YourRobotSteps() {
         runLabel="Try many robots"
         view={(r) => (isRunBand(r) ? <RunBandView key={r.receipt_sha256} result={r} onCount={() => setCounted((last) => countLog(r, last))} /> : null)}
       />
+      <RobotEvidenceStep />
     </div>
+  );
+}
+
+/** The last step: everything above, collected for the person who has to judge the robot. */
+function RobotEvidenceStep() {
+  const { data: status } = useRobotStatus();
+  const file = status?.robot?.file;
+  const last = useLatestResult(EVIDENCE, (r) => isRobotEvidence(r) && r.robot.file === file)?.result ?? null;
+  const known = isRobotEvidence(last) ? last : null;
+  const patches = useMemo(() => [requirementsOf(status, known)], [status, known]);
+  return (
+    <CapabilityTool
+      capability={EVIDENCE}
+      patches={patches}
+      title="29. Hand the evidence to a safety engineer"
+      intro={
+        <>
+          Whoever judges whether your robot is safe asks of every number where it comes from, what was assumed and what was
+          not looked at. This collects it from the steps above: your requirements with the checks that answer them, every
+          check with the run behind it, and first of all what speaks against the robot and what is open. Runs that did not
+          hold are named too. You get a page to read or print, and a ZIP with the results, the files they were made from
+          and their SHA-256. It computes nothing again, assesses no risk and names no clause of a standard. Your
+          requirements are kept for the next package.
+        </>
+      }
+      initial={{}}
+      runLabel="Collect the evidence"
+      view={(r) => (isRobotEvidence(r) ? <RobotEvidenceView key={r.receipt_sha256} result={r} /> : null)}
+    />
   );
 }
 

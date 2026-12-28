@@ -153,10 +153,17 @@ type PropDef = {
   title?: string;
   default?: unknown;
   enum?: unknown[];
-  items?: { type?: string };
+  maxLength?: number;
+  items?: Record<string, unknown> & { type?: string; title?: string; enum?: unknown[] };
   minItems?: number;
   maxItems?: number;
 };
+
+/** Schema key beside an `enum`: what its values are called, `{value: name}`. */
+const VALUE_NAMES = "x-labels";
+
+/** Text of more than a line or two gets room to write. */
+const LONG_TEXT = 1000;
 
 /** Switches that are on or off by the material when nobody sets them. */
 const BY_MATERIAL = new Set(["ductile", "large_strains", "with_yielding"]);
@@ -198,8 +205,24 @@ export function labelledUiSchema(
     if (BY_MATERIAL.has(name) && def.type === "boolean" && def.default === undefined) entry["ui:widget"] = "ByMaterial";
     const called = CHOICES[name];
     if (called && def.enum) entry["ui:enumNames"] = def.enum.map((v) => called[String(v)] ?? String(v));
+    if (def.type === "string" && (def.maxLength ?? 0) >= LONG_TEXT) {
+      entry["ui:widget"] = "textarea";
+      entry["ui:options"] = { rows: 2 };
+    }
     const types = Array.isArray(def.type) ? def.type : [def.type];
-    if (types.includes("array")) {
+    const names = def.items?.[VALUE_NAMES] as Record<string, string> | undefined;
+    if (names && def.items?.enum) {
+      entry["ui:widget"] = "checkboxes";
+      entry["ui:options"] = { inline: true };
+      entry["ui:enumNames"] = def.items.enum.map((v) => names[String(v)] ?? String(v));
+    } else if (types.includes("array") && def.items?.title) {
+      // Rows that have a name and fields of their own, such as requirements.
+      const { title, ...item } = def.items;
+      const fields = labelledUiSchema(item);
+      entry["ui:options"] = { orderable: false, addText: `Add ${title.toLowerCase()}` };
+      entry["ui:classNames"] = "array-rows";
+      entry["items"] = (_item: unknown, index: number) => ({ ...fields, "ui:title": `${title} ${index + 1}` });
+    } else if (types.includes("array")) {
       const labels = itemLabels(name, def);
       const unit = serverUnit !== undefined ? (DISPLAY[serverUnit] ?? serverUnit) : unitOf(name).unit;
       entry["ui:options"] = { orderable: false };

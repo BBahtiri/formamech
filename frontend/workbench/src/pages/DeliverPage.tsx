@@ -69,6 +69,14 @@ export function DeliverPage() {
                 <Link to="/p/robotics?controller=robot#contact-with-a-person">Open these steps on Robotics</Link>
               </span>
             </div>
+            <div className="banner" role="note">
+              <span className="eyebrow">Evidence for the robot</span>
+              <span>
+                For the person who judges whether your robot is safe: one page and a ZIP with your requirements, the checks
+                that answer them, the run behind every number, and first of all what is still open.{" "}
+                <RobotStepLink capability="export.robot_evidence_package">Collect it on Robotics</RobotStepLink>
+              </span>
+            </div>
             <CapabilityTool
               key={k ? `k-${solve?.jobId}` : "placeholder"}
               capability="export.mujoco_compliance"

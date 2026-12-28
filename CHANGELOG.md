@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (the evidence for a robot, for the person who judges its safety)
+
+- **One page and one ZIP.** `export.robot_evidence_package` collects your requirements with the checks that answer them, and every check with its answer, its assumptions, the model it holds for and the run behind it ([Evidence for a safety engineer](docs/bring-your-own-robot.md#evidence-for-a-safety-engineer)). Nothing is computed again, and the package can be checked with `sha256sum`.
+- **What is open comes first.** Checks that said no, requirements without a check, results that are out of date, and what no check looked at, each with the step that closes it. Earlier runs on the same robot that did not hold are named too, also when a newer one holds.
+- **It claims no more than there is.** A requirement gets at most *its checks hold*, a log counts as the real robot's only when it was given as one, and no clause of a standard is named.
+- **The credibility table knows the robot.** The life that your part has used on the robot is a third statement in it, with the evidence for each ASME V&V 40 factor.
+- **Workbench.** Step 29 on Robotics, linked from Deliver. The robot card says when newer runs are not in the package. Lists of rows in every form can have their own names, and choices show their labels.
+
 ### Added (how far your real robot may be off from the plan)
 
 - **A band instead of one simulation.** `robotics.run_band` drives a planned run of an arm with 200 robots that could all be the real one, and says how far the tool may leave its path, how close the joints and your part may come to their limits, and which unknown makes the band wide, so that you know what is worth measuring ([How far the real robot may be off](docs/bring-your-own-robot.md#how-far-the-real-robot-may-be-off)). Fitted drives, the payload and the part come from the project.

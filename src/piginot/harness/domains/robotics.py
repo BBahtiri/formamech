@@ -615,6 +615,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
         register_controller_capabilities,
     )
     from piginot.harness.domains.robotics_drives import register_drive_capabilities
+    from piginot.harness.domains.robotics_evidence import register_evidence_capability
     from piginot.harness.domains.robotics_exports import (
         register_robot_export_capabilities,
     )
@@ -655,6 +656,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     register_working_limits_capability(reg)
     register_run_band_capability(reg)
     register_robot_export_capabilities(reg)
+    register_evidence_capability(reg)
     register_drive_capabilities(reg)
     register_motor_heat_capabilities(reg)
     register_contact_safety_capabilities(reg)

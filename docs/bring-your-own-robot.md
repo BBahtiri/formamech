@@ -25,6 +25,7 @@ CLI (`formamech agent invoke`), the MCP server and the Python SDK run the same c
 | `robotics.part_life_used` | Counts what the real robot, or a simulated run, did to the part: adds a joint log to the part's record and says how much of its life is used, how many hours are left and what to do. See [What the part has been through](#what-the-part-has-been-through). |
 | `robotics.working_limits` | Says how heavy and how fast the robot can work and what stops it: for each payload the fastest move of an arm or the fastest walk of a humanoid, against joint speed, torque, motor heat, your part, the grip and balance. See [How heavy and how fast it can work](#how-heavy-and-how-fast-it-can-work). |
 | `robotics.run_band` | Says how far the real robot may be off from a planned run, and whether a log of it fits: drives the run with many robots whose friction, masses, payload and position control differ as much as is known, names what is worth finding out, and what explains a log that does not fit. See [How far the real robot may be off](#how-far-the-real-robot-may-be-off). |
+| `export.robot_evidence_package` | Collects what the project knows about the robot for the person who judges its safety: your requirements with the checks that answer them, the run behind every number, and first of all what is open or speaks against it, as a page and a ZIP. See [Evidence for a safety engineer](#evidence-for-a-safety-engineer). |
 | `robotics.sole_pad` | Measures with the contact FEM how a rubber or foam pad under the feet pushes back, and saves the law beside the robot for the stand and the walk (`soft_soles`). See [Soft soles](#soft-soles). |
 | `control.humanoid_stand` | Takes a humanoid off its stand: the floating base moves again, the feet stand on a floor with friction, and a whole-body balance controller keeps it up, optionally through a push, beside a stiff-hold baseline and, with `mujoco_check`, in MuJoCo. With `part_health` it also keeps the part you mounted below its stress limit. See [Standing a humanoid on its own feet](#standing-a-humanoid-on-its-own-feet). |
 | `control.humanoid_walk` | Walks the humanoid a few steps forward on its own feet: a footstep plan, a centre-of-mass path from ZMP preview control and the balance controller with capture-point feedback, with a step gate that keeps a foot down and stands when a step would not be safe, on the native floor and, with `mujoco_check`, in MuJoCo. With `sensors`, the robot's IMU, encoders and ankle force/torque sensors read the walk, an estimator says where the robot thinks it is, and a ROS 2 bag is saved. With `part_health`, the walk slows down until the part mounted on the robot stays below its stress limit, the controller keeps its motion from overloading it, and the result says how long the part lasts. See [Walking a humanoid](#walking-a-humanoid), [What the robot's own sensors tell it](#what-the-robots-own-sensors-tell-it) and [The part on a walking robot](#the-part-on-a-walking-robot). |
@@ -1085,6 +1086,65 @@ These are simulated robots, and MuJoCo has the same kind of joint friction as Fo
 gives way, play, a cable or a soft floor is in none of them. So the band says how far robots like these
 are off, and only a log of your robot says whether it is one of them. It is for robots on a fixed base,
 not for a humanoid on its feet.
+
+## Evidence for a safety engineer
+
+Somebody has to judge whether the robot is safe where it will work, and asks of every number where it
+comes from, what was assumed, and what nobody looked at. Your project knows all that, one run at a time.
+`export.robot_evidence_package` puts it on one page and into one ZIP:
+
+```bash
+formamech agent invoke export.robot_evidence_package --workspace ./study --args-json '{
+  "intended_use": "Moves castings of 4 kg between two tables. People walk by.",
+  "requirements": [
+    {"text": "Stays within 5 mm of its path with the casting", "shown_by": ["robotics.run_band"]},
+    {"text": "The bracket does not break", "shown_by": ["certify.check_part_3d", "control.robot_mpc_track"]},
+    {"text": "Does not hurt a person who touches it", "shown_by": ["robotics.contact_pressure_check"]},
+    {"text": "An operator can stop it"}
+  ]
+}'
+```
+
+In the Workbench it is the last step on Robotics, where you type the requirements and tick the checks.
+The next call keeps them, so `{}` is enough to bring the package up to date. Nothing is computed again.
+
+The page starts with the **open points**, the worst first:
+
+- checks whose answer was no, and requirements of the [part's contract](requirement-contracts.md) that it does not meet;
+- requirements that no check answers, or whose check is missing or out of date;
+- results that no longer hold because the robot, the part or a file has changed;
+- steps that were not made, and what a check says it does not cover;
+- **earlier runs on the same robot that did not hold**, when a newer one does. If four logs of the robot did not fit
+  the plan and the fifth does, the page says so.
+
+Then come the requirements, every check with its answer, the arguments it was run with, the model it holds for and the
+ledger entry of its run, the [credibility table](design-brief-and-part-check.md#how-credible-the-result-is) of the
+part, and what was made to run on the robot.
+
+| State | Meaning |
+|---|---|
+| holds, does not hold | The check gives a yes or a no. |
+| for you to judge | The check gives a number and no verdict, such as the payload and speed limits. |
+| not shown | The check was made and could not say, for example without your motors' datasheet values. |
+| out of date, not made | Nothing in the project says it of the robot as it is now. |
+
+A requirement never gets more than *its checks hold*. You say which check answers it, and whether that is enough is
+for a person to compare: *holds 4 kg, at most 13.3 kg at this pose* does not answer what happens at another pose. For
+each answer the page says whether it was computed or rests on a log given as the real robot's. A file cannot prove
+where it was recorded.
+
+| File beside the robot | What it is |
+|---|---|
+| `robots/<name>.evidence.html` | The page. It needs no network, runs no script and prints. |
+| `robots/<name>.evidence.json` | The same for a program, with its own hash. |
+| `robots/<name>.evidence.zip` | Both, the result of every check, the files the checks read, their ledger entries, the part's credibility passport, and `SHA256SUMS`. Files that changed since, or over 25 MB, are named with their hash and left out. |
+
+`sha256sum -c SHA256SUMS` in the unpacked folder checks all files, and each ledger entry names the hash of its result.
+That shows a later change. It does not show who made a run. The same project gives the same package, byte by
+byte. The robot card says when a newer run is not in it yet.
+
+The package is no risk assessment, no certificate and no statement of conformity. It names no clause of a standard:
+which hazards there are and how much evidence is enough is for the person who assesses the robot.
 
 ## How it is computed
 

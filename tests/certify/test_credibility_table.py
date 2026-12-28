@@ -11,6 +11,7 @@ from piginot.certify.credibility_table import (
     ANSWERS,
     CHECK,
     FACTORS,
+    LIFE,
     Known,
     Status,
     build_credibility_table,
@@ -221,6 +222,56 @@ def test_counts_that_the_ledger_does_not_know_speak_against_the_bands() -> None:
             _known(bands=BANDS, band_checks=checks, band_checks_changed=True)
         )
         assert _status(table, "numerical_solver_error", ANSWERS) == "AGAINST"
+
+
+def _life(**changes: Any) -> dict[str, Any]:
+    """The parts of a record of robot logs that the table reads."""
+    entry = {"log": {"source": "measured"}, "stress_jump_rel": 0.04}
+    return {
+        "intact": True,
+        "entries": [entry, {**entry, "log": {"source": "simulated"}}],
+        "judged_by": {"fatigue_material": {"source": "a test of the material"}},
+        "life": {
+            "state": "plan",
+            "hours": 120.0,
+            "used": 0.2,
+            "used_range": [0.1, 0.6],
+        },
+        **changes,
+    }
+
+
+def test_the_life_on_a_robot_is_a_statement_of_its_own() -> None:
+    files = {"check": ("c.json", "1" * 64), "life": ("part_life_used.json", "2" * 64)}
+    table = build_credibility_table(_known(life=_life(), files=files))
+    assert table_errors(table, tested=False) == ()
+    check, life = table["claims"]
+    assert check["id"] == CHECK and life["id"] == LIFE
+    assert "After 120 h on the robot" in life["text"] and "60 %" in life["text"]
+    assert life["result"] == "PLAN" and life["found"] == "most likely 20 %"
+    rows = {f["id"]: f for f in table["factors"]}
+    said = " ".join(e["text"] for e in rows["model_inputs"]["evidence"])
+    assert "a test of the material" in said and "1 of 2 logs is of the real" in said
+    assert rows["discretization_error"]["status"] == {CHECK: "SHOWN", LIFE: "PARTLY"}
+    # A log of the robot's motion is no test of the part.
+    assert all(rows[f]["status"][LIFE] == "NONE" for f in ABOUT_TESTS)
+
+    simulated = _life(entries=_life()["entries"][1:])
+    table = build_credibility_table(_known(life=simulated))
+    inputs = next(f for f in table["factors"] if f["id"] == "model_inputs")
+    assert inputs["next"]["capability"] == "robotics.part_life_used"
+
+
+def test_a_changed_record_of_the_logs_counts_for_nothing() -> None:
+    table = build_credibility_table(_known(life={"intact": False}))
+    assert table_errors(table, tested=False) == ()
+    assert table["claims"][1]["result"] == "UNPROVEN"
+    use = next(f for f in table["factors"] if f["id"] == "use_error")
+    assert use["status"][LIFE] == "AGAINST"
+    assert (
+        "For the life on the robot it speaks against it in: use error"
+        in (table["reading"])
+    )
 
 
 def test_a_review_answers_what_software_cannot() -> None:

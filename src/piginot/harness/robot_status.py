@@ -16,8 +16,8 @@ the next steps offered after every robotics call.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
@@ -267,10 +267,13 @@ def _heat(r: Mapping[str, Any]) -> tuple[bool | None, str]:
 
 
 def _contact(r: Mapping[str, Any]) -> tuple[bool | None, str]:
-    failing = [name for name, s in r["summary"].items() if s["verdict"] != "pass"]
+    failing = [name for name, s in r["summary"].items() if s["verdict"] == "fail"]
     if failing:
         return False, f"too much for: {', '.join(failing)}"
-    return r["verdict"] == "pass", f"within the limits for {', '.join(r['summary'])}"
+    unsolved = [name for name, s in r["summary"].items() if s["verdict"] != "pass"]
+    if unsolved or r["verdict"] != "pass":
+        return False, f"no answer yet for: {', '.join(unsolved) or 'some regions'}"
+    return True, f"within the limits for {', '.join(r['summary'])}"
 
 
 def _export(r: Mapping[str, Any]) -> tuple[bool | None, str]:
@@ -280,6 +283,12 @@ def _export(r: Mapping[str, Any]) -> tuple[bool | None, str]:
 def _node(r: Mapping[str, Any]) -> tuple[bool | None, str]:
     tested = "the filter you tested" if r["tested_in"] else "a filter no run has tested"
     return None, f"{tested}, in {r['output_dir']}"
+
+
+def _evidence(r: Mapping[str, Any]) -> tuple[bool | None, str]:
+    count = len(r["open_points"])
+    points = f"{count} open point{'' if count == 1 else 's'}"
+    return None, f"{points if count else 'no open point'}, in {r['package_file']}"
 
 
 def _contact_log(r: Mapping[str, Any]) -> tuple[bool | None, str]:
@@ -343,6 +352,14 @@ DRIVES: Final = FlowStep(
     "robotics.identify_joint_drives",
     "Real joint friction",
     "How much do the real joints rub?",
+    optional=True,
+)
+#: What the checks and what came out of them are collected in.
+EVIDENCE: Final = FlowStep(
+    "export.robot_evidence_package",
+    "Evidence for a safety engineer",
+    "Can someone else judge the robot from what you checked?",
+    _evidence,
     optional=True,
 )
 #: The steps in the order a person takes them. Import, part and drives change the robot itself,
@@ -469,6 +486,7 @@ FLOW: Final[tuple[FlowStep, ...]] = (
         _contact_log,
         optional=True,
     ),
+    EVIDENCE,
 )
 
 
@@ -497,19 +515,30 @@ def _has_feet(robot: Mapping[str, Any]) -> bool:
     return feet_named([str(link["name"]) for link in robot["links"]]) is not None
 
 
-def _latest_run(
+@dataclass(frozen=True, slots=True)
+class StepRun:
+    """Where one step stands, with the run that says so if there is one."""
+
+    step: FlowStep
+    state: State
+    detail: str | None
+    entry: Mapping[str, Any] | None = None
+    result: Mapping[str, Any] | None = None
+    #: What the result answers: yes, no, or a number that somebody has to judge.
+    good: bool | None = None
+
+
+def runs_of(
     view: ProjectView, capability: str, robot: str
-) -> Mapping[str, Any] | None:
-    """The newest successful run of a capability that read this robot."""
+) -> Iterator[Mapping[str, Any]]:
+    """The successful runs of a capability that read this robot, the newest first."""
     for entry in view.ledger[::-1]:
-        if entry.get("capability") != capability:
-            continue
-        if not is_solved_run(entry):
+        if entry.get("capability") != capability or not is_solved_run(entry):
             continue
         for row in entry.get("used_files") or ():
             if row.get("kind") == ArtifactKind.ROBOT.value and row["path"] == robot:
-                return entry
-    return None
+                yield entry
+                break
 
 
 def _changed_since(view: ProjectView, entry: Mapping[str, Any]) -> list[str]:
@@ -529,26 +558,27 @@ def _changed_since(view: ProjectView, entry: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(labels or [str(r["path"]) for r in changed]))
 
 
-def _run_state(
-    view: ProjectView, step: FlowStep, robot: str
-) -> tuple[State, str | None, Mapping[str, Any] | None]:
-    entry = _latest_run(view, step.capability, robot)
+def _run_state(view: ProjectView, step: FlowStep, robot: str) -> StepRun:
+    entry = next(runs_of(view, step.capability, robot), None)
     if entry is None:
-        return "to_do", None, None
+        return StepRun(step, "to_do", None)
+    result = view.stored_result(entry.get("result_sha256"))
     changed = _changed_since(view, entry)
     if changed:
-        return "out_of_date", f"the {' and the '.join(changed)} changed since", entry
+        text = f"the {' and the '.join(changed)} changed since"
+        return StepRun(step, "out_of_date", text, entry, result)
     if step.headline is None:
-        return "done", None, entry
-    result = view.stored_result(entry.get("result_sha256"))
+        return StepRun(step, "done", None, entry, result)
     if result is None:
-        return "done", "its result is no longer in the project", entry
+        return StepRun(step, "done", "its result is no longer in the project", entry)
     try:
         good, text = step.headline(result)
     except (KeyError, TypeError):
         # Kept by a version that recorded other fields: the answer cannot be read, so ask again.
-        return "out_of_date", "its result is from another version of FormaMech", entry
-    return ("check" if good is False else "done"), text, entry
+        text = "its result is from another version of FormaMech"
+        return StepRun(step, "out_of_date", text, entry, result)
+    state: State = "check" if good is False else "done"
+    return StepRun(step, state, text, entry, result, good)
 
 
 def _mounted_part(
@@ -622,39 +652,64 @@ def _moving(robot: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [j for j in robot["joints"] if j["kind"] != "fixed"]
 
 
-def _steps(view: ProjectView, robot_file: str) -> list[dict[str, Any]]:
-    from piginot.harness.plan import missing_inputs
-
+def step_runs(view: ProjectView, robot_file: str) -> list[StepRun]:
+    """Every step that this robot has, in the order of the flow."""
     robot = _read_json(view.root / robot_file)
     if robot is None or "links" not in robot or "joints" not in robot:
         raise ValueError(f"{robot_file} is not a robot saved by robotics.import_robot")
     kind = "stand" if _has_feet(robot) else "arm"
-    rows: list[dict[str, Any]] = []
+    runs: list[StepRun] = []
     for step in FLOW:
         if step.robots not in (None, kind):
             continue
-        entry: Mapping[str, Any] | None = None
-        state: State
-        detail: str | None
         if step is IMPORT:
             count = len(_moving(robot))
-            state = "done"
-            detail = f"{count} joint{'' if count == 1 else 's'} that move{'s' if count == 1 else ''}"
+            moves = "joint that moves" if count == 1 else "joints that move"
+            runs.append(StepRun(step, "done", f"{count} {moves}"))
         elif step is MOUNT:
-            state, detail = _mounted_part(view, robot)
+            runs.append(StepRun(step, *_mounted_part(view, robot)))
         elif step is DRIVES:
-            state, detail = _fitted_drives(view, robot_file, robot)
+            runs.append(StepRun(step, *_fitted_drives(view, robot_file, robot)))
+        elif step is EVIDENCE:
+            runs.append(_with_every_run(view, _run_state(view, step, robot_file), runs))
         else:
-            state, detail, entry = _run_state(view, step, robot_file)
-        row = _row(step, state, detail)
-        if entry is not None:
+            runs.append(_run_state(view, step, robot_file))
+    return runs
+
+
+def _with_every_run(
+    view: ProjectView, package: StepRun, others: Sequence[StepRun]
+) -> StepRun:
+    """The evidence is out of date as soon as a check was made that is not in it."""
+    if package.entry is None or package.state == "out_of_date":
+        return package
+    place = {e.get("entry_sha256"): i for i, e in enumerate(view.ledger)}
+    made = place[package.entry.get("entry_sha256")]
+    newer = [
+        r.step.label
+        for r in others
+        if r.entry is not None and place[r.entry.get("entry_sha256")] > made
+    ]
+    if not newer:
+        return package
+    text = f"newer runs are not in it: {', '.join(newer)}"
+    return replace(package, state="out_of_date", detail=text)
+
+
+def _steps(view: ProjectView, robot_file: str) -> list[dict[str, Any]]:
+    from piginot.harness.plan import missing_inputs
+
+    rows: list[dict[str, Any]] = []
+    for run in step_runs(view, robot_file):
+        row = _row(run.step, run.state, run.detail)
+        if run.entry is not None:
             row["run"] = {
-                "entry_sha256": entry.get("entry_sha256"),
-                "timestamp_utc": entry.get("timestamp_utc"),
-                "receipt_sha256": entry.get("receipt_sha256"),
+                "entry_sha256": run.entry.get("entry_sha256"),
+                "timestamp_utc": run.entry.get("timestamp_utc"),
+                "receipt_sha256": run.entry.get("receipt_sha256"),
             }
-        if state != "done":
-            spec, _ = view.registry.get(step.capability)
+        if run.state != "done":
+            spec, _ = view.registry.get(run.step.capability)
             row["missing"] = missing_inputs(
                 view.registry,
                 spec,
@@ -731,12 +786,18 @@ def robot_status(view: ProjectView, robot: str | None = None) -> dict[str, Any]:
 
 
 __all__ = (
+    "DRIVES",
+    "EVIDENCE",
     "FLOW",
     "MAX_NEXT_STEPS",
     "ROBOT_STATUS_SCHEMA",
+    "MOUNT",
     "FlowStep",
     "ProjectView",
+    "StepRun",
     "current_robot",
     "open_steps",
     "robot_status",
+    "runs_of",
+    "step_runs",
 )

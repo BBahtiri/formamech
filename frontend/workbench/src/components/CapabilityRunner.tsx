@@ -17,18 +17,21 @@ import { ProjectFileWidget, pathUiSchema } from "./ProjectFileWidget";
 // Capability schemas are authored for agents; keep unknown keywords non-fatal.
 const validator = customizeValidator({ ajvOptionsOverrides: { strict: false } });
 
+const ADD = "Add value";
+
 // rjsf draws array buttons as bare icons from a font the Workbench does not ship, which leaves empty
 // boxes. These say what they do.
 const textButton = (text: string) =>
-  function ArrayButton({ onClick, disabled }: IconButtonProps) {
+  function ArrayButton({ onClick, disabled, uiSchema }: IconButtonProps) {
+    const own = (uiSchema?.["ui:options"] as { addText?: string } | undefined)?.addText;
     return (
       <Button type="button" variant="secondary" onClick={onClick} disabled={disabled}>
-        {text}
+        {(text === ADD ? own : undefined) ?? text}
       </Button>
     );
   };
 const BUTTONS = {
-  AddButton: textButton("Add value"),
+  AddButton: textButton(ADD),
   RemoveButton: textButton("Remove"),
   CopyButton: textButton("Copy"),
   MoveUpButton: textButton("Move up"),

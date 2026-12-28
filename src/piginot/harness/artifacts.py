@@ -85,6 +85,7 @@ class ArtifactKind(StrEnum):
     ROBOT_RUN = "robot_run"
     PART_LIFE_RECORD = "part_life_record"
     ROBOT_GUARD = "robot_guard"
+    ROBOT_EVIDENCE = "robot_evidence"
     HUMANOID_CONTROLLER = "humanoid_controller"
     WARM_UP_LOG = "warm_up_log"
     MOTOR_VALUES = "motor_values"
@@ -359,6 +360,9 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         None,
         beside_robot=".controller.json",
         follows_robot=True,
+    ),
+    ArtifactKind.ROBOT_EVIDENCE: KindInfo(
+        "evidence package", None, beside_robot=".evidence.json", follows_robot=True
     ),
     ArtifactKind.WARM_UP_LOG: KindInfo(
         "warm-up log",
@@ -838,7 +842,7 @@ _ANY_CHECK = ArtifactNeed(K.PART_CHECK, side_input=True)
 #: What a credibility table cites beside the part check.
 _EVIDENCE = tuple(
     ArtifactNeed(k, side_input=True)
-    for k in (K.PART_ANSWERS, K.ANSWER_CHECKS, K.SENSOR_TWIN)
+    for k in (K.PART_ANSWERS, K.ANSWER_CHECKS, K.SENSOR_TWIN, K.PART_LIFE_RECORD)
 )
 _ANY_CONTRACT = ArtifactNeed(K.REQUIREMENT_CONTRACT, side_input=True)
 _TAUGHT_SOLVER = ArtifactNeed(
@@ -1189,6 +1193,26 @@ ROBOT_ARTIFACT_IO: Final[
     "export.humanoid_controller_c99": (
         needs(_ROBOT, K.HUMANOID_CONTROLLER),
         produces(),
+    ),
+    "export.robot_evidence_package": (
+        needs(
+            _ROBOT,
+            # The requirements of the last package.
+            ArtifactNeed(
+                K.ROBOT_EVIDENCE,
+                when=_lacks("requirements", "intended_use"),
+                side_input=True,
+            ),
+            # What the part on the robot shows for itself.
+            *(
+                ArtifactNeed(k, find=_mounted_part(k), side_input=True)
+                for k in (
+                    *(K.PART_MESH, K.DESIGN_BRIEF),
+                    *(K.REQUIREMENT_CONTRACT, K.PART_CHECK),
+                )
+            ),
+        ),
+        produces(K.ROBOT_EVIDENCE),
     ),
     # Logs and built-in plants that need no robot
     "robotics.import_wrench_trace": (
