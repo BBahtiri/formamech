@@ -298,3 +298,11 @@ def test_the_headline_names_the_limit_that_some_robots_reach() -> None:
         False,
         "the log of the real robot does not fit: cause unknown",
     )
+    # A log that fits says which robots are meant, not that they stay within their limits.
+    r["log"]["fits"] = True
+    assert _band(r) == (
+        False,
+        "the log of the real robot fits the band, but 3 of 200 robots reach a torque limit",
+    )
+    r["limits"]["joint_torque"] = row(0)
+    assert _band(r) == (True, "the log of the real robot fits the band")
