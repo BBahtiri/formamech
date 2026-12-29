@@ -1,0 +1,557 @@
+{
+ "flow": "robot_arm",
+ "real_data": true,
+ "sources": {
+  "so-arm100": {
+   "licence": "Apache-2.0",
+   "cite": "TheRobotStudio, SO-ARM100 (SO-101 robot arm), github.com/TheRobotStudio/SO-ARM100"
+  },
+  "sage": {
+   "licence": "Apache-2.0",
+   "cite": "isaac-sim2real, SAGE, recorded SO-101 motions, github.com/isaac-sim2real/sage"
+  },
+  "ur5-logs": {
+   "licence": "CC-BY-4.0",
+   "cite": "Sanwal Ahmad Zafar and Wei Qin, UR5 cross-task recordings, zenodo.org/records/24983460"
+  },
+  "ur-description": {
+   "licence": "BSD-3-Clause",
+   "cite": "UR5 description of ROS-Industrial universal_robot, as shipped in example-robot-data"
+  }
+ },
+ "files_sha256": {
+  "so101/WaveShare_Mounting_Plate_SO101.step": "16510f5aedf04186d34aa279207d0d354d4b08c1d179a46a9974b1430d0702f8",
+  "so101/so101_new_calib.urdf": "3a65d2d35e68a8d2f0c2cc176d19b884506543c93ba72980145b80abe276022c",
+  "so101/assets/base_motor_holder_so101_v1.stl": "8cd2f241037ea377af1191fffe0dd9d9006beea6dcc48543660ed41647072424",
+  "so101/assets/base_so101_v2.stl": "bb12b7026575e1f70ccc7240051f9d943553bf34e5128537de6cd86fae33924d",
+  "so101/assets/motor_holder_so101_base_v1.stl": "31242ae6fb59d8b15c66617b88ad8e9bded62d57c35d11c0c43a70d2f4caa95b",
+  "so101/assets/motor_holder_so101_wrist_v1.stl": "887f92e6013cb64ea3a1ab8675e92da1e0beacfd5e001f972523540545e08011",
+  "so101/assets/moving_jaw_so101_v1.stl": "785a9dded2f474bc1d869e0d3dae398a3dcd9c0c345640040472210d2861fa9d",
+  "so101/assets/rotation_pitch_so101_v1.stl": "9be900cc2a2bf718102841ef82ef8d2873842427648092c8ed2ca1e2ef4ffa34",
+  "so101/assets/sts3215_03a_no_horn_v1.stl": "75ef3781b752e4065891aea855e34dc161a38a549549cd0970cedd07eae6f887",
+  "so101/assets/sts3215_03a_v1.stl": "a37c871fb502483ab96c256baf457d36f2e97afc9205313d9c5ab275ef941cd0",
+  "so101/assets/under_arm_so101_v1.stl": "d01d1f2de365651dcad9d6669e94ff87ff7652b5bb2d10752a66a456a86dbc71",
+  "so101/assets/upper_arm_so101_v1.stl": "475056e03a17e71919b82fd88ab9a0b898ab50164f2a7943652a6b2941bb2d4f",
+  "so101/assets/waveshare_mounting_plate_so101_v2.stl": "e197e24005a07d01bbc06a8c42311664eaeda415bf859f68fa247884d0f1a6e9",
+  "so101/assets/wrist_roll_follower_so101_v1.stl": "4b17b410a12d64ec39554abc3e8054d8a97384b2dc4a8d95a5ecb2a93670f5f4",
+  "so101/assets/wrist_roll_pitch_so101_v2.stl": "6c7ec5525b4d8b9e397a30ab4bb0037156a5d5f38a4adf2c7d943d6c56eda5ae",
+  "sage/chirp_sweep/state_motor.csv": "85e9bd89fbc1cb97d21eba269242aca4437a8faa2116859e96b458b7001579d8",
+  "sage/chirp_sweep/control.csv": "9b87d99cdbddfe72cf2f7ceddbde9290b5a47de996fe35f8f2c9a83a84917670",
+  "sage/chirp_sweep/joint_list.txt": "3eb4c51245e3b4a480a161673572ce5b50ae0079f878815ec482f68370a5593d",
+  "sage/circular_motion/state_motor.csv": "2831018d5becfe78cba17e6b5616211d3a8e8b0deb4c8168dd4f14c44a318143",
+  "sage/circular_motion/control.csv": "9b677ac80ac9fa65ce7fd6375d9829b77a37799ca40472290e775b02f9479a0c",
+  "sage/circular_motion/joint_list.txt": "3eb4c51245e3b4a480a161673572ce5b50ae0079f878815ec482f68370a5593d",
+  "sage/hold_under_gravity/state_motor.csv": "4ee6f2386b70ae80d23e258c7519df42f73ef18a1d26a3b300817efd932b0f2d",
+  "sage/hold_under_gravity/control.csv": "8be0b6ce3e5790a8e75b20a9816c484732db6a008a969b19c4b1dfde77d666c3",
+  "sage/hold_under_gravity/joint_list.txt": "3eb4c51245e3b4a480a161673572ce5b50ae0079f878815ec482f68370a5593d",
+  "sage/large_amplitude/state_motor.csv": "5df5a72a2473e9fbcfd939c41f733cc68a814d857e0e4edda9748c371e7deb94",
+  "sage/large_amplitude/control.csv": "8d9190103ee6d3e15cd01f20e9b404d9ce4f2c31cf8e5db574820af03294fae7",
+  "sage/large_amplitude/joint_list.txt": "3eb4c51245e3b4a480a161673572ce5b50ae0079f878815ec482f68370a5593d",
+  "sage/multisine/state_motor.csv": "97d4112d4e83567b62e39e67c1eed515540bbba271a226df5ac796163e35d27b",
+  "sage/multisine/control.csv": "99562591fb0e8cecae236670e14a13458d49a146bb6448c26cdec25935cd5a80",
+  "sage/multisine/joint_list.txt": "3eb4c51245e3b4a480a161673572ce5b50ae0079f878815ec482f68370a5593d",
+  "sage/pick_place/state_motor.csv": "865bdb444b3a6f50607fb48083b54011aea09000a668da999618b2d9c5df238e",
+  "sage/pick_place/control.csv": "9cd0e3d038c84b4e4153032d2b86d1806ddaabf3fb0410d4aa886be654e248c1",
+  "sage/pick_place/joint_list.txt": "3eb4c51245e3b4a480a161673572ce5b50ae0079f878815ec482f68370a5593d",
+  "sage/random_waypoints/state_motor.csv": "1d45059b73f1d8392506fb0a071ac36715ddbe8e90a84424cfdaa8806478290a",
+  "sage/random_waypoints/control.csv": "f559c7b59b784962034e04a0fcef11261208221731ec47ff712f130b2a6e775e",
+  "sage/random_waypoints/joint_list.txt": "3eb4c51245e3b4a480a161673572ce5b50ae0079f878815ec482f68370a5593d",
+  "sage/reach_and_return/state_motor.csv": "80c08972bbb4d562651636ffb7b5432f423cd71483d901eb653d62bb447a79f2",
+  "sage/reach_and_return/control.csv": "54ea655e2d7037017828c608c1210ccd597a5722f99f6bd871d1f28a35d58e23",
+  "sage/reach_and_return/joint_list.txt": "3eb4c51245e3b4a480a161673572ce5b50ae0079f878815ec482f68370a5593d",
+  "ur5/t4_healthy.h5": "bc720a5e326aefb260f71ce8cf7be8d310701c345024f9f39f7de6ef5de3b32b",
+  "ur5/README.md": "2e5ab9a3a079d39178ad718b6906cadaaa354cd979c5e91ee2f2f115cc48791b",
+  "ur5/robot/urdf/ur5_robot.urdf": "cede880fc2a987ef9dd23bbcda3e0ad1e7b1df8b58d638d100cfbff8ebc806cb",
+  "ur5/robot/robots/ur_description/meshes/ur5/collision/base.stl": "c7af57d109de6a73f57943613bb000346518df06bb5ae119a2e80cf00bcbebde",
+  "ur5/robot/robots/ur_description/meshes/ur5/collision/forearm.stl": "8e79aa80a532494ba5320c30b40363ff63d228e3d59e2904703dca341dcba2ac",
+  "ur5/robot/robots/ur_description/meshes/ur5/collision/shoulder.stl": "1d62e23a8c3ff9e6334fb157c805e6202037bcfca65bc6a36c5c9ae866751b3b",
+  "ur5/robot/robots/ur_description/meshes/ur5/collision/upperarm.stl": "55c11ac0ad1e144f230849b2033532e8b140b2e818ea497296d08dfb88757440",
+  "ur5/robot/robots/ur_description/meshes/ur5/collision/wrist1.stl": "0a1fd12150140efdee91650dcb4c2d0443065551a9207a2d2dbde58ff1fb4eb7",
+  "ur5/robot/robots/ur_description/meshes/ur5/collision/wrist2.stl": "c1d9f7843366068cb331f3f5c43fa716d3eceeb8c80216eccbbc878905dab123",
+  "ur5/robot/robots/ur_description/meshes/ur5/collision/wrist3.stl": "cf7220397b56f1d3047be9465eea1181d471b40fc82728052e31c97588585b4b",
+  "ur5/robot/robots/ur_description/meshes/ur5/visual/base.dae": "2059aec60ceea5793181d52ecd07a25bac2a88f90182b96c4cf66f07cfb78de7",
+  "ur5/robot/robots/ur_description/meshes/ur5/visual/forearm.dae": "d7b40d794f81ba1658a442be9e7f193d445053564444a29f952b6bf7028706a2",
+  "ur5/robot/robots/ur_description/meshes/ur5/visual/shoulder.dae": "2bfa801f928dd92ec8a83826f84aa30ad511d53f4760f5f83c7385a1bc924aa1",
+  "ur5/robot/robots/ur_description/meshes/ur5/visual/upperarm.dae": "0577221909b0b76445c4dd21c02aca97f04b5185fef7b33f5a484db679e3de34",
+  "ur5/robot/robots/ur_description/meshes/ur5/visual/wrist1.dae": "1cc29d29a40f2eefc89a280236dac1317babcb583538e7b31fdbc621f6a284a0",
+  "ur5/robot/robots/ur_description/meshes/ur5/visual/wrist2.dae": "d8cc770127fc7cc3c587594660971811b52092df75b6178895828f74df37ea0f",
+  "ur5/robot/robots/ur_description/meshes/ur5/visual/wrist3.dae": "8ee319c507ad0e0db4d77594cc03192f1660a3d0db03bae6f827518876d027af"
+ },
+ "checks": [
+  {
+   "name": "the part stays below its limit in the move",
+   "passed": true,
+   "value": {
+    "verdict": "PASS",
+    "of_limit": 0.001767
+   },
+   "limit": "the part check of the move passes",
+   "needs_real": false
+  },
+  {
+   "name": "the part stays below its limit in every recorded motion",
+   "passed": true,
+   "value": {
+    "largest_peak_mpa": 0.003782,
+    "allowable_mpa": 276.0
+   },
+   "limit": "peak below the allowable stress in every motion",
+   "needs_real": true
+  },
+  {
+   "name": "recorded motions lie inside the stated band",
+   "passed": false,
+   "value": {
+    "motions_not_inside": [
+     "chirp_sweep",
+     "circular_motion",
+     "hold_under_gravity",
+     "large_amplitude",
+     "multisine",
+     "pick_place",
+     "random_waypoints",
+     "reach_and_return"
+    ],
+    "of": 8
+   },
+   "limit": "a band for every motion, and every joint inside it over the whole run",
+   "needs_real": true
+  },
+  {
+   "name": "a 50 Hz log is too slow to identify drives, and is refused",
+   "passed": true,
+   "value": {
+    "error": "INVALID_ARGUMENTS",
+    "message": "the log is sampled at 50 Hz; at least 100 Hz is needed"
+   },
+   "limit": "refused, naming the rate that is needed",
+   "needs_real": false
+  },
+  {
+   "name": "the package shows the results of the checks it rests on",
+   "passed": true,
+   "value": {
+    "differ": [],
+    "open_points": 8
+   },
+   "limit": "each result in the package is that of the call that made it",
+   "needs_real": false
+  },
+  {
+   "name": "a log with uneven time steps is refused",
+   "passed": true,
+   "value": {
+    "error": "INVALID_ARGUMENTS",
+    "message": "the samples must be evenly spaced in time (within 5 %); resample the log first"
+   },
+   "limit": "refused, saying to resample",
+   "needs_real": true
+  },
+  {
+   "name": "the drives written to the UR5 predict a second log",
+   "passed": true,
+   "value": {
+    "shoulder_pan_joint": 0.171
+   },
+   "limit": "every identified joint within 25% of the torque's RMS",
+   "needs_real": true
+  },
+  {
+   "name": "no drive that is not physical is written to the robot",
+   "passed": true,
+   "value": {
+    "not_physical": [
+     "shoulder_lift_joint",
+     "wrist_1_joint",
+     "wrist_3_joint"
+    ],
+    "written": [
+     "shoulder_pan_joint"
+    ]
+   },
+   "limit": "none of them written",
+   "needs_real": true
+  }
+ ],
+ "numbers": {
+  "limits": {
+   "payload_kg": 2.998,
+   "move_time_s": 1.6038,
+   "stopped_by": {
+    "what": "joint_torque",
+    "by": "shoulder_lift",
+    "text": "shoulder_lift runs out of torque"
+   }
+  },
+  "motions": {
+   "peak_mpa": {
+    "chirp_sweep": 0.003782,
+    "circular_motion": 0.002192,
+    "hold_under_gravity": 0.002516,
+    "large_amplitude": 0.002663,
+    "multisine": 0.001925,
+    "pick_place": 0.002083,
+    "random_waypoints": 0.002401,
+    "reach_and_return": 0.002285
+   },
+   "band": {
+    "chirp_sweep": {
+     "share_of_the_run_inside": {
+      "shoulder_pan": 0.642,
+      "shoulder_lift": 0.8,
+      "elbow_flex": 0.917,
+      "wrist_flex": 1.0,
+      "wrist_roll": 0.517,
+      "gripper": 0.825
+     },
+     "largest_off_command": {
+      "shoulder_pan": 14.83,
+      "shoulder_lift": 13.24,
+      "elbow_flex": 14.45,
+      "wrist_flex": 13.23,
+      "wrist_roll": 11.61,
+      "gripper": 13.16
+     },
+     "widest_band": {
+      "shoulder_pan": 4.51,
+      "shoulder_lift": 13.72,
+      "elbow_flex": 27.43,
+      "wrist_flex": 61.22,
+      "wrist_roll": 31.63,
+      "gripper": 46.47
+     }
+    },
+    "circular_motion": {
+     "share_of_the_run_inside": {
+      "shoulder_pan": 0.0,
+      "shoulder_lift": 0.967,
+      "elbow_flex": 0.963,
+      "wrist_flex": 1.0,
+      "wrist_roll": 0.346,
+      "gripper": 1.0
+     },
+     "largest_off_command": {
+      "shoulder_pan": 0.48,
+      "shoulder_lift": 4.66,
+      "elbow_flex": 4.44,
+      "wrist_flex": 2.48,
+      "wrist_roll": 2.08,
+      "gripper": 0.21
+     },
+     "widest_band": {
+      "shoulder_pan": 0.75,
+      "shoulder_lift": 9.79,
+      "elbow_flex": 26.93,
+      "wrist_flex": 69.92,
+      "wrist_roll": 37.24,
+      "gripper": 33.5
+     }
+    },
+    "hold_under_gravity": {
+     "share_of_the_run_inside": {
+      "shoulder_pan": 0.0,
+      "shoulder_lift": 1.0,
+      "elbow_flex": 0.779,
+      "wrist_flex": 1.0,
+      "wrist_roll": 0.412,
+      "gripper": 1.0
+     },
+     "largest_off_command": {
+      "shoulder_pan": 0.57,
+      "shoulder_lift": 6.08,
+      "elbow_flex": 7.34,
+      "wrist_flex": 7.97,
+      "wrist_roll": 0.53,
+      "gripper": 0.17
+     },
+     "widest_band": {
+      "shoulder_pan": 0.23,
+      "shoulder_lift": 21.22,
+      "elbow_flex": 62.76,
+      "wrist_flex": 167.97,
+      "wrist_roll": 0.23,
+      "gripper": 66.27
+     }
+    },
+    "large_amplitude": {
+     "no_band": "the joint friction of a step did not settle; reduce dt_s or check the masses, inertias and friction values in the robot file"
+    },
+    "multisine": {
+     "share_of_the_run_inside": {
+      "shoulder_pan": 1.0,
+      "shoulder_lift": 0.988,
+      "elbow_flex": 0.996,
+      "wrist_flex": 1.0,
+      "wrist_roll": 0.558,
+      "gripper": 0.896
+     },
+     "largest_off_command": {
+      "shoulder_pan": 1.22,
+      "shoulder_lift": 5.39,
+      "elbow_flex": 5.54,
+      "wrist_flex": 3.77,
+      "wrist_roll": 3.76,
+      "gripper": 3.91
+     },
+     "widest_band": {
+      "shoulder_pan": 6.43,
+      "shoulder_lift": 17.47,
+      "elbow_flex": 36.01,
+      "wrist_flex": 79.85,
+      "wrist_roll": 17.79,
+      "gripper": 40.08
+     }
+    },
+    "pick_place": {
+     "share_of_the_run_inside": {
+      "shoulder_pan": 0.875,
+      "shoulder_lift": 0.912,
+      "elbow_flex": 0.967,
+      "wrist_flex": 1.0,
+      "wrist_roll": 0.0,
+      "gripper": 0.613
+     },
+     "largest_off_command": {
+      "shoulder_pan": 3.05,
+      "shoulder_lift": 5.1,
+      "elbow_flex": 4.96,
+      "wrist_flex": 2.37,
+      "wrist_roll": 0.79,
+      "gripper": 3.13
+     },
+     "widest_band": {
+      "shoulder_pan": 3.72,
+      "shoulder_lift": 10.63,
+      "elbow_flex": 25.16,
+      "wrist_flex": 54.48,
+      "wrist_roll": 0.54,
+      "gripper": 72.06
+     }
+    },
+    "random_waypoints": {
+     "share_of_the_run_inside": {
+      "shoulder_pan": 0.863,
+      "shoulder_lift": 0.9,
+      "elbow_flex": 0.946,
+      "wrist_flex": 1.0,
+      "wrist_roll": 0.521,
+      "gripper": 1.0
+     },
+     "largest_off_command": {
+      "shoulder_pan": 3.37,
+      "shoulder_lift": 5.42,
+      "elbow_flex": 6.22,
+      "wrist_flex": 5.43,
+      "wrist_roll": 6.06,
+      "gripper": 0.24
+     },
+     "widest_band": {
+      "shoulder_pan": 5.83,
+      "shoulder_lift": 13.86,
+      "elbow_flex": 33.92,
+      "wrist_flex": 84.06,
+      "wrist_roll": 55.35,
+      "gripper": 41.67
+     }
+    },
+    "reach_and_return": {
+     "share_of_the_run_inside": {
+      "shoulder_pan": 0.975,
+      "shoulder_lift": 0.988,
+      "elbow_flex": 0.958,
+      "wrist_flex": 1.0,
+      "wrist_roll": 0.942,
+      "gripper": 1.0
+     },
+     "largest_off_command": {
+      "shoulder_pan": 3.37,
+      "shoulder_lift": 7.0,
+      "elbow_flex": 5.64,
+      "wrist_flex": 0.09,
+      "wrist_roll": 0.44,
+      "gripper": 0.06
+     },
+     "widest_band": {
+      "shoulder_pan": 5.36,
+      "shoulder_lift": 19.71,
+      "elbow_flex": 34.49,
+      "wrist_flex": 59.03,
+      "wrist_roll": 0.23,
+      "gripper": 11.23
+     }
+    }
+   }
+  },
+  "life_after_all_motions": {
+   "state": "fine",
+   "used": 9.15895e-56,
+   "used_range": [
+    1.95778e-57,
+    2.52313e-20
+   ],
+   "allowable_mpa": 276.0
+  },
+  "ur5": {
+   "verdict": "AMBIGUOUS",
+   "written_to_the_robot": [
+    "shoulder_pan_joint"
+   ],
+   "error_on_the_second_log_of_its_torque": {
+    "shoulder_pan_joint": 0.171
+   },
+   "reasons": [
+    "shoulder_lift_joint: the fit is not physical (a negative inertia or friction): the robot's masses, the torque's sign or its unit may be off",
+    "shoulder_lift_joint: the rotor inertia is not fixed by the log (spread 132% of its value)",
+    "elbow_joint: the rotor inertia is not fixed by the log (spread 231% of its value)",
+    "elbow_joint: the Coulomb friction is not fixed by the log (spread 23% of its value)",
+    "elbow_joint: the viscous friction is not fixed by the log (spread 23.4 N m s/rad, 28% of the friction at the run's peak speed)",
+    "wrist_1_joint: the fit is not physical (a negative inertia or friction): the robot's masses, the torque's sign or its unit may be off",
+    "wrist_2_joint: the joint barely moves in the log (at most 0.0459 rad/s); excite it faster",
+    "wrist_3_joint: the fit is not physical (a negative inertia or friction): the robot's masses, the torque's sign or its unit may be off"
+   ]
+  }
+ },
+ "calls": [
+  [
+   "robotics.import_robot",
+   7.3,
+   true
+  ],
+  [
+   "cad.import_3d",
+   1.5,
+   true
+  ],
+  [
+   "cad.list_faces_3d",
+   0.1,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.1,
+   true
+  ],
+  [
+   "robotics.mount_part_on_robot",
+   0.5,
+   true
+  ],
+  [
+   "control.robot_mpc_track",
+   25.8,
+   true
+  ],
+  [
+   "robotics.working_limits",
+   16.6,
+   true
+  ],
+  [
+   "robotics.part_life_used",
+   9.1,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   true
+  ],
+  [
+   "robotics.part_life_used",
+   8.3,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   true
+  ],
+  [
+   "robotics.part_life_used",
+   8.8,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   true
+  ],
+  [
+   "robotics.part_life_used",
+   9.0,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   false
+  ],
+  [
+   "robotics.part_life_used",
+   9.0,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   true
+  ],
+  [
+   "robotics.part_life_used",
+   9.2,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   true
+  ],
+  [
+   "robotics.part_life_used",
+   8.4,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   true
+  ],
+  [
+   "robotics.part_life_used",
+   8.3,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   true
+  ],
+  [
+   "robotics.identify_joint_drives",
+   0.0,
+   false
+  ],
+  [
+   "export.robot_evidence_package",
+   0.4,
+   true
+  ],
+  [
+   "robotics.import_robot",
+   0.7,
+   true
+  ],
+  [
+   "robotics.identify_joint_drives",
+   0.0,
+   false
+  ],
+  [
+   "robotics.identify_joint_drives",
+   21.9,
+   true
+  ]
+ ],
+ "seconds": 1134
+}

@@ -1,0 +1,163 @@
+{
+ "flow": "stress",
+ "real_data": true,
+ "sources": {
+  "notched": {
+   "licence": "CC-BY-4.0",
+   "cite": "M. Braun et al., notched specimens, Metals 12(4):615 (2022), zenodo.org/records/6020696"
+  }
+ },
+ "files_sha256": {
+  "notched/notched_specimens.xlsx": "ccd22e111de7f31cb610bd3c0e44a2fea6144ab14236e8998640254f373476f5"
+ },
+ "checks": [
+  {
+   "name": "the peak stress of the notch holds on finer meshes",
+   "passed": true,
+   "value": "HOLDS",
+   "limit": "HOLDS",
+   "needs_real": true
+  },
+  {
+   "name": "largest principal stress of the notch against the published factor",
+   "passed": true,
+   "value": {
+    "calculated": 3.01329,
+    "published": 3.1
+   },
+   "limit": "within 10%",
+   "needs_real": true
+  },
+  {
+   "name": "no test of the part is claimed where there is none",
+   "passed": true,
+   "value": [],
+   "limit": "no factor about tests has evidence",
+   "needs_real": false
+  },
+  {
+   "name": "total jack load of the beam found from its strains",
+   "passed": true,
+   "value": 0.0343096,
+   "limit": "median error at most 10% with the setup known",
+   "needs_real": true
+  },
+  {
+   "name": "the credibility table counts the test of the beam",
+   "passed": true,
+   "value": [
+    "test_samples",
+    "test_conditions",
+    "equivalency_of_input_parameters",
+    "output_comparison",
+    "relevance_of_the_quantities_of_interest",
+    "relevance_of_the_validation_activities"
+   ],
+   "limit": "at least one factor about tests has evidence",
+   "needs_real": true
+  }
+ ],
+ "numbers": {
+  "specimen": {
+   "verdict": "NEAR_MISS",
+   "peak_status": "HOLDS",
+   "von_mises_over_nominal": 2.7953,
+   "published_factor": 3.1,
+   "meshes": [
+    [
+     13241,
+     238.895
+    ],
+    [
+     32256,
+     259.732
+    ],
+    [
+     32719,
+     269.632
+    ],
+    [
+     33819,
+     277.408
+    ],
+    [
+     37558,
+     279.53
+    ]
+   ],
+   "largest_principal_over_nominal": 3.01329
+  },
+  "beam": {
+   "dataset_sha256": "31133a36999d34384dc686dbd2040ec3e95f0251297bbfc411236a710b40722b",
+   "model_error_fraction": 0.0891251,
+   "blind": {
+    "known setup": {
+     "moments": 16,
+     "verdicts": {
+      "AMBIGUOUS": 1,
+      "IDENTIFIED": 12,
+      "REFUSED": 3
+     },
+     "total_load_median_relative_error": 0.0343096,
+     "identified_with_wrong_jacks": 3
+    },
+    "open": {
+     "moments": 16,
+     "verdicts": {
+      "AMBIGUOUS": 12,
+      "IDENTIFIED": 1,
+      "REFUSED": 3
+     },
+     "total_load_median_relative_error": 0.0580597,
+     "identified_with_wrong_jacks": 0
+    }
+   },
+   "test_factors_with_evidence": [
+    "test_samples",
+    "test_conditions",
+    "equivalency_of_input_parameters",
+    "output_comparison",
+    "relevance_of_the_quantities_of_interest",
+    "relevance_of_the_validation_activities"
+   ]
+  }
+ },
+ "calls": [
+  [
+   "cad.import_3d",
+   1.7,
+   true
+  ],
+  [
+   "cad.list_faces_3d",
+   0.1,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.0,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   329.1,
+   true
+  ],
+  [
+   "governance.credibility_table_3d",
+   0.4,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   2326.6,
+   true
+  ],
+  [
+   "governance.credibility_table_3d",
+   0.4,
+   true
+  ]
+ ],
+ "seconds": 3226
+}
