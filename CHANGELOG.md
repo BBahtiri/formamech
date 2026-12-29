@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (end-to-end tests with real data)
+
+- **Five runs from a real file to the passport**: a CAD part, stress against tested specimens and a tested beam, fatigue lives and a breaking load, a robot arm with recorded motions, and a walking robot with 277 s of real walking (`python -m scripts.e2e`, data downloaded on demand and pinned by SHA-256).
+- **Limits fixed before the first run**, and the ones that a run misses listed with their numbers in [the results](docs/end-to-end-tests.md).
+- **On every change**, each run on a small stand-in and a check of the committed result files.
+
 ### Added (a warning where a number may be wrong)
 
 - **A fatigue life from an estimated curve says so.** The metals of the design brief have no measured S-N curve: theirs is estimated from the tensile strength. The part check, the life under load cycles, and the part checks of arm moves, walks and `robotics.part_life` now warn of it, say how far such an estimate can be off, and ask for a measured curve.

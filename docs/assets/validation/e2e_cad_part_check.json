@@ -1,0 +1,236 @@
+{
+ "flow": "cad_part",
+ "real_data": true,
+ "sources": {
+  "so-arm100": {
+   "licence": "Apache-2.0",
+   "cite": "TheRobotStudio, SO-ARM100 (SO-101 robot arm), github.com/TheRobotStudio/SO-ARM100"
+  }
+ },
+ "files_sha256": {
+  "so101/WaveShare_Mounting_Plate_SO101.step": "16510f5aedf04186d34aa279207d0d354d4b08c1d179a46a9974b1430d0702f8"
+ },
+ "checks": [
+  {
+   "name": "supports and loads survive rounding the corners",
+   "passed": true,
+   "value": {
+    "clamped": [
+     4,
+     186.8
+    ],
+    "loaded": [
+     3,
+     326.5
+    ]
+   },
+   "limit": "same clamped and loaded area within 2%",
+   "needs_real": false
+  },
+  {
+   "name": "no corner is drawn too sharp after rounding",
+   "passed": true,
+   "value": [
+    0
+   ],
+   "limit": "none left after at most two roundings",
+   "needs_real": false
+  },
+  {
+   "name": "a lighter version that passes is lighter than the part",
+   "passed": true,
+   "value": 8.258,
+   "limit": "below 11.270 g",
+   "needs_real": true
+  },
+  {
+   "name": "supports and loads survive taking over the lighter version",
+   "passed": true,
+   "value": {
+    "clamped": [
+     4,
+     186.8
+    ],
+    "loaded": [
+     3,
+     326.5
+    ]
+   },
+   "limit": "same clamped and loaded area within 2%",
+   "needs_real": false
+  },
+  {
+   "name": "the lighter part meets the brief in a separate solve",
+   "passed": false,
+   "value": "UNPROVEN",
+   "limit": "PASS",
+   "needs_real": true
+  },
+  {
+   "name": "a reshaped version that passes is lighter than the part",
+   "passed": false,
+   "value": "INVALID_ARGUMENTS: the part is already the lightest one that these faces can make for its loads",
+   "limit": "below 11.270 g",
+   "needs_real": true
+  },
+  {
+   "name": "the safety factor holds on finer meshes in every check",
+   "passed": false,
+   "value": {
+    "as drawn": "HOLDS",
+    "rounded": "NOT_CHECKED",
+    "lighter": "NOT_CHECKED"
+   },
+   "limit": "HOLDS",
+   "needs_real": true
+  },
+  {
+   "name": "the credibility table and the passport are written",
+   "passed": true,
+   "value": [
+    "context_of_use",
+    "credibility_table",
+    "passport_page_path",
+    "passport_path",
+    "passport_sha256",
+    "report_path",
+    "workspace_dir"
+   ],
+   "limit": "a table comes back",
+   "needs_real": false
+  }
+ ],
+ "numbers": {
+  "brief": {
+   "clamped": [
+    4,
+    186.806
+   ],
+   "loaded": [
+    3,
+    326.45
+   ]
+  },
+  "as_drawn": {
+   "verdict": "UNPROVEN",
+   "safety_factor": 23.4435,
+   "mass_g": 11.268,
+   "peak": "HOLDS",
+   "sharp_corners_too_sharp": 4
+  },
+  "rounded": {
+   "verdict": "UNPROVEN",
+   "safety_factor": 6.42052,
+   "mass_g": 11.2696,
+   "peak": "NOT_CHECKED",
+   "sharp_corners_too_sharp": 0
+  },
+  "corners_too_sharp_after_each_rounding": [
+   0
+  ],
+  "lighter_versions": [
+   {
+    "candidate_id": "lighter-40",
+    "source": "step",
+    "verdict": "PASS",
+    "mass_g": 8.25792,
+    "safety_factor": 3.46463
+   },
+   {
+    "candidate_id": "lighter-20",
+    "source": "step",
+    "verdict": "PASS",
+    "mass_g": 9.02752,
+    "safety_factor": 4.59939
+   },
+   {
+    "candidate_id": "current",
+    "source": "current",
+    "verdict": "PASS",
+    "mass_g": 11.2696,
+    "safety_factor": 6.42052
+   }
+  ],
+  "lighter": {
+   "verdict": "UNPROVEN",
+   "safety_factor": 3.46463,
+   "mass_g": 8.25792,
+   "peak": "NOT_CHECKED",
+   "sharp_corners_too_sharp": 0
+  },
+  "credibility": null
+ },
+ "calls": [
+  [
+   "cad.import_3d",
+   2.6,
+   true
+  ],
+  [
+   "cad.list_faces_3d",
+   0.1,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.1,
+   true
+  ],
+  [
+   "cad.list_faces_3d",
+   0.2,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   288.6,
+   true
+  ],
+  [
+   "design.round_corners_3d",
+   4.3,
+   true
+  ],
+  [
+   "cad.list_faces_3d",
+   0.2,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   289.4,
+   true
+  ],
+  [
+   "design.lighten_part_3d",
+   439.5,
+   true
+  ],
+  [
+   "design.adopt_candidate_3d",
+   6.2,
+   true
+  ],
+  [
+   "cad.list_faces_3d",
+   0.5,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   308.2,
+   true
+  ],
+  [
+   "design.reshape_part_3d",
+   4.5,
+   false
+  ],
+  [
+   "governance.credibility_table_3d",
+   0.5,
+   true
+  ]
+ ],
+ "seconds": 1345
+}
