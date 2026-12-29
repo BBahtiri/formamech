@@ -98,6 +98,31 @@ def test_the_check_compares_with_what_the_material_takes_for_all_cycles(
     assert "S-N curve" in often["claim"]["scope"]
 
 
+def test_a_life_from_an_estimated_curve_says_so(box: FormaMechAgentHarness) -> None:
+    def warned(load_cycles: dict[str, Any] | None) -> list[str]:
+        more = {} if load_cycles is None else {"load_cycles": load_cycles}
+        _ok(box, "cad.set_design_brief_3d", **_brief(**more))
+        checked = _ok(
+            box,
+            "certify.check_part_3d",
+            held_out=False,
+            peak_check="never",
+            sensitivities="never",
+        )
+        return [w for w in checked["warnings"] if "from the tensile strength" in w]
+
+    measured = {
+        "ultimate_tensile_mpa": 500.0,
+        "fatigue_strength_coeff_mpa": 900.0,
+        "fatigue_strength_exp": -0.09,
+    }
+    # The curve of a preset material is an estimate, so it is said once.
+    (said,) = warned(OFTEN)
+    assert "not measured" in said and "factor of about 3" in said
+    assert warned({**OFTEN, **measured}) == []
+    assert warned(None) == []
+
+
 def test_the_ranking_counts_cycles_and_an_adopted_part_keeps_them(
     box: FormaMechAgentHarness,
 ) -> None:
@@ -204,6 +229,9 @@ def test_the_fatigue_solve_takes_the_cycles_of_the_brief(worn: dict[str, Any]) -
     assert settings["planned_cycles"] == 1.0e4
     assert settings["load_ratio"] == 0.1
     assert settings["sn_curve_source"].startswith("estimate: uniform material law")
+    # The curve of the brief is an estimate, and the result says so here too.
+    (said,) = [w for w in worn["life"]["warnings"] if "from the tensile strength" in w]
+    assert "factor of about 4" in said
     assert "takes_planned_cycles" in worn["life"]["findings"]
 
 

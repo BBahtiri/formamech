@@ -712,6 +712,17 @@ class LifeSpread:
         }
 
 
+def estimated_curve_warning(family: str | None) -> str:
+    """What every result says whose fatigue life rests on a curve from the tensile strength."""
+    band = _LIFE_BAND[True, "steel" if family == "steel" else "aluminium"]
+    return (
+        "The fatigue curve is estimated from the tensile strength, not measured. Eight in ten "
+        f"smooth test bars last within a factor of about {math.sqrt(band):.0f} of the life such "
+        "a curve gives, and a notched part can be much further off. For a decision, give a "
+        "measured curve (fatigue_strength_coeff_mpa and fatigue_strength_exp)."
+    )
+
+
 def life_spread(law: FatigueSpec) -> LifeSpread:
     """The scatter of parts and laws, from published tests; see the module text."""
     family = "steel" if law.family == "steel" else "aluminium"

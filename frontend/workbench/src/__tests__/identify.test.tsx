@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../api/types";
 import {
+  CalibrationResult,
   SensorTwinResult,
   SensorTwinTool,
   isCalibration,
@@ -206,6 +207,13 @@ describe("SensorTwinResult", () => {
     expect(JSON.parse(String(call?.[1].body))).toEqual({ arguments: PROPOSED, dry_run: false });
   });
 
+  it("shows each warning of the answer on its own, such as a short calibration", () => {
+    wrap(<SensorTwinResult doc={{ ...TWIN, warnings: ["The calibration is short: 20 sets of readings.", "Second warning."] }} />);
+    const notes = screen.getAllByRole("note").map((n) => n.textContent);
+    expect(notes).toContain("The calibration is short: 20 sets of readings.");
+    expect(notes).toContain("Second warning.");
+  });
+
   it("puts the reasons of a refusal first and offers no brief", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ path: "x", fields: {} })));
     wrap(
@@ -244,6 +252,28 @@ describe("model error", () => {
     expect(modelErrorLine(learned)).toMatch(/6.9% for the part responding differently from one test to the next \(assumed until a second known-load test measures it\)/);
     expect(isCalibration({ response_scale: 1, per_sensor: [] })).toBe(true);
     expect(isCalibration(TWIN)).toBe(false);
+  });
+});
+
+describe("CalibrationResult", () => {
+  it("says above its numbers that a calibration from few readings is short", () => {
+    render(
+      <CalibrationResult
+        doc={{
+          response_scale: 0.96,
+          model_error_fraction: 0.07,
+          model_error_fraction_without_scale: 0.08,
+          cases: 1,
+          readings: 4,
+          per_sensor: [],
+          calibration_path: "box/identification/sensor_twin_calibration.json",
+          receipt_sha256: "a".repeat(64),
+          note: "",
+          warnings: ["The calibration is short: 1 set of readings."],
+        }}
+      />,
+    );
+    expect(screen.getByRole("note")).toHaveTextContent("The calibration is short");
   });
 });
 

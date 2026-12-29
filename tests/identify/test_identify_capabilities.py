@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 
@@ -242,6 +243,9 @@ def test_a_known_load_test_calibrates_the_twin_of_the_part(tmp_path: Path) -> No
     # The brief's load at two levels teaches how it reaches each gage; one test
     # cannot say how much the part changes between tests, so that is assumed.
     assert cal.result["influence"] and "load-sensor pairs" in cal.result["note"]
+    # Two sets of readings are few: the calibration says so, and so does every answer on it.
+    (short,) = cal.result["warnings"]
+    assert "2 sets of readings under known loads for 1 loaded face" in short
     assert cal.result["between_test_scale_source"].startswith("assumed")
 
     env = h.invoke(
@@ -256,6 +260,23 @@ def test_a_known_load_test_calibrates_the_twin_of_the_part(tmp_path: Path) -> No
     )
     assert used["between_test_scale"] == pytest.approx(cal.result["between_test_scale"])
     assert used["learned_influences"] > 0 and used["used_as_measured"] is True
+    assert short in env.result["warnings"]
+    # The replay of a log says it once, for every moment of the log.
+    lines = (h.workspace_root / paths[1]).read_text().splitlines()
+    rows = list(csv.DictReader(ln for ln in lines if not ln.startswith("#")))
+    (h.workspace_root / "box" / "log.csv").write_text(
+        "t_s,"
+        + ",".join(r["sensor_id"] for r in rows)
+        + "".join(f"\n{t}," + ",".join(r["value"] for r in rows) for t in (0, 1))
+        + "\n"
+    )
+    replay = h.invoke(
+        "identify.replay_sensor_log_3d",
+        {"workspace_dir": "box", "layout_path": paths[1], "log_path": "box/log.csv"},
+    )
+    assert replay.ok, replay.error_message
+    assert replay.result["warnings"] == [short]
+    assert env.result["receipt_sha256"]
     # The brief's load is a downward force, so only its vertical part was learned; an
     # explanation with a free force direction stays on the model.
     assert env.result["observation"]["readings_on_learned_response"] >= 0
@@ -264,6 +285,7 @@ def test_a_known_load_test_calibrates_the_twin_of_the_part(tmp_path: Path) -> No
         {"workspace_dir": "box", "readings_path": paths[1], "use_calibration": False},
     )
     assert off.ok and off.result["calibration"] is None
+    assert short not in off.result["warnings"]
     assert "identify.calibrate_sensor_twin_3d" in env.allowed_next_actions
 
 

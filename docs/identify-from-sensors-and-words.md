@@ -108,6 +108,12 @@ those loads and returns:
   together. Two or more tests on the same supports (cases carry a `test` name) measure it from one factor per test.
   With one test it is assumed as large as `model_error_fraction`, and the calibration says so.
 
+Take at least thirteen sets of readings under known loads for each loaded face, on each set of supports, at different
+levels and mixes of the loads. With fewer, the calibration says that it is short, and so does every answer that uses
+what it measured. The reason is that too little is then known about how far the part is from its model: on a steel beam with three jacks,
+the confident answers of blind tests (supports and jacks in use stated) named the wrong jacks in 15 of 28 cases
+with 10 sets on each set of supports, in 10 of 35 with 20, in 3 of 28 with 30, and in 1 of 31 with 40.
+
 It writes `identification/sensor_twin_calibration.json`. From then on `identify.reconstruct_from_sensors_3d` uses all
 of it for this part (same geometry, same modulus):
 

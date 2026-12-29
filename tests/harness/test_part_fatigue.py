@@ -105,6 +105,8 @@ def test_an_aluminium_arm_says_how_many_load_cycles_it_takes(
     assert "Aluminium 6061-T6" in settings["toughness_source"]
     assert worn["material_model"] == "linear_elastic"
     assert any("S-N curve is that of smooth bars" in text for text in worn["limits"])
+    (estimate,) = [w for w in worn["warnings"] if "from the tensile strength" in w]
+    assert "factor of about 4" in estimate
 
 
 def test_its_files_fit_the_part_and_hold_the_crack(
@@ -193,6 +195,8 @@ def test_without_the_growth_law_only_the_start_of_a_crack_is_told(
     assert "crack_growth_source" not in env.result["settings"]
     assert "toughness_source" not in env.result["settings"]
     assert any("not until the part breaks" in w for w in env.result["warnings"])
+    # The curve was given, so nothing is said of an estimate.
+    assert not any("from the tensile strength" in w for w in env.result["warnings"])
     # A plan that the start of the crack covers already is a plan that it lasts.
     planned = {"planned_cycles": 0.5 * found["cycles_until_crack"]}
     env = project.invoke(LIFE, {"workspace_dir": "clip", **QUICK, **PLASTIC, **planned})

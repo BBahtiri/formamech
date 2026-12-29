@@ -79,6 +79,8 @@ def test_the_part_and_its_limits_come_from_the_project(life: dict[str, Any]) -> 
     assert life["payload_offset_mm"] == pytest.approx([60.0, 6.0, 4.0])
     assert life["ranges"]["push_n"] == [0.0, 60.0]
     assert len(life["walks"]) == life["walks_counted"] == 8
+    # 6061-T6 has no measured curve of its own here.
+    assert any("estimated from the tensile strength" in w for w in life["warnings"])
 
 
 def test_the_walk_that_did_the_most_can_be_looked_at(
@@ -170,3 +172,19 @@ def test_a_payload_on_the_robot_needs_one_solve(biped: FormaMechAgentHarness) ->
     on_base = {"payload": {"link": "pelvis"}}
     dry = biped.invoke(LIFE, on_base, dry_run=True)
     assert dry.document()["result"]["estimated_fem_solves"] == 1
+
+
+def test_a_walk_says_whether_its_part_has_a_measured_curve(
+    biped: FormaMechAgentHarness,
+) -> None:
+    def warned(**settings: Any) -> bool:
+        walk = {"steps": 2, "part_health": True, "part_health_settings": settings}
+        health = _ok(biped.invoke("control.humanoid_walk", walk))["part_health"]
+        return any("from the tensile strength" in w for w in health["warnings"])
+
+    assert warned()
+    assert not warned(
+        ultimate_tensile_mpa=310.0,
+        fatigue_strength_coeff_mpa=500.0,
+        fatigue_strength_exp=-0.1,
+    )

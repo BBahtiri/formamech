@@ -59,11 +59,11 @@ there.
 
 The tested beam is the SUM4Re steel beam. From four strain readings the total load is found within
 3.4% in the median when the supports and jacks are stated, and the credibility table counts the
-test. The run uses a third of the calibration readings of the
-[full study](identify-from-sensors-and-words.md). With that few, 3 of 12 identified moments named
-the wrong jacks, and no warning says that the calibration was short. The full study, with all the
-readings, names the wrong jacks in 1 of 45. The check of the whole beam takes more than
-30 minutes.
+test. The run uses a third of the calibration readings of the [full
+study](identify-from-sensors-and-words.md). With that few, 3 of 12 identified moments named the
+wrong jacks, and the calibration and each answer on it warn that the calibration is short. The full
+study, with all the readings, names the wrong jacks in 1 of 45. The check of the whole beam takes
+more than 30 minutes.
 
 ## Fatigue life and breaking load
 
@@ -84,8 +84,8 @@ hole with a pressed pin is far higher than what drives the crack, and FormaMech 
 support into account.
 
 The curve for 6061-T6 is estimated from the tensile strength and is the median of polished
-specimens. The result names that source, but no warning or reason says that the curve is an
-estimate. At 180 MPa it promises twice the measured median.
+specimens. The result names that source and warns that the curve is an estimate. At 180 MPa it
+promises twice the measured median.
 
 On the default mesh the mortar beam breaks at 2,020 N, 26% above the tests, and the result warns
 that the load can come out too high.
