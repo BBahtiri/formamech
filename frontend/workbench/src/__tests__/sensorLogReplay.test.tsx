@@ -98,6 +98,11 @@ describe("ReplayResult", () => {
     expect(onUsePeak).toHaveBeenCalledWith("box/identification/sensor_log_replay_peak_readings.csv");
   });
 
+  it("shows the warnings of the reading, such as a short calibration", () => {
+    render(<ReplayResult doc={{ ...DOC, warnings: ["The calibration is short: 20 sets of readings."] }} />);
+    expect(screen.getAllByRole("note").map((n) => n.textContent)).toContain("The calibration is short: 20 sets of readings.");
+  });
+
   it("says when the replay stopped at its time limit", () => {
     render(<ReplayResult doc={{ ...DOC, window: { ...DOC.window, moments_replayed: 3, stopped_at_time_limit: true } }} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Stopped at the time limit after 3 of 5 moments");

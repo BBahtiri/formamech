@@ -99,6 +99,8 @@ export interface ReplayDoc {
   window: { rows_in_window: number; moments_selected: number; moments_replayed: number; stopped_at_time_limit: boolean };
   channels: { sensor_id: string; column: string; sigma: number | null; sigma_source: string }[];
   references: ReplayReference[];
+  /** What every moment's answer rests on and should be read with, such as a short calibration. */
+  warnings?: string[];
   log: { file?: string; rows: number; time_column: string | null };
   calibration: { cases: number } | null;
   allowable_von_mises_mpa: number;
@@ -531,6 +533,11 @@ export function ReplayResult({ doc, onUsePeak }: { doc: ReplayDoc; onUsePeak?: (
             <ReceiptChip sha={doc.receipt_sha256} />
           </span>
         </div>
+        {(doc.warnings ?? []).map((w) => (
+          <div key={w} className="banner" role="note">
+            {w}
+          </div>
+        ))}
         {doc.window.stopped_at_time_limit ? (
           <div className="banner" role="alert" style={{ borderLeftColor: "var(--warning)" }}>
             Stopped at the time limit after {doc.window.moments_replayed} of {doc.window.moments_selected} moments. Narrow

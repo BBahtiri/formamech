@@ -179,6 +179,11 @@ The metals of the brief bring a typical S-N curve. For another material give its
 the curve of its datasheet (`ultimate_tensile_mpa`, `fatigue_strength_coeff_mpa`, `fatigue_strength_exp` and
 `endurance_limit_mpa`). Without them the brief is refused, because a guessed curve would decide the verdict.
 
+A curve from the tensile strength is an estimate, and the typical curves of the metals of the brief are such
+estimates too. Every result that counts load cycles with one warns of it: eight in ten smooth test bars last
+within a factor of about 3 (steel) or 4 (aluminium) of the life it gives, and a notched part can be much
+further off. Give the curve of your material's tests before you decide on a part.
+
 This is the time until a crack starts. How long the part lasts from there until it breaks is a solve of its own,
 [How many load cycles does your part take?](load-cycles.md), which takes the cycles, the load ratio and the curve from
 the brief. A brief without `load_cycles` is checked as before.

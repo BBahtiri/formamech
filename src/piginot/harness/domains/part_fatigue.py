@@ -222,6 +222,16 @@ def _family(part: OpenPart, args: Mapping[str, Any]) -> str | None:
     return None if family is None else str(family)
 
 
+def _curve_family(
+    part: OpenPart, args: Mapping[str, Any], source_in_brief: str | None
+) -> str | None:
+    """The alloy family of the curve that counts: that of the brief's curve, or of the call."""
+    brief = part.brief
+    if source_in_brief and brief is not None and brief.load_cycles is not None:
+        return brief.load_cycles.curve.family
+    return _family(part, args)
+
+
 def _sn_curve(
     part: OpenPart, args: Mapping[str, Any]
 ) -> tuple[FatigueMaterialSpec | None, str]:
@@ -467,6 +477,7 @@ def wear_out_the_part(
     """Repeat the loads of the part's setup until it breaks."""
     from dataclasses import replace
 
+    from piginot.robotics.part_life_used import estimated_curve_warning
     from piginot.stateful.part_fatigue_3d import MESH_GROWS, LoadCycles, fatigue_part
 
     refuse_idle_arguments(FATIGUE_LIFE_PROPERTIES, args)
@@ -515,6 +526,10 @@ def wear_out_the_part(
     flows = _flows_each_time(part, history, args)
     if flows is not None:
         history = replace(history, warnings=(flows, *history.warnings))
+    # The curve counts the cycles until a crack starts; with a crack there it is not used.
+    if crack is None and (source_in_brief or curve_source).startswith("estimate"):
+        said = estimated_curve_warning(_curve_family(part, args, source_in_brief))
+        history = replace(history, warnings=(*history.warnings, said))
     findings = dict(history.findings)
     planned = args.get("planned_cycles")
     if planned is not None:

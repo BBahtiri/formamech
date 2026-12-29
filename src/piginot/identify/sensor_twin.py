@@ -97,6 +97,8 @@ class TwinSettings:
         default_factory=dict
     )
     influence_error_by_sensor: Mapping[str, float] = field(default_factory=dict)
+    # Said with every answer: the calibration behind ``influence`` rests on few readings.
+    calibration_warning: str | None = None
     # How much the part's response may change from one test to the next, as a share
     # of every load together. It is invisible in the residuals of one moment (all
     # loads absorb it), so it widens the bands, not the checks.
@@ -514,6 +516,8 @@ def reconstruct(
 
     reasons: list[str] = []
     warnings: list[str] = []
+    if cfg.calibration_warning is not None:
+        warnings.append(cfg.calibration_warning)
     verdict = IdentificationVerdict.IDENTIFIED
 
     if m < chosen.n_params + 2:
@@ -1218,6 +1222,49 @@ def calibrate(cases: Sequence[KnownLoadCase]) -> dict[str, Any]:
     return doc
 
 
+#: Sets of readings under known loads, for each loaded face, below which a calibration is short.
+READINGS_PER_LOAD: Final = 13
+
+
+def short_calibration_warning(doc: Mapping[str, Any]) -> str | None:
+    """What to say of a calibration that rests on few readings under known loads, else None.
+
+    How each load reaches each sensor is learned from those readings. On a steel beam with
+    three jacks (``scripts/studies_3d/sum4re_sensor_twin_check.py``, blind tests with the
+    supports and jacks in use stated), the confident answers named the wrong jacks in 15 of
+    28 cases with 10 sets of readings on each set of supports, in 10 of 35 with 20, in 3 of
+    28 with 30, in 1 of 31 with 40 and in 1 of 30 with 60.
+    """
+    setups: dict[str, tuple[int, set[str]]] = {}
+    for case in doc.get("known_load_cases", []):
+        key = support_key(case["held_faces"])
+        count, faces = setups.get(key, (0, set()))
+        pushed = {
+            str(load["face_tag"])
+            for load in case["loads"]
+            if load.get("pressure_mpa") or any(load.get("force_n") or ())
+        }
+        setups[key] = (count + 1, faces | pushed)
+    short = [
+        (count, len(faces))
+        for count, faces in setups.values()
+        if count < READINGS_PER_LOAD * len(faces)
+    ]
+    if not short:
+        return None
+    count, faces_n = min(short, key=lambda s: s[0] / s[1])
+    where = " on one set of supports" if len(setups) > 1 else ""
+    return (
+        f"The calibration is short: {count} set{'s' if count != 1 else ''} of readings under "
+        f"known loads for {faces_n} loaded face{'s' if faces_n != 1 else ''}{where}, and at "
+        f"least {READINGS_PER_LOAD * faces_n} are advised. How far the part is from its model "
+        "is learned from these readings, and from too few of them the answer can name the "
+        "wrong load positions with confidence: on a test beam with three jacks, 10 of 35 "
+        "confident answers did so with 20 sets, 3 of 28 with 30 and 1 of 31 with 40. Take "
+        "more readings, at different levels and mixes of the loads, and calibrate again."
+    )
+
+
 def calibrated_settings(doc: Mapping[str, Any], **overrides: Any) -> TwinSettings:
     """Twin settings that use a calibration made by :func:`calibrate`."""
     influence: dict[str, dict[str, tuple[float, float]]] = {}
@@ -1237,6 +1284,7 @@ def calibrated_settings(doc: Mapping[str, Any], **overrides: Any) -> TwinSetting
             if p.get("model_error_fraction") is not None
         },
         "influence": influence,
+        "calibration_warning": short_calibration_warning(doc),
         "influence_error_by_sensor": {
             str(k): float(v)
             for k, v in doc.get("influence_error_by_sensor", {}).items()

@@ -6,6 +6,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (a warning where a number may be wrong)
+
+- **A fatigue life from an estimated curve says so.** The metals of the design brief have no measured S-N curve: theirs is estimated from the tensile strength. The part check, the life under load cycles, and the part checks of arm moves, walks and `robotics.part_life` now warn of it, say how far such an estimate can be off, and ask for a measured curve.
+- **A short calibration of the sensor twin says so.** Below thirteen sets of readings under known loads for each loaded face, the calibration, every reconstruction that uses what it measured and the log replay now warn that the answer can name the wrong load positions with confidence.
+
 ## [0.5.0] - 2026-12-28
 
 FormaMech is now one flow for your own part and your own robot, with a browser Workbench in the released package.

@@ -318,6 +318,7 @@ def part_health_models(
         build_part_health_models,
         fatigue_spec_for,
     )
+    from piginot.robotics.part_life_used import estimated_curve_warning
 
     brief, opts, mesh = part.brief, part.settings, part.mesh
     notes = []
@@ -342,6 +343,8 @@ def part_health_models(
         law = replace(
             law, surface_roughness_rz_um=float(opts["surface_roughness_rz_um"])
         )
+    if law.estimated:
+        notes.append(estimated_curve_warning(law.family))
     spec = PartHealthSpec(
         allowable_von_mises_mpa=float(
             opts.get("allowable_von_mises_mpa", material.allowable_von_mises_mpa)

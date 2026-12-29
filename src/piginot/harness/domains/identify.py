@@ -391,6 +391,7 @@ def _twin_setup(
             influence=learned.influence,
             influence_error_by_sensor=learned.influence_error_by_sensor,
             between_test_scale=learned.between_test_scale,
+            calibration_warning=learned.calibration_warning,
         )
         ctx.record_resolved_argument(
             "model_error_fraction", settings.model_error_fraction
@@ -1106,6 +1107,7 @@ def _register(reg: CapabilityRegistry) -> None:
             "allowable_von_mises_mpa": allowable,
             "calibration": _calibration_summary(ctx, ws, calibration, settings, args),
             "summary": summary,
+            "warnings": [w for w in (settings.calibration_warning,) if w is not None],
             "references": comparison,
             "frames": frames,
             "peak_readings_path": None
@@ -1351,7 +1353,11 @@ def _register(reg: CapabilityRegistry) -> None:
     def _calibrate(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         from piginot.contracts import canonical_json_bytes
         from piginot.identify.response import LinearPartModel, LoadColumn
-        from piginot.identify.sensor_twin import KnownLoadCase, calibrate
+        from piginot.identify.sensor_twin import (
+            KnownLoadCase,
+            calibrate,
+            short_calibration_warning,
+        )
         from piginot.identify.sensors import is_simulated, read_sensor_file
         from piginot.ui.workbench_3d.brief_3d import BriefError
 
@@ -1459,8 +1465,10 @@ def _register(reg: CapabilityRegistry) -> None:
             if str(doc["between_test_scale_source"]).startswith("measured")
             else "assumed until a second test on the same supports measures it"
         )
+        short = short_calibration_warning(doc)
         return {
             **doc,
+            "warnings": [] if short is None else [short],
             "workspace_dir": ctx.relative_path(ws.root),
             "calibration_path": ctx.relative_path(path),
             "note": (

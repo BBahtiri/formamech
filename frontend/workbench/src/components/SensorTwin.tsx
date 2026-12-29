@@ -110,6 +110,7 @@ export interface CalibrationDoc {
   calibration_path: string;
   receipt_sha256: string;
   note: string;
+  warnings?: string[];
 }
 
 export function isCalibration(r: unknown): r is CalibrationDoc {
@@ -286,7 +287,11 @@ export function SensorTwinResult({ doc }: { doc: SensorTwinResultDoc }) {
             ))}
           </tbody>
         </table>
-        {doc.warnings.length > 0 ? <p className="muted" style={{ margin: 0 }}>{doc.warnings.join(" ")}</p> : null}
+        {doc.warnings.map((w) => (
+          <div key={w} className="banner" role="note">
+            {w}
+          </div>
+        ))}
         <UseAsBrief doc={doc} />
         <TwinFields doc={doc} />
         <details>
@@ -418,6 +423,41 @@ function ReadingsUpload({ onDone, label = "Upload readings" }: { onDone: (path: 
   );
 }
 
+/** What a calibration under known loads measured, and what to know before relying on it. */
+export function CalibrationResult({ doc }: { doc: CalibrationDoc }) {
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      {(doc.warnings ?? []).map((w) => (
+        <div key={w} className="banner" role="note">
+          {w}
+        </div>
+      ))}
+      <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
+        <Stat label="Part reads, per model reading" value={fmt(doc.response_scale, 3)} />
+        <Stat
+          label="Model error after that"
+          value={`${fmt(100 * doc.model_error_fraction, 2)}%`}
+          hint={`${fmt(100 * doc.model_error_fraction_without_scale, 2)}% without the scale`}
+        />
+        <Stat label="Readings used" value={String(doc.readings)} hint={`${doc.cases} reading set(s)`} />
+        <Stat
+          label="Learned load-sensor pairs"
+          value={String((doc.influence ?? []).reduce((n, i) => n + Object.keys(i.factors).length, 0))}
+          hint={doc.influence_error_fraction === undefined ? undefined : `${fmt(100 * doc.influence_error_fraction, 2)}% left after them`}
+        />
+        {doc.between_test_scale === undefined ? null : (
+          <Stat
+            label="Test-to-test spread"
+            value={`${fmt(100 * doc.between_test_scale, 2)}%`}
+            hint={(doc.between_test_scale_source ?? "").startsWith("measured") ? "measured" : "assumed: add a second test"}
+          />
+        )}
+      </div>
+      <span className="muted">{doc.note}</span>
+    </div>
+  );
+}
+
 /** Readings taken under known loads tell how far the model is from the part; the twin then uses that, not 2%. */
 function CalibrateTwin({ workspace }: { workspace: string }) {
   const [path, setPath] = useState<string | null>(null);
@@ -456,34 +496,7 @@ function CalibrateTwin({ workspace }: { workspace: string }) {
             intro={<>Compares the readings with the model under the brief's loads, on the brief's supports.</>}
             initial={{ workspace_dir: workspace, cases: [{ readings_path: path, load_scale: scale }] }}
             runLabel="Calibrate"
-            view={(r) =>
-              isCalibration(r) ? (
-                <div className="stack" style={{ gap: 6 }}>
-                  <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))" }}>
-                    <Stat label="Part reads, per model reading" value={fmt(r.response_scale, 3)} />
-                    <Stat
-                      label="Model error after that"
-                      value={`${fmt(100 * r.model_error_fraction, 2)}%`}
-                      hint={`${fmt(100 * r.model_error_fraction_without_scale, 2)}% without the scale`}
-                    />
-                    <Stat label="Readings used" value={String(r.readings)} hint={`${r.cases} reading set(s)`} />
-                    <Stat
-                      label="Learned load-sensor pairs"
-                      value={String((r.influence ?? []).reduce((n, i) => n + Object.keys(i.factors).length, 0))}
-                      hint={r.influence_error_fraction === undefined ? undefined : `${fmt(100 * r.influence_error_fraction, 2)}% left after them`}
-                    />
-                    {r.between_test_scale === undefined ? null : (
-                      <Stat
-                        label="Test-to-test spread"
-                        value={`${fmt(100 * r.between_test_scale, 2)}%`}
-                        hint={(r.between_test_scale_source ?? "").startsWith("measured") ? "measured" : "assumed: add a second test"}
-                      />
-                    )}
-                  </div>
-                  <span className="muted">{r.note}</span>
-                </div>
-              ) : null
-            }
+            view={(r) => (isCalibration(r) ? <CalibrationResult doc={r} /> : null)}
           />
         ) : null}
       </div>
