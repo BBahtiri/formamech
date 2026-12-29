@@ -12,7 +12,7 @@ import hashlib
 import math
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 import numpy as np
@@ -25,6 +25,7 @@ from piginot.certify.finer_mesh import (
     MeshSolution,
     check_on_finer_meshes,
 )
+from piginot.certify.part_check import load_note
 from piginot.contracts import MaterialSpec, canonical_json_bytes
 from piginot.fem.backend_3d import (
     DirichletBC3D,
@@ -280,6 +281,10 @@ class FfdShapeOptResult:
     snap_accelerated_evals: int = 0
     #: The optimised shape solved again on finer meshes.
     mesh_check: MeshCheck | None = None
+    #: Each load on the block as it started and on the shape: area, traction and force.
+    loads: tuple[dict[str, Any], ...] = ()
+    #: What to tell about a loaded face whose area changed.
+    warnings: tuple[str, ...] = ()
 
     def document(self) -> dict[str, Any]:
         doc: dict[str, Any] = {
@@ -299,10 +304,67 @@ class FfdShapeOptResult:
             "snap_accelerated_evals": self.snap_accelerated_evals,
             "receipt_sha256": self.receipt_sha256,
             "wall_time_s": float(self.wall_time_s),
+            "loads": [dict(load) for load in self.loads],
+            "warnings": list(self.warnings),
         }
         if self.mesh_check is not None:
             doc["mesh_check"] = self.mesh_check.document()
         return doc
+
+
+def _face_area_mm2(mesh: CanonicalMesh3D, bc: TractionBC3D) -> float:
+    """The area that a load acts on, on this shape."""
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    triangles = np.asarray(mesh.surface_triangles, dtype=np.int64)
+    ids = [i for tag in bc.face_tags for i in mesh.semantic_face_tags[tag]]
+    a, b, c = (nodes[triangles[ids, corner]] for corner in range(3))
+    return float(0.5 * np.linalg.norm(np.cross(b - a, c - a), axis=1).sum())
+
+
+def _no_lighter(
+    start: CanonicalMesh3D,
+    shape: CanonicalMesh3D,
+    traction_bcs: Sequence[TractionBC3D],
+) -> tuple[TractionBC3D, ...]:
+    """The loads on ``shape``, none with less force than on the starting block.
+
+    A loaded face may move, and a smaller one under the same traction would carry less:
+    the optimiser would save material by shrinking its own load.
+    """
+    loads = []
+    for bc in traction_bcs:
+        scale = _face_area_mm2(start, bc) / _face_area_mm2(shape, bc)
+        if scale > 1.0 + 1.0e-12:
+            tx, ty, tz = (scale * float(v) for v in bc.traction_mpa)
+            bc = replace(bc, traction_mpa=(tx, ty, tz))
+        loads.append(bc)
+    return tuple(loads)
+
+
+def _load_report(
+    start: CanonicalMesh3D,
+    shape: CanonicalMesh3D,
+    traction_bcs: Sequence[TractionBC3D],
+) -> tuple[tuple[dict[str, Any], ...], tuple[str, ...]]:
+    """What each load was on the starting block and is on the shape, and what to tell."""
+    loads, notes = [], []
+    for was, now in zip(
+        traction_bcs, _no_lighter(start, shape, traction_bcs), strict=True
+    ):
+        areas = [_face_area_mm2(start, was), _face_area_mm2(shape, was)]
+        mpa = [math.hypot(*was.traction_mpa), math.hypot(*now.traction_mpa)]
+        loads.append(
+            {
+                "name": was.name,
+                "area_mm2": areas,
+                "traction_mpa": mpa,
+                "force_n": [mpa[0] * areas[0], mpa[1] * areas[1]],
+            }
+        )
+        note = load_note(f"the loaded face of {was.name}", *areas, *mpa)
+        if note and mpa[0] > 0.0:
+            notes.append(note)
+    return tuple(loads), tuple(notes)
 
 
 def _check_shape(
@@ -372,7 +434,8 @@ def optimize_3d_ffd_shape(
     solve of every accepted iterate. The shape it ends with is solved again on finer
     meshes, and ``mesh_check`` says whether the limit holds there. Where it does not,
     ``design_mesh_limit_mm`` holds the optimiser's mesh to less than the limit that is
-    checked.
+    checked. A loaded face that gets smaller keeps the force it had on the starting
+    block; ``loads`` and ``warnings`` say so.
     """
     t0 = time.perf_counter()
     if not math.isfinite(max_displacement_limit_mm) or max_displacement_limit_mm <= 0.0:
@@ -407,7 +470,7 @@ def optimize_3d_ffd_shape(
             mesh=m_cur,
             material=material,
             dirichlet_bcs=tuple(dirichlet_bcs),
-            traction_bcs=tuple(traction_bcs),
+            traction_bcs=_no_lighter(mesh, m_cur, traction_bcs),
             load_steps=1,
         )
         proposer = None
@@ -533,11 +596,12 @@ def optimize_3d_ffd_shape(
             if step < 1.0e-3:
                 break
 
+    loads, warnings = _load_report(mesh, best_mesh, traction_bcs)
     check = _check_shape(
         best_mesh,
         material,
         dirichlet_bcs,
-        traction_bcs,
+        _no_lighter(mesh, best_mesh, traction_bcs),
         design_displacement=np.asarray(best_nodal_u, dtype=np.float64),
         design_max_displacement_mm=float(best_u),
         limit_mm=float(max_displacement_limit_mm),
@@ -583,6 +647,8 @@ def optimize_3d_ffd_shape(
         wall_time_s=time.perf_counter() - t0,
         snap_accelerated_evals=snap_evals,
         mesh_check=check,
+        loads=loads,
+        warnings=warnings,
     )
 
 

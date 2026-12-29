@@ -63,7 +63,9 @@ SCOPE: Final = (
     "Rigid-body simulations of robots that differ from the robot file as stated here, each behind a "
     "simulated position control. What differs in another way, such as a gearbox that gives way, a "
     "cable or a collision, is not in the band. The chance holds for robots drawn like these, and "
-    "nothing here is a measurement unless a log of the real robot was given."
+    "nothing here is a measurement unless a log of the real robot was given. The chance was confirmed "
+    "on simulated robots only: on 7 recorded motions of a real SO-101 arm it held in none (How much "
+    "the band is worth, in docs/bring-your-own-robot.md)."
 )
 _STILL: Final = 0.02
 """Below this speed (rad/s or m/s) friction can point either way."""
@@ -76,6 +78,15 @@ _LATE_S: Final = 0.3
 """So much ahead of its time or behind it, the tool still counts as on its path."""
 _TICKS: Final = 2
 """The torque band also holds a robot that does the same this many ticks earlier or later."""
+_HELD: Final = 0.2
+"""A robot that moves a joint less than this share of the run's way holds it (almost) still."""
+_LEAST_TURN: Final = 0.002
+_LEAST_SLIDE_M: Final = 0.0002
+_LEAST_TORQUE: Final = 0.001
+_LEAST_OFF_MM: Final = 0.1
+"""The least spread that a band takes a signal to have: of a joint ``_LEAST_TURN`` rad or
+``_LEAST_SLIDE_M`` m, of a torque this share of the effort limit, of the tool's distance
+``_LEAST_OFF_MM``."""
 _ROOM: Final = 1.5
 """The distance from the path at one moment has this much room over its own quantile, so that the
 largest distance of the run decides, not the moment at which a robot happens to be far off."""
@@ -328,21 +339,36 @@ def _rank(count: int, level: float) -> int:
     return k
 
 
-def tube(runs: FloatArray, level: float) -> Tube:
+def tube(
+    runs: FloatArray,
+    level: float,
+    least: FloatArray | float = 1.0e-12,
+    apart: NDArray[np.bool_] | None = None,
+) -> Tube:
     """The band in which the whole run of one more robot of this kind stays with chance ``level``.
 
     ``runs`` is ``(B, T, m)``. The first half of the robots gives the middle and the shape of the
     band. How wide it has to be is counted on the other half, which did not shape it: the band holds
     all signals at every moment of the run at once, for any distribution (split conformal).
+    ``least``, one value or ``(m,)``, is the smallest spread that a signal is taken to have.
+
+    The signals that are ``apart`` do not count towards the width: their band is as wide as the
+    robot farthest from the middle, at each moment. That is for a signal whose shape the first half
+    cannot show, such as a joint that friction holds in every one of those robots. Counted with the
+    others, one robot of the second half that moves it would widen every band without end.
     """
     half = len(runs) // 2
     shape, rest = runs[:half], runs[half:]
     centre = shape.mean(axis=0)
     size = shape.std(axis=0)
     size = np.maximum(size, 0.05 * size.max(axis=0, keepdims=True))
-    size = np.maximum(size, 1.0e-12)
-    worst = np.sort((np.abs(rest - centre) / size).max(axis=(1, 2)))
-    return Tube(centre, float(worst[_rank(len(rest), level) - 1]) * size)
+    size = np.maximum(size, np.maximum(least, 1.0e-12))
+    alone = np.zeros(runs.shape[2], dtype=np.bool_) if apart is None else apart
+    used = (np.abs(rest - centre) / size)[:, :, ~alone]
+    worst = np.sort(used.max(axis=(1, 2), initial=0.0))
+    wide = float(worst[_rank(len(rest), level) - 1]) * size
+    around = np.maximum(np.abs(runs - centre).max(axis=0), least)
+    return Tube(centre, np.asarray(np.where(alone, around, wide), dtype=np.float64))
 
 
 def reach(off: FloatArray, level: float) -> FloatArray:
@@ -353,7 +379,7 @@ def reach(off: FloatArray, level: float) -> FloatArray:
     """
     half = len(off) // 2
     shape, rest = off[:half], off[half:]
-    most = max(float(np.quantile(shape.max(axis=1), level)), 1.0e-12)
+    most = max(float(np.quantile(shape.max(axis=1), level)), _LEAST_OFF_MM)
     usual = _ROOM * np.quantile(shape, level, axis=0)
     size = np.clip(usual, 0.05 * most, most)
     worst = np.sort((rest / size).max(axis=1))
@@ -478,6 +504,48 @@ def _limits(
     return out
 
 
+def _least_move(run: PlannedRun) -> FloatArray:
+    """The least that counts as a move of each joint (rad, or m of a slider)."""
+    return np.array(
+        [
+            _LEAST_SLIDE_M if j.kind == "prismatic" else _LEAST_TURN
+            for j in run.tree.model.moving_joints
+        ]
+    )
+
+
+def _still(run: PlannedRun, path: FloatArray, q: FloatArray) -> NDArray[np.bool_]:
+    """Which robots of ``q (B, T, n)`` hold a joint (almost) still, ``(B, n)``."""
+    most = np.maximum(_HELD * np.ptp(path, axis=0), _least_move(run))
+    return np.asarray(np.ptp(q, axis=1) < most, dtype=np.bool_)
+
+
+def _bands(
+    run: PlannedRun, path: FloatArray, driven: Driven, level: float
+) -> tuple[Tube, Tube, NDArray[np.bool_]]:
+    """The bands of the joints' positions and torques, and which joints stand apart in them."""
+    joints = run.tree.model.moving_joints
+    least = _least_move(run)
+    # A joint that none of the shaping robots moves.
+    shaping = _still(run, path, driven.q[: len(driven.q) // 2])
+    apart = np.asarray(shaping.all(axis=0), dtype=np.bool_)
+    position = tube(driven.q, level, least, apart)
+    for i, joint in enumerate(joints):
+        most = (
+            joint.upper - joint.lower
+            if joint.lower is not None and joint.upper is not None
+            else 2.0 * math.pi
+        )
+        if float(position.half[:, i].max()) > most:
+            raise ValueError(
+                "no band can be given: the simulated robots differ so much that the band of "
+                f"{joint.name} would be wider than the joint can move. Give the joints' friction "
+                "or fit the drives to a log, and check the masses in the robot file"
+            )
+    torque = tube(driven.tau, level, _LEAST_TORQUE * run.limits, apart)
+    return position, torque, apart
+
+
 def _units(kind: str) -> dict[str, str]:
     slides = kind == "prismatic"
     return {
@@ -565,7 +633,9 @@ def band_of(
     late = max(1, round(_LATE_S / dt))
     off = MM_PER_M * off_the_path(tool, planned, late)  # (B, T)
     in_time = MM_PER_M * np.linalg.norm(tool - planned, axis=2)
-    position, torque = tube(driven.q, level), tube(driven.tau, level)
+    position, torque, unshaped = _bands(run, path, driven, level)
+    moved = np.ptp(path, axis=0) > _least_move(run)
+    stuck = (_still(run, path, driven.q) & moved).sum(axis=0)
     held = robots.coulomb.max(axis=0) * (1.0 - _least_slide(path, dt))
     least = _near(torque.centre - torque.half - held, _TICKS).min(axis=0)
     most = _near(torque.centre + torque.half + held, _TICKS).max(axis=0)
@@ -608,6 +678,11 @@ def band_of(
             "at_the_end_mm": round(most_of(in_time[mine][:, -1], level), 3),
         },
         "limits": _limits(run, robots, driven, level),
+        "held_still": [
+            {"joint": j.name, "robots": int(stuck[i]), "apart": bool(unshaped[i])}
+            for i, j in enumerate(model.moving_joints)
+            if stuck[i] > 0
+        ],
         "makes_it_wide": [
             {
                 "what": c,

@@ -383,7 +383,11 @@ def _new_brief(
                     "What was stated for the new folder dates from before the part's "
                     "supports or loads changed, so it is not used."
                 )
-            carried, moved = brief_at_same_place(old_brief, old_mesh, new_mesh)
+            # The file is the user's own change, so a pressure stays as stated and
+            # the table says what that does to the force.
+            carried, moved = brief_at_same_place(
+                old_brief, old_mesh, new_mesh, keep_push=False
+            )
             faces, by_person = carried.faces, False
         brief = DesignBrief3D(
             geometry_id=new_mesh.mesh_id,
@@ -655,11 +659,15 @@ def _check_revision(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, A
     if not unchanged and calibration is not None:
         twin, bad = _calibration(ctx, new, new_mesh.mesh_id)
         new_calibration = None if bad else twin
-    places = None
-    if by_person and not blocked:
-        places = rc.places_row(old_brief_doc, new_brief_doc, old_mesh, new_mesh)
+    places = pressure = None
+    if not (blocked or unchanged):
+        meshes = old_mesh, new_mesh
+        pressure = rc.pressure_load_row(old_brief_doc, new_brief_doc, *meshes)
+        if by_person:
+            places = rc.places_row(old_brief_doc, new_brief_doc, *meshes)
     for row in (
         places,
+        pressure,
         rc.quick_answers_row(old_choice, new_choice, unchanged=unchanged),
         rc.physical_test_row(
             calibration,

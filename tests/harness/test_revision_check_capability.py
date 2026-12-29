@@ -406,3 +406,17 @@ def test_quick_answers_measured_for_other_loads_do_not_pass(tmp_path: Path) -> N
     assert quick()["decision"] == "PASS"
     _state_brief(h, "box", _held_and_loaded("face-0006"))
     assert quick()["decision"] == "SOLVE_AGAIN"
+
+
+def test_a_pressure_on_a_face_that_shrank_is_not_passed_and_not_blocked(
+    tmp_path: Path,
+) -> None:
+    h = _part(tmp_path)
+    _state_brief(h, "box", _held_and_loaded("face-0002", pressure_mpa=2.0))
+    _step(tmp_path / "thinner.step", lz=6.4)
+    result = _ok(h, CHECK, THINNER)
+    assert result["blocked_reason"] is None
+    rows = {r["id"]: r for r in result["rows"]}
+    assert rows["pressure-load"]["decision"] == "REVIEW"
+    assert rows["pressure-load"]["before"] == "128 N"
+    assert rows["pressure-load"]["after"] == "102 N"

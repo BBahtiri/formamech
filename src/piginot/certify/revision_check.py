@@ -21,7 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from piginot.certify.load_cycles import in_cycles
-from piginot.certify.part_check import face_areas_mm2
+from piginot.certify.part_check import SAME_LOADED_AREA, face_areas_mm2
 from piginot.certify.part_histories import SOLVED_IN, NoAnswer, solved_value
 from piginot.certify.requirement_contract import (
     PART_CHECK_SCHEMA_ID,
@@ -189,6 +189,57 @@ def _areas(brief_doc: Mapping[str, Any], mesh: CanonicalMesh3D) -> dict[str, flo
         group = _group(face)
         areas[group] = areas.get(group, 0.0) + _face(mesh, str(face["face_tag"]))[0]
     return areas
+
+
+def pressure_load_row(
+    old_brief: Mapping[str, Any],
+    new_brief: Mapping[str, Any],
+    old_mesh: CanonicalMesh3D,
+    new_mesh: CanonicalMesh3D,
+) -> dict[str, Any] | None:
+    """What a new size of a loaded face does to the force of a pressure on it.
+
+    The pressure is kept as stated, so a smaller face carries less and the part looks
+    better for it, which is to review. None: there is no pressure, or the force is the same.
+    """
+
+    def forces(doc: Mapping[str, Any], mesh: CanonicalMesh3D) -> dict[float, float]:
+        areas, out = face_areas_mm2(mesh), dict[float, float]()
+        for face in doc.get("faces") or ():
+            if face.get("pressure_mpa") is not None:
+                mpa = float(face["pressure_mpa"])
+                out[mpa] = out.get(mpa, 0.0) + abs(mpa) * areas[str(face["face_tag"])]
+        return out
+
+    old, new = forces(old_brief, old_mesh), forces(new_brief, new_mesh)
+    changed = [
+        mpa
+        for mpa in sorted(old)
+        if abs(new.get(mpa, 0.0) - old[mpa]) > SAME_LOADED_AREA * old[mpa]
+    ]
+    if not changed:
+        return None
+    lighter = any(new.get(mpa, 0.0) < old[mpa] for mpa in changed)
+    said = "; ".join(
+        f"at {_number(mpa)} MPa the part carried {_number(old[mpa])} N before and "
+        f"{_number(new.get(mpa, 0.0))} N now"
+        for mpa in changed
+    )
+    why = f"the loaded face got larger, so the part is judged with more load: {said}"
+    if lighter:
+        why = (
+            f"the loaded face got smaller, so the part is judged with less load: {said}. "
+            "If the load is a force, state it as a force on the part"
+        )
+    return _row(
+        "pressure-load",
+        "Force from the pressure",
+        before=show([sum(old.values())], "N"),
+        after=show([sum(new.values())], "N"),
+        decision=REVIEW if lighter else PASS,
+        why=why,
+        capabilities=("cad.set_design_brief_3d",) if lighter else (),
+    )
 
 
 def places_row(
@@ -984,6 +1035,7 @@ __all__ = (
     "other_loads",
     "own_report",
     "places_row",
+    "pressure_load_row",
     "physical_test_row",
     "quick_answers_row",
     "report_markdown",

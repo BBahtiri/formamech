@@ -24,7 +24,10 @@ A brief names:
 - **Clamped faces.** Held fixed in all three directions.
 - **Loaded faces.** Either a total *force* in N, spread evenly over the face, or a *pressure* in MPa pushing into
   the face. A load on a face is the force divided by that face's area, so the number you type is the number the part
-  carries.
+  carries. A design step never lightens a load: where rounding, a lighter or reshaped version, or another candidate
+  leaves a face with a pressure smaller, that version gets a higher pressure with the same total force, and the result
+  states both. A file that you changed yourself and import again keeps its pressure, and the call says what that does
+  to the force.
 - **Material.** A preset (aluminium 6061-T6 and 7075-T6, titanium Ti-6Al-4V, steel S355, stainless 316L,
   grey cast iron GJL-250, concrete C30/37) or your own Young's modulus, Poisson's ratio and density. The preset
   numbers are typical handbook values, not a material certificate.
@@ -280,7 +283,8 @@ For any other part the brief is turned into **selectors**: the side of the bound
 (`x_min` ... `z_max`). A candidate is then matched by those sides:
 
 - A **force** keeps its total. It is spread over every matched face, so a wider loaded face carries the same load
-  at a lower stress. A **pressure** pushes into each matched face along its outward normal.
+  at a lower stress. A **pressure** pushes into each matched face along its outward normal. Where the side is smaller
+  than on your part, the pressure is raised so that the total force stays.
 - A candidate with **no face on a needed side** is reported `UNMATCHED` and is **not solved**. The same goes for a
   candidate that would need one face to be both clamped and loaded. A face is never guessed.
 - A brief that cannot be written as selectors (a face on a cylinder or a slanted face, or a side of which the brief
@@ -369,7 +373,9 @@ material, and compares the versions as in section 3. On the Design page it is th
    exact planes and cylinders and no faceted surface.
 4. **Which version is good enough.** The part and each version (`reductions_pct`, by default 10, 20, 30 and 40 %
    lighter) go through the check and the ranking of section 3. The lightest one that passes is on top, and **Use this
-   part** takes it over with your brief. Nothing says that a version passes except its own exact solves.
+   part** takes it over with your brief. Nothing says that a version passes except its own exact solves. How much
+   further a version gives way than your part (`times_softer`) comes from those solves too, as the ratio of the two
+   strain energies under your loads on the mesh the candidates share. A version that was not solved has none.
 
 Without `min_wall_mm` 6 % of the second largest dimension of the part stays. Without `cutter_radius_mm` the corners get
 the radius of DIN 250 that is not below that wall and not below a tenth of the depth of the pocket.
@@ -431,7 +437,8 @@ With 2000 N the same call takes material away instead. The plate gets half as he
 
 When the faces have too little room for a safety factor, the notes say how far the part gets. A face of the brief stays
 where it is, but it gets larger or smaller with the walls around it. The search leaves out versions in which it would be
-less than half or more than twice as large.
+less than half or more than twice as large. A loaded face that gets smaller keeps its total force, also when you gave
+the load as a pressure.
 
 The search looks at the stress only. It does not know how the part is made or what stands next to it, so give the faces
 that matter to another part as `keep_faces`. For thin walls also run [Buckling and snap-through](buckling-and-snap-through.md).

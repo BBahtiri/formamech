@@ -63,7 +63,8 @@ class LighterPart:
     pockets: tuple[Pocket, ...]
     #: Which wall each of them goes through.
     walls: tuple[Wall, ...]
-    #: How far the part gives way under the loads, over what it does without pockets.
+    #: How far the search's density model gives way, over what it does without pockets. An
+    #: estimate to steer by: the part that is cut is solved again before anyone is told.
     softer: float
 
 

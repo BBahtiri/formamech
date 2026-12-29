@@ -5,10 +5,17 @@ import type { ImportedBrief } from "../api/types";
 export function KeptBrief({ brief }: { brief: ImportedBrief | undefined }) {
   if (brief?.status === "carried") {
     return (
-      <span>
-        Your supports, loads and material were kept: every one of these faces is still where it was.{" "}
-        <Link to="/p/geometry">See them</Link>
-      </span>
+      <>
+        <span>
+          Your supports, loads and material were kept: every one of these faces is still where it was.{" "}
+          <Link to="/p/geometry">See them</Link>
+        </span>
+        {brief.warnings?.map((w) => (
+          <div key={w} className="banner" role="note">
+            {w}
+          </div>
+        ))}
+      </>
     );
   }
   if (brief?.status === "lost") {

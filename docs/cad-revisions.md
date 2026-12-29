@@ -63,7 +63,9 @@ The decision on the whole version is the worst of these.
 
 What the part has to do is always what the old version says: its loads, material, safety factor, load cycles and
 requirement contract. A force, a support or a clamp stays on the faces that lie where they were. A face that was
-split gets its share of the force by area. The contract is written beside the new version as a new revision that says
+split gets its share of the force by area. A pressure stays as stated, so on a face that got smaller it pushes with
+less force than before. The table then shows both forces and marks them **Review**; if the load really is a force,
+state it as a force on the part. The contract is written beside the new version as a new revision that says
 it was carried. A contract that you set on the new folder yourself does not replace the part's: the check judges the
 part's and marks the difference for review. A contract or a brief that was edited by hand stops the check.
 

@@ -964,7 +964,7 @@ wheels = [
 
 [[package]]
 name = "formamech"
-version = "0.5.0.dev0"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "rfc8785" },

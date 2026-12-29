@@ -197,6 +197,17 @@ def test_stated_faces_that_are_much_smaller_or_larger_are_to_confirm() -> None:
     assert "pressure of 2 MPa on 240 mm² before and 120 mm² now" in one["why"]
 
 
+def test_a_pressure_on_a_smaller_face_is_a_lighter_load_to_review() -> None:
+    before, after = _block(20.0), _block(16.0)
+    brief = {"faces": [{"face_tag": "y_max", "role": "loaded", "pressure_mpa": 2.0}]}
+    assert rc.pressure_load_row(brief, brief, before, before) is None
+    lighter = rc.pressure_load_row(brief, brief, before, after)
+    assert lighter is not None and lighter["decision"] == rc.REVIEW
+    assert lighter["before"] == "240 N" and lighter["after"] == "192 N"
+    heavier = rc.pressure_load_row(brief, brief, after, before)
+    assert heavier is not None and heavier["decision"] == rc.PASS
+
+
 def test_a_life_that_was_without_limit_and_is_short_now_is_not_passed() -> None:
     def life(findings: dict[str, Any], sha: str) -> dict[str, Any]:
         doc = {"findings": findings, "settings": {}, "design_brief_sha256": sha}

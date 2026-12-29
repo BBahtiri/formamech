@@ -12,11 +12,11 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
@@ -29,6 +29,9 @@ from piginot.harness.domains.part_brief import (
 from piginot.harness.domains.part_learning import TRAINED_START, taught_solver
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
+
+if TYPE_CHECKING:
+    from piginot.certify.candidate_ranking import CandidateResult
 
 FAMILIES: tuple[str, ...] = (
     "parametric-holed-block",
@@ -107,9 +110,11 @@ def rank_versions(
     started: float,
     made: Sequence[MadeVersion] = (),
     more: Mapping[str, Any] | None = None,
+    more_from: Callable[[Sequence[CandidateResult]], Mapping[str, Any]] | None = None,
 ) -> Mapping[str, Any]:
     """Checks and ranks candidates, for ``design.rank_candidates_3d`` and the steps that
-    make versions of the part. ``more`` is written into the ranking as well."""
+    make versions of the part. ``more`` is written into the ranking as well, and so is what
+    ``more_from`` says about the solved candidates."""
     from piginot.cad.importing_3d import classify_faces_by_bbox, import_cad_3d
     from piginot.cad.parametric_3d import sample_parametric_cad_3d_doe
     from piginot.certify.candidate_ranking import (
@@ -119,6 +124,7 @@ def rank_versions(
         selectors_from_roles,
         setup_from_roles,
     )
+    from piginot.certify.part_check import face_areas_mm2
     from piginot.certify.peak_stress_3d import finer_from_step
     from piginot.contracts import canonical_json_bytes
     from piginot.mcp.brep_sensitivity import _mesh_volume_mm3
@@ -126,6 +132,7 @@ def rank_versions(
         BriefError,
         brief_at_same_place,
         brief_in_sync,
+        changed_load_notes,
         load_design_brief,
     )
 
@@ -218,7 +225,10 @@ def rank_versions(
     if len(candidates) < wanted:
         try:
             selectors = selectors_from_roles(
-                [f.document() for f in brief.faces], bbox_ref, kinds_ref
+                [f.document() for f in brief.faces],
+                bbox_ref,
+                kinds_ref,
+                face_areas_mm2(mesh),
             )
         except SelectorError as exc:
             if families:
@@ -285,8 +295,11 @@ def rank_versions(
                 f"could not import {ctx.relative_path(path)}: {exc}"
             ) from exc
         try:
-            there = brief_at_same_place(brief, mesh, imp.mesh)[0]
-            setup = setup_from_roles(imp.mesh, [f.document() for f in there.faces])
+            there, found = brief_at_same_place(brief, mesh, imp.mesh)
+            setup = replace(
+                setup_from_roles(imp.mesh, [f.document() for f in there.faces]),
+                notes=tuple(changed_load_notes(brief, mesh, there, imp.mesh, found)),
+            )
         except BriefError:
             setup = None  # another part, which is matched by its sides
         candidates.append(
@@ -344,6 +357,7 @@ def rank_versions(
             "brief_sha256": str(brief_doc["brief_sha256"]),
             **(more or {}),
         },
+        extra_from=more_from,
         peak_check=str(args.get("peak_check", "auto")),  # type: ignore[arg-type]
         max_nodes=ctx.max_dofs // 3,
     )
@@ -384,6 +398,7 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         MaterialBrief,
         apply_design_brief,
         brief_at_same_place,
+        changed_load_notes,
         cycles_from,
         load_design_brief,
     )
@@ -452,7 +467,9 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     if preview is None or mesh is None:
         raise FileNotFoundError("the candidate could not be imported")
     if by_place and had is not None and part is not None:
-        faces = brief_at_same_place(had[0], part, mesh)[0].faces
+        there, found = brief_at_same_place(had[0], part, mesh)
+        faces = there.faces
+        loads = changed_load_notes(had[0], part, there, mesh, found)
     else:
         try:
             setup = build_candidate_setup(
@@ -466,6 +483,7 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         except CandidateMismatch as exc:
             raise BriefError(f"the brief does not fit this candidate: {exc}") from exc
         faces = tuple(FaceRole.from_document(r) for r in setup.roles)
+        loads = list(setup.notes)
     material = MaterialBrief.from_document(doc["material_brief"])
     brief = DesignBrief3D(
         geometry_id=str(preview["geometry_id"]),
@@ -492,6 +510,7 @@ def _adopt(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         "ranked_verdict": cand.get("verdict"),
         "ranking_receipt_sha256": doc.get("receipt_sha256"),
         "brief": brief_doc,
+        "warnings": loads,
         "note": (
             "The candidate is imported and the brief of the ranking is applied to it, "
             "so certify.check_part_3d and fem.solve_3d_solid work on it now. The ranked "

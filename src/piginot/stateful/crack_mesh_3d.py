@@ -75,6 +75,11 @@ _FINE_ACROSS: Final = 2.2
 SHARE_TO_FOLLOW: Final = 0.6
 #: Of the nodes at the start, those that such a crack may come to need.
 _FOR_THE_CRACK: Final = 0.75
+#: Lengths that have to go into the side of the section for the breaking load to be
+#: trusted. More on two supports, where the part breaks in bending: a notched mortar beam
+#: with 3.5 of them broke at 1.26 times the measured load, with 6 at 1.08 times.
+_SECTION_TO_LENGTH: Final = 3.0
+_SECTION_TO_LENGTH_ON_TWO: Final = 4.0
 #: Damage that counts as the crack coming.
 _COMING: Final = 0.08
 #: Damage of the inner half of a crack, by its width.
@@ -244,13 +249,19 @@ def section_to_break_mm2(
     held: IntArray,
     loaded: IntArray,
 ) -> float:
-    """Smallest flat cut through a point that parts the loads from the supports."""
+    """Smallest flat cut through a point that parts the loads from the supports.
+
+    On a part that stands on two supports, a cut that parts one from the other counts too.
+    In the middle of such a beam the load sits on the very section that breaks, and no cut
+    can part it from them.
+    """
     # Directions spread evenly over half a sphere.
     k = np.arange(60) + 0.5
     z = k / 60.0
     turn = math.pi * (1.0 + math.sqrt(5.0)) * k
     across = np.sqrt(1.0 - z * z)
     normals = np.column_stack((across * np.cos(turn), across * np.sin(turn), z))
+    supports = _supports(cells, held, len(nodes))
     parting, any_cut = math.inf, 0.0
     for normal in np.concatenate((np.eye(3), normals)):
         area, crossed = cross_section_mm2(nodes, cells, at, normal)
@@ -263,10 +274,29 @@ def section_to_break_mm2(
         on_held, on_loaded = np.intersect1d(held, there), np.intersect1d(loaded, there)
         if 2 * len(on_held) < len(held) or 2 * len(on_loaded) < len(loaded):
             continue  # cuts a corner off where the part is held or loaded
-        if not len(np.intersect1d(piece[on_held], piece[on_loaded])):
+        if not len(np.intersect1d(piece[on_held], piece[on_loaded])) or (
+            len(supports) == 2 and _parted(piece, there, supports)
+        ):
             parting = area
     # A part held on many sides is parted by no flat cut.
     return parting if math.isfinite(parting) else any_cut
+
+
+def _supports(cells: IntArray, held: IntArray, count: int) -> list[IntArray]:
+    """The places where a part is held, each as its nodes. Specks are left out."""
+    nodes = np.unique(held)
+    ends = cells[:, (0, 1, 0, 2, 0, 3, 1, 2, 1, 3, 2, 3)].reshape(-1, 2)
+    on = np.zeros(count, dtype=bool)
+    on[nodes] = True
+    patch = _pieces(ends[on[ends].all(axis=1)], count)[nodes]
+    found = [nodes[patch == p] for p in np.unique(patch)]
+    return [f for f in found if 10 * len(f) >= len(nodes)]
+
+
+def _parted(piece: IntArray, there: IntArray, pair: list[IntArray]) -> bool:
+    """Whether a cut leaves two supports in two pieces."""
+    one, other = (np.unique(piece[np.intersect1d(s, there)]) for s in pair)
+    return bool(len(one) and len(other)) and not len(np.intersect1d(one, other))
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +307,20 @@ class ChosenLength:
     warnings: tuple[str, ...] = ()
 
 
+def stands_on_two(mesh: CanonicalMesh3D, supports: Sequence[DirichletBC3D]) -> bool:
+    """Whether a part is held in two places, as a beam on two supports is."""
+    linear, _ = corner_mesh(mesh)
+    held = face_node_indices_3d(linear, [t for bc in supports for t in bc.face_tags])
+    cells = np.asarray(linear.cells, dtype=np.int64)
+    return len(_supports(cells, np.asarray(held), len(linear.nodes))) == 2
+
+
+def _too_wide(length_mm: float, section_mm2: float, on_two: bool) -> bool:
+    """Whether a crack is smeared over much of what it has to break through."""
+    needed = _SECTION_TO_LENGTH_ON_TWO if on_two else _SECTION_TO_LENGTH
+    return length_mm > math.sqrt(section_mm2) / needed
+
+
 def choose_length(
     material: BrittleMaterial,
     section_mm2: float,
@@ -285,11 +329,13 @@ def choose_length(
     crack_depth_mm: float | None = None,
     share: float = SHARE_TO_FOLLOW,
     elements: float = ELEMENTS_TO_LENGTH,
+    on_two: bool = False,
 ) -> ChosenLength:
     """Length scale for a crack through ``section_mm2``, and what has to give for it.
 
     ``crack_depth_mm``: of the crack that the part has. ``share``: how much of the section
-    the crack is followed through. ``elements``: to a length scale.
+    the crack is followed through. ``elements``: to a length scale. ``on_two``: the part
+    stands on two supports, so the warning about a wide crack comes sooner.
     """
     affordable = math.sqrt(
         share
@@ -316,10 +362,12 @@ def choose_length(
     cohesive = material.model is CrackModel.COHESIVE
     if affordable <= fitting:
         length = max(min(wanted, 0.6 * fitting), affordable) if cohesive else fitting
-        if length > math.sqrt(section_mm2) / 3.0:
+        if _too_wide(length, section_mm2, on_two):
+            off = "can come out too high" if cohesive else "comes out inexact"
             warnings.append(
-                f"A crack is smeared over {length:.3g} mm here, which is much beside the "
-                "part, so the breaking load comes out inexact. "
+                f"A crack is smeared over {length:.3g} mm here, which is much for the "
+                f"{section_mm2:.0f} mm2 that it has to break through, so the breaking "
+                f"load {off}. "
                 + (
                     "Allow more nodes."
                     if cohesive
@@ -908,6 +956,7 @@ __all__ = (
     "fine_where_it_starts",
     "opening_density",
     "section_to_break_mm2",
+    "stands_on_two",
     "stressed_places",
     "whole_part",
 )

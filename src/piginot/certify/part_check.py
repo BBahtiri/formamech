@@ -331,6 +331,47 @@ def face_areas_mm2(mesh: CanonicalMesh3D) -> dict[str, float]:
     return out
 
 
+#: A loaded face whose area changed by less than this share is the same face on another mesh.
+SAME_LOADED_AREA = 0.005
+
+
+def pressure_for(pressure_mpa: float, was_mm2: float, now_mm2: float) -> float:
+    """The pressure for a loaded face that a design step changed.
+
+    Where the face got smaller, this is the pressure that keeps its total force: a design
+    step must not lighten the load it is judged by. Otherwise the pressure stays.
+    """
+    if now_mm2 < was_mm2 * (1.0 - SAME_LOADED_AREA):
+        return pressure_mpa * was_mm2 / now_mm2
+    return pressure_mpa
+
+
+def load_note(
+    face: str, was_mm2: float, now_mm2: float, was_mpa: float, now_mpa: float
+) -> str:
+    """What to tell about a face with a pressure whose area changed, or "" if it did not."""
+    change = now_mm2 / was_mm2 - 1.0
+    if abs(change) <= SAME_LOADED_AREA:
+        return ""
+    size = f"{abs(change):.0%} {'smaller' if change < 0.0 else 'larger'}"
+    start = (
+        f"{face[:1].upper()}{face[1:]} is {size} here "
+        f"({now_mm2:.4g} instead of {was_mm2:.4g} mm2)."
+    )
+    before_n, after_n = abs(was_mpa) * was_mm2, abs(was_mpa) * now_mm2
+    if now_mpa != was_mpa:
+        return (
+            f"{start} So that the load does not shrink with it, it was given "
+            f"{now_mpa:.3g} MPa instead of {was_mpa:.3g} MPa: the same {before_n:.4g} N, "
+            f"where {was_mpa:.3g} MPa would now give only {after_n:.4g} N. If the load is "
+            "a fluid pressure, this is on the safe side."
+        )
+    return (
+        f"{start} At {was_mpa:.3g} MPa it now carries {after_n:.4g} N instead of "
+        f"{before_n:.4g} N."
+    )
+
+
 def face_outward_normals(mesh: CanonicalMesh3D) -> dict[str, FloatArray]:
     """Unit outward normal of every tagged face, from the area-weighted surface triangles.
 

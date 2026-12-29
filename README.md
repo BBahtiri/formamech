@@ -79,20 +79,12 @@ Meshing 3D parts uses Gmsh, which is GPL licensed, so you opt into it with `cad-
 
 ## Install
 
-The latest release is older than this page. Pick the one you need:
-
-| | From source (`main`) | From PyPI (release 0.4.0) |
-| --- | --- | --- |
-| Browser Workbench | yes, extra `workbench` | no, it has the classic Streamlit interface, extra `ui` |
-| Shipped models and examples | yes | no |
-| Guides linked on this page | match | may describe newer features |
-
 ```bash
-pip install "formamech[all-mit]"       # the 0.4.0 release
-pip install "formamech[all-mit,ui]"    # the release with its classic interface
+pip install "formamech[all-mit]"                      # FEM, training, verification, plots, MCP and export
+pip install "formamech[all-mit,cad-gpl,workbench]"    # add 3D meshing and the browser Workbench
 ```
 
-All extras, Windows notes and meshing are in [installation](docs/installation.md). [CHANGELOG.md](CHANGELOG.md) lists what is not released yet.
+The package on PyPI holds the code only. The shipped models and examples come with a source checkout, as in [Try it](#try-it). All extras, Windows notes and meshing are in [installation](docs/installation.md). [CHANGELOG.md](CHANGELOG.md) lists what each release brought.
 
 ## Solvers and files
 
@@ -134,7 +126,7 @@ The Workbench, the MCP server for AI agents, `formamech agent` on the command li
   author  = {Bahtiri, Betim},
   title   = {{FormaMech}},
   year    = {2026},
-  version = {0.4.0},
+  version = {0.5.0},
   url     = {https://github.com/BBahtiri/formamech}
 }
 ```

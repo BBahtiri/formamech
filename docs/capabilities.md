@@ -57,7 +57,7 @@ Every animation below is driven live on CPU by **FormaMech's 3D Neural Operator 
 
 ## Workflows, solvers and production modules
 
-Track IDs (`P1`–`P6`, `Q1`, `J2`, `V5`–`V7`, …) name development tracks, not package versions. Everything listed here is on `main`. The latest release, 0.4.0, has less; see [CHANGELOG.md](https://github.com/BBahtiri/formamech/blob/main/CHANGELOG.md) for what each version added.
+Track IDs (`P1`–`P6`, `Q1`, `J2`, `V5`–`V7`, …) name development tracks, not package versions. Everything listed here is on `main`. The latest release on PyPI can have less; see [CHANGELOG.md](https://github.com/BBahtiri/formamech/blob/main/CHANGELOG.md) for what each version added.
 
 | Track IDs | What they name | First shipped in a package |
 | :--- | :--- | :--- |
