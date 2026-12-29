@@ -53,9 +53,11 @@ class FaceAssignment3D:
     components: tuple[str, ...] = ()
     values_mm: tuple[float, ...] = ()
     traction_mpa: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    #: The load comes from a pin or bolt in a hole (see ``TractionBC3D.pin``).
+    pin: bool = False
 
     def document(self) -> dict[str, Any]:
-        return {
+        doc: dict[str, Any] = {
             "face_tag": self.face_tag,
             "name": self.name,
             "kind": self.kind,
@@ -63,6 +65,9 @@ class FaceAssignment3D:
             "values_mm": [float(v) for v in self.values_mm],
             "traction_mpa": [float(v) for v in self.traction_mpa],
         }
+        if self.pin:  # absent otherwise, so saved states keep their bytes
+            doc["pin"] = True
+        return doc
 
     @classmethod
     def from_document(cls, doc: Mapping[str, Any]) -> FaceAssignment3D:
@@ -77,6 +82,7 @@ class FaceAssignment3D:
             components=tuple(str(c) for c in doc.get("components", ())),
             values_mm=tuple(float(v) for v in doc.get("values_mm", ())),
             traction_mpa=tr_t,
+            pin=bool(doc.get("pin", False)),
         )
 
 
@@ -789,6 +795,7 @@ class Workbench3DWorkspace:
                         name=a.name,
                         face_tags=(a.face_tag,),
                         traction_mpa=a.traction_mpa,
+                        pin=a.pin,
                     )
                 )
         return tuple(dirichlet_bcs), tuple(traction_bcs)

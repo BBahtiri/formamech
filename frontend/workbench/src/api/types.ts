@@ -468,6 +468,8 @@ export interface BriefFaceDoc {
   pressure_mpa: number | null;
   /** Directions a supported face holds (a pin or a roller); absent for other roles. */
   fixed?: Axis[];
+  /** A pin or bolt in this hole gives the force; absent otherwise. */
+  pin?: boolean;
 }
 
 export type Axis = "x" | "y" | "z";
@@ -530,6 +532,18 @@ export interface PartCheckScenario {
   /** Only when the brief says how often the load comes. Null beside `never_cracks`: no limit. */
   cycles_until_crack?: number | null;
   never_cracks?: boolean;
+  /** Only when a pin loads a hole and the load comes again. */
+  pin_hole?: PinHoleDoc;
+}
+
+/** The crack that grows at a hole that a pin rubs. */
+export interface PinHoleDoc {
+  face_tag: string;
+  /** Load cycles from growth alone; null when the crack does not grow. */
+  cycles_lower_bound: number | null;
+  /** Whether `cycles_until_crack` is that number and not the one of the S-N curve. */
+  sets_the_count: boolean;
+  load_factor_for_planned: number;
 }
 
 /** Edges of the part where the stress of the model rises without end, left out of the peak. */

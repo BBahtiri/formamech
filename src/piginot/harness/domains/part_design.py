@@ -256,7 +256,7 @@ def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     from piginot.certify.part_check import (
         face_areas_mm2,
         rotate_tractions,
-        shift_axis_for,
+        turn_axis_for,
     )
     from piginot.optimization.lighten_3d import NothingToRemove, lighten
     from piginot.optimization.pocket_layout_3d import walls_of
@@ -300,7 +300,7 @@ def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     loads = setup.traction_bcs
     turned = rotate_tractions(
         loads,
-        shift_axis_for(loads, face_areas_mm2(mesh)),
+        turn_axis_for(mesh, loads, face_areas_mm2(mesh)),
         float(args.get("direction_shift_deg", 10.0)),
     )
     plan = lighten(
@@ -466,7 +466,7 @@ def _reshape(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     from piginot.certify.part_check import (
         face_areas_mm2,
         rotate_tractions,
-        shift_axis_for,
+        turn_axis_for,
     )
     from piginot.optimization.reshape_3d import LoadedPart, reshape, rooms_of
     from piginot.ui.workbench_3d.brief_3d import brief_at_same_place
@@ -497,7 +497,7 @@ def _reshape(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         loads = setup.traction_bcs
         cases = [(max(1.0, wanted.overload_factor * margin), loads)]
         if margin > 0.0 and shift > 0.0:
-            axis = shift_axis_for(loads, face_areas_mm2(mesh))
+            axis = turn_axis_for(mesh, loads, face_areas_mm2(mesh))
             cases.append((margin, rotate_tractions(loads, axis, shift)))
         return LoadedPart(mesh, setup.dirichlet_bcs, cases)
 

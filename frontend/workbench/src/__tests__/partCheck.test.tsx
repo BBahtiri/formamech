@@ -347,6 +347,15 @@ describe("PartCheckResult", () => {
     );
   });
 
+  it("calls the life of a hole that a pin rubs a lower bound", () => {
+    const doc = DOC();
+    const pin_hole = { face_tag: "face-0007", cycles_lower_bound: 6700, sets_the_count: true, load_factor_for_planned: 0.45 };
+    wrap(<PartCheckResult doc={{ ...doc, scenarios: doc.scenarios.map((s) => ({ ...s, cycles_until_crack: 6700, pin_hole })) }} />);
+    expect(screen.getByText("Load cycles, at least")).toBeInTheDocument();
+    expect(screen.getByText(/came out 8 to 14 times short/)).toHaveTextContent("face-0007");
+    expect(screen.queryByRole("link", { name: "Follow the crack until the part breaks" })).not.toBeInTheDocument();
+  });
+
   it("offers to change a part that is too weak, or far stronger than asked for", () => {
     const at = (nominal: number, overload: number) =>
       DOC().scenarios.map((x) => ({ ...x, safety_factor: x.name === "overload" ? overload : nominal }));

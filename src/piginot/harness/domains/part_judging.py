@@ -143,6 +143,8 @@ def _held_and_loaded(
 
     held = {hole_of(f) for b in part.supports for f in b.face_tags}
     loaded = {hole_of(f) for b in part.loads for f in b.face_tags}
+    if any(b.pin for b in part.loads):
+        return "a pin loads it, and the judge learned from loads spread evenly"
     if held != {h.name for h in holes if not h.loaded}:
         return "it is not held at the same holes"
     if loaded != {h.name for h in holes if h.loaded}:

@@ -311,13 +311,16 @@ def asked_loads(
             str(tag): tuple(float(v) for v in force)
             for tag, force in dict(one.get("forces_n", {})).items()
         }
+        tilts = one.get("tilt_deg", (0.0, 0.0))
+        if signs and any(float(t) for t in tilts[len(signs) :]):
+            raise ValueError(
+                "a pin only turns around its hole: give one tilt, as range.tilts lists it, "
+                "and 0 for the other"
+            )
         request = members.loaded(
             name,
             size=float(one.get("scale", 1.0)),
-            tilt_deg=[
-                s * float(t)
-                for s, t in zip(signs, one.get("tilt_deg", (0.0, 0.0)), strict=False)
-            ],
+            tilt_deg=[s * float(t) for s, t in zip(signs, tilts, strict=False)],
             face_factors={
                 str(tag): float(v)
                 for tag, v in dict(one.get("face_scales", {})).items()
@@ -373,7 +376,8 @@ def _room(
     size = family.load_from + float(place[0]) * (family.load_to - family.load_from)
     turned = 0.0
     if len(members.tilts) and family.turn_deg > 0.0:
-        turned = family.turn_deg * float(np.linalg.norm(2.0 * place[1:3] - 1.0))
+        turns = place[1 : 1 + len(members.tilts)]
+        turned = family.turn_deg * float(np.linalg.norm(2.0 * turns - 1.0))
     return (
         [family.load_from / size, family.load_to / size],
         max(family.turn_deg - turned, 0.0),
@@ -1014,7 +1018,8 @@ def register_part_answers(reg: CapabilityRegistry) -> None:
                                     },
                                     "description": (
                                         "Towards the two directions square to the largest "
-                                        "load, which the result gives under range.tilts."
+                                        "load, which the result gives under range.tilts. "
+                                        "With a pin load there is one: the second is 0."
                                     ),
                                 },
                                 "face_scales": {

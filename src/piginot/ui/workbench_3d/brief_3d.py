@@ -9,7 +9,8 @@ any later design tool read the same supports and loads from one place.
 Only clamped and loaded faces are listed. Every other face is free. Loads are given
 the way an engineer states them, as a force in newton spread evenly over the face or
 a pressure in MPa pushing into it, and the traction the solver needs is derived from
-the face area and recorded next to the input. A load that comes again and again says how
+the face area and recorded next to the input. A force on a hole that a pin or bolt
+goes through is marked ``pin``, and the solver puts it on the side the pin presses. A load that comes again and again says how
 often, and the highest stress the part may have goes down with that.
 """
 
@@ -27,7 +28,10 @@ import numpy as np
 import numpy.typing as npt
 
 from piginot.certify.load_cycles import LoadCycles
-from piginot.certify.material_presets import MATERIAL_PRESETS
+from piginot.certify.material_presets import (
+    CRACK_GROWTH_THRESHOLDS,
+    MATERIAL_PRESETS,
+)
 from piginot.certify.part_check import (
     PartRequirement,
     face_areas_mm2,
@@ -37,6 +41,8 @@ from piginot.certify.part_check import (
 )
 from piginot.certify.same_place import NotAtSamePlace, faces_at_same_place
 from piginot.contracts import canonical_json_bytes
+from piginot.fem.backend_3d import TractionBC3D
+from piginot.fem.pin_load_3d import pin_loads
 from piginot.geometry.mesh3d import CanonicalMesh3D
 from piginot.ui.workbench_3d.state_3d import (
     FaceAssignment3D,
@@ -130,6 +136,9 @@ class FaceRole:
 
     A supported face holds only the directions in ``fixed``: a pin or a roller.
     Holding ``("y", "z")`` lets the face slide along x.
+
+    A loaded face with ``pin`` is a hole that a pin or bolt pushes through with the
+    force: the pin presses on the side it is pushed against and lets go of the other.
     """
 
     face_tag: str
@@ -137,6 +146,7 @@ class FaceRole:
     force_n: tuple[float, float, float] | None = None
     pressure_mpa: float | None = None
     fixed: tuple[str, ...] | None = None
+    pin: bool = False
 
     def __post_init__(self) -> None:
         if self.role not in ROLES:
@@ -167,6 +177,10 @@ class FaceRole:
             raise BriefError(
                 f"only a supported face lists held directions, not {self.face_tag!r}"
             )
+        if self.pin and (self.role != "loaded" or self.force_n is None):
+            raise BriefError(
+                f"a pin load is a loaded face with force_n, not {self.face_tag!r}"
+            )
         if self.role == "loaded":
             if (self.force_n is None) == (self.pressure_mpa is None):
                 raise BriefError(
@@ -192,7 +206,9 @@ class FaceRole:
             if self.pressure_mpa is None
             else float(self.pressure_mpa),
         }
-        # Only supported faces carry the key, so briefs without them keep their hash.
+        # Only the faces that need a key carry it, so other briefs keep their hash.
+        if self.pin:
+            doc["pin"] = True
         if self.role == "supported":
             doc["fixed"] = [c for c in DIRECTIONS if c in (self.fixed or ())]
         return doc
@@ -244,8 +260,16 @@ class FaceRole:
                 raise BriefError(
                     f"fixed on {tag!r} may only name x, y and z, once each"
                 )
+        pin = doc.get("pin")
+        if pin is not None and not isinstance(pin, bool):
+            raise BriefError(f"pin on {tag!r} must be true or false")
         return cls(
-            face_tag=tag, role=role, force_n=force, pressure_mpa=pressure, fixed=fixed
+            face_tag=tag,
+            role=role,
+            force_n=force,
+            pressure_mpa=pressure,
+            fixed=fixed,
+            pin=bool(pin),
         )
 
 
@@ -273,6 +297,15 @@ class DesignBrief3D:
             raise BriefError("mark at least one face as clamped or supported")
         if not any(f.role == "loaded" for f in self.faces):
             raise BriefError("mark at least one face as loaded")
+        if (
+            self.load_cycles is not None
+            and any(f.pin for f in self.faces)
+            and self.load_cycles.curve.family not in CRACK_GROWTH_THRESHOLDS
+        ):
+            raise BriefError(
+                "the load cycles of a hole that a pin rubs are counted by crack growth; "
+                "state alloy_family in load_cycles: steel, aluminium or titanium"
+            )
 
     def document(
         self, *, tractions_mpa: Mapping[str, Sequence[float]] | None = None
@@ -404,6 +437,26 @@ def derive_tractions_mpa(
     return out
 
 
+def _check_pins(
+    ws: Workbench3DWorkspace, assignments: Sequence[FaceAssignment3D]
+) -> None:
+    """Refuse a pin load that no pin in those faces can give, before it is saved."""
+    pins = [
+        TractionBC3D(a.name, (a.face_tag,), a.traction_mpa, pin=True)
+        for a in assignments
+        if a.pin and any(a.traction_mpa)
+    ]
+    if not pins:
+        return
+    mesh = ws.load_mesh()
+    if mesh is None:
+        raise BriefError("no 3D geometry in this workspace; import a part first")
+    try:
+        pin_loads(mesh, pins)
+    except ValueError as exc:
+        raise BriefError(str(exc)) from exc
+
+
 def apply_design_brief(
     ws: Workbench3DWorkspace, brief: DesignBrief3D
 ) -> dict[str, Any]:
@@ -460,11 +513,13 @@ def apply_design_brief(
                     name=_bc_name("load", tag),
                     kind="traction",
                     traction_mpa=tractions[tag],
+                    pin=role.pin,
                 )
             )
     ok, errors = validate_face_assignments_3d(face_tags, assignments)
     if not ok:
         raise BriefError("; ".join(errors))
+    _check_pins(ws, assignments)
     revision = ws._save_state(
         geometry_id=geometry_id,
         assignments=assignments,
@@ -639,6 +694,9 @@ def describe_faces(ws: Workbench3DWorkspace) -> list[dict[str, Any]]:
             sides.setdefault(str(t), []).append(str(side))
     current = load_design_brief(ws)
     roles = {} if current is None else {f.face_tag: f.role for f in current[0].faces}
+    pinned = (
+        set() if current is None else {f.face_tag for f in current[0].faces if f.pin}
+    )
     normals = _face_outward_normals(ws)
     rows: list[dict[str, Any]] = []
     for g in preview["face_groups"]:
@@ -658,6 +716,7 @@ def describe_faces(ws: Workbench3DWorkspace) -> list[dict[str, Any]]:
                 "normal_mm": n,
                 "bbox_sides": sorted(sides.get(tag, [])),
                 "role": roles.get(tag, "free"),
+                **({"pin": True} if tag in pinned else {}),
             }
         )
     return rows

@@ -37,6 +37,7 @@ from piginot.fem.backend_3d import (
     TractionBC3D,
     _cauchy_von_mises_3d,
     _project_cell_scalar_to_nodes_3d,
+    assemble_loads_3d,
     assemble_surface_tractions_3d,
 )
 from piginot.fem.buckling_3d import (
@@ -236,14 +237,8 @@ def solve_3d_post_buckling(
     ).reshape(n_dofs)
     # Loads that balance each other still load the part, so each counts by itself.
     total_load = sum(
-        float(
-            np.linalg.norm(
-                np.sum(
-                    assemble_surface_tractions_3d(mesh, (bc,)).reshape(-1, 3), axis=0
-                )
-            )
-        )
-        for bc in traction_bcs
+        float(np.linalg.norm(np.sum(each, axis=0)))
+        for each in assemble_loads_3d(mesh, traction_bcs)
     )
     if not total_load > 0.0:
         raise ValueError("a load is needed to follow a part into buckling")

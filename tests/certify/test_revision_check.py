@@ -179,6 +179,9 @@ def test_only_the_faces_may_differ_between_the_loads_of_two_versions() -> None:
     # Forces that cancel each other still load the part.
     opposed = brief(loaded("face-0002", -1000.0), loaded("face-0004", 500.0))
     assert "added up to" in rc.other_loads(BRIEF, opposed)
+    pinned = brief({**loaded("face-0002", -500.0), "pin": True})
+    plain = brief(loaded("face-0002", -500.0))
+    assert "pins gave 0 N" in rc.other_loads(plain, pinned)
 
 
 def test_stated_faces_that_are_much_smaller_or_larger_are_to_confirm() -> None:
