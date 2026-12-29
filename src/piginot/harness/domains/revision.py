@@ -721,13 +721,14 @@ def _check_revision(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, A
         "scope": rc.SCOPE,
     }
     document["receipt_sha256"] = rc.revision_receipt(document)
-    (new.root / "certification_3d").mkdir(parents=True, exist_ok=True)
-    path, page = new.root / REVISION_FILE, new.root / REVISION_PAGE
-    path.write_bytes(canonical_json_bytes(document) + b"\n")
-    page.write_text(rc.report_markdown(document), encoding="utf-8")
-    ctx.record_artifact(path)
-    ctx.record_artifact(page)
-    ctx.set_receipt(str(document["receipt_sha256"]))
+    with ctx.writing_results():
+        (new.root / "certification_3d").mkdir(parents=True, exist_ok=True)
+        path, page = new.root / REVISION_FILE, new.root / REVISION_PAGE
+        path.write_bytes(canonical_json_bytes(document) + b"\n")
+        page.write_text(rc.report_markdown(document), encoding="utf-8")
+        ctx.record_artifact(path)
+        ctx.record_artifact(page)
+        ctx.set_receipt(str(document["receipt_sha256"]))
     return {
         **document,
         "report_path": ctx.relative_path(path),

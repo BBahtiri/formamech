@@ -13,6 +13,10 @@ All notable changes to this project are recorded here. The format follows
 - **External qualification can bound the wrong answers.** The policy `max_wrong_answer_rate` fails a model when too many of the holdout cases it would answer are off by more than the tolerance. It is off unless set.
 - **A downloadable example**, `examples/check_your_model`: a plain PyTorch model for a rubber bracket, and the input files of its check, which can be re-run without training or solving.
 
+### Fixed (refused part checks)
+
+- **A part check refused for memory or time could leave a result behind.** The limit was judged only after the report, passport and result fields were saved, so a refused check could show PASS. It is now judged before anything is saved, also for `certify.check_revision_3d` and candidate ranking.
+
 ### Fixed (method choice for other shapes)
 
 - **`surrogate.choose_method_3d` could pick FEM although the neural operator was several times faster.** It timed the operator on its first answer, which also pays for starting up. It now times a later one.
