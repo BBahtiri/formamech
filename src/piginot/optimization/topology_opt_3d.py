@@ -25,7 +25,7 @@ import hashlib
 import math
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
@@ -498,7 +498,7 @@ def _check_thresholded_solid(
         kept = sum(left.get(tag, 0.0) for tag in bc.face_tags)
         share = sum(whole.get(tag, 0.0) for tag in bc.face_tags) / max(kept, 1.0e-30)
         tx, ty, tz = (float(v) * share for v in bc.traction_mpa)
-        loads.append(TractionBC3D(bc.name, bc.face_tags, (tx, ty, tz)))
+        loads.append(replace(bc, traction_mpa=(tx, ty, tz)))
 
     def solve(fine: CanonicalMesh3D) -> MeshSolution | None:
         model = LinearPart(

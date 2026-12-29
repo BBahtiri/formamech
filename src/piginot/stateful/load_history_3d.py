@@ -33,6 +33,7 @@ from piginot.fem.backend_3d import (
     TractionBC3D,
     _cauchy_von_mises_3d,
     _project_cell_scalar_to_nodes_3d,
+    assemble_loads_3d,
     assemble_surface_tractions_3d,
     face_node_indices_3d,
 )
@@ -326,12 +327,8 @@ class LoadHistory3D:
         self._facets = follower_facets(mesh, self._followers)
         # Loads that balance each other still load the part, so each counts by itself.
         self.total_load_n = sum(
-            float(
-                np.linalg.norm(
-                    np.sum(assemble_surface_tractions_3d(mesh, (bc,)), axis=0)
-                )
-            )
-            for bc in traction_bcs
+            float(np.linalg.norm(np.sum(each, axis=0)))
+            for each in assemble_loads_3d(mesh, traction_bcs)
         ) + sum(
             abs(bc.pressure_mpa) * float(np.sum(f.area_weights(self._nodes)))
             for bc, f in zip(self._followers, self._facets, strict=True)

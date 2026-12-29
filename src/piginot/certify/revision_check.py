@@ -133,20 +133,22 @@ def current_report(
 
 def _totals(
     brief_doc: Mapping[str, Any],
-) -> tuple[list[float], float, list[float], list[str]]:
-    """Net force, sum of the forces, pressures and supports of a brief, wherever they sit."""
-    force, in_all = [0.0, 0.0, 0.0], 0.0
+) -> tuple[list[float], float, list[float], list[str], float]:
+    """Net force, sum of the forces, pressures, supports and pin forces of a brief."""
+    force, in_all, by_pins = [0.0, 0.0, 0.0], 0.0, 0.0
     pressures, held = set(), set()
     for face in brief_doc.get("faces") or ():
         if face.get("force_n") is not None:
             here = [float(v) for v in face["force_n"]]
             force = [a + b for a, b in zip(force, here, strict=True)]
             in_all += math.hypot(*here)
+            if face.get("pin"):
+                by_pins += math.hypot(*here)
         if face.get("pressure_mpa") is not None:
             pressures.add(round(float(face["pressure_mpa"]), 9))
         if face.get("role") != "loaded":
             held.add(_group(face))
-    return force, in_all, sorted(pressures), sorted(held)
+    return force, in_all, sorted(pressures), sorted(held), by_pins
 
 
 def _group(face: Mapping[str, Any]) -> str:
@@ -160,7 +162,7 @@ def _group(face: Mapping[str, Any]) -> str:
 
 def other_loads(old: Mapping[str, Any], new: Mapping[str, Any]) -> str:
     """How the supports and loads of two briefs differ, or "" where they are the same."""
-    (f_old, a_old, p_old, h_old), (f_new, a_new, p_new, h_new) = (
+    (f_old, a_old, p_old, h_old, n_old), (f_new, a_new, p_new, h_new, n_new) = (
         _totals(old),
         _totals(new),
     )
@@ -175,6 +177,10 @@ def other_loads(old: Mapping[str, Any], new: Mapping[str, Any]) -> str:
         # Forces that cancel each other still load the part.
         said.append(
             f"the forces added up to {_number(a_old)} N and add up to {_number(a_new)} N"
+        )
+    if abs(n_old - n_new) > 1.0e-6 * size:
+        said.append(
+            f"pins gave {_number(n_old)} N of the forces and give {_number(n_new)} N"
         )
     if p_old != p_new:
         said.append("the pressures are not the same")

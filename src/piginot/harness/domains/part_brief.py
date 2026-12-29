@@ -43,6 +43,14 @@ _FACE_ITEM: dict[str, Any] = {
             "maxItems": 3,
         },
         "pressure_mpa": {"type": "number"},
+        "pin": {
+            "type": "boolean",
+            "description": (
+                "A pin or bolt goes through this hole and gives force_n: it presses on "
+                "the side it is pushed against and lets go of the other. Name every face "
+                "of the hole, each with its share of the force."
+            ),
+        },
     },
     "additionalProperties": False,
 }

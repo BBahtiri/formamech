@@ -17,6 +17,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from piginot.fem.backend_3d import DirichletBC3D, FemRequest3D, TractionBC3D
+from piginot.fem.pin_load_3d import pin_axis
 
 FloatArray = NDArray[np.float64]
 
@@ -88,6 +89,10 @@ class PartMembers:
             self._main = int(np.argmax([np.linalg.norm(t) for t in loads]))
             # Two directions square to the largest load, to turn it about.
             self._axes = np.linalg.svd(loads[self._main].reshape(1, 3))[2][1:]
+            # A pin only turns around its hole, where its force keeps pressing on it.
+            around = pin_axis(base.mesh, base.traction_bcs)
+            if around is not None:
+                self._axes = around.reshape(1, 3)
         self._turns = len(self._axes) if family.turn_deg > 0.0 else 0
         #: How many numbers make a member.
         self.numbers = (
@@ -115,8 +120,8 @@ class PartMembers:
         )
         rotation = np.eye(3)
         if self._turns:
-            about = math.radians(family.turn_deg) * (
-                left.pop(0) * self._axes[0] + left.pop(0) * self._axes[1]
+            about = math.radians(family.turn_deg) * sum(
+                (left.pop(0) * axis for axis in self._axes), np.zeros(3)
             )
             rotation = _rotation(about)
         factors = np.full(len(base.traction_bcs) + len(base.dirichlet_bcs), size)
@@ -226,7 +231,9 @@ class PartMembers:
         known = [_vector(b) for b in ours]
         given = [_vector(b) for b in theirs]
         about: FloatArray = np.zeros(3)
-        if self._turns:
+        if self._turns == 1:  # around the hole of a pin
+            about = _turn_around(self._axes[0], known[self._main], given[self._main])
+        elif self._turns:
             about = _turn_between(known[self._main], given[self._main])
         rotation = _rotation(about)
         factors = np.ones(len(ours))
@@ -274,7 +281,10 @@ class PartMembers:
 
     @property
     def tilts(self) -> FloatArray:
-        """Where the largest load moves when it is turned about either axis: ``(2, 3)``."""
+        """Where the largest load moves when it is turned about each axis: ``(2, 3)``.
+
+        ``(1, 3)`` with a pin load, which only turns around its hole.
+        """
         if not len(self._axes):
             return self._axes
         main = np.asarray(self._base.traction_bcs[self._main].traction_mpa)
@@ -306,6 +316,13 @@ def _turn_between(old: FloatArray, new: FloatArray) -> FloatArray:
     if size == 0.0:
         return np.zeros(3)
     return np.asarray(across / size * math.atan2(size, float(old @ new)))
+
+
+def _turn_around(axis: FloatArray, old: FloatArray, new: FloatArray) -> FloatArray:
+    """The turn around ``axis`` that brings ``old`` closest to the direction of ``new``."""
+    a = old - (old @ axis) * axis
+    b = new - (new @ axis) * axis
+    return np.asarray(axis * math.atan2(float(axis @ np.cross(a, b)), float(a @ b)))
 
 
 def _rotation(about: FloatArray) -> FloatArray:

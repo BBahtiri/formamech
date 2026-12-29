@@ -210,6 +210,8 @@ export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCh
   const stresses = doc.scenarios.map((s) => s.stress_for_sf_mpa ?? 0);
   const max = Math.max(allowed, ...stresses) * 1.1;
   const untilCrack = nominal ? untilCrackText(nominal) : null;
+  // The count of a hole that a pin rubs is a lower bound, and must not read as the life to expect.
+  const rubbed = nominal?.pin_hole?.sets_the_count ? nominal.pin_hole : null;
   const tier0 = Object.entries(doc.tier0);
   const taught = doc.scenarios.filter((s) => s.start && s.start.from !== "undeformed_part").length;
   return (
@@ -254,7 +256,7 @@ export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCh
             {untilCrack !== null ? (
               <Card>
                 <Stat
-                  label="Load cycles until a crack starts"
+                  label={rubbed ? "Load cycles, at least" : "Load cycles until a crack starts"}
                   value={untilCrack}
                   hint={req.load_cycles ? `${cyclesText(req.load_cycles.planned_cycles, 4)} planned` : undefined}
                 />
@@ -266,7 +268,12 @@ export function PartCheckResult({ doc, onCheckAgain }: { doc: PartCheckDoc; onCh
           </div>
         ) : null}
 
-        {untilCrack !== null ? (
+        {rubbed ? (
+          <p className="muted" style={{ margin: 0 }}>
+            A lower bound for the hole that the pin rubs (<span className="mono">{rubbed.face_tag}</span>), not the life to
+            expect: on test lugs of aluminium it came out 8 to 14 times short.
+          </p>
+        ) : untilCrack !== null ? (
           <p className="muted" style={{ margin: 0 }}>
             A part often lasts longer than that, while the crack grows.{" "}
             <Link to={capabilityHref("multiphysics.solve_fatigue_life_3d")}>Follow the crack until the part breaks</Link>

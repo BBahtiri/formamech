@@ -397,6 +397,7 @@ def _loads_sha256(request: FemRequest3D) -> str:
         {
             "loads": [
                 [list(bc.face_tags), [round(float(v), 9) for v in bc.traction_mpa]]
+                + (["pin"] if bc.pin else [])
                 for bc in request.traction_bcs
             ],
             "supports": [

@@ -104,6 +104,20 @@ def test_a_face_off_the_bounding_box_is_refused_in_plain_words() -> None:
         selectors_from_roles(roles, bbox, {**KINDS, "face-0007": "cylindrical"})
 
 
+def test_a_pin_load_is_carried_over_and_not_mixed_with_an_even_one() -> None:
+    bbox = {**BBOX, "x_max": ["fa", "fb"]}
+    roles = _roles(
+        ("x_min", "clamped", None),
+        ("fa", "loaded", [0, 0, -100]),
+        ("fb", "loaded", [0, 0, -50]),
+    )
+    both = [roles[0], {**roles[1], "pin": True}, {**roles[2], "pin": True}]
+    (load,) = selectors_from_roles(both, bbox, KINDS).loads
+    assert load.pin and load.document()["pin"] is True
+    with pytest.raises(SelectorError, match="mixes a pin load"):
+        selectors_from_roles([*both[:2], roles[2]], bbox, KINDS)
+
+
 def test_a_side_with_more_faces_than_the_brief_covers_is_refused() -> None:
     bbox = {**BBOX, "x_max": ["x_max", "x_max_b"]}
     with pytest.raises(SelectorError, match="x_max side has 2 face"):

@@ -160,6 +160,15 @@ def _load_context(
         )
     loaded = load_design_brief(ws)
     brief, brief_doc = (None, None) if loaded is None else loaded
+    if brief is not None and any(f.pin for f in brief.faces):
+        from piginot.ui.workbench_3d.brief_3d import BriefError
+
+        # Loads are read from sensors by adding up even pushes, and what a pin
+        # presses on changes with the direction, so it does not add up like that.
+        raise BriefError(
+            "the sensor tools cannot read a pin load yet; take pin off the loaded face "
+            "in the design brief to use them"
+        )
     return ws, mesh, brief, brief_doc
 
 
@@ -1850,6 +1859,19 @@ def _register_statement(reg: CapabilityRegistry) -> None:
                 ]
                 if old_loads:
                     kept.append("the loads were kept from the current brief")
+            # A pin belongs to the hole, not to the size of the force that is said anew.
+            pinned = {f.face_tag for f in brief.faces if f.pin}
+            said = [
+                f
+                for f in faces_out
+                if f["face_tag"] in pinned and "force_n" in f and not f.get("pin")
+            ]
+            if said:
+                faces_out = [{**f, "pin": True} if f in said else f for f in faces_out]
+                kept.append(
+                    "a pin still gives the force on "
+                    + ", ".join(f["face_tag"] for f in said)
+                )
             proposed["faces"] = faces_out
             if "material" not in proposed:
                 proposed["material"] = brief.material.document()

@@ -484,6 +484,13 @@ def wear_out_the_part(
     part = with_round_faces_of(open_part(ctx, args))
     args, source_in_brief = _as_in_the_brief(ctx, part, args)
     crack = crack_that_is_there(args)
+    if crack is None and any(bc.pin for bc in part.loads):
+        raise ValueError(
+            "a pin rubs a hole of this part, where the S-N curve gives far too long a life "
+            "until a crack starts. Give the crack to follow from there: with_crack, with "
+            "crack_center_mm and crack_normal from pin_hole of certify.check_part_3d, and "
+            "crack_radius_mm (0.5 is enough)"
+        )
     growth, growth_source = _growth_law(part, args)
     curve, curve_source = _sn_curve(part, args)
     if growth is None and curve is None:
