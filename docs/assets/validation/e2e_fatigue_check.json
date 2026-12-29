@@ -1,0 +1,377 @@
+{
+ "flow": "fatigue",
+ "real_data": true,
+ "sources": {
+  "al6061-sn": {
+   "licence": "CC-BY-4.0",
+   "cite": "Fatigue tests of 6061-T6, zenodo.org/records/24818850"
+  },
+  "lugs": {
+   "licence": "CC-BY-4.0",
+   "cite": "Lug and bush fatigue data, zenodo.org/records/24139404"
+  }
+ },
+ "files_sha256": {
+  "al6061/constant_amplitude_specimens.csv": "08d2e0c88c85ba33d143a771685096526352f68136235be3bfae6a2464b9ddcd",
+  "al6061/two_stage_specimens.csv": "e417c25c91fb09215b01e88f0ef5d6d37e8c4183643da5d480f4850669af285d",
+  "lugs/brown2012_lives.csv": "abdd4725aaadf37fc15936037877fde46fe1cd2848be97f5c9b0d2b49d5a4c70",
+  "lugs/README.md": "485e99ad5a32a21c7e13e30f3227d4a38b7200b4d8de8b3e260d7c494c3501a5"
+ },
+ "checks": [
+  {
+   "name": "life of a smooth 6061-T6 bar at 180 MPa",
+   "passed": true,
+   "value": {
+    "calculated": 2972750.0,
+    "measured_median": 1501111,
+    "measured_over_calculated": 0.504957
+   },
+   "limit": "within a factor of 3",
+   "needs_real": true
+  },
+  {
+   "name": "life of a smooth 6061-T6 bar at 192 MPa",
+   "passed": true,
+   "value": {
+    "calculated": 1080800.0,
+    "measured_median": 711456,
+    "measured_over_calculated": 0.65827
+   },
+   "limit": "within a factor of 3",
+   "needs_real": true
+  },
+  {
+   "name": "life of a smooth 6061-T6 bar at 204 MPa",
+   "passed": true,
+   "value": {
+    "calculated": 405054.0,
+    "measured_median": 551689,
+    "measured_over_calculated": 1.36201
+   },
+   "limit": "within a factor of 3",
+   "needs_real": true
+  },
+  {
+   "name": "life of a smooth 6061-T6 bar at 216 MPa",
+   "passed": true,
+   "value": {
+    "calculated": 155633.0,
+    "measured_median": 426278,
+    "measured_over_calculated": 2.73899
+   },
+   "limit": "within a factor of 3",
+   "needs_real": true
+  },
+  {
+   "name": "life of a notched S380 bar at 250 MPa nominal range",
+   "passed": true,
+   "value": {
+    "calculated": 409146.0,
+    "measured_median": 893537.0,
+    "measured_over_calculated": 2.18391
+   },
+   "limit": "within a factor of 3",
+   "needs_real": true
+  },
+  {
+   "name": "life of a notched S380 bar at 312.5 MPa nominal range",
+   "passed": true,
+   "value": {
+    "calculated": 201557.0,
+    "measured_median": 284142.0,
+    "measured_over_calculated": 1.40973
+   },
+   "limit": "within a factor of 3",
+   "needs_real": true
+  },
+  {
+   "name": "life of a 7075-T651 lug at 12 kN",
+   "passed": false,
+   "value": {
+    "calculated": 757.337,
+    "measured_median": 73878,
+    "measured_over_calculated": 97.5497
+   },
+   "limit": "within a factor of 3",
+   "needs_real": true
+  },
+  {
+   "name": "life of a 7075-T651 lug at 20 kN",
+   "passed": false,
+   "value": {
+    "calculated": 0.0,
+    "measured_median": 18302,
+    "measured_over_calculated": null
+   },
+   "limit": "within a factor of 3",
+   "needs_real": true
+  },
+  {
+   "name": "a default run that is too high says so",
+   "passed": true,
+   "value": {
+    "share_above_measured": 0.261
+   },
+   "limit": "within 20%, or a warning",
+   "needs_real": true
+  },
+  {
+   "name": "breaking load of the notched mortar beams",
+   "passed": true,
+   "value": {
+    "calculated_n": 1727.24,
+    "measured_mean_n": 1604.98
+   },
+   "limit": "within 20%",
+   "needs_real": true
+  }
+ ],
+ "numbers": {
+  "6061 at 180 MPa": {
+   "measured": [
+    1281118,
+    1501111,
+    1683242
+   ],
+   "calculated": 2972750.0,
+   "peak_stress_mpa": 180.311
+  },
+  "6061 at 192 MPa": {
+   "measured": [
+    636256,
+    711456,
+    835313
+   ],
+   "calculated": 1080800.0,
+   "peak_stress_mpa": 192.354
+  },
+  "6061 at 204 MPa": {
+   "measured": [
+    468133,
+    551689,
+    613281
+   ],
+   "calculated": 405054.0,
+   "peak_stress_mpa": 204.4
+  },
+  "6061 at 216 MPa": {
+   "measured": [
+    383656,
+    426278,
+    502312
+   ],
+   "calculated": 155633.0,
+   "peak_stress_mpa": 216.448
+  },
+  "S380 at 250 MPa range": {
+   "measured_to_failure": [
+    617197.0,
+    893537.0,
+    1039410.0
+   ],
+   "measured_to_small_crack": [
+    355040.0,
+    366080.0
+   ],
+   "cycles_until_crack": 17876.8,
+   "cycles_to_break": 409146.0,
+   "stress_where_it_starts_mpa": 335.203,
+   "over_nominal": 2.68162
+  },
+  "S380 at 312.5 MPa range": {
+   "measured_to_failure": [
+    282069.0,
+    286214.0
+   ],
+   "measured_to_small_crack": [
+    72680.0,
+    73534.0
+   ],
+   "cycles_until_crack": 1375.25,
+   "cycles_to_break": 201557.0,
+   "stress_where_it_starts_mpa": 419.003,
+   "over_nominal": 2.68162
+  },
+  "7075 lug at 12 kN": {
+   "measured": [
+    61295,
+    73878,
+    106618
+   ],
+   "calculated": 757.337,
+   "peak_stress_mpa": 522.229
+  },
+  "7075 lug at 20 kN": {
+   "measured": [
+    13021,
+    18302,
+    23263
+   ],
+   "calculated": 0.0,
+   "peak_stress_mpa": 869.166
+  },
+  "mortar beams": {
+   "measured_peaks_n": [
+    1427.8,
+    1511.51,
+    1538.94,
+    1559.42,
+    1764.87,
+    1827.36
+   ],
+   "runs": {
+    "default": {
+     "breaking_load_n": 2023.45,
+     "crack_width_mm": 15.4622,
+     "warnings": [
+      "A crack is smeared over 15.5 mm here, which is much for the 2934 mm2 that it has to break through, so the breaking load can come out too high. Allow more nodes.",
+      "The crack was followed until the part carried 91% of its highest load, and no further: the crack reached a place where the mesh is too coarse for it, and 24000 nodes were not enough to make it finer. The breaking load is known, the rest of the way of the crack is not."
+     ]
+    },
+    "finer": {
+     "breaking_load_n": 1727.24,
+     "crack_width_mm": 7.98536,
+     "warnings": []
+    }
+   }
+  }
+ },
+ "calls": [
+  [
+   "cad.import_3d",
+   0.7,
+   true
+  ],
+  [
+   "cad.list_faces_3d",
+   0.0,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.1,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   18.0,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.0,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   22.6,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.0,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   13.5,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.0,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   14.5,
+   true
+  ],
+  [
+   "cad.import_3d",
+   1.0,
+   true
+  ],
+  [
+   "cad.list_faces_3d",
+   0.1,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.0,
+   true
+  ],
+  [
+   "multiphysics.solve_fatigue_life_3d",
+   170.9,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.1,
+   true
+  ],
+  [
+   "multiphysics.solve_fatigue_life_3d",
+   303.6,
+   true
+  ],
+  [
+   "cad.import_3d",
+   1.3,
+   true
+  ],
+  [
+   "cad.list_faces_3d",
+   0.5,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.1,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   270.6,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.1,
+   true
+  ],
+  [
+   "certify.check_part_3d",
+   225.2,
+   true
+  ],
+  [
+   "cad.import_3d",
+   1.1,
+   true
+  ],
+  [
+   "cad.list_faces_3d",
+   0.1,
+   true
+  ],
+  [
+   "cad.set_design_brief_3d",
+   0.0,
+   true
+  ],
+  [
+   "multiphysics.solve_phase_field_fracture_3d",
+   91.4,
+   true
+  ],
+  [
+   "multiphysics.solve_phase_field_fracture_3d",
+   1320.1,
+   true
+  ]
+ ],
+ "seconds": 2457
+}

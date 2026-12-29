@@ -62,6 +62,7 @@ nav:
       - Track V4 — AI-ready agent harness & 3D production suite: v4-agent-harness.md
       - Production Trust, Hybrid Grounding & ETM Multiphysics (V5): v5-production-gap.md
       - Real-world experimental validation (V&V 10): real-world-validation.md
+      - End-to-end tests with real data: end-to-end-tests.md
       - Open-source 3D PI-GINOT studies (Studies 1-5): open-source-3d-studies.md
       - Bring Your Own Robot (URDF, MJCF): bring-your-own-robot.md
       - Robot Exports (URDF, MJCF, USD, ROS 2): robot-exports.md
