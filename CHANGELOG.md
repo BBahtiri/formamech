@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (refused part checks)
+
+- **A part check refused for memory or time could leave a result behind.** The limit was judged only after the report, passport and result fields were saved, so a refused check could show PASS. It is now judged before anything is saved, also for `certify.check_revision_3d` and candidate ranking.
+
 ### Fixed (method choice for other shapes)
 
 - **`surrogate.choose_method_3d` could pick FEM although the neural operator was several times faster.** It timed the operator on its first answer, which also pays for starting up. It now times a later one.
