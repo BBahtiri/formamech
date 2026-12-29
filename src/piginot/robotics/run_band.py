@@ -63,7 +63,9 @@ SCOPE: Final = (
     "Rigid-body simulations of robots that differ from the robot file as stated here, each behind a "
     "simulated position control. What differs in another way, such as a gearbox that gives way, a "
     "cable or a collision, is not in the band. The chance holds for robots drawn like these, and "
-    "nothing here is a measurement unless a log of the real robot was given."
+    "nothing here is a measurement unless a log of the real robot was given. The chance was confirmed "
+    "on simulated robots only: on 7 recorded motions of a real SO-101 arm it held in none (How much "
+    "the band is worth, in docs/bring-your-own-robot.md)."
 )
 _STILL: Final = 0.02
 """Below this speed (rad/s or m/s) friction can point either way."""

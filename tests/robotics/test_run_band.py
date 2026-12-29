@@ -289,6 +289,7 @@ def test_the_report_says_how_far_how_close_to_the_limits_and_in_which_units(
         )
         assert ((low <= model) & (model <= high)).all()
     assert doc["schema"] == rb.RUN_BAND_SCHEMA and "not in the band" in doc["scope"]
+    assert "7 recorded motions of a real SO-101 arm it held in none" in doc["scope"]
 
 
 def test_the_only_unknown_is_the_one_that_makes_the_band_wide(
