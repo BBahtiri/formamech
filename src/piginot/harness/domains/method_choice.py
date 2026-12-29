@@ -622,6 +622,11 @@ def _choose_for_shapes(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str
     fallback = refused / (refused + int(measured["design_count"]))
     ctx.consume_fem_solves(1)
     middle = bundle.spec.nominal_parameters()
+    # The first answer also pays for starting up, which no design after it does. Timed, it
+    # would count against the operator for every design.
+    predict_parametric_3d(
+        bundle, middle, mode="fast", escalate=False, emit_receipt=False
+    )
     fast = predict_parametric_3d(
         bundle, middle, mode="fast", escalate=False, emit_receipt=False
     )

@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed (method choice for other shapes)
+
+- **`surrogate.choose_method_3d` could pick FEM although the neural operator was several times faster.** It timed the operator on its first answer, which also pays for starting up. It now times a later one.
+
 ### Added (check a new version of a part)
 
 - **Changed a part in CAD? FormaMech says which requirements it still meets.** `certify.check_revision_3d` takes the new STEP file, carries supports, loads, material and the requirement contract over to it, checks it where no saved result holds any more, and compares old against new: pass, review, fail, solve again or test needed ([CAD revisions](docs/cad-revisions.md)). The old version is not touched.
