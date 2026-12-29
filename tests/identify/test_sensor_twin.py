@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import pytest
@@ -35,6 +36,7 @@ from piginot.identify.sensor_twin import (
     enumerate_hypotheses,
     place_sensors,
     reconstruct,
+    short_calibration_warning,
     simulate_readings,
 )
 
@@ -558,3 +560,40 @@ def test_a_test_that_loads_faces_one_by_one_teaches_the_twin_each_load(beams) ->
     assert cal3["tests"] == 3
     assert cal3["between_test_scale_source"].startswith("measured from 3 tests")
     assert 0.02 < cal3["between_test_scale"] < 0.08
+
+
+def _known(
+    sets: int, faces: tuple[str, ...], held: str = "face-0001"
+) -> list[dict[str, Any]]:
+    """``sets`` known-load cases on the same supports, with every face pushed."""
+    loads = [{"face_tag": f, "pressure_mpa": 1.0} for f in faces]
+    return [{"held_faces": [held], "loads": loads} for _ in range(sets)]
+
+
+def test_a_calibration_with_few_readings_per_load_is_called_short() -> None:
+    faces = ("face-0002", "face-0003", "face-0004")
+    said = short_calibration_warning({"known_load_cases": _known(20, faces)})
+    assert said is not None
+    assert "20 sets of readings under known loads for 3 loaded faces" in said
+    assert "at least 39" in said and "wrong load positions" in said
+    # 30 sets still named the wrong jacks on the test beam, 40 nearly never.
+    assert (
+        short_calibration_warning({"known_load_cases": _known(30, faces)}) is not None
+    )
+    assert short_calibration_warning({"known_load_cases": _known(39, faces)}) is None
+
+
+def test_each_set_of_supports_needs_its_own_readings() -> None:
+    faces = ("face-0002", "face-0003")
+    cases = _known(40, faces) + _known(5, faces, held="face-0005")
+    said = short_calibration_warning({"known_load_cases": cases})
+    assert said is not None and "5 sets of readings" in said
+
+
+def test_a_face_that_never_pushed_is_not_a_load_of_the_calibration() -> None:
+    cases = _known(13, ("face-0002",))
+    for case in cases:
+        case["loads"].append({"face_tag": "face-0003", "pressure_mpa": 0.0})
+        case["loads"].append({"face_tag": "face-0004", "force_n": [0.0, 0.0, 0.0]})
+    assert short_calibration_warning({"known_load_cases": cases}) is None
+    assert short_calibration_warning({}) is None

@@ -1262,6 +1262,12 @@ def run_part_check(
         reasons = tuple(refused_reasons)
     elif nom_out is not None and (said := _cycles_text(requirement, nom_out)):
         reasons = (*reasons, said)
+    cycles = requirement.cycles
+    if not refused_reasons and cycles is not None and cycles.curve.estimated:
+        # The limit and the count both rest on the curve, so this is said with either.
+        from piginot.robotics.part_life_used import estimated_curve_warning
+
+        warnings.append(estimated_curve_warning(cycles.curve.family))
 
     # ---- sensitivities: only when asked for, or when the part does not pass ---
     want_sens = sensitivities == "always" or (

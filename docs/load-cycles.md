@@ -46,7 +46,7 @@ the answer says that too.
 
 | Number | Argument | Without it |
 |---|---|---|
-| S-N curve: when a crack starts | `fatigue_strength_coeff_mpa`, `fatigue_strength_exp`, `ultimate_tensile_mpa`, `endurance_limit_mpa` | Estimated from the tensile strength, for the metals of the brief |
+| S-N curve: when a crack starts | `fatigue_strength_coeff_mpa`, `fatigue_strength_exp`, `ultimate_tensile_mpa`, `endurance_limit_mpa` | Estimated from the tensile strength, for the metals of the brief, and the result warns of it |
 | Growth law: how fast it grows, da/dN = C ΔK^m | `paris_c_mm_per_cycle`, `paris_m`, `threshold_delta_k_mpa_sqrt_m` | Upper bound of BS 7910 for steel, and for aluminium and titanium by their stiffness |
 | Toughness: how large it is when the part breaks | `fracture_toughness_kic_mpa_sqrt_m` | Typical value for steel S355, aluminium 6061-T6 and 7075-T6, cast iron and concrete |
 
