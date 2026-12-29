@@ -109,3 +109,16 @@ and keeps its own licence.
 | Data | Licence (SPDX) | Where | Notes |
 | :--- | :--- | :--- | :--- |
 | Paderborn rubber-metal bushing tests (Schütte and Wohlleben, 2025, [doi:10.5281/zenodo.14851317](https://doi.org/10.5281/zenodo.14851317)) | `CC-BY-4.0` | `src/piginot/datasets/data/paderborn_bushings_characteristics.json` | Derived first-harmonic table and phase-averaged loops, not the raw signals. Attribution and the list of changes in `PADERBORN_BUSHINGS_NOTICE.md` next to it; shown again in every bushing result and in the Workbench. |
+
+## 6. Data Downloaded by the End-to-End Tests (Never Bundled)
+
+`scripts/e2e/data.py` downloads these on demand into a gitignored cache, checks each file against
+its SHA-256, and records source and licence in every result file. No raw file is committed or
+shipped. The list with authors and links is in [docs/end-to-end-tests.md](docs/end-to-end-tests.md).
+
+| Data | Licence (SPDX) |
+| :--- | :--- |
+| SO-101 robot arm and printed parts (TheRobotStudio), recorded SO-101 motions (SAGE) | `Apache-2.0` |
+| UR5 description (ROS-Industrial, from `example-robot-data`) | `BSD-3-Clause` |
+| UR5 recordings, Unitree G1 recordings and model, 6061-T6 fatigue tests, notched steel specimens, aluminium lugs, SUM4Re steel beam, CARPIUC notched mortar beams | `CC-BY-4.0` |
+

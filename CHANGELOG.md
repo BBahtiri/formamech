@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (end-to-end tests with real data)
+
+- **Five runs from a real file to the passport**: a CAD part, stress against tested specimens and a tested beam, fatigue lives and a breaking load, a robot arm with recorded motions, and a walking robot with 277 s of real walking (`python -m scripts.e2e`, data downloaded on demand and pinned by SHA-256).
+- **Limits fixed before the first run**, and the ones that a run misses listed with their numbers in [the results](docs/end-to-end-tests.md).
+- **On every change**, each run on a small stand-in and a check of the committed result files.
+
 ## [0.5.0] - 2026-12-28
 
 FormaMech is now one flow for your own part and your own robot, with a browser Workbench in the released package.
