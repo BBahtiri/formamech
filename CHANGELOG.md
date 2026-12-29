@@ -11,6 +11,10 @@ All notable changes to this project are recorded here. The format follows
 - **A load through a pin presses where the pin does.** `"pin": true` on a loaded face of the design brief, or *Force from a pin or bolt in the hole* in the Workbench, spreads the force over the side of the hole that faces it instead of evenly over the face ([design brief](docs/design-brief-and-part-check.md#a-pin-or-bolt-in-a-hole)).
 - **The life of a rubbed hole is counted by crack growth, as a lower bound.** The S-N curve of smooth bars gave test lugs 42 times their life. A 0.127 mm crack grown by the BS 7910 law came out 8 to 14 times short, so it errs on the safe side. Nothing is fitted to the tests.
 
+### Fixed (refused part checks)
+
+- **A part check refused for memory or time could leave a result behind.** The limit was judged only after the report, passport and result fields were saved, so a refused check could show PASS. It is now judged before anything is saved, also for `certify.check_revision_3d` and candidate ranking.
+
 ### Fixed (method choice for other shapes)
 
 - **`surrogate.choose_method_3d` could pick FEM although the neural operator was several times faster.** It timed the operator on its first answer, which also pays for starting up. It now times a later one.
