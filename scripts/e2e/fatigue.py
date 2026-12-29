@@ -305,6 +305,7 @@ def _lugs(run: Run, inputs: Inputs) -> None:
                         "face_tag": pressed[0],
                         "role": "loaded",
                         "force_n": [load * 1000.0, 0.0, 0.0],
+                        "pin": True,
                     },
                 ],
                 "material": {"preset": "aluminium-7075-t6"},

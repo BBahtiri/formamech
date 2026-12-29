@@ -188,3 +188,23 @@ def test_a_walk_says_whether_its_part_has_a_measured_curve(
         fatigue_strength_coeff_mpa=500.0,
         fatigue_strength_exp=-0.1,
     )
+
+
+def test_a_pin_in_the_brief_is_said_beside_the_wear(tmp_path: Any) -> None:
+    Workbench3DWorkspace(tmp_path / "arm").import_canonical_mesh(
+        make_brick_tet4_mesh(60.0, 12.0, 8.0, nx=10, ny=2, nz=2), source="bracket"
+    )
+    budget = HarnessBudget(max_fem_solves=5, max_call_wall_time_s=600.0)
+    h = FormaMechAgentHarness(tmp_path, budget=budget)
+    _ok(h.invoke("robotics.import_robot", {"builtin": "demo_biped_12dof"}))
+    mount = {"workspace_dir": "arm", "parent_link": "pelvis", "density_kg_m3": 2700.0}
+    _ok(h.invoke("robotics.mount_part_on_robot", mount))
+    pinned = {**FACES[1], "force_n": [-1, 0, 0], "pin": True}
+    brief = {
+        "workspace_dir": "arm",
+        "faces": [FACES[0], pinned],
+        "material": {"preset": "aluminium-6061-t6"},
+    }
+    _ok(h.invoke("cad.set_design_brief_3d", brief))
+    doc = _ok(h.invoke(LIFE, {"walks": 8, "steps": 2}))
+    assert any("puts a pin in x_max" in w for w in doc["warnings"]), doc["warnings"]

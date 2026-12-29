@@ -75,13 +75,16 @@ more than 30 minutes.
 | Smooth 6061-T6 bar, 216 MPa | 426,000 | 156,000 | yes |
 | Notched S380 bar, 250 MPa | 894,000 | 409,000 | yes |
 | Notched S380 bar, 312.5 MPa | 284,000 | 202,000 | yes |
-| 7075-T651 lug, 12 kN | 73,900 | 760 | **no**, 97 times too short |
-| 7075-T651 lug, 20 kN | 18,300 | 0 | **no**, the peak is above the strength |
+| 7075-T651 lug, 12 kN | 73,900 | at least 6,700 | **no**, 11 times too short |
+| 7075-T651 lug, 20 kN | 18,300 | at least 1,450 | **no**, 13 times too short |
 | Notched mortar beam, breaking load | 1,605 N | 1,727 N | yes, limit 20% |
 
-The limit for a life is a factor of 3. The lugs err on the safe side: an elastic peak stress at a
-hole with a pressed pin is far higher than what drives the crack, and FormaMech takes no notch
-support into account.
+The limit for a life is a factor of 3. The lugs err on the safe side and still miss it. A pin goes
+through each lug, so the force is stated as a [pin load](design-brief-and-part-check.md#a-pin-or-bolt-in-a-hole)
+and the hole is counted by how a crack of 0.127 mm grows, not by the S-N curve. That is a lower
+bound: it counts no cycles for the crack to start, and takes the upper bound of the growth rates of
+BS 7910. Nothing in it is fitted to these tests. With the force spread evenly over the pressed half
+and the S-N curve, the same lugs came out at 760 cycles and none.
 
 The curve for 6061-T6 is estimated from the tensile strength and is the median of polished
 specimens. The result names that source and warns that the curve is an estimate. At 180 MPa it

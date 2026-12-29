@@ -148,6 +148,8 @@ class LoadSelector:
     pressure_mpa: float | None = None
     #: The area of the side on the part whose brief states the pressure.
     area_mm2: float | None = None
+    #: A pin or bolt gives the force (see ``TractionBC3D.pin``).
+    pin: bool = False
 
     def __post_init__(self) -> None:
         if self.side not in SIDES:
@@ -167,6 +169,7 @@ class LoadSelector:
             if self.pressure_mpa is None
             else float(self.pressure_mpa),
             **({} if self.area_mm2 is None else {"area_mm2": float(self.area_mm2)}),
+            **({"pin": True} if self.pin else {}),
         }
 
     @classmethod
@@ -183,6 +186,7 @@ class LoadSelector:
             force_n=force,
             pressure_mpa=None if raw_p is None else float(raw_p),
             area_mm2=None if doc.get("area_mm2") is None else float(doc["area_mm2"]),
+            pin=bool(doc.get("pin", False)),
         )
 
 
@@ -282,6 +286,11 @@ def selectors_from_roles(
     loads: list[LoadSelector] = []
     for side in sorted(loaded):
         entries = loaded[side]
+        pins = {bool(e.get("pin")) for e in entries}
+        if len(pins) != 1:
+            raise SelectorError(
+                f"the {side} side mixes a pin load and another load on its faces"
+            )
         if all(e.get("force_n") is not None for e in entries):
             total = np.zeros(3, dtype=np.float64)
             for e in entries:
@@ -290,6 +299,7 @@ def selectors_from_roles(
                 LoadSelector(
                     side=side,
                     force_n=(float(total[0]), float(total[1]), float(total[2])),
+                    pin=pins.pop(),
                 )
             )
         elif all(e.get("pressure_mpa") is not None for e in entries):
@@ -401,6 +411,7 @@ def build_candidate_setup(
                     if ld.force_n is None
                     else [float(v) * share for v in ld.force_n],
                     "pressure_mpa": None if pressure is None else float(pressure),
+                    **({"pin": True} if ld.pin else {}),
                 }
             )
     return replace(setup_from_roles(mesh, roles), notes=tuple(notes))
@@ -441,6 +452,7 @@ def setup_from_roles(
                 name=f"load_{tag}"[:64],
                 face_tags=(tag,),
                 traction_mpa=(float(vec[0]), float(vec[1]), float(vec[2])),
+                pin=bool(role.get("pin")),
             )
         )
     return CandidateSetup(

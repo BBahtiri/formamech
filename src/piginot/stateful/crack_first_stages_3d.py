@@ -83,19 +83,43 @@ class WholeStress:
         """
         curved = elevate_to_tet10(mesh)
         u, _ = curved_solution(curved, setup)
+        law = setup.law
+        return cls.from_displacement(
+            mesh,
+            curved,
+            u,
+            law.youngs_modulus_mpa,
+            law.poisson_ratio,
+            setup.body(mesh).intact,
+        )
+
+    @classmethod
+    def from_displacement(
+        cls,
+        mesh: CanonicalMesh3D,
+        curved: CanonicalMesh3D,
+        u: FloatArray,
+        youngs_modulus_mpa: float,
+        poisson_ratio: float,
+        intact: NDArray[np.bool_] | None = None,
+    ) -> WholeStress:
+        """Of a part that is solved already.
+
+        ``u`` at the nodes of ``curved``, and ``mesh`` the TET4 mesh of its corners, with
+        the elements in the same order.
+        """
         nodes = np.asarray(curved.nodes, dtype=np.float64)
         cells = np.asarray(curved.cells, dtype=np.int64)
         n = len(mesh.nodes)
-        corners = cells[:, :4]
+        corners = np.asarray(mesh.cells, dtype=np.int64)
         at_corners = np.asarray(((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)), float)
         slopes = _tet_shape_grads_ref(curved.cell_type, at_corners)
         jacobian = np.einsum("qai,eaj->eqij", slopes, nodes[cells])
         moved = np.einsum("qai,eaj->eqij", slopes, u[cells])
         gradient = np.linalg.solve(jacobian, moved)
         strain = 0.5 * (gradient + np.swapaxes(gradient, 2, 3))
-        law = setup.law
-        nu = law.poisson_ratio
-        shear = law.youngs_modulus_mpa / (2.0 * (1.0 + nu))
+        nu = poisson_ratio
+        shear = youngs_modulus_mpa / (2.0 * (1.0 + nu))
         lame = 2.0 * shear * nu / (1.0 - 2.0 * nu)
         volume_change = np.trace(strain, axis1=2, axis2=3)
         stress = 2.0 * shear * strain + lame * volume_change[..., None, None] * np.eye(
@@ -110,7 +134,7 @@ class WholeStress:
             mesh,
             total / weight[:, None, None],
             stress,
-            setup.body(mesh).intact,
+            np.zeros(n, dtype=bool) if intact is None else intact,
             TetMeshInterpolator(mesh),
         )
 
@@ -121,10 +145,11 @@ class WholeStress:
             return 0.0
         return float(np.max(np.linalg.eigvalsh(self.stress[self.intact])[:, -1]))
 
-    def most_stressed(self) -> HotSpot:
-        """Where the largest principal stress is highest."""
+    def most_stressed(self, among: NDArray[np.bool_] | None = None) -> HotSpot:
+        """Where the largest principal stress is highest, at all nodes or ``among`` some."""
         pulls, ways = np.linalg.eigh(self.stress)
-        largest = np.where(self.intact, -math.inf, pulls[:, -1])
+        out = self.intact if among is None else self.intact | ~among
+        largest = np.where(out, -math.inf, pulls[:, -1])
         node = int(np.argmax(largest))
         if not largest[node] > 0.0:
             raise ValueError("no load on this part opens a crack")

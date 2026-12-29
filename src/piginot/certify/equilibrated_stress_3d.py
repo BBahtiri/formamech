@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Final
 import numpy as np
 from numpy.typing import NDArray
 
+from piginot.fem.pin_load_3d import pin_loads
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 
 if TYPE_CHECKING:
@@ -513,6 +514,9 @@ def boundary_face_loads(
     for tag, tris in mesh.semantic_face_tags.items():
         for k in tris:
             tags_of_tri.setdefault(int(k), []).append(tag)
+    pushed: dict[int, dict[int, FloatArray]] = {}
+    for pin in pin_loads(mesh, traction_bcs):
+        pushed.update(pin)
     n_f = face_corner_nodes.shape[0]
     applied = np.zeros((n_f, 3), dtype=np.float64)
     free = np.ones((n_f, 3), dtype=bool)
@@ -521,9 +525,13 @@ def boundary_face_loads(
         tags = set(tags_of_tri.get(tri_index.get(key, -1), ()))
         if not tags:
             continue
-        for tbc in traction_bcs:
-            if tags.intersection(tbc.face_tags):
+        for k, tbc in enumerate(traction_bcs):
+            if not tags.intersection(tbc.face_tags):
+                continue
+            if not tbc.pin:
                 applied[row] += np.asarray(tbc.traction_mpa, dtype=np.float64)
+            elif k in pushed:
+                applied[row] += pushed[k].get(tri_index[key], 0.0)
         for dbc in dirichlet_bcs:
             if tags.intersection(dbc.face_tags):
                 for comp in dbc.components:

@@ -42,6 +42,10 @@ out of it and its radius. Take the largest crack that your inspection may miss, 
 the next one is due. With less than `threshold_delta_k_mpa_sqrt_m` at its tip a crack does not grow at all, and
 the answer says that too.
 
+**A pin in a hole.** With a [pin load](design-brief-and-part-check.md#a-pin-or-bolt-in-a-hole) the S-N curve
+says far too long for when a crack starts, so give the crack to follow (`with_crack`): its middle and direction are in
+`pin_hole` of the part check, and a radius of 0.5 mm will do.
+
 ## What the material takes
 
 | Number | Argument | Without it |
