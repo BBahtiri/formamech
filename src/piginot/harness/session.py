@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,6 +38,7 @@ from piginot.harness.circuit_breaker import (
     MatrixConditioningAudit,
     MeshQualityAudit,
     PathologicalMeshError,
+    writing_results,
 )
 from piginot.harness.contracts import (
     HARNESS_LEDGER_ENTRY_SCHEMA,
@@ -424,6 +425,10 @@ class HarnessContext:
     def check_matrix(self, matrix: Any) -> MatrixConditioningAudit:
         """Run pre-solve Gershgorin conditioning & projected memory gate."""
         return self._harness.circuit_breaker.check_matrix(matrix)
+
+    def writing_results(self) -> AbstractContextManager[None]:
+        """Around the writing of a result's files: nothing is saved over a limit."""
+        return writing_results()
 
     def record_resolved_argument(self, name: str, value: Any) -> None:
         """Note an argument the capability filled in from session state.
