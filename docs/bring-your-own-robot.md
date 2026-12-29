@@ -1041,6 +1041,11 @@ One half of the robots gives the shape of the band, the other half says how wide
 the whole run of one more such robot stays inside with the chance you asked for (`level`, 0.9 unless you
 change it). That holds for any distribution, but only for robots that differ in the ways of this table.
 
+Friction can hold a light joint still although the run moves it, above all where the robot file has no
+friction and large effort limits. The result then warns and names the joint. Where every robot of the
+first half holds it, its band is drawn around all the simulated robots, does not set the width of the
+others, and the stated chance does not cover it. Give the friction or fit the drives to narrow this.
+
 ### Does the real robot fit?
 
 Run the same motion on the robot, log each joint's position and torque, and hold the log against the
@@ -1086,6 +1091,25 @@ These are simulated robots, and MuJoCo has the same kind of joint friction as Fo
 gives way, play, a cable or a soft floor is in none of them. So the band says how far robots like these
 are off, and only a log of your robot says whether it is one of them. It is for robots on a fixed base,
 not for a humanoid on its feet.
+
+**On a real robot the band did not hold.** It was compared with 7 motions recorded on a real SO-101 arm
+([SAGE](https://github.com/isaac-sim2real/sage), Apache-2.0), with the robot file of
+[SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100), 200 robots and the settings of the table above.
+For each joint, the measured position minus the command was held against the band. No motion stayed inside.
+
+| Joint | Time outside the band, mean of the 7 motions | In the worst motion |
+|---|---|---|
+| `wrist_roll` | 40% | 68% |
+| `shoulder_pan` | 23% | 100% |
+| `gripper` | 11% | 31% |
+| `elbow_flex` | 6% | 22% |
+| `shoulder_lift` | 3% | 12% |
+| `wrist_flex` | 0% | 0% |
+
+In a fast sweep the joints were up to 15 degrees off their command, where the band of the shoulder pan is
+5 degrees wide. A servo that is slower or later than the simulated one, or a gearbox with play, is not in
+the band. The recordings have no signed torques, so the check of a log against the band could not run on
+them. An eighth motion gets no band, because a step of the simulation does not settle.
 
 ## Evidence for a safety engineer
 

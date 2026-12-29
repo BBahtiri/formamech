@@ -30,6 +30,7 @@ from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
 if TYPE_CHECKING:
+    from piginot.certify.candidate_ranking import CandidateResult
     from piginot.certify.part_check import PartRequirement
     from piginot.geometry.mesh3d import CanonicalMesh3D
     from piginot.optimization.pocket_layout_3d import Wall
@@ -126,6 +127,7 @@ def _round(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     changed, brief = import_with_brief(
         ws,
         out,
+        keep_push=True,
         mesh_size_mm=float(preview.get("mesh_size_mm") or 6.0),
         element_type=CellType3D(str(preview["cell_type"])),
     )
@@ -153,6 +155,7 @@ def _round(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         "previous_geometry_id": mesh.mesh_id,
         "dof_count": n_dofs,
         "brief": brief,
+        "warnings": brief.get("warnings", []),
     }
 
 
@@ -353,7 +356,6 @@ def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
                 "candidate_id": cid,
                 "asked_pct": share,
                 "removed_pct": removed,
-                "times_softer": part.softer,
                 "pockets": [
                     {
                         "wall": next(k for k, w in enumerate(walls) if w is wall),
@@ -375,16 +377,17 @@ def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         raise NothingToRemove(
             "; ".join(notes) + ". Ask for more, or allow thinner walls"
         )
-    return rank_versions(
-        ctx,
-        {
-            "mesh_size_mm": float(preview.get("mesh_size_mm") or 6.0),
-            "load_steps": 1,
-            **{k: args[k] for k in _FOR_THE_RANKING if k in args},
-        },
-        started=started,
-        made=made,
-        more={
+
+    def lightened(solved: Sequence[CandidateResult]) -> Mapping[str, Any]:
+        # How much further a version gives way, from the exact solves of the two parts
+        # under the same loads. Without both solves nothing is said.
+        energy = {r.candidate_id: r.strain_energy_mj for r in solved}
+        whole = energy.get("current")
+        for version in versions:
+            own = energy.get(version["candidate_id"])
+            if whole and own:
+                version["times_softer"] = own / whole
+        return {
             "lighten": {
                 "min_wall_mm": min_wall,
                 "cutter_radius_mm": radius,
@@ -402,7 +405,18 @@ def _lighten(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
                 ],
                 "versions": versions,
             }
+        }
+
+    return rank_versions(
+        ctx,
+        {
+            "mesh_size_mm": float(preview.get("mesh_size_mm") or 6.0),
+            "load_steps": 1,
+            **{k: args[k] for k in _FOR_THE_RANKING if k in args},
         },
+        started=started,
+        made=made,
+        more_from=lightened,
     )
 
 

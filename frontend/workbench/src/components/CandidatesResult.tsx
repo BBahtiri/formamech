@@ -73,10 +73,11 @@ export function CandidatesResult({ doc }: { doc: RankingDoc }) {
       if (!env.ok || !env.result) {
         setError(env.error_message ?? "The candidate could not be taken over.");
       } else {
-        const ws = String((env.result as { workspace_dir: string }).workspace_dir);
+        const { workspace_dir, warnings = [] } = env.result as { workspace_dir: string; warnings?: string[] };
+        const ws = String(workspace_dir);
         setAdopted((a) => ({
           ...a,
-          [c.candidate_id]: { workspace: ws, note: `Imported as ${ws} with your brief applied.` },
+          [c.candidate_id]: { workspace: ws, note: [`Imported as ${ws} with your brief applied.`, ...warnings].join(" ") },
         }));
         refreshProjectViews(qc);
       }

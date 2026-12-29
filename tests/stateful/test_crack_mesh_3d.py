@@ -27,6 +27,7 @@ from piginot.stateful.crack_mesh_3d import (
     fine_where_it_starts,
     opening_density,
     section_to_break_mm2,
+    stands_on_two,
     whole_part,
 )
 from piginot.stateful.crack_models import BrittleMaterial, CrackLaw, CrackModel
@@ -73,6 +74,34 @@ def test_the_section_to_break_parts_loads_from_supports() -> None:
     assert area == pytest.approx(12.0 * 8.0, rel=1.0e-6)
 
 
+def test_a_load_on_the_cut_does_not_hide_the_section_of_a_beam_on_two_supports() -> (
+    None
+):
+    """Three-point bending: the load sits on the very section that breaks."""
+    nodes, cells = _arrays(BAR)
+    x, y = nodes[:, 0], nodes[:, 1]
+    held = np.nonzero((y == 0.0) & ((x <= 4.0) | (x >= 56.0)))[0]
+    pressed = np.nonzero((y == 12.0) & (np.abs(x - 30.0) <= 4.0))[0]
+    middle = np.asarray((30.0, 1.0, 4.0))
+    area = section_to_break_mm2(nodes, cells, middle, held, pressed)
+    assert area == pytest.approx(12.0 * 8.0, rel=1.0e-6)
+    # With the load beside the cut, the same section parts the two supports.
+    beside = np.nonzero((y == 12.0) & (np.abs(x - 44.0) <= 4.0))[0]
+    area = section_to_break_mm2(nodes, cells, middle, held, beside)
+    assert area == pytest.approx(12.0 * 8.0, rel=1.0e-6)
+
+
+def test_cutting_one_support_of_four_loose_does_not_break_a_part() -> None:
+    nodes, cells = _arrays(BAR)
+    x, y = nodes[:, 0], nodes[:, 1]
+    on = [(x <= 4.0), (abs(x - 20.0) <= 2.0), (abs(x - 40.0) <= 2.0), (x >= 56.0)]
+    held = np.nonzero((y == 0.0) & np.any(on, axis=0))[0]
+    pressed = np.nonzero((y == 12.0) & (np.abs(x - 30.0) <= 4.0))[0]
+    near_the_first = np.asarray((8.0, 1.0, 4.0))
+    area = section_to_break_mm2(nodes, cells, near_the_first, held, pressed)
+    assert area > 2.0 * 12.0 * 8.0
+
+
 def test_the_length_scale_is_small_beside_the_section_or_what_the_mesh_allows() -> None:
     roomy = choose_length(CONCRETE, 100.0**2, 1_000_000)
     assert roomy.length_scale_mm == pytest.approx(100.0 / 8.0)
@@ -83,6 +112,23 @@ def test_the_length_scale_is_small_beside_the_section_or_what_the_mesh_allows() 
     assert coarse.length_scale_mm == pytest.approx(2.0 * finer.length_scale_mm)
     tiny = choose_length(CONCRETE, 100.0**2, 1_000)
     assert "Allow more nodes" in tiny.warnings[0]
+
+
+def test_a_crack_that_is_wide_for_its_section_is_warned_about() -> None:
+    beam = choose_length(CONCRETE, 35.0 * 70.0, 12_000, on_two=True)
+    assert "can come out too high" in beam.warnings[0]
+    assert not choose_length(CONCRETE, 35.0 * 70.0, 40_000, on_two=True).warnings
+    # Held in one place, the same length is within bounds.
+    assert not choose_length(CONCRETE, 35.0 * 70.0, 12_000).warnings
+
+
+def test_a_part_stands_on_two_supports_when_it_is_held_in_two_places() -> None:
+    held = DirichletBC3D("held", ("x_min", "x_max"), ("x", "y", "z"), (0.0, 0.0, 0.0))
+    assert stands_on_two(BAR, [held])
+    assert not stands_on_two(BAR, [CLAMPED])
+    # Faces that meet are one place.
+    corner = DirichletBC3D("held", ("x_min", "y_min"), ("x",), (0.0,))
+    assert not stands_on_two(BAR, [corner])
 
 
 def test_a_very_brittle_material_is_followed_with_less_strength_and_says_so() -> None:
