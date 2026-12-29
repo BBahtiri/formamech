@@ -17,7 +17,7 @@ from piginot.cli import main as cli_main
 from piginot.contracts.canonical import canonical_json_bytes
 from piginot.fem.backend_3d import TorchFemBackend3D
 from piginot.fem.loaded_part_3d import LoadedPart3D
-from piginot.harness import FormaMechAgentHarness, HarnessBudget
+from piginot.harness import FormaMechAgentHarness, HarnessBudget, circuit_breaker
 from piginot.harness.domains import outside_model
 from piginot.harness.domains.part_learning import own_part
 from piginot.harness.session import HarnessContext
@@ -536,3 +536,29 @@ def test_an_inference_time_without_a_break_even_does_not_stop_the_check(
     )
     assert result["verdict"] == "QUALIFIED"
     assert any("No break-even count" in t for t in result["findings"])
+
+
+def test_a_check_refused_for_memory_saves_no_report(
+    project: tuple[Path, np.ndarray, np.ndarray, list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, moved, _, names = project
+    solve_all = outside_model._solve_all
+
+    def then_out_of_memory(*args: Any) -> Any:
+        solved = solve_all(*args)
+        monkeypatch.setattr(circuit_breaker, "get_process_rss_mb", lambda: 1.0e9)
+        return solved
+
+    monkeypatch.setattr(outside_model, "_solve_all", then_out_of_memory)
+    env = _harness(root).invoke(
+        CHECK,
+        {
+            "workspace_dir": "bar",
+            "predictions_path": _answers(root, "p.npz", names, displacement_mm=moved),
+            "model_name": "m",
+        },
+    )
+    assert not env.ok and "its result was not saved" in str(env.error_message)
+    assert not (root / "bar/model_test/checks").exists()
+    assert not (root / "bar/model_test/latest_check.json").exists()

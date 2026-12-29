@@ -234,18 +234,19 @@ def _prepare(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
             for (name, request), moved in zip(drawn, solved, strict=True)
             if moved is not None
         ]
-    test = write_test(
-        folder,
-        own,
-        family=family,
-        counts=counts,
-        seed=seed,
-        part_arguments={k: args[k] for k in _PART_ARGUMENTS if k in args},
-        practice=practice,
-    )
-    files = [TEST_FILE, CASES_FILE, *([PRACTICE_FILE] if practice else [])]
-    for name in files:
-        ctx.record_artifact(folder / name)
+    with ctx.writing_results():
+        test = write_test(
+            folder,
+            own,
+            family=family,
+            counts=counts,
+            seed=seed,
+            part_arguments={k: args[k] for k in _PART_ARGUMENTS if k in args},
+            practice=practice,
+        )
+        files = [TEST_FILE, CASES_FILE, *([PRACTICE_FILE] if practice else [])]
+        for name in files:
+            ctx.record_artifact(folder / name)
     ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
     ctx.set_receipt(test.sha256)
     total = len(test.case_ids)
@@ -679,62 +680,64 @@ def _check(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
 
     # A folder for each report: a check at another tolerance does not replace one.
     stamp = str(report["report_sha256"])[:8]
-    folder = test.folder / "checks" / f"{_slug(name)}-{stamp}"
-    folder.mkdir(parents=True, exist_ok=True)
-    written = []
-    for study in studies:
-        sub = folder / study.quantity
-        json_path, md_path = study.dossier.save(sub)
-        input_path = sub / "study_input.json"
-        input_path.write_text(
-            json.dumps(study.study, indent=1, allow_nan=False) + "\n", encoding="utf-8"
+    with ctx.writing_results():
+        folder = test.folder / "checks" / f"{_slug(name)}-{stamp}"
+        folder.mkdir(parents=True, exist_ok=True)
+        written = []
+        for study in studies:
+            sub = folder / study.quantity
+            json_path, md_path = study.dossier.save(sub)
+            input_path = sub / "study_input.json"
+            input_path.write_text(
+                json.dumps(study.study, indent=1, allow_nan=False) + "\n",
+                encoding="utf-8",
+            )
+            written += [input_path, json_path, md_path]
+        references_path = folder / "references.npz"
+        solved = {c.case_id: c.solved for c in checks if c.solved is not None}
+        np.savez_compressed(
+            references_path,
+            case_id=np.asarray(list(solved), dtype=np.str_),
+            displacement_mm=np.stack([s.displacement_mm for s in solved.values()]),
+            von_mises_mpa=np.stack([s.nodal_von_mises_mpa for s in solved.values()]),
         )
-        written += [input_path, json_path, md_path]
-    references_path = folder / "references.npz"
-    solved = {c.case_id: c.solved for c in checks if c.solved is not None}
-    np.savez_compressed(
-        references_path,
-        case_id=np.asarray(list(solved), dtype=np.str_),
-        displacement_mm=np.stack([s.displacement_mm for s in solved.values()]),
-        von_mises_mpa=np.stack([s.nodal_von_mises_mpa for s in solved.values()]),
-    )
-    markdown_path = folder / "report.md"
-    markdown_path.write_text(_markdown(report), encoding="utf-8")
-    written += [references_path, markdown_path]
+        markdown_path = folder / "report.md"
+        markdown_path.write_text(_markdown(report), encoding="utf-8")
+        written += [references_path, markdown_path]
 
-    # The furthest off of the answers that could be compared, else any solved one.
-    worst = max(
-        (c for c in checks if c.solved is not None),
-        key=lambda c: (not c.rejected, c.gaps["peak_von_mises"]),
-    )
-    assert worst.solved is not None
-    fields_npz = save_nodal_fields(
-        ctx,
-        ws,
-        f"{_WORST_CASE}-{stamp}.npz",
-        worst.said.displacement_mm,
-        worst.said.nodal_von_mises_mpa,
-        {
-            "solver_von_mises_mpa": worst.solved.nodal_von_mises_mpa,
-            "stress_gap_mpa": np.abs(
-                worst.said.nodal_von_mises_mpa - worst.solved.nodal_von_mises_mpa
-            ),
-        },
-    )
-    report_path = folder / "report.json"
-    result = {
-        **report,
-        "report_path": ctx.relative_path(report_path),
-        "markdown_path": ctx.relative_path(markdown_path),
-        "references_path": ctx.relative_path(references_path),
-        "worst_case": {"case_id": worst.case_id, "fields_npz": fields_npz},
-    }
-    text = json.dumps(result, indent=1, allow_nan=False) + "\n"
-    report_path.write_text(text, encoding="utf-8")
-    latest = test.folder / LATEST_CHECK
-    latest.write_text(text, encoding="utf-8")
-    for artifact in (*written, report_path, latest):
-        ctx.record_artifact(artifact)
+        # The furthest off of the answers that could be compared, else any solved one.
+        worst = max(
+            (c for c in checks if c.solved is not None),
+            key=lambda c: (not c.rejected, c.gaps["peak_von_mises"]),
+        )
+        assert worst.solved is not None
+        fields_npz = save_nodal_fields(
+            ctx,
+            ws,
+            f"{_WORST_CASE}-{stamp}.npz",
+            worst.said.displacement_mm,
+            worst.said.nodal_von_mises_mpa,
+            {
+                "solver_von_mises_mpa": worst.solved.nodal_von_mises_mpa,
+                "stress_gap_mpa": np.abs(
+                    worst.said.nodal_von_mises_mpa - worst.solved.nodal_von_mises_mpa
+                ),
+            },
+        )
+        report_path = folder / "report.json"
+        result = {
+            **report,
+            "report_path": ctx.relative_path(report_path),
+            "markdown_path": ctx.relative_path(markdown_path),
+            "references_path": ctx.relative_path(references_path),
+            "worst_case": {"case_id": worst.case_id, "fields_npz": fields_npz},
+        }
+        text = json.dumps(result, indent=1, allow_nan=False) + "\n"
+        report_path.write_text(text, encoding="utf-8")
+        latest = test.folder / LATEST_CHECK
+        latest.write_text(text, encoding="utf-8")
+        for artifact in (*written, report_path, latest):
+            ctx.record_artifact(artifact)
     ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
     ctx.set_receipt(str(report["report_sha256"]))
     return result
