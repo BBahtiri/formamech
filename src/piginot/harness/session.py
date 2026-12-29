@@ -256,6 +256,15 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
     progress = sys.modules.get("piginot.training.parametric_3d_progress")
     if progress is not None and isinstance(exc, progress.TrainingStoppedAtTimeLimit):
         done = exc.progress
+        if "reference_total" in done:
+            return (
+                "TRAINING_STOPPED_AT_TIME_LIMIT",
+                f"The time for one call ran out. {done['reference_done']} of "
+                f"{done['reference_total']} load cases are solved and kept, and only "
+                "those were charged. Call the same capability again with the same "
+                "arguments: it goes on from there.",
+                ("validate.check_outside_model_3d", "governance.verify_session_ledger"),
+            )
         if "designs_to_break" in done:
             return (
                 "TRAINING_STOPPED_AT_TIME_LIMIT",
@@ -1750,6 +1759,11 @@ class FormaMechAgentHarness:
                 "governance.verify_session_ledger",
             ),
             "cad.parametric_3d_sample": ("surrogate.train_parametric_3d",),
+            "validate.prepare_model_test_3d": ("validate.check_outside_model_3d",),
+            "validate.check_outside_model_3d": (
+                "validate.prepare_model_test_3d",
+                "governance.verify_session_ledger",
+            ),
             "surrogate.choose_method_3d": ("surrogate.predict_part_3d",),
             "surrogate.teach_solver_3d": (
                 "surrogate.choose_method_3d",

@@ -17,6 +17,7 @@ import {
 } from "../components/ValidateResults";
 import { BushingLink } from "../components/BushingLink";
 import { CapabilityTool } from "../components/CapabilityTool";
+import { OutsideModelTool } from "../components/OutsideModel";
 import { ReferenceSolverCard } from "../components/ReferenceSolverCard";
 import { SensorTwinTool } from "../components/SensorTwin";
 import { PageView } from "./PageView";
@@ -29,7 +30,11 @@ const TOOLS = [
     detail: "Find the loads an instrumented part really carries, and the stress everywhere, from a few gauges, DIC points or a fibre.",
   },
   { id: "material", label: "Material coupon tests", detail: "Calibrate a hyperelastic material and validate it on a held-back coupon." },
-  { id: "external", label: "A surrogate from elsewhere", detail: "Qualify predictions made outside FormaMech with conformal intervals." },
+  {
+    id: "external",
+    label: "A surrogate from elsewhere",
+    detail: "Check a model built outside FormaMech against the solver, or qualify predictions against your own references.",
+  },
   { id: "archive", label: "An archive of CAE results", detail: "Screen VTU, XDMF, CalculiX or Abaqus results before training on them." },
 ] as const;
 
@@ -238,13 +243,15 @@ export function ValidatePage() {
               />
             ) : null}
 
+            {tool === "external" ? <OutsideModelTool /> : null}
+
             {tool === "external" ? (
               <CapabilityTool
                 capability="validate.qualify_external_picp"
-                title="Qualify a surrogate built elsewhere"
+                title="Or bring your own references"
                 intro={
                   <>
-                    Give it the true values, the predictions and a physics residual for a calibration set and a held-back
+                    For references that do not come from this project. Give it the true values, the predictions and a physics residual for a calibration set and a held-back
                     set. It builds prediction intervals, checks their coverage on the held-back set and writes a
                     hash-pinned dossier. Coverage holds when the new cases resemble the calibration cases.
                   </>

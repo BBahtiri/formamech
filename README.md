@@ -70,7 +70,7 @@ Meshing 3D parts uses Gmsh, which is GPL licensed, so you opt into it with `cad-
 | A part and a limit it must meet | [Design brief and part check](docs/design-brief-and-part-check.md) |
 | A part whose CAD you changed | [Check the new version](docs/cad-revisions.md) against what the old one had to do |
 | A 2D profile or a 3D STEP file | [Your own 2D CAD](docs/campaigns/own-cad-workflow.md) or the [3D workflow](docs/workflow_3d.md) |
-| A model you trained elsewhere, for example with PhysicsNeMo | [Qualify it against your reference results](docs/epistemic-assurance.md#3-model-agnostic-external-surrogate-qualification) |
+| A model you trained elsewhere, for example with PhysicsNeMo | [Check it against the solver](docs/check-your-own-model.md), with a [downloadable example](examples/check_your_model) |
 | Physical test data | [Validate against experiments](docs/real-world-validation.md) |
 | A robot | [Bring your own robot](docs/bring-your-own-robot.md) |
 | An AI agent such as Claude or Cursor | [Agents and MCP](docs/agents.md) |
@@ -103,7 +103,7 @@ Results and models also leave as VTU/PVD, glTF, USD, FMU, ONNX, C99 and UMAT, an
 
 ## How it fits together
 
-The Workbench, the MCP server for AI agents, `formamech agent` on the command line, the HTTP API and the Python SDK go through one harness. They all run the same 147 capabilities, under the same budgets, and leave the same receipts in a tamper-evident log.
+The Workbench, the MCP server for AI agents, `formamech agent` on the command line, the HTTP API and the Python SDK go through one harness. They all run the same 149 capabilities, under the same budgets, and leave the same receipts in a tamper-evident log.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BBahtiri/formamech/main/docs/assets/architecture/formamech-architecture-dark.svg">

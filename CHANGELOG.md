@@ -6,6 +6,13 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added (check your own model)
+
+- **A model built elsewhere can be checked against the solver.** `validate.prepare_model_test_3d` writes load cases of your part without answers, your model saves its displacement or stress to a file, and `validate.check_outside_model_3d` solves the same loads and reports how close it came, which loads it can answer and which have to be solved ([check your own model](docs/check-your-own-model.md)). FormaMech never runs your model, and the solves are kept for its next version.
+- **Workbench.** *A surrogate from elsewhere* on Validate has both steps, the worst case on the part in 3D and the last check.
+- **External qualification can bound the wrong answers.** The policy `max_wrong_answer_rate` fails a model when too many of the holdout cases it would answer are off by more than the tolerance. It is off unless set.
+- **A downloadable example**, `examples/check_your_model`: a plain PyTorch model for a rubber bracket, and the input files of its check, which can be re-run without training or solving.
+
 ### Fixed (method choice for other shapes)
 
 - **`surrogate.choose_method_3d` could pick FEM although the neural operator was several times faster.** It timed the operator on its first answer, which also pays for starting up. It now times a later one.

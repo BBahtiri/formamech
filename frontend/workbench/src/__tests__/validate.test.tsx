@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   GroundingView,
   PicpView,
@@ -11,15 +11,23 @@ import {
   isGroundingResult,
   isScreeningReport,
 } from "../components/ValidateResults";
+import { ModelTestView, OutsideCheckView, isModelTest, isOutsideCheck } from "../components/OutsideModel";
 import {
   linearEquivalentModulusMpa,
   tierLabel,
   type GroundingResult,
+  type ModelTestDoc,
+  type OutsideCheckDoc,
   type PicpResult,
   type ScreeningReport,
   type TestPlan,
   type Vv10Dossier,
 } from "../lib/validate";
+
+// The 3D view needs WebGL; what matters here is which file it is given.
+vi.mock("../components/PartFields", () => ({
+  PartFields: ({ workspace, file }: { workspace: string; file: string }) => <div>{`3D ${workspace} ${file}`}</div>,
+}));
 
 const wrap = (node: React.ReactNode) =>
   render(
@@ -239,5 +247,91 @@ describe("result views", () => {
     wrap(<PicpView result={result} />);
     expect(screen.getByText(/never pays off/)).toBeInTheDocument();
     expect(screen.queryByText(/pays off after about/)).not.toBeInTheDocument();
+  });
+});
+
+const outsideCheck = (): OutsideCheckDoc => ({
+  verdict: "NOT_QUALIFIED",
+  workspace_dir: "bracket",
+  tolerance: 0.05,
+  coverage: 0.9,
+  max_solver_share: 0.1,
+  test_dir: "bracket/model_test",
+  test_sha256: "12".repeat(32),
+  model: { name: "my-net", framework: "pytorch", gave: ["displacement_mm"] },
+  test: {
+    cases: { calibration: 30, validation: 10, holdout: 30 },
+    load_range: { load_from: 0.2, load_to: 1.5, turn_deg: 15 },
+  },
+  fields: { von_mises_field: { median_gap: 0.11, worst_gap: 0.19 } },
+  reference_solver: { label: "FormaMech finite-strain FEM" },
+  quantities: {
+    peak_von_mises: {
+      verdict: "NOT_QUALIFIED",
+      held_out_cases: 30,
+      not_comparable: 0,
+      within_tolerance: 10,
+      median_gap: 0.065,
+      worst_gap: 0.178,
+      band: 0.09,
+      answered_by_model: 0,
+      sent_to_solver: 30,
+      wrongly_answered: 0,
+      dossier_sha256: "cd".repeat(32),
+    },
+    max_displacement: {
+      verdict: "QUALIFIED",
+      held_out_cases: 30,
+      not_comparable: 0,
+      within_tolerance: 30,
+      median_gap: 0.004,
+      worst_gap: 0.046,
+      band: 0.015,
+      answered_by_model: 30,
+      sent_to_solver: 0,
+      wrongly_answered: 0,
+      dossier_sha256: "ef".repeat(32),
+    },
+  },
+  findings: ["Peak von Mises stress did not pass: the interval held for only 21 of 30 held-out loads."],
+  limits: ["The reference is the solver on the same mesh."],
+  report_sha256: "ab".repeat(32),
+  report_path: "bracket/model_test/checks/my-net-1/report.json",
+  markdown_path: "bracket/model_test/checks/my-net-1/report.md",
+  references_path: "bracket/model_test/checks/my-net-1/references.npz",
+  worst_case: { case_id: "case-042", fields_npz: "bracket/results_3d/model_check_worst_case.npz" },
+});
+
+describe("a model built elsewhere", () => {
+  it("says what the model has to answer and offers the files", () => {
+    const test: ModelTestDoc = {
+      test_dir: "bracket/model_test",
+      files: ["bracket/model_test/test.json", "bracket/model_test/cases.npz"],
+      cases: { calibration: 30, validation: 10, holdout: 30 },
+      practice_cases: 0,
+      part_nodes: 1833,
+      test_sha256: "ab".repeat(32),
+    };
+    expect(isModelTest(test)).toBe(true);
+    wrap(<ModelTestView doc={test} />);
+    expect(screen.getByText("70 load cases written")).toBeTruthy();
+    expect(screen.getByText("displacement_mm (70, 1833, 3)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download cases.npz" })).toBeTruthy();
+  });
+
+  it("shows each quantity's verdict, the worst case on the part and the limit of the claim", () => {
+    const check = outsideCheck();
+    expect(isOutsideCheck(check)).toBe(true);
+    wrap(<OutsideCheckView doc={check} />);
+    expect(screen.getByText("not qualified")).toBeTruthy();
+    expect(screen.getByText("not verified")).toBeTruthy();
+    expect(screen.getByRole("row", { name: /Peak von Mises stress 10 of 30 .* not passed/ })).toBeTruthy();
+    expect(screen.getByRole("row", { name: /Largest displacement 30 of 30 .* passed/ })).toBeTruthy();
+    expect(screen.getByText("3D bracket bracket/results_3d/model_check_worst_case.npz")).toBeTruthy();
+    expect(screen.getByText(/The reference is the solver on the same mesh\./)).toBeTruthy();
+    // The loads and the bar the verdict is about, and whose fields are on the part.
+    expect(screen.getByText(/turned up to/).textContent).toContain("Loads of 0.2 to 1.5 times your part's");
+    expect(screen.getByText(/turned up to/).textContent).toContain("Whole stress field: median gap 11.0%");
+    expect(screen.getByText(/its von Mises stress was computed from it/)).toBeTruthy();
   });
 });

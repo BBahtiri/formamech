@@ -196,12 +196,12 @@ def _off_by(
     solved: DisplacedState,
     share: float,
 ) -> dict[str, float]:
-    """:func:`_gaps` of what the model says about ``part``, which is under ``request``."""
+    """:func:`gaps_between` of what the model says about ``part``, which is under ``request``."""
     moved = model.predict(request).displacement_mm
-    return _gaps(part.state(part.on_supports(moved)), solved, share)
+    return gaps_between(part.state(part.on_supports(moved)), solved, share)
 
 
-def _gaps(
+def gaps_between(
     said: DisplacedState, solved: DisplacedState, share: float
 ) -> dict[str, float]:
     """How far one answer is from the solver, relative to the answer."""
