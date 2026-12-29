@@ -13,6 +13,7 @@ taking the remaining arguments and returning an exit code.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
 import json
 import math
@@ -1994,6 +1995,86 @@ def _agent(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
 
+#: What ``check-revision --allow`` may name, and the decision each one lets pass.
+_ALLOWABLE: dict[str, str] = {
+    "review": "REVIEW",
+    "solve": "SOLVE_AGAIN",
+    "test": "TEST_NEEDED",
+}
+
+
+def _check_revision(args: argparse.Namespace) -> int:
+    """Check a changed CAD version of a part; the exit code says whether it may pass."""
+    from piginot.harness import FormaMechAgentHarness, HarnessBudget
+    from piginot.mcp_server import redirect_native_stdout_to_stderr
+
+    label = f"{_program(args)} check-revision"
+    try:
+        allowed = {w.strip() for w in str(args.allow).split(",") if w.strip()}
+        unknown = sorted(allowed - set(_ALLOWABLE))
+        if unknown:
+            raise ValueError(
+                f"--allow takes {', '.join(_ALLOWABLE)}, not {', '.join(unknown)}"
+            )
+        project = Path(args.project).resolve()
+        step = Path(args.step).resolve()
+        if not step.is_file():
+            raise FileNotFoundError(f"3D CAD file not found: {args.step}")
+        if not (project / args.part / "design_brief_3d.json").is_file():
+            raise FileNotFoundError(
+                f"no part with a design brief at {project / args.part}; --project "
+                "names the project folder and --part the folder of the part in it"
+            )
+        if not step.is_relative_to(project):
+            data = step.read_bytes()
+            # One folder per content, so that no file of the project is overwritten.
+            kept = project / "incoming" / hashlib.sha256(data).hexdigest()[:8]
+            kept.mkdir(parents=True, exist_ok=True)
+            (kept / step.name).write_bytes(data)
+            step = kept / step.name
+        budget = HarnessBudget(
+            max_fem_solves=int(args.max_fem_solves), max_dofs=int(args.max_dofs)
+        )
+        harness = FormaMechAgentHarness.open_project(
+            project, budget=budget, client={"kind": "cli"}
+        )
+        # The person running the command says what this run may spend.
+        harness.grant_headroom(
+            budget,
+            reason=f"check-revision --max-fem-solves {int(args.max_fem_solves)}",
+        )
+        harness.limit_calls_to(float(args.max_call_seconds))
+        arguments: dict[str, Any] = {
+            "workspace_dir": str(args.part),
+            "step_path": step.relative_to(project).as_posix(),
+        }
+        if args.corner_radius_mm is not None:
+            arguments["corner_radius_mm"] = float(args.corner_radius_mm)
+        if args.rebuild_quick_answers:
+            arguments["rebuild_quick_answers"] = True
+        if args.stl_unit is not None:
+            arguments["stl_unit"] = str(args.stl_unit)
+        with redirect_native_stdout_to_stderr():
+            env = harness.invoke("certify.check_revision_3d", arguments)
+        if not env.ok:
+            print(f"{label}: {env.error_message}", file=sys.stderr)
+            return EXIT_REFUSED
+        result = dict(env.result or {})
+        if args.json:
+            _emit(result, None)
+        else:
+            print((project / result["markdown_path"]).read_text(encoding="utf-8"))
+        print(f"report: {project / result['markdown_path']}", file=sys.stderr)
+        open_rows = {r["decision"] for r in result["rows"]} - {"PASS", "NO_LIMIT"}
+        refused = open_rows - {_ALLOWABLE[w] for w in allowed}
+        if result["decision"] == "BLOCKED" or refused:
+            return EXIT_SCIENTIFIC_REFUSED
+        return EXIT_OK
+    except Exception as exc:
+        print(f"{label}: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
 def _ingest_cae(args: argparse.Namespace) -> int:
     """Ingest external VTU/XDMF/CalculiX/Abaqus/Nastran CAE files & run outlier screening."""
     from piginot.ingest import (
@@ -3062,6 +3143,54 @@ def build_parser(*, prog: str = "piginot") -> argparse.ArgumentParser:
     )
     mcp_list.add_argument("--output", type=Path, default=None)
     mcp_list.set_defaults(handler=_mcp)
+
+    revision = subparsers.add_parser(
+        "check-revision",
+        help="check a changed CAD version of a part against its requirements",
+        description=(
+            "Check a new version of a part: what changed, which results still hold, "
+            "and pass, review, fail, solve again or test needed per requirement. "
+            "Exit code 0: nothing to look at (or only what --allow names). "
+            "3: something needs a person. 2 or 1: the check could not run."
+        ),
+    )
+    revision.add_argument("step", type=Path, help="CAD file of the new version")
+    revision.add_argument(
+        "--part", required=True, help="folder of the checked part in the project"
+    )
+    revision.add_argument("--project", type=Path, default=Path("."))
+    revision.add_argument(
+        "--allow",
+        default="",
+        help="comma-separated decisions that still exit 0: review, solve, test",
+    )
+    revision.add_argument("--corner-radius-mm", type=float, default=None)
+    revision.add_argument(
+        "--stl-unit",
+        choices=("mm", "cm", "m"),
+        default=None,
+        help="unit of the lengths in an STL file (default mm)",
+    )
+    revision.add_argument(
+        "--rebuild-quick-answers",
+        action="store_true",
+        help="also measure quick answers for other loads on the new shape",
+    )
+    revision.add_argument("--json", action="store_true", help="print the full result")
+    revision.add_argument(
+        "--max-fem-solves",
+        type=int,
+        default=64,
+        help="FEM solves the project's session has left for this run, at least",
+    )
+    revision.add_argument(
+        "--max-dofs",
+        type=int,
+        default=150_000,
+        help="largest model, for a project without a session yet",
+    )
+    revision.add_argument("--max-call-seconds", type=float, default=1800.0)
+    revision.set_defaults(handler=_check_revision)
 
     agent = subparsers.add_parser(
         "agent",

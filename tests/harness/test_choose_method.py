@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import shutil
@@ -13,6 +14,7 @@ import pytest
 from piginot.contracts import canonical_json_bytes
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
 from piginot.harness.domains.method_choice import _meaning
+from piginot.training import parametric_3d_engine
 from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 from tests.harness.test_part_answers import (
     CALIBRATE,
@@ -286,7 +288,9 @@ def test_a_model_that_is_accurate_but_slower_is_not_called_inaccurate() -> None:
     assert "No model came within" not in said
 
 
-def test_for_a_bundle_the_neural_operator_is_compared_with_fem(tmp_path: Path) -> None:
+def test_for_a_bundle_the_neural_operator_is_compared_with_fem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     h = _harness(tmp_path, max_fem_solves=64)
     env = h.invoke(
         "surrogate.train_parametric_3d",
@@ -323,6 +327,17 @@ def test_for_a_bundle_the_neural_operator_is_compared_with_fem(tmp_path: Path) -
         field["fraction_of_peak"] = 0.01
     bands["bands_sha256"] = hashlib.sha256(canonical_json_bytes(bands)).hexdigest()
     path.write_bytes(canonical_json_bytes(bands))
+    # The first answer also pays for starting up, which no design after it does.
+    predict, modes = parametric_3d_engine.predict_parametric_3d, []
+
+    def slow_to_start(*args: Any, **kwargs: Any) -> Any:
+        report = predict(*args, **kwargs)
+        modes.append(kwargs["mode"])
+        if modes == ["fast"]:
+            return dataclasses.replace(report, wall_time_s=report.wall_time_s + 100.0)
+        return report
+
+    monkeypatch.setattr(parametric_3d_engine, "predict_parametric_3d", slow_to_start)
     env = h.invoke(CHOOSE, {"bundle_dir": "bundle", "expected_loads": 50})
     assert env.ok and env.result is not None, env.error_message
     assert env.result["chosen"] == "neural_operator"

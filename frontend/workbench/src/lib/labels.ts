@@ -38,6 +38,7 @@ const OTHER_TITLES: Record<string, string> = {
   "cad.set_design_brief_3d": "State supports, loads and material",
   "cad.synthesize_brep_3d": "Build an exact CAD part",
   "certify.check_part_3d": "Check the part against its brief",
+  "certify.check_revision_3d": "Check a new version of a part",
   "certify.evaluate_contract_3d": "See which requirements the part meets",
   "control.filter_rollout_cbf": "Contact safety filter",
   "control.mpc_track": "Track a target (MPC)",
@@ -157,6 +158,7 @@ export function capabilityHref(name: string): string {
   if (name === "surrogate.recheck_bands_3d") return "/p/surrogate#part-loads";
   if (name === "governance.record_hitl_signoff") return "/p/certify#signoff";
   if (name === "certify.check_part_3d") return "/p/certify";
+  if (name === "certify.check_revision_3d") return "/p/certify#revision";
   if (name === "certify.evaluate_contract_3d") return "/p/certify#contract";
   return `/c/${encodeURIComponent(name)}`;
 }

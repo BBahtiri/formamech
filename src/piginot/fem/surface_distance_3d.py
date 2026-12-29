@@ -386,6 +386,28 @@ def _near_pairs(
     return np.concatenate(found_points), np.concatenate(found_triangles)
 
 
+def distances_to_surface(
+    positions: FloatArray, triangles: IntArray, points: FloatArray, nearest: int = 32
+) -> FloatArray:
+    """How far each point is from a surface of flat triangles, from whichever side.
+
+    Looks at the ``nearest`` triangles by their middles, so for many points at once it is
+    much faster than :meth:`FacetedSurface.far_from`.
+    """
+    from scipy.spatial import cKDTree
+
+    corners = positions[triangles]
+    k = min(nearest, len(corners))
+    _, found = cKDTree(corners.mean(axis=1)).query(points, k=k)
+    found = np.asarray(found).reshape(len(points), k)
+    near = corners[found].reshape(-1, 3, 3)
+    asked = np.repeat(points, k, axis=0)
+    shares, _ = _nearest_on_triangles(asked, near)
+    places = np.einsum("na,nai->ni", shares, near)
+    apart = np.linalg.norm(asked - places, axis=1)
+    return np.asarray(apart.reshape(len(points), k).min(axis=1), dtype=np.float64)
+
+
 def _nearest_on_triangles(
     points: FloatArray, corners: FloatArray
 ) -> tuple[FloatArray, IntArray]:
@@ -427,4 +449,4 @@ def _nearest_on_triangles(
     return shares, feature
 
 
-__all__ = ("FacetedSurface", "SurfaceDistance")
+__all__ = ("FacetedSurface", "SurfaceDistance", "distances_to_surface")

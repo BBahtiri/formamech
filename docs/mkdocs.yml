@@ -56,6 +56,7 @@ nav:
       - 3D contact checked against Hertz: contact-hertz-check.md
       - Design brief and certified part check: design-brief-and-part-check.md
       - Requirement contracts: requirement-contracts.md
+      - Check a new version of a part (CAD revisions): cad-revisions.md
       - Loads from sensors, and a brief from words: identify-from-sensors-and-words.md
       - Track V3 — industrial 3D scaling & copilot: v3-capabilities.md
       - Track V4 — AI-ready agent harness & 3D production suite: v4-agent-harness.md

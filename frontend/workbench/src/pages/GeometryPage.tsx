@@ -177,6 +177,9 @@ export function GeometryPage() {
                   ))}
                 </select>
               </label>
+              {project?.part_checks?.length ? (
+                <Link to="/p/certify#revision">Changed a part you already checked? Check the new version</Link>
+              ) : null}
               <input
                 ref={file}
                 type="file"

@@ -1645,8 +1645,16 @@ class FormaMechAgentHarness:
                 "design.lighten_part_3d",
             ),
             "certify.close_contract_3d": (
+                "certify.check_revision_3d",
                 "governance.verify_session_ledger",
                 "export.vtu_or_glb_3d",
+            ),
+            "certify.check_revision_3d": (
+                "certify.evaluate_contract_3d",
+                "cad.set_design_brief_3d",
+                "design.reshape_part_3d",
+                "export.vtu_or_glb_3d",
+                "governance.verify_session_ledger",
             ),
             "identify.simulate_sensor_readings_3d": (
                 "identify.reconstruct_from_sensors_3d",
@@ -1676,6 +1684,7 @@ class FormaMechAgentHarness:
                 "design.lighten_part_3d",
                 "design.rank_candidates_3d",
                 "cad.set_design_brief_3d",
+                "certify.check_revision_3d",
                 "export.vtu_or_glb_3d",
                 "governance.verify_session_ledger",
             ),

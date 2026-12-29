@@ -114,16 +114,19 @@ def evaluate_workspace(
     contract = load_contract(ws.root)
     if contract is None:
         return None
-    return contract, _evaluated(ctx, ws, contract, _current_brief(ws), report_path)
+    return contract, evaluate_against(
+        ctx, ws, contract, _current_brief(ws), report_path
+    )
 
 
-def _evaluated(
+def evaluate_against(
     ctx: HarnessContext,
     ws: Any,
     contract: RequirementContract,
     brief: dict[str, Any] | None,
     report_path: object = None,
 ) -> dict[str, Any]:
+    """Judge ``contract`` against the brief, part check and solves of a workspace."""
     report, rel = _report(ws, ctx, report_path)
     # Only the solves that this contract asks about are read, and noted as read.
     asked = {r.qoi for r in contract.requirements}
@@ -231,7 +234,7 @@ def _register(reg: CapabilityRegistry) -> None:
         }
         ctx.record_artifact(path)
         ctx.set_receipt(candidate.contract_sha256)
-        evaluation = _evaluated(ctx, ws, candidate, brief)
+        evaluation = evaluate_against(ctx, ws, candidate, brief)
         return {
             "workspace_dir": rel_ws,
             "contract": candidate.signed_document(),
@@ -445,6 +448,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
 
 __all__ = (
     "contract_summary",
+    "evaluate_against",
     "evaluate_workspace",
     "load_contract",
     "register_capabilities",

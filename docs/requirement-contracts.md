@@ -10,6 +10,8 @@ the task once the receipts in the project prove every window.
 That sentence becomes three windows. FormaMech checks the part, judges each window against the check's receipt and
 refuses to close while any window is unproven, naming what is missing and what to run next.
 
+When the CAD file changes, [check the new version](cad-revisions.md) against the same contract.
+
 The contract works everywhere the brief does: the Workbench (Geometry and Certify pages), the command line
 (`formamech agent invoke`), the Python harness and any MCP client (through `invoke_capability`, and the
 `requirements-to-closed-task` prompt). The capabilities are the same underneath.
