@@ -26,6 +26,17 @@ FormaMech is now one flow for your own part and your own robot, with a browser W
 - `formamech ui` opens the Workbench. The classic Streamlit interface is `formamech ui --legacy`, with the `ui` extra.
 - The MCP server over HTTP now needs a bearer token and refuses unlisted origins.
 - Topology optimisation is checked again on finer meshes, so its compliance and displacement numbers differ from 0.4.0.
+- `optimize.ffd_shape_3d` in 0.4.0 could shrink a pressure-loaded face and so lower the total load without saying so. 0.5.0 keeps the force, so a displacement limit that a shape kept in 0.4.0 may now be reported as not kept. Run such results again.
+
+**Known limits:**
+
+- A breaking load can come out too high on a coarse mesh. On a notched mortar beam it was 26 % high with the default mesh, and the result warned. Allow more nodes when it warns.
+- On a detailed real part, such as an SO-101 plate, a part check can stay `UNPROVEN` at the default settings, because the peak stress cannot be followed onto a finer mesh within 150,000 unknowns. Raising that limit can run into the 4 GB memory limit, and the check is then refused. Files that a refused check leaves in the project are not a result.
+- A fatigue curve estimated from the tensile strength can give a life that is off by a factor of up to about 3, too long or too short, and nothing warns that the curve is an estimate. For smooth 6061-T6 bars at 180 MPa it gave 2.97 million cycles where the tests had a median of 1.5 million. Enter a measured fatigue curve for real decisions.
+- For a notched part such as a lug on a pin, `certify.check_part_3d` can give a fatigue life far too short, and nothing warns about it. At 12 kN it gave about 760 cycles where the tested lugs had a median of 73,878, and at 20 kN less than one cycle where they had 18,302. The error is on the safe side.
+- Load identification can name the wrong load positions when its calibration test is short, and nothing warns about it. Calibrated on a third of a test, it named the wrong jacks in 3 of 12 cases.
+- The band of `robotics.run_band` was confirmed on simulated robots only. On 7 motions recorded on a real SO-101 arm, none stayed inside it, where it states a 90 % chance. In a fast sweep a joint was up to 15 degrees off its command where its band was 5 degrees wide. Do not rely on the band for a real arm.
+- The life of a part on a walking robot comes back as "unsure", with a very wide range, when the joint log is slow compared with the impacts. A real 500 Hz walking log with impacts of 5 g did this.
 
 ### Fixed (how much further a lighter part gives way)
 
@@ -86,6 +97,7 @@ FormaMech is now one flow for your own part and your own robot, with a browser W
 
 - **A band instead of one simulation.** `robotics.run_band` drives a planned run of an arm with 200 robots that could all be the real one, and says how far the tool may leave its path, how close the joints and your part may come to their limits, and which unknown makes the band wide, so that you know what is worth measuring ([How far the real robot may be off](docs/bring-your-own-robot.md#how-far-the-real-robot-may-be-off)). Fitted drives, the payload and the part come from the project.
 - **A log of the real robot against it.** The torque is predicted along the motion that was measured. When it does not fit, the result names what explains it, such as a payload that is 1.3 kg too heavy or an elbow that drags, and what to do.
+- **Not confirmed on a real robot.** The chance that the band states was confirmed on simulated robots only. On 7 motions recorded on a real SO-101 arm, none stayed inside it ([the numbers](docs/bring-your-own-robot.md#how-much-the-band-is-worth)). The result says so.
 - **Checked against MuJoCo.** Of 400 hidden robots, 367 stayed within the distance that was stated for 90% of them, and all 400 logs fit. A payload that was too heavy was found in 78 of 80 logs, a joint that rubs in 63 of 63.
 - **Joints that friction holds still are named.** Where friction can hold a light joint although the run moves it, the result warns that the band of that joint says little. Where no robot that shapes the band moves it, the stated chance does not cover that joint.
 - **Workbench.** Step 28 on Robotics shows the band, the log in it and what to do next, and hands the log on to the life of your part. The robot card says whether the robot fits.
