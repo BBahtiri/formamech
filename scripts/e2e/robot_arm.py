@@ -273,7 +273,8 @@ def _recorded_motions(
             {
                 "robot": robot,
                 "run_path": f"uploads/{name}_command.csv",
-                "robots": 40,
+                # A stand-in takes fewer than the default, to be done in seconds.
+                **({} if run.real else {"robots": 40}),
                 "check_part": False,
             },
         )

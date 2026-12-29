@@ -98,17 +98,18 @@ The SO-101 arm carries its own mounting plate on the gripper.
 - Eight motions recorded on a real SO-101 add to the plate's record. The plate stays far below its
   limit in each.
 - **The recorded motions do not lie inside the stated band.** For each motion the band says where a
-  real robot should stay with a chance of 90% over the whole run, and no motion stays inside. The
-  shoulder pan is wholly outside in two motions: up to 0.6 degrees off its command where the band
-  is less than 0.8 degrees wide. In the chirp it is 15 degrees off where the band is 5 degrees
-  wide. The band covers friction, masses, payload and servo stiffness, not play or a calibration
-  offset, and the result says so. These recordings carry no signed torques, so the check of a log
-  against the band, which would name the cause, could not run.
-- The band of the light wrist joints says little: it is up to 170 degrees wide. The robot file
+  real robot should stay with a chance of 90% over the whole run, and none of the seven motions
+  with a band stays inside. While the arm holds against gravity, the shoulder pan is wholly
+  outside: up to 0.6 degrees off its command where the band is 0.2 degrees wide. In the chirp it
+  is 15 degrees off where the band is 5 degrees wide. The band covers friction, masses, payload
+  and servo stiffness, not play or a calibration offset, and the result says so. These recordings
+  carry no signed torques, so the check of a log against the band, which would name the cause,
+  could not run.
+- The band of the light wrist joints says little: it is up to 171 degrees wide. The robot file
   gives every joint an effort limit of 10 N m, so the assumed friction, up to 10% of it, can hold
   a wrist still, and FormaMech warns about that.
-- On the 131 s `large_amplitude` motion the band is not computed: the call ends with *the joint
-  friction of a step did not settle*.
+- On the 131 s `large_amplitude` motion no band is given: the simulated robots differ so much
+  that the band of one wrist joint would be wider than the joint can move.
 - Drive identification refuses the 50 Hz recordings and names the rate that it needs.
 - The evidence package shows the results of the checks it rests on.
 

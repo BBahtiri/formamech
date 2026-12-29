@@ -197,12 +197,12 @@
    "band": {
     "chirp_sweep": {
      "share_of_the_run_inside": {
-      "shoulder_pan": 0.642,
-      "shoulder_lift": 0.8,
-      "elbow_flex": 0.917,
+      "shoulder_pan": 0.679,
+      "shoulder_lift": 0.883,
+      "elbow_flex": 0.992,
       "wrist_flex": 1.0,
-      "wrist_roll": 0.517,
-      "gripper": 0.825
+      "wrist_roll": 0.35,
+      "gripper": 0.733
      },
      "largest_off_command": {
       "shoulder_pan": 14.83,
@@ -213,21 +213,21 @@
       "gripper": 13.16
      },
      "widest_band": {
-      "shoulder_pan": 4.51,
-      "shoulder_lift": 13.72,
-      "elbow_flex": 27.43,
-      "wrist_flex": 61.22,
-      "wrist_roll": 31.63,
-      "gripper": 46.47
+      "shoulder_pan": 5.05,
+      "shoulder_lift": 16.45,
+      "elbow_flex": 34.19,
+      "wrist_flex": 77.87,
+      "wrist_roll": 27.02,
+      "gripper": 35.1
      }
     },
     "circular_motion": {
      "share_of_the_run_inside": {
-      "shoulder_pan": 0.0,
-      "shoulder_lift": 0.967,
-      "elbow_flex": 0.963,
+      "shoulder_pan": 1.0,
+      "shoulder_lift": 1.0,
+      "elbow_flex": 0.967,
       "wrist_flex": 1.0,
-      "wrist_roll": 0.346,
+      "wrist_roll": 0.325,
       "gripper": 1.0
      },
      "largest_off_command": {
@@ -239,12 +239,12 @@
       "gripper": 0.21
      },
      "widest_band": {
-      "shoulder_pan": 0.75,
-      "shoulder_lift": 9.79,
-      "elbow_flex": 26.93,
-      "wrist_flex": 69.92,
-      "wrist_roll": 37.24,
-      "gripper": 33.5
+      "shoulder_pan": 1.37,
+      "shoulder_lift": 15.58,
+      "elbow_flex": 45.07,
+      "wrist_flex": 118.05,
+      "wrist_roll": 29.33,
+      "gripper": 27.6
      }
     },
     "hold_under_gravity": {
@@ -266,24 +266,24 @@
      },
      "widest_band": {
       "shoulder_pan": 0.23,
-      "shoulder_lift": 21.22,
-      "elbow_flex": 62.76,
-      "wrist_flex": 167.97,
+      "shoulder_lift": 17.03,
+      "elbow_flex": 52.11,
+      "wrist_flex": 141.1,
       "wrist_roll": 0.23,
-      "gripper": 66.27
+      "gripper": 28.27
      }
     },
     "large_amplitude": {
-     "no_band": "the joint friction of a step did not settle; reduce dt_s or check the masses, inertias and friction values in the robot file"
+     "no_band": "no band can be given: the simulated robots differ so much that the band of wrist_flex would be wider than the joint can move. Give the joints' friction or fit the drives to a log, and check the masses in the robot file"
     },
     "multisine": {
      "share_of_the_run_inside": {
       "shoulder_pan": 1.0,
-      "shoulder_lift": 0.988,
+      "shoulder_lift": 1.0,
       "elbow_flex": 0.996,
       "wrist_flex": 1.0,
-      "wrist_roll": 0.558,
-      "gripper": 0.896
+      "wrist_roll": 0.529,
+      "gripper": 0.817
      },
      "largest_off_command": {
       "shoulder_pan": 1.22,
@@ -294,22 +294,22 @@
       "gripper": 3.91
      },
      "widest_band": {
-      "shoulder_pan": 6.43,
-      "shoulder_lift": 17.47,
-      "elbow_flex": 36.01,
-      "wrist_flex": 79.85,
-      "wrist_roll": 17.79,
-      "gripper": 40.08
+      "shoulder_pan": 5.76,
+      "shoulder_lift": 17.86,
+      "elbow_flex": 35.16,
+      "wrist_flex": 79.26,
+      "wrist_roll": 16.18,
+      "gripper": 25.43
      }
     },
     "pick_place": {
      "share_of_the_run_inside": {
-      "shoulder_pan": 0.875,
-      "shoulder_lift": 0.912,
-      "elbow_flex": 0.967,
+      "shoulder_pan": 1.0,
+      "shoulder_lift": 0.963,
+      "elbow_flex": 0.971,
       "wrist_flex": 1.0,
-      "wrist_roll": 0.0,
-      "gripper": 0.613
+      "wrist_roll": 0.858,
+      "gripper": 0.692
      },
      "largest_off_command": {
       "shoulder_pan": 3.05,
@@ -320,21 +320,21 @@
       "gripper": 3.13
      },
      "widest_band": {
-      "shoulder_pan": 3.72,
-      "shoulder_lift": 10.63,
-      "elbow_flex": 25.16,
-      "wrist_flex": 54.48,
-      "wrist_roll": 0.54,
-      "gripper": 72.06
+      "shoulder_pan": 5.31,
+      "shoulder_lift": 16.66,
+      "elbow_flex": 31.81,
+      "wrist_flex": 91.55,
+      "wrist_roll": 1.31,
+      "gripper": 93.12
      }
     },
     "random_waypoints": {
      "share_of_the_run_inside": {
-      "shoulder_pan": 0.863,
-      "shoulder_lift": 0.9,
+      "shoulder_pan": 0.996,
+      "shoulder_lift": 1.0,
       "elbow_flex": 0.946,
       "wrist_flex": 1.0,
-      "wrist_roll": 0.521,
+      "wrist_roll": 0.754,
       "gripper": 1.0
      },
      "largest_off_command": {
@@ -346,18 +346,18 @@
       "gripper": 0.24
      },
      "widest_band": {
-      "shoulder_pan": 5.83,
-      "shoulder_lift": 13.86,
-      "elbow_flex": 33.92,
-      "wrist_flex": 84.06,
-      "wrist_roll": 55.35,
-      "gripper": 41.67
+      "shoulder_pan": 10.4,
+      "shoulder_lift": 26.5,
+      "elbow_flex": 67.79,
+      "wrist_flex": 170.57,
+      "wrist_roll": 65.63,
+      "gripper": 44.32
      }
     },
     "reach_and_return": {
      "share_of_the_run_inside": {
-      "shoulder_pan": 0.975,
-      "shoulder_lift": 0.988,
+      "shoulder_pan": 0.725,
+      "shoulder_lift": 0.95,
       "elbow_flex": 0.958,
       "wrist_flex": 1.0,
       "wrist_roll": 0.942,
@@ -372,12 +372,12 @@
       "gripper": 0.06
      },
      "widest_band": {
-      "shoulder_pan": 5.36,
-      "shoulder_lift": 19.71,
-      "elbow_flex": 34.49,
-      "wrist_flex": 59.03,
-      "wrist_roll": 0.23,
-      "gripper": 11.23
+      "shoulder_pan": 3.03,
+      "shoulder_lift": 12.74,
+      "elbow_flex": 22.14,
+      "wrist_flex": 39.04,
+      "wrist_roll": 1.96,
+      "gripper": 5.87
      }
     }
    }
@@ -414,12 +414,12 @@
  "calls": [
   [
    "robotics.import_robot",
-   7.3,
+   7.4,
    true
   ],
   [
    "cad.import_3d",
-   1.5,
+   1.8,
    true
   ],
   [
@@ -434,17 +434,17 @@
   ],
   [
    "robotics.mount_part_on_robot",
-   0.5,
+   0.6,
    true
   ],
   [
    "control.robot_mpc_track",
-   25.8,
+   25.5,
    true
   ],
   [
    "robotics.working_limits",
-   16.6,
+   16.4,
    true
   ],
   [
@@ -459,7 +459,37 @@
   ],
   [
    "robotics.part_life_used",
-   8.3,
+   8.7,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   true
+  ],
+  [
+   "robotics.part_life_used",
+   8.0,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   true
+  ],
+  [
+   "robotics.part_life_used",
+   9.3,
+   true
+  ],
+  [
+   "robotics.run_band",
+   0.0,
+   false
+  ],
+  [
+   "robotics.part_life_used",
+   8.7,
    true
   ],
   [
@@ -479,17 +509,7 @@
   ],
   [
    "robotics.part_life_used",
-   9.0,
-   true
-  ],
-  [
-   "robotics.run_band",
-   0.0,
-   false
-  ],
-  [
-   "robotics.part_life_used",
-   9.0,
+   7.8,
    true
   ],
   [
@@ -499,27 +519,7 @@
   ],
   [
    "robotics.part_life_used",
-   9.2,
-   true
-  ],
-  [
-   "robotics.run_band",
-   0.0,
-   true
-  ],
-  [
-   "robotics.part_life_used",
-   8.4,
-   true
-  ],
-  [
-   "robotics.run_band",
-   0.0,
-   true
-  ],
-  [
-   "robotics.part_life_used",
-   8.3,
+   8.1,
    true
   ],
   [
@@ -534,7 +534,7 @@
   ],
   [
    "export.robot_evidence_package",
-   0.4,
+   0.3,
    true
   ],
   [
@@ -549,9 +549,9 @@
   ],
   [
    "robotics.identify_joint_drives",
-   21.9,
+   20.5,
    true
   ]
  ],
- "seconds": 1134
+ "seconds": 1866
 }
