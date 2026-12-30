@@ -103,7 +103,7 @@ Results and models also leave as VTU/PVD, glTF, USD, FMU, ONNX, C99 and UMAT, an
 
 ## How it fits together
 
-The Workbench, the MCP server for AI agents, `formamech agent` on the command line, the HTTP API and the Python SDK go through one harness. They all run the same 149 capabilities, under the same budgets, and leave the same receipts in a tamper-evident log.
+The Workbench, the MCP server for AI agents, `formamech agent` on the command line, the HTTP API and the Python SDK go through one harness. They all run the same 151 capabilities, under the same budgets, and leave the same receipts in a tamper-evident log.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/BBahtiri/formamech/main/docs/assets/architecture/formamech-architecture-dark.svg">

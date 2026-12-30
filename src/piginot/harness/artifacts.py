@@ -937,6 +937,11 @@ _TAUGHT_SOLVER = ArtifactNeed(
     when=lambda a: a.get("trained_start") != "off",
     side_input=True,
 )
+_TAUGHT_SOLVER_BOOL = ArtifactNeed(
+    K.TAUGHT_SOLVER,
+    when=lambda a: a.get("use_taught_solver", True) is not False,
+    side_input=True,
+)
 
 
 # The part with its supports, loads and material, as its analyses read it.
@@ -1398,6 +1403,32 @@ BUILTIN_ARTIFACT_IO: Final[
             *_EVIDENCE,
         ),
         produces(K.PART_CHECK, K.CREDIBILITY_PASSPORT),
+    ),
+    "certify.hunt_worst_load_3d": (
+        needs(
+            K.PART_MESH,
+            K.DESIGN_BRIEF,
+            _LOADS,
+            _TAUGHT_SOLVER_BOOL,
+            ArtifactNeed(K.FAILURE_REGRESSION_SUITE, side_input=True),
+        ),
+        produces(
+            K.LOAD_ENVELOPE,
+            ArtifactOutput(
+                K.FAILURE_REGRESSION_SUITE,
+                when=lambda a: bool(a.get("save_failures_as_regression", True)),
+            ),
+        ),
+    ),
+    "certify.replay_regression_loads_3d": (
+        needs(
+            K.PART_MESH,
+            K.DESIGN_BRIEF,
+            _LOADS,
+            _TAUGHT_SOLVER_BOOL,
+            K.FAILURE_REGRESSION_SUITE,
+        ),
+        produces(K.REGRESSION_REPLAY),
     ),
     "certify.evaluate_contract_3d": (
         needs(

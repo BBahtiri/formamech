@@ -76,6 +76,7 @@ def _corners_that_need_one(
 
 def _round(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
     from piginot.cad.part_edits import CornerRadius, round_corners, standard_radius_mm
+    from piginot.certify.failure_regression import FAILURE_REGRESSION_FILENAME
     from piginot.certify.peak_stress_3d import sharp_corners
     from piginot.geometry.mesh3d import CellType3D
     from piginot.ui.workbench_3d.brief_3d import import_with_brief
@@ -138,6 +139,8 @@ def _round(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
         ctx.record_artifact(path)
     if brief["status"] == "carried":
         ctx.record_artifact(ws.root / "design_brief_3d.json")
+    if (brief.get("regression_suite") or {}).get("status") == "carried":
+        ctx.record_artifact(ws.root / FAILURE_REGRESSION_FILENAME)
     return {
         "workspace_dir": ctx.relative_path(ws.root),
         "step_file": ctx.relative_path(out),
