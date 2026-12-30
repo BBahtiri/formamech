@@ -204,7 +204,7 @@ def _parse_basis_and_polygon(
 def _hunt_fem_solve_estimate(_ctx: HarnessContext, args: Mapping[str, Any]) -> int:
     n_ver = int(args.get("max_verified_vertices", 2))
     peak = str(args.get("peak_check", "auto"))
-    return 1 + n_ver * (3 if peak == "auto" else 1)
+    return 1 + n_ver * (3 if peak == "auto" else 1) + 4
 
 
 def _replay_fem_solve_estimate(ctx: HarnessContext, args: Mapping[str, Any]) -> int:
@@ -263,6 +263,15 @@ def _hunt(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, Any]:
     brief_sha = str(brief_doc["brief_sha256"])
     ctx.record_resolved_argument("brief_sha256", brief_sha)
 
+    pinned_faces = sorted(
+        f.face_tag for f in brief.faces if f.role == "loaded" and f.pin
+    )
+    if pinned_faces:
+        raise LoadEnvelopeError(
+            "unilateral pin load(s) are not linearly superposable and cannot be "
+            f"screened with load envelopes: {', '.join(pinned_faces)}"
+        )
+
     save_failures = bool(args.get("save_failures_as_regression", True))
     replace_suite = bool(args.get("replace_regression_suite", False))
     suite_path = ws.root / FAILURE_REGRESSION_FILENAME
@@ -310,20 +319,21 @@ def _hunt(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, Any]:
     new_cases = regression_cases_from_hunt(report)
     saved = bool(save_failures and new_cases)
     updated: FailureRegressionSuite | None = None
+    if saved:
+        if existing_suite is not None and not replace_suite:
+            updated = existing_suite.with_merged_cases(
+                new_cases, brief_sha256=brief_sha
+            )
+        else:
+            updated = FailureRegressionSuite(
+                geometry_id=mesh.mesh_id,
+                cases=new_cases,
+                last_brief_sha256=brief_sha,
+            )
     with ctx.writing_results():
         _write_json_atomic(envelope_path, report.document())
         ctx.record_artifact(envelope_path)
-        if saved:
-            if existing_suite is not None and not replace_suite:
-                updated = existing_suite.with_merged_cases(
-                    new_cases, brief_sha256=brief_sha
-                )
-            else:
-                updated = FailureRegressionSuite(
-                    geometry_id=mesh.mesh_id,
-                    cases=new_cases,
-                    last_brief_sha256=brief_sha,
-                )
+        if updated is not None:
             save_failure_regression_suite(suite_path, updated)
             ctx.record_artifact(suite_path)
         ctx.set_receipt(report.receipt_sha256)
@@ -384,6 +394,15 @@ def _replay(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, Any]:
     if suite is None:
         raise FileNotFoundError(
             "no saved failure regression cases; call certify.hunt_worst_load_3d first"
+        )
+
+    pinned_tags = {f.face_tag for f in brief.faces if f.role == "loaded" and f.pin}
+    suite_tags = {entry.face for case in suite.cases for entry in case.face_forces}
+    pinned_used = sorted(pinned_tags & suite_tags)
+    if pinned_used:
+        raise FailureRegressionError(
+            "unilateral pin load(s) are not modeled by uniform face tractions and "
+            f"cannot be replayed: {', '.join(pinned_used)}"
         )
 
     peak_check = cast("PeakCheckMode", str(args.get("peak_check", "auto")))

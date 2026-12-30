@@ -26,9 +26,14 @@ that survives geometry changes and material upgrades.
    `certification_3d/load_envelope.json` with a SHA-256 `receipt_sha256` covering the
    canonical payload and its epistemic scope.
 
-When `basis_loads` and `polygon_vertices` are omitted, `axial_range` (default
-`[0.0, 1.15]`) and `lateral_share` (default `0.30`) define a 2D axial-plus-lateral
-rectangle around the briefed load.
+When `basis_loads` is omitted, `axial_range` (default `[0.0, 1.15]`) and
+`lateral_share` (default `0.30`) define a 2D axial-plus-lateral rectangle around the
+briefed load (or supply `polygon_vertices` directly with the automatic `axial`/`lateral`
+basis).
+
+Each verified vertex also reports `linear_vs_nonlinear_stress_ratio`, which compares
+the linear quadrature peak von Mises stress against the nonlinear `stress_for_sf_mpa`
+(which excludes support singularities under `SetAside`).
 
 ## 2D operating envelopes
 

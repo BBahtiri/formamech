@@ -959,7 +959,7 @@ def _build_edit_hints(
                         tag,
                         clamped,
                         "design.reshape_part_3d",
-                        {"face_tag": tag, "offset_mm": clamped},
+                        {"may_thin": False, "max_move_mm": clamped},
                         (
                             f"First-order sensitivity d(peak_von_mises)/dn = {slope:.3g} "
                             f"MPa/mm suggests offsetting face '{tag}' outward by about "
@@ -976,7 +976,7 @@ def _build_edit_hints(
                 "overall_stiffness",
                 None,
                 "design.reshape_part_3d",
-                {"goal": "increase_stiffness"},
+                {"may_thin": False},
                 (
                     f"Vertex {governing.vertex_index} passes stress limits but exceeds "
                     "the maximum displacement limit; increase section depth or add ribs."
@@ -1325,7 +1325,7 @@ def hunt_worst_load_3d(
             if isinstance(pos_jac, Mapping) and pos_jac.get("ok") is False:
                 det_ok = False
             elif min_det_f is None:
-                det_ok = True
+                det_ok = False
             else:
                 det_val = _clean_optional_finite(min_det_f)
                 det_ok = det_val is not None and det_val > 0.0

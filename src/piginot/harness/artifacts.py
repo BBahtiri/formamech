@@ -1410,7 +1410,14 @@ BUILTIN_ARTIFACT_IO: Final[
             K.DESIGN_BRIEF,
             _LOADS,
             _TAUGHT_SOLVER_BOOL,
-            ArtifactNeed(K.FAILURE_REGRESSION_SUITE, side_input=True),
+            ArtifactNeed(
+                K.FAILURE_REGRESSION_SUITE,
+                side_input=True,
+                when=lambda a: (
+                    bool(a.get("save_failures_as_regression", True))
+                    and not bool(a.get("replace_regression_suite", False))
+                ),
+            ),
         ),
         produces(
             K.LOAD_ENVELOPE,

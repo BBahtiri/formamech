@@ -9,15 +9,24 @@ from typing import Any
 from piginot.cad.importing_3d import generate_3d_box_step
 from piginot.certify.failure_regression import (
     FAILURE_REGRESSION_FILENAME,
+    MAX_REGRESSION_CASES,
     REGRESSION_REPLAY_FILENAME,
+    FaceForceEntry,
+    FailureRegressionCase,
+    FailureRegressionSuite,
     load_failure_regression_suite,
+    save_failure_regression_suite,
     verify_regression_replay_report,
 )
 from piginot.certify.load_envelope import (
     LOAD_ENVELOPE_FILENAME,
+    VertexVerification,
+    _build_edit_hints,
     verify_load_envelope_report,
 )
+from piginot.certify.part_check import PartRequirement
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
+from piginot.harness.registry import validate_json_schema_args
 from piginot.ui.workbench_3d.state_3d import Workbench3DWorkspace
 
 HUNT = "certify.hunt_worst_load_3d"
@@ -148,7 +157,8 @@ def test_discovery_dry_run_and_check_plan_for_load_envelope_capabilities(
     )
     assert dry_env.ok and dry_env.dry_run
     assert dry_env.result is not None
-    assert dry_env.result["estimated_fem_solves"] == 3
+    # 1 linear + 2 * 1 nonlinear + 4 sensitivity allowance = 7
+    assert dry_env.result["estimated_fem_solves"] == 7
 
     plan_env = h.invoke(
         "discover.check_plan",
@@ -193,11 +203,11 @@ def test_discovery_dry_run_and_check_plan_for_load_envelope_capabilities(
     assert plan_env.result["budget_ok"] is True
     steps = plan_env.result["steps"]
     assert len(steps) == 4
-    # hunt_worst_load_3d: 1 + 2 * 1 = 3 (peak_check="never")
-    assert steps[2]["estimated_fem_solves"] == 3
+    # hunt_worst_load_3d: 1 + 2 * 1 + 4 sensitivity allowance = 7 (peak_check="never")
+    assert steps[2]["estimated_fem_solves"] == 7
     # replay_regression_loads_3d with no saved suite yet: 1 * 1 = 1
     assert steps[3]["estimated_fem_solves"] == 1
-    assert plan_env.result["fem_solves_planned"] == 4
+    assert plan_env.result["fem_solves_planned"] == 8
 
 
 def test_end_to_end_hunt_material_upgrade_and_replay_with_ledger_verification(
@@ -428,3 +438,236 @@ def test_in_place_cad_import_carries_suite_and_refuses_lost_face(
     )
     assert not replay_refused.ok
     assert ws.root.is_dir()
+
+
+def test_candidate_edit_hints_match_registered_input_schemas(tmp_path: Path) -> None:
+    h, _ws, _clamp_tag, _load_tag = _setup_cantilever(
+        tmp_path, force_n=(0.0, 0.0, -500.0), allowable_mpa=10.0
+    )
+    req = PartRequirement(
+        allowable_von_mises_mpa=10.0, safety_factor_target=1.5, corner_radius_mm=1.0
+    )
+    stress_vertex = VertexVerification(
+        vertex_index=0,
+        coefficients=(1.0, 0.3),
+        role="worst_stress",
+        converged=True,
+        tier0_refused=False,
+        verdict="FAIL",
+        peak_von_mises_mpa=30.0,
+        stress_for_sf_mpa=25.0,
+        safety_factor=0.4,
+        max_displacement_mm=0.2,
+        violates_stress=True,
+        violates_displacement=False,
+        linear_stress_mpa=28.0,
+        linear_vs_nonlinear_stress_ratio=1.12,
+        linear_displacement_mm=0.2,
+        linear_vs_nonlinear_disp_ratio=1.0,
+        peak_status="OK",
+        sharp_corners=({"faces": ["f1", "f2"], "radius_mm": 2.1},),
+        part_check_receipt_sha256="c" * 64,
+        reasons=(),
+    )
+    disp_vertex = VertexVerification(
+        vertex_index=1,
+        coefficients=(1.0, -0.3),
+        role="worst_displacement",
+        converged=True,
+        tier0_refused=False,
+        verdict="FAIL",
+        peak_von_mises_mpa=2.0,
+        stress_for_sf_mpa=2.0,
+        safety_factor=5.0,
+        max_displacement_mm=5.0,
+        violates_stress=False,
+        violates_displacement=True,
+        linear_stress_mpa=2.0,
+        linear_vs_nonlinear_stress_ratio=1.0,
+        linear_displacement_mm=5.0,
+        linear_vs_nonlinear_disp_ratio=1.0,
+        peak_status="OK",
+        sharp_corners=(),
+        part_check_receipt_sha256="d" * 64,
+        reasons=(),
+    )
+    synthetic_hints = [
+        *_build_edit_hints(
+            (stress_vertex,),
+            {
+                0: {
+                    "face_sensitivities": [
+                        {"face_tag": "top", "d_peak_vm_mpa_per_mm": -5.0}
+                    ]
+                }
+            },
+            req,
+        ),
+        *_build_edit_hints((disp_vertex,), {}, req),
+    ]
+    assert {hint.kind for hint in synthetic_hints} == {
+        "round_corners",
+        "move_face",
+        "reshape_part",
+    }
+    for hint in synthetic_hints:
+        doc = hint.document()
+        spec, _ = h.registry.get(str(doc["capability"]))
+        validate_json_schema_args(
+            spec.name, spec.input_schema, doc["suggested_arguments"]
+        )
+
+    hunt_res = _ok(
+        h,
+        HUNT,
+        {
+            "workspace_dir": "study_3d",
+            "peak_check": "never",
+            "max_verified_vertices": 2,
+            "envelope_rays": 16,
+        },
+    )
+    assert hunt_res["status"] == "FAILURE_FOUND"
+    assert hunt_res["candidate_edit_hints"]
+    for doc in hunt_res["candidate_edit_hints"]:
+        spec, _ = h.registry.get(str(doc["capability"]))
+        validate_json_schema_args(
+            spec.name, spec.input_schema, doc["suggested_arguments"]
+        )
+
+
+def test_pin_faces_refused_for_explicit_basis_hunt_and_replay(tmp_path: Path) -> None:
+    force = (0.0, 0.0, -500.0)
+    h, _ws, clamp_tag, load_tag = _setup_cantilever(
+        tmp_path, force_n=force, allowable_mpa=10.0
+    )
+    # First hunt succeeds on non-pin brief and saves a regression case on load_tag.
+    first = _ok(
+        h,
+        HUNT,
+        {
+            "workspace_dir": "study_3d",
+            "peak_check": "never",
+            "save_failures_as_regression": True,
+            "max_verified_vertices": 1,
+            "envelope_rays": 16,
+        },
+    )
+    assert first["status"] == "FAILURE_FOUND"
+    assert first["regression_cases_saved"] >= 1
+
+    # Mark the loaded face as a unilateral pin load in the design brief.
+    _ok(
+        h,
+        "cad.set_design_brief_3d",
+        {
+            "workspace_dir": "study_3d",
+            "faces": [
+                {"face_tag": clamp_tag, "role": "clamped"},
+                {
+                    "face_tag": load_tag,
+                    "role": "loaded",
+                    "force_n": [-500.0, 0.0, 0.0],
+                    "pin": True,
+                },
+            ],
+            "material": {
+                "name": "test-steel",
+                "youngs_modulus_mpa": 210_000.0,
+                "poisson_ratio": 0.3,
+                "density_g_per_cm3": 7.85,
+                "allowable_von_mises_mpa": 10.0,
+            },
+            "safety_factor_target": 1.5,
+        },
+    )
+
+    hunt_refused = h.invoke(
+        HUNT,
+        {
+            "workspace_dir": "study_3d",
+            "basis_loads": [
+                {
+                    "name": "axial",
+                    "face_forces": [{"face": load_tag, "force_n": [100.0, 0.0, 0.0]}],
+                },
+                {
+                    "name": "shear",
+                    "face_forces": [{"face": load_tag, "force_n": [0.0, 0.0, -100.0]}],
+                },
+            ],
+            "polygon_vertices": [[0.0, -1.0], [1.0, -1.0], [1.0, 1.0], [0.0, 1.0]],
+            "peak_check": "never",
+        },
+    )
+    assert not hunt_refused.ok
+    assert "pin" in (hunt_refused.error_message or "").lower()
+
+    replay_refused = h.invoke(
+        REPLAY,
+        {"workspace_dir": "study_3d", "peak_check": "never"},
+    )
+    assert not replay_refused.ok
+    assert "pin" in (replay_refused.error_message or "").lower()
+
+
+def test_hunt_max_regression_cases_overflow_leaves_load_envelope_untouched(
+    tmp_path: Path,
+) -> None:
+    h, ws, _clamp_tag, load_tag = _setup_cantilever(
+        tmp_path, force_n=(0.0, 0.0, -500.0), allowable_mpa=10.0
+    )
+    mesh = ws.load_mesh()
+    assert mesh is not None
+    brief_sha = str(
+        json.loads((ws.root / "design_brief_3d.json").read_text(encoding="utf-8"))[
+            "brief_sha256"
+        ]
+    )
+    # Seed a full MAX_REGRESSION_CASES suite with distinct loads so hunting overflows.
+    full_cases = tuple(
+        FailureRegressionCase(
+            case_id=f"seed-{i:02d}",
+            label=f"Seed case {i}",
+            face_forces=(
+                FaceForceEntry(face=load_tag, force_n=(float(i + 1), 0.0, -10.0)),
+            ),
+            discovered_on_geometry_id=mesh.mesh_id,
+            discovered_on_brief_sha256=brief_sha,
+            trigger_qoi="safety_factor",
+            discovered_value=0.5,
+            limit_value=1.5,
+        )
+        for i in range(MAX_REGRESSION_CASES)
+    )
+    suite_path = ws.root / FAILURE_REGRESSION_FILENAME
+    save_failure_regression_suite(
+        suite_path,
+        FailureRegressionSuite(
+            geometry_id=mesh.mesh_id,
+            cases=full_cases,
+            last_brief_sha256=brief_sha,
+        ),
+    )
+    suite_bytes = suite_path.read_bytes()
+
+    env_path = ws.root / LOAD_ENVELOPE_FILENAME
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    sentinel = b'{"sentinel": true}\n'
+    env_path.write_bytes(sentinel)
+
+    overflow = h.invoke(
+        HUNT,
+        {
+            "workspace_dir": "study_3d",
+            "peak_check": "never",
+            "save_failures_as_regression": True,
+            "replace_regression_suite": False,
+            "max_verified_vertices": 1,
+            "envelope_rays": 16,
+        },
+    )
+    assert not overflow.ok
+    assert "MAX_REGRESSION_CASES" in (overflow.error_message or "")
+    assert env_path.read_bytes() == sentinel
+    assert suite_path.read_bytes() == suite_bytes

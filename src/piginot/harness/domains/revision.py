@@ -327,10 +327,37 @@ def _run_regression_replay(
             )
         except FailureRegressionError as exc:
             return None, str(exc)
-        with ctx.writing_results():
-            carried_path = new.root / FAILURE_REGRESSION_FILENAME
-            save_failure_regression_suite(carried_path, target_suite)
-            ctx.record_artifact(carried_path)
+        carried_path = new.root / FAILURE_REGRESSION_FILENAME
+        folder = ctx.relative_path(new.root)
+        need_write = True
+        if carried_path.is_file():
+            ctx.record_input(carried_path, ArtifactKind.FAILURE_REGRESSION_SUITE)
+            try:
+                existing_new = load_failure_regression_suite(carried_path)
+                if existing_new is not None:
+                    if existing_new.geometry_id != new_mesh.mesh_id:
+                        raise FailureRegressionError(
+                            f"geometry_id mismatch ({existing_new.geometry_id!r} "
+                            f"!= {new_mesh.mesh_id!r})"
+                        )
+                    merged = existing_new.with_merged_cases(
+                        target_suite.cases,
+                        brief_sha256=(
+                            existing_new.last_brief_sha256
+                            or target_suite.last_brief_sha256
+                        ),
+                    )
+                    need_write = merged.suite_sha256 != existing_new.suite_sha256
+                    target_suite = merged
+            except (FailureRegressionError, ValueError, OSError) as exc:
+                return (
+                    None,
+                    f"existing regression suite in {folder} cannot be merged ({exc})",
+                )
+        if need_write:
+            with ctx.writing_results():
+                save_failure_regression_suite(carried_path, target_suite)
+                ctx.record_artifact(carried_path)
 
     brief_obj = DesignBrief3D.from_document(new_brief_doc)
     requirement = brief_obj.requirement(settings)

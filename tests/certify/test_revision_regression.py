@@ -278,7 +278,7 @@ def test_regression_load_cases_row_all_states() -> None:
 def test_check_revision_carries_and_replays_saved_failure_cases(tmp_path: Path) -> None:
     pytest.importorskip("gmsh")
     # Baseline cantilever: 20 x 8 x 6 mm (nominal load small so brief passes,
-    # saved lateral overload calibrated so it fails on lz<=6 and passes on lz=14).
+    # saved lateral overload calibrated so it fails on lz<=6 and passes on lz=8.0).
     h, ws, _clamp_tag, load_tag, _top_tag = _setup_cantilever(
         tmp_path,
         lx=20.0,
@@ -500,3 +500,105 @@ def test_check_revision_ahead_includes_saved_regression_solves(tmp_path: Path) -
     )
     assert after_dry.ok and after_dry.result is not None
     assert int(after_dry.result["estimated_fem_solves"]) == base_solves + 2
+
+
+def test_check_revision_preserves_extra_cases_and_refuses_tampered_target_suite(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("gmsh")
+    h, ws, _clamp_tag, load_tag, _top_tag = _setup_cantilever(
+        tmp_path,
+        lx=20.0,
+        ly=8.0,
+        lz=6.0,
+        force_n=(0.0, 0.0, -50.0),
+        allowable_mpa=250.0,
+        safety_factor_target=1.5,
+    )
+    _write_suite(
+        ws,
+        [
+            _make_case(
+                ws,
+                case_id="carried-case",
+                face_tag=load_tag,
+                force_n=(0.0, 0.0, -300.0),
+                label="Carried from v1",
+            )
+        ],
+    )
+    _make_box_step(tmp_path / "part_v2.step", lx=20.0, ly=8.0, lz=8.0)
+
+    first = _ok(
+        h,
+        CHECK,
+        {
+            "workspace_dir": "part",
+            "step_path": "part_v2.step",
+            "revision_dir": "rev_reuse",
+        },
+    )
+    rev_ws = Workbench3DWorkspace(tmp_path / "rev_reuse")
+    rev_suite_path = rev_ws.root / FAILURE_REGRESSION_FILENAME
+    rev_suite = load_failure_regression_suite(rev_suite_path)
+    assert rev_suite is not None
+    assert len(rev_suite.cases) == 1
+    carried_id = rev_suite.cases[0].case_id
+
+    extra_case = FailureRegressionCase(
+        case_id="rev2-extra",
+        label="Extra case hunted on rev2",
+        face_forces=(FaceForceEntry(face=load_tag, force_n=(0.0, -150.0, -200.0)),),
+        discovered_on_geometry_id=first["after"]["geometry_id"],
+        discovered_on_brief_sha256=_brief_sha(rev_ws),
+        trigger_qoi="safety_factor",
+        discovered_value=1.1,
+        limit_value=1.5,
+    )
+    rev_suite_with_extra = rev_suite.with_merged_cases(
+        (extra_case,), brief_sha256=_brief_sha(rev_ws)
+    )
+    save_failure_regression_suite(rev_suite_path, rev_suite_with_extra)
+
+    rerun = _ok(
+        h,
+        CHECK,
+        {
+            "workspace_dir": "part",
+            "step_path": "part_v2.step",
+            "revision_dir": "rev_reuse",
+        },
+    )
+    after_suite = load_failure_regression_suite(rev_suite_path)
+    assert after_suite is not None
+    ids = {c.case_id for c in after_suite.cases}
+    assert {carried_id, "rev2-extra"} <= ids
+    assert len(after_suite.cases) == 2
+    replay_doc = json.loads(
+        (rev_ws.root / REGRESSION_REPLAY_FILENAME).read_text(encoding="utf-8")
+    )
+    ok_replay, errs = verify_regression_replay_report(replay_doc)
+    assert ok_replay, errs
+    assert len(replay_doc["outcomes"]) == 2
+    assert replay_doc["suite_sha256"] == after_suite.suite_sha256
+    assert _row_by_id(rerun, "regression-load-cases")["decision"] in (rc.PASS, rc.FAIL)
+
+    # Tampered suite in reused revision_dir must NOT be overwritten; row degrades to REVIEW.
+    tampered_doc = json.loads(rev_suite_path.read_text(encoding="utf-8"))
+    tampered_doc["cases"][0]["label"] = "Tampered on rev2"
+    tampered_bytes = json.dumps(tampered_doc, indent=2).encode("utf-8")
+    rev_suite_path.write_bytes(tampered_bytes)
+
+    degraded = _ok(
+        h,
+        CHECK,
+        {
+            "workspace_dir": "part",
+            "step_path": "part_v2.step",
+            "revision_dir": "rev_reuse",
+        },
+    )
+    assert rev_suite_path.read_bytes() == tampered_bytes
+    row = _row_by_id(degraded, "regression-load-cases")
+    assert row["decision"] == rc.REVIEW
+    assert "cannot be merged" in row["why"]

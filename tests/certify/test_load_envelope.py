@@ -275,8 +275,13 @@ def test_hunt_worst_load_finds_lateral_failure_and_produces_operating_envelope()
     move_hints = [h for h in report.candidate_edit_hints if h.kind == "move_face"]
     assert len(move_hints) >= 1
     assert move_hints[0].capability == "design.reshape_part_3d"
+    assert move_hints[0].target
     assert move_hints[0].magnitude_mm is not None
     assert 0.1 <= move_hints[0].magnitude_mm <= 50.0
+    assert move_hints[0].suggested_arguments == {
+        "may_thin": False,
+        "max_move_mm": move_hints[0].magnitude_mm,
+    }
 
     # Regression cases extracted from failing verified vertices.
     reg_cases = regression_cases_from_hunt(report)
@@ -428,6 +433,7 @@ def test_hunt_displacement_only_failure_non_converged_and_tier0_refusal() -> Non
     assert len(reshape_hints) == 1
     assert reshape_hints[0].magnitude_mm is None
     assert reshape_hints[0].capability == "design.reshape_part_3d"
+    assert reshape_hints[0].suggested_arguments == {"may_thin": False}
     disp_cases = regression_cases_from_hunt(disp_report)
     assert len(disp_cases) == 1
     assert disp_cases[0].trigger_qoi == "max_displacement_mm"

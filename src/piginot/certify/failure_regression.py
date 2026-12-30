@@ -503,9 +503,13 @@ class FailureRegressionSuite:
             raise FailureRegressionError(
                 f"regression suite is not canonical JSON: {exc}"
             ) from exc
-        if not hmac.compare_digest(
-            expected_raw.encode("utf-8"), raw_sha.encode("utf-8")
-        ):
+        try:
+            digest_ok = hmac.compare_digest(
+                expected_raw.encode("ascii"), raw_sha.encode("utf-8")
+            )
+        except UnicodeEncodeError:
+            digest_ok = False
+        if not digest_ok:
             raise FailureRegressionError(
                 f"regression suite suite_sha256 mismatch (expected {expected_raw}, got {raw_sha})"
             )
@@ -1068,9 +1072,13 @@ def verify_regression_replay_report(
         except (ContractValidationError, TypeError, ValueError) as exc:
             errors.append(f"replay report is not canonical JSON: {exc}")
         else:
-            if not hmac.compare_digest(
-                expected.encode("utf-8"), raw_receipt.encode("utf-8")
-            ):
+            try:
+                digest_ok = hmac.compare_digest(
+                    expected.encode("ascii"), raw_receipt.encode("utf-8")
+                )
+            except UnicodeEncodeError:
+                digest_ok = False
+            if not digest_ok:
                 errors.append(
                     f"receipt_sha256 mismatch (expected {expected}, got {raw_receipt})"
                 )
