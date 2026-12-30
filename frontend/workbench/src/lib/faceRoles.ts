@@ -8,15 +8,24 @@ export type LoadMode = "force" | "pressure";
 export interface FaceDraft {
   role: Role;
   mode: LoadMode;
-  /** Total force on the face in N, spread evenly over it. */
+  /** Total force on the face in N. */
   force: [number, number, number];
+  /** A pin or bolt in this hole gives the force: it presses on the side it is pushed against. */
+  pin: boolean;
   /** Pressure in MPa pushing into the face. */
   pressure: number;
   /** Directions a supported face holds: a pin or a roller lets the others slide. */
   fixed: Axis[];
 }
 
-export const emptyDraft = (): FaceDraft => ({ role: "free", mode: "force", force: [0, 0, 0], pressure: 0, fixed: [] });
+export const emptyDraft = (): FaceDraft => ({
+  role: "free",
+  mode: "force",
+  force: [0, 0, 0],
+  pin: false,
+  pressure: 0,
+  fixed: [],
+});
 
 export type Rgb = [number, number, number];
 
@@ -57,6 +66,8 @@ export interface FaceInfo {
   centroid_mm: number[] | null;
   normal_mm: number[] | null;
   sides: string[];
+  /** A round face that a pin could go through. */
+  round?: boolean;
 }
 
 const KIND_LABEL: Record<string, string> = {
@@ -106,6 +117,7 @@ export function facesFromPreview(preview: PreviewMesh): FaceInfo[] {
     centroid_mm: g.centroid_mm ?? null,
     normal_mm: g.normal_mm ?? null,
     sides: sides.get(g.face_tag) ?? [],
+    round: kindLabel(g.kind) === "cylinder",
   }));
 }
 
@@ -156,6 +168,7 @@ export function draftsFromBrief(faces: FaceInfo[], brief: DesignBriefDoc | null)
       } else if (b.force_n && b.force_n.length === 3) {
         d.mode = "force";
         d.force = [b.force_n[0] ?? 0, b.force_n[1] ?? 0, b.force_n[2] ?? 0];
+        d.pin = b.pin === true;
       }
     }
   }
@@ -237,7 +250,7 @@ export function briefArguments(input: {
         if (!d.force.every(finite) || d.force.every((v) => v === 0)) {
           return { ok: false, error: `Face ${tag}: enter a force other than zero.` };
         }
-        faces.push({ face_tag: tag, role: "loaded", force_n: [...d.force] });
+        faces.push({ face_tag: tag, role: "loaded", force_n: [...d.force], ...(d.pin ? { pin: true } : {}) });
       }
     }
   }

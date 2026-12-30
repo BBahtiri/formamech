@@ -34,7 +34,8 @@ formamech agent invoke surrogate.predict_part_3d --workspace ./study --args-json
 A load is given as a multiple of the load in your brief (`scale`), turned (`tilt_deg`, towards the directions
 that the result names), larger on single faces (`face_scales`), or as forces in newton (`forces_n`). The
 largest load is where the lower end of the band meets the safety factor of your brief, and one solve confirms
-it.
+it. A part with a [pin load](design-brief-and-part-check.md#a-pin-or-bolt-in-a-hole) has one direction to turn
+it in, around the hole.
 
 The bands take 29 solves of your part, and 8 more when it was taught on a coarser mesh. For the bracket with
 4,577 nodes that is about two minutes. They came out as ± 1.3 % for the peak stress at the nodes, ± 0.8 % at

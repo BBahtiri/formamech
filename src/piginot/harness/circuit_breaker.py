@@ -22,10 +22,12 @@ adversarial or accidental failure in FEM/CAE toolchains:
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import math
 import os
+import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, TypeVar
 
@@ -504,6 +506,75 @@ def audit_sparse_matrix_conditioning(
     return audit
 
 
+_THREAD: Final = threading.local()  # ``call``: the guarded call this thread runs
+
+
+class _GuardedCall:
+    """The limits of one call, for the code of the call to ask while it runs."""
+
+    def __init__(
+        self, label: str, memory: PeakMemory, timeout_s: float, max_rss_mb: float
+    ) -> None:
+        self.label = label
+        self.memory = memory
+        self.started = time.perf_counter()
+        self.timeout_s = timeout_s
+        self.max_rss_mb = max_rss_mb
+        self.saving = False
+        self.cut_off = False  # the waiting thread has given up on the call
+        self.went_over_while_saving = False
+
+    def over(self) -> str | None:
+        """Which limit the call is over, if any."""
+        elapsed = time.perf_counter() - self.started
+        if self.cut_off or elapsed > self.timeout_s:
+            return (
+                f"per-call wall-time ceiling ({elapsed:.2f}s > {self.timeout_s:.2f}s)"
+            )
+        peak = max(self.memory.peak_mb, get_process_rss_mb())
+        if peak > self.max_rss_mb:
+            return f"RSS ceiling ({peak:.1f} MiB > {self.max_rss_mb:.1f} MiB)"
+        return None
+
+    def run(self, fn: Callable[[], T]) -> T:
+        outer = getattr(_THREAD, "call", None)
+        _THREAD.call = self
+        try:
+            return fn()
+        finally:
+            _THREAD.call = outer
+
+
+@contextlib.contextmanager
+def writing_results() -> Iterator[None]:
+    """Around the code of a capability that writes the files of its result.
+
+    A call is also judged after its body ran, and what it wrote by then stays in
+    the project, where it reads as a result. So the limits are asked here, before
+    the first file: a call over them is refused with no result saved, and what
+    saving itself takes does not refuse it afterwards. Outside a guarded call the
+    files are just written.
+    """
+    call: _GuardedCall | None = getattr(_THREAD, "call", None)
+    if call is None:
+        yield
+        return
+    # Set before the limits are asked. When the time is up, the waiting thread sets
+    # cut_off and then reads this: it waits for the files, or none will be written.
+    call.saving = True
+    try:
+        over = call.over()
+        if over is not None:
+            raise CallResourceExhaustedError(
+                f"{call.label!r} exceeded {over}; its result was not saved"
+            )
+        yield
+        if call.over() is not None:
+            call.went_over_while_saving = True
+    finally:
+        call.saving = False
+
+
 def run_with_resource_guard(
     fn: Callable[[], T],
     *,
@@ -527,22 +598,27 @@ def run_with_resource_guard(
     t0 = time.perf_counter()
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     with PeakMemory() as memory:
-        future = pool.submit(fn)
+        call = _GuardedCall(label, memory, timeout_s, max_rss_mb)
+        future = pool.submit(call.run, fn)
         try:
             result = future.result(timeout=timeout_s)
         except concurrent.futures.TimeoutError as exc:
             pool.shutdown(wait=False, cancel_futures=True)
-            elapsed = time.perf_counter() - t0
-            raise CallResourceExhaustedError(
-                f"{label!r} exceeded per-call wall-time ceiling ({elapsed:.2f}s > {timeout_s:.2f}s)"
-            ) from exc
+            call.cut_off = True
+            if not call.saving:
+                elapsed = time.perf_counter() - t0
+                raise CallResourceExhaustedError(
+                    f"{label!r} exceeded per-call wall-time ceiling ({elapsed:.2f}s > {timeout_s:.2f}s)"
+                ) from exc
+            # Cutting the call off now would leave part of its result in the project.
+            result = future.result()
         except Exception:
             pool.shutdown(wait=False, cancel_futures=True)
             raise
         else:
             pool.shutdown(wait=True)
 
-    if memory.peak_mb > max_rss_mb:
+    if memory.peak_mb > max_rss_mb and not call.went_over_while_saving:
         raise CallResourceExhaustedError(
             f"{label!r} exceeded RSS ceiling ({memory.peak_mb:.1f} MiB > {max_rss_mb:.1f} MiB)"
         )
@@ -649,7 +725,15 @@ class AgentResourceCircuitBreaker:
                 )
             t0 = time.perf_counter()
             with PeakMemory() as memory:
-                out = fn()
+                call = _GuardedCall(
+                    capability,
+                    memory,
+                    self.budget.max_call_wall_time_s,
+                    self.budget.max_call_rss_mb,
+                )
+                out = call.run(fn)
+            if call.went_over_while_saving:
+                return out
             elapsed = time.perf_counter() - t0
             if elapsed > self.budget.max_call_wall_time_s:
                 raise CallResourceExhaustedError(
@@ -686,4 +770,5 @@ __all__ = (
     "get_process_rss_mb",
     "reject_epistemic_override_args",
     "run_with_resource_guard",
+    "writing_results",
 )

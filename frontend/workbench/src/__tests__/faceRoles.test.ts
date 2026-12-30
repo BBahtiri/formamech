@@ -211,3 +211,24 @@ describe("loadArrows", () => {
     expect(loadArrows(faces, { "face-0002": draft({ role: "loaded", force: [1, 0, 0] }) })).toEqual([]);
   });
 });
+
+describe("a pin or bolt in a hole", () => {
+  it("is offered on round faces, sent with the force and read back from the brief", () => {
+    const mesh = {
+      ...preview,
+      face_groups: [{ face_tag: "face-0007", area_mm2: 197, triangle_indices: [], kind: "cylindrical", label: "pin bore" }],
+    } as unknown as typeof preview;
+    expect(facesFromPreview(mesh)[0]?.round).toBe(true);
+
+    const drafts = {
+      "face-0001": draft({ role: "clamped" }),
+      "face-0007": draft({ role: "loaded", force: [100, 0, 0], pin: true }),
+    };
+    const built = briefArguments({ workspace: "w", drafts, material: materialFromPreset("steel-s355", steel), safetyFactor: 1.5 });
+    if (!built.ok) throw new Error(built.error);
+    expect(built.args.faces).toContainEqual({ face_tag: "face-0007", role: "loaded", force_n: [100, 0, 0], pin: true });
+
+    const saved = { faces: [{ face_tag: "face-0007", role: "loaded", force_n: [100, 0, 0], pressure_mpa: null, pin: true }] };
+    expect(draftsFromBrief(facesFromPreview(mesh), saved as unknown as DesignBriefDoc)["face-0007"]?.pin).toBe(true);
+  });
+});

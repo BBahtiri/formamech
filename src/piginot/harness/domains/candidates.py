@@ -362,18 +362,19 @@ def rank_versions(
         max_nodes=ctx.max_dofs // 3,
     )
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-    ranking_path = out_dir / "ranking.json"
-    ranking_path.write_bytes(canonical_json_bytes(report.document) + b"\n")
-    csv_path = out_dir / "ranking.csv"
-    csv_path.write_text(report.csv_text(), encoding="utf-8")
-    ctx.record_artifact(ranking_path)
-    ctx.record_artifact(csv_path)
-    steps_dir = out_dir / "steps"
-    if steps_dir.is_dir():
-        for step in sorted(steps_dir.rglob("*.step")):
-            ctx.record_artifact(step)
-    ctx.set_receipt(report.receipt_sha256)
+    with ctx.writing_results():
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ranking_path = out_dir / "ranking.json"
+        ranking_path.write_bytes(canonical_json_bytes(report.document) + b"\n")
+        csv_path = out_dir / "ranking.csv"
+        csv_path.write_text(report.csv_text(), encoding="utf-8")
+        ctx.record_artifact(ranking_path)
+        ctx.record_artifact(csv_path)
+        steps_dir = out_dir / "steps"
+        if steps_dir.is_dir():
+            for step in sorted(steps_dir.rglob("*.step")):
+                ctx.record_artifact(step)
+        ctx.set_receipt(report.receipt_sha256)
     doc = dict(report.document)
     doc["ranking_path"] = ctx.relative_path(ranking_path)
     doc["csv_path"] = ctx.relative_path(csv_path)

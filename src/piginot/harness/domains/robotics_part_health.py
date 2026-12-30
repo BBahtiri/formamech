@@ -332,6 +332,13 @@ def part_health_models(
             "The brief's loads on the loaded faces are not applied: in a run the part is loaded "
             "by its motion, and by a payload the robot carries on the part."
         )
+    pinned = [f.face_tag for f in brief.faces if f.pin]
+    if pinned:
+        notes.append(
+            f"The design brief puts a pin in {', '.join(pinned)}. The wear counted here uses "
+            "the curve of smooth test bars, which gives a hole that a pin rubs far too long "
+            "a life: certify.check_part_3d gives a lower bound for that hole."
+        )
     material = brief.material
     stated = {k: opts[k] for k in _FATIGUE_KEYS if k in opts}
     law = (

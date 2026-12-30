@@ -334,12 +334,24 @@ export function BriefEditor({ project }: { project: Project }) {
                             <div className="stack" style={{ gap: 6 }}>
                               <select
                                 aria-label={`Load type of ${f.face_tag}`}
-                                value={d.mode}
-                                onChange={(e) => setDraft(f.face_tag, { mode: e.target.value as FaceDraft["mode"] })}
+                                value={d.mode === "force" && d.pin ? "pin" : d.mode}
+                                onChange={(e) =>
+                                  setDraft(
+                                    f.face_tag,
+                                    e.target.value === "pressure" ? { mode: "pressure", pin: false } : { mode: "force", pin: e.target.value === "pin" },
+                                  )
+                                }
                               >
                                 <option value="force">Force, spread over the face</option>
+                                {f.round || d.pin ? <option value="pin">Force from a pin or bolt in the hole</option> : null}
                                 <option value="pressure">Pressure, into the face</option>
                               </select>
+                              {d.mode === "force" && d.pin ? (
+                                <span className="muted">
+                                  It presses on the side it is pushed against. Choose this on every face of the hole, each
+                                  with its share of the force.
+                                </span>
+                              ) : null}
                               {d.mode === "force" ? (
                                 <VectorInput value={d.force} onChange={(force) => setDraft(f.face_tag, { force })} />
                               ) : (

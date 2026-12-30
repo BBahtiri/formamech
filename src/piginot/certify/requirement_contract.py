@@ -42,6 +42,7 @@ from enum import StrEnum
 from typing import Any, Final
 
 from piginot.certify.load_cycles import MOST_COUNTED, LoadCycles, in_cycles
+from piginot.certify.material_presets import CRACK_GROWTH_EXPONENT
 from piginot.certify.part_histories import SOLVED_IN, NoAnswer, solved_value
 from piginot.certify.sharp_corners import SMALLEST_REAL_RADIUS_MM, radius_needed_mm
 from piginot.contracts.canonical import canonical_json_bytes
@@ -751,6 +752,10 @@ def _after_rise(
     if qoi == "safety_factor":
         return value / more
     peak = scenario.get("stress_for_sf_mpa")
+    pin = scenario.get("pin_hole") or {}
+    if qoi == "cycles_until_crack" and pin.get("sets_the_count"):
+        # A crack grows with the third power of the stress, not by the S-N curve.
+        return float(value / more**CRACK_GROWTH_EXPONENT)
     if qoi == "cycles_until_crack" and cycles is not None and peak is not None:
         return cycles.until_a_crack(float(peak) * more)
     return value * more

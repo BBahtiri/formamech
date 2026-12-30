@@ -161,3 +161,57 @@ export function linearEquivalentModulusMpa(d: Pick<Vv10Dossier, "model_family" |
   }
   return mu0 === undefined || !Number.isFinite(mu0) || mu0 <= 0 ? null : 3 * mu0;
 }
+
+/** `validate.prepare_model_test_3d`: load cases for a model built elsewhere. */
+export interface ModelTestDoc {
+  test_dir: string;
+  files: string[];
+  cases: { calibration: number; validation: number; holdout: number };
+  practice_cases: number;
+  part_nodes: number;
+  test_sha256: string;
+}
+
+export type OutsideQuantity = "peak_von_mises" | "max_displacement";
+
+export interface OutsideQuantityDoc {
+  verdict: string;
+  held_out_cases: number;
+  /** Held-out loads with no gap to state: unsolved, or an answer no part can have. */
+  not_comparable: number;
+  within_tolerance: number;
+  median_gap: number | null;
+  worst_gap: number | null;
+  /** Half-width of the interval around the model's value, as a share of it; `null` when there is no bound. */
+  band: number | null;
+  answered_by_model: number;
+  sent_to_solver: number;
+  wrongly_answered: number;
+  dossier_sha256: string;
+}
+
+/** `validate.check_outside_model_3d`: a model built elsewhere against the solver. */
+export interface OutsideCheckDoc {
+  verdict: "QUALIFIED" | "NOT_QUALIFIED";
+  workspace_dir: string;
+  test_dir: string;
+  test_sha256: string;
+  tolerance: number;
+  coverage: number;
+  max_solver_share: number;
+  model: { name: string; framework: string; gave: string[] };
+  test: {
+    cases: { calibration: number; validation: number; holdout: number };
+    load_range: { load_from: number; load_to: number; turn_deg: number };
+  };
+  fields: Partial<Record<"von_mises_field" | "displacement_field", { median_gap: number; worst_gap: number }>>;
+  reference_solver: { label: string };
+  quantities: Partial<Record<OutsideQuantity, OutsideQuantityDoc>>;
+  findings: string[];
+  limits: string[];
+  report_sha256: string;
+  report_path: string;
+  markdown_path: string;
+  references_path: string;
+  worst_case: { case_id: string; fields_npz: string };
+}

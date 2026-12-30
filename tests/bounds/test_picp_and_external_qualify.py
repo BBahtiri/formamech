@@ -27,6 +27,9 @@ from piginot.qualify import (
     QualificationVerdict,
     load_external_dossier,
     qualify_external_surrogate,
+)
+from piginot.qualify.external import (
+    qualify_external_from_document,
     verify_external_dossier_document,
 )
 from piginot.verification.status import ClaimLevel
@@ -384,3 +387,30 @@ def test_external_qualification_dossier_cli_harness_mcp_and_tamper_detection(
     assert sc["result"]["verdict"] == "QUALIFIED"
     ok_led, errs_led = harness.verify_ledger()
     assert ok_led is True and errs_led == ()
+
+
+def test_a_bound_on_wrong_answers_is_checked_and_written_only_when_set() -> None:
+    # The band is narrow after calibration, so both held-out loads that are far off
+    # are answered all the same: coverage of 18 in 20 passes, the bound does not.
+    near = [1.0 + 0.001 * (i % 5) for i in range(20)]
+    held = [*near[:18], 1.3, 1.3]
+    study = {
+        "metadata": {"model_name": "m", "qoi_name": "ratio", "unit": "ratio"},
+        "policy": {"alpha": 0.1, "lam": 0.0, "tolerance": 0.05},
+        "calibration": {"y_true": near, "y_pred": [1.0] * 20, "residuals": [0.0] * 20},
+        "holdout": {"y_true": held, "y_pred": [1.0] * 20, "residuals": [0.0] * 20},
+    }
+    plain = qualify_external_from_document(study).document()
+    assert plain["verdict"] == "QUALIFIED"
+    assert "max_wrong_answer_rate" not in plain["policy"]
+
+    study["policy"] = {**study["policy"], "max_wrong_answer_rate": 0.05}
+    bounded = qualify_external_from_document(study).document()
+    assert bounded["verdict"] == "NOT_QUALIFIED"
+    check = next(
+        c for c in bounded["checks"] if c["check_id"] == "picp.wrong_answer_rate"
+    )
+    assert check["measured"]["answered_count"] == 20
+    assert check["measured"]["wrong_count"] == 2
+    with pytest.raises(ValueError, match="needs a tolerance"):
+        ExternalQualificationPolicy(max_wrong_answer_rate=0.1)

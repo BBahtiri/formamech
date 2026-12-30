@@ -38,6 +38,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from piginot.certify.load_cycles import LoadCycles, after_cycles, in_cycles
+from piginot.certify.material_presets import CRACK_GROWTH_THRESHOLDS
 from piginot.certify.sharp_corners import (
     SMALLEST_REAL_RADIUS_MM,
     corner_exponent,
@@ -57,6 +58,7 @@ from piginot.fem.backend_3d import (
     TorchFemBackend3D,
     TractionBC3D,
 )
+from piginot.fem.pin_load_3d import pin_axis, pin_loads
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
 
 if TYPE_CHECKING:
@@ -66,6 +68,7 @@ if TYPE_CHECKING:
         PeakStudy,
         SharpCorner,
     )
+    from piginot.stateful.pin_life_3d import PinLife
 
 FloatArray = NDArray[np.float64]
 
@@ -96,11 +99,20 @@ _SCOPE_OF_CYCLES: Final = (
 )
 
 
-def _scope_of(requirement: PartRequirement) -> str:
+_SCOPE_OF_PINS: Final = (
+    " A pin in a hole is taken as a smooth pressure on the side it pushes: its friction, "
+    "clearance and bending and a press fit are not modelled."
+)
+#: A peak this close to the highest stress on a hole that a pin rubs is the one of that hole.
+_AT_THE_PIN: Final = 0.97
+
+
+def _scope_of(requirement: PartRequirement, *, pins: bool = False) -> str:
+    with_pins = _SCOPE_OF_PINS if pins else ""
     if requirement.cycles is None:
-        return SCOPE_STATEMENT
+        return SCOPE_STATEMENT + with_pins
     kept = SCOPE_STATEMENT[: SCOPE_STATEMENT.index("It is not an experimental")]
-    return kept + _SCOPE_OF_CYCLES
+    return kept + _SCOPE_OF_CYCLES + with_pins
 
 
 def _sha256_doc(doc: object) -> str:
@@ -275,6 +287,8 @@ class ScenarioOutcome:
     start: Mapping[str, Any] | None = None
     #: Load cycles until a crack starts at the peak stress, when the load comes again.
     cycles_until_crack: float | None = None
+    #: The crack that grows at a hole that a pin rubs, when the load comes again.
+    pin_hole: Mapping[str, Any] | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -302,6 +316,11 @@ class ScenarioOutcome:
                 {
                     "cycles_until_crack": _finite(self.cycles_until_crack),
                     "never_cracks": math.isinf(self.cycles_until_crack),
+                    **(
+                        {"pin_hole": dict(self.pin_hole)}
+                        if self.pin_hole is not None
+                        else {}
+                    ),
                 }
                 if self.cycles_until_crack is not None
                 else {}
@@ -412,9 +431,8 @@ def scale_tractions(
 ) -> tuple[TractionBC3D, ...]:
     """Every traction vector multiplied by ``factor``."""
     return tuple(
-        TractionBC3D(
-            name=bc.name,
-            face_tags=bc.face_tags,
+        replace(
+            bc,
             traction_mpa=(
                 float(bc.traction_mpa[0]) * factor,
                 float(bc.traction_mpa[1]) * factor,
@@ -454,6 +472,20 @@ def shift_axis_for(
     return np.asarray(axis / float(np.linalg.norm(axis)), dtype=np.float64)
 
 
+def turn_axis_for(
+    mesh: CanonicalMesh3D,
+    tractions: Sequence[TractionBC3D],
+    areas_mm2: Mapping[str, float],
+) -> FloatArray:
+    """The axis to turn the loads about for a check of their direction.
+
+    Around the hole where a pin loads one, as a pin cannot push far along its hole.
+    Otherwise square to the load (see :func:`shift_axis_for`).
+    """
+    around = pin_axis(mesh, tractions)
+    return shift_axis_for(tractions, areas_mm2) if around is None else around
+
+
 def rotate_tractions(
     tractions: Sequence[TractionBC3D], axis: FloatArray, angle_deg: float
 ) -> tuple[TractionBC3D, ...]:
@@ -465,13 +497,7 @@ def rotate_tractions(
     for bc in tractions:
         v = np.asarray(bc.traction_mpa, dtype=np.float64)
         r = v * c + np.cross(a, v) * s + a * float(np.dot(a, v)) * (1.0 - c)
-        out.append(
-            TractionBC3D(
-                name=bc.name,
-                face_tags=bc.face_tags,
-                traction_mpa=(float(r[0]), float(r[1]), float(r[2])),
-            )
-        )
+        out.append(replace(bc, traction_mpa=(float(r[0]), float(r[1]), float(r[2]))))
     return tuple(out)
 
 
@@ -755,8 +781,12 @@ def _outcome(
     shift_deg: float = 0.0,
     shift_axis: FloatArray | None = None,
     counted: CountedPeak | None = None,
+    pin: PinLife | None = None,
 ) -> ScenarioOutcome:
-    """``counted``: the peak without the places that are set aside, on a finer mesh."""
+    """``counted``: the peak without the places that are set aside, on a finer mesh.
+
+    ``pin``: the crack at a hole that a pin rubs. It can only lower the safety factor.
+    """
     nodal = float(res.peak_von_mises_mpa)
     gauss = (
         None
@@ -772,6 +802,22 @@ def _outcome(
     known = res.converged and math.isfinite(used)
     sf = requirement.limit_mpa / max(used, 1.0e-12) if known else 0.0
     cycles = requirement.cycles
+    count = None if cycles is None or not known else cycles.until_a_crack(used)
+    pin_hole: dict[str, Any] | None = None
+    if pin is not None and cycles is not None and count is not None:
+        grown = pin.cycles()
+        factor = pin.factor_for(cycles.planned)
+        # The curve of smooth bars gives a rubbed hole far too long a life, and far too
+        # short a one where it yields. Where the peak is there, the crack says how long.
+        there = pin.on_pin_mpa >= _AT_THE_PIN * nodal and math.isfinite(grown)
+        sets_the_count = there or grown < count
+        count = grown if sets_the_count else count
+        sf = min(sf, factor)
+        pin_hole = {
+            **pin.document(),
+            "sets_the_count": sets_the_count,
+            "load_factor_for_planned": factor,
+        }
     axis_t = (
         None
         if shift_axis is None
@@ -794,9 +840,8 @@ def _outcome(
         result_hash=res.result_hash,
         newton_iterations=int(res.total_newton_iterations),
         start=res.start,
-        cycles_until_crack=(
-            None if cycles is None or not known else cycles.until_a_crack(used)
-        ),
+        cycles_until_crack=count,
+        pin_hole=pin_hole,
     )
 
 
@@ -813,9 +858,31 @@ def _cycles_text(requirement: PartRequirement, nominal: ScenarioOutcome) -> str 
         if requirement.limit_mpa < once
         else f"{wanted} load cycles do not lower the limit of {once:.3g} MPa"
     )
+    pin = nominal.pin_hole
+    by_growth = ""
+    if pin is not None:
+        grown = pin["cycles_lower_bound"]
+        by_growth = (
+            f"the pin rubs {pin['face_tag']}, where a crack starts early, so the load cycles "
+            "there are counted by how a crack of 0.127 mm grows and not by the S-N curve: "
+            + (
+                "it does not grow at this load"
+                if grown is None
+                else f"at least {in_cycles(grown)} load cycles. This is a lower bound, not "
+                "the life to expect: on test lugs of aluminium it came out 8 to 14 times "
+                "short"
+            )
+            + f". Up to {pin['load_factor_for_planned']:.2g} times the load it lasts "
+            f"the {wanted} planned cycles"
+        )
+        if pin["sets_the_count"]:
+            return by_growth
+        by_growth = f". Besides, {by_growth}"
     if math.isinf(count):
-        return f"{limit}; at the peak stress no crack starts at all"
-    return f"{limit}; at the peak stress a crack starts {after_cycles(count)}"
+        return f"{limit}; at the peak stress no crack starts at all{by_growth}"
+    return (
+        f"{limit}; at the peak stress a crack starts {after_cycles(count)}{by_growth}"
+    )
 
 
 def _clamp_error_mm(
@@ -870,8 +937,14 @@ def _face_at(mesh: CanonicalMesh3D, xyz: Sequence[float]) -> str:
     )
 
 
-def _peak_warnings(peak: PeakStudy, hotspot: Mapping[str, Any]) -> list[str]:
-    """What the reader has to know about the stress behind the safety factor."""
+def _peak_warnings(
+    peak: PeakStudy, hotspot: Mapping[str, Any], pinned: frozenset[str]
+) -> list[str]:
+    """What the reader has to know about the stress behind the safety factor.
+
+    ``pinned``: the faces that a pin loads. Its pressure ends in nothing, so it makes no
+    stress at its edge that would depend on the mesh.
+    """
     out: list[str] = []
     if peak.status == "NOT_CHECKED":
         for role, why in (
@@ -886,7 +959,9 @@ def _peak_warnings(peak: PeakStudy, hotspot: Mapping[str, Any]) -> list[str]:
                 "mesh.",
             ),
         ):
-            if hotspot[f"on_{role}_face"]:
+            if hotspot[f"on_{role}_face"] and not (
+                role == "loaded" and hotspot["face_tag"] in pinned
+            ):
                 out.append(
                     f"The peak stress sits on the {role} face '{hotspot['face_tag']}'. "
                     f"{why} Check it with the peak followed onto finer meshes."
@@ -969,6 +1044,16 @@ def run_part_check(
         any(abs(float(v)) > 0.0 for v in bc.traction_mpa) for bc in traction_bcs
     ):
         raise ValueError("the part has no non-zero load")
+    cycles = requirement.cycles
+    pinned = frozenset(t for bc in traction_bcs if bc.pin for t in bc.face_tags)
+    family = None if cycles is None else cycles.curve.family
+    if pinned and cycles is not None and family not in CRACK_GROWTH_THRESHOLDS:
+        raise ValueError(
+            "the load cycles of a hole that a pin rubs are counted by crack growth, which "
+            "needs alloy_family: steel, aluminium or titanium"
+        )
+    # A load that turns around pushes the pin back against the other side of its hole.
+    turns = bool(pinned) and cycles is not None and cycles.load_ratio < 0.0
     spend = charge if charge is not None else (lambda _n: None)
     be = backend if backend is not None else TorchFemBackend3D()
     material = neo_hookean_material_spec(youngs_modulus_mpa, poisson_ratio)
@@ -1110,7 +1195,8 @@ def run_part_check(
                 max_nodes=max_nodes,
                 refuse=unhealthy,
                 deadline=deadline,
-                solves_after=n_held,
+                # A pin that is pushed back takes one more solve for every load.
+                solves_after=2 * n_held + 1 if turns else n_held,
                 clock=clock,
             )
             solves += peak.solves
@@ -1120,12 +1206,74 @@ def run_part_check(
         solution = peak.finest_result or nominal
         loads = _same_forces(traction_bcs, areas, checked)
         counted = None if peak.finest is None else peak.peak_of(solution)
+
+        def pin_of(
+            res: FemResult3D, under: tuple[TractionBC3D, ...], name: str
+        ) -> PinLife | None:
+            """The crack at a hole that a pin rubs, under one of the loads."""
+            nonlocal solves
+            if not pinned or cycles is None or family is None or not res.converged:
+                return None
+            from piginot.stateful.pin_life_3d import pin_hole_life
+
+            def life(
+                solved: FemResult3D, loads_of: tuple[TractionBC3D, ...], ratio: float
+            ) -> PinLife | None:
+                return pin_hole_life(
+                    checked,
+                    solved.nodal_displacement,
+                    solved.nodal_von_mises_mpa,
+                    loads_of,
+                    youngs_modulus_mpa=float(youngs_modulus_mpa),
+                    poisson_ratio=float(poisson_ratio),
+                    family=family,
+                    load_ratio=ratio,
+                )
+
+            found = life(res, under, cycles.load_ratio)
+            if not turns:
+                return found
+            back = scale_tractions(under, cycles.load_ratio)
+            left_out = (
+                f"In the {name} load, the side of the hole that the pin is pushed back "
+                "against was not counted: "
+            )
+            try:  # only the side that the pin presses on may be selected
+                pin_loads(checked, back)
+            except ValueError as exc:
+                warnings.append(f"{left_out}{exc}")
+                return found
+            spend(1)
+            pushed_back = _solve(
+                be,
+                request_id=f"part-check-{name}-pushed-back",
+                mesh=checked,
+                material=material,
+                dirichlet_bcs=dirichlet_bcs,
+                traction_bcs=back,
+                load_steps=load_steps,
+                e_mpa=float(youngs_modulus_mpa),
+                initial=cycles.load_ratio * res.nodal_displacement,
+            )
+            solves += 1
+            if not pushed_back.converged:
+                warnings.append(f"{left_out}its solve did not converge.")
+                return found
+            # All of this way of the cycle pulls, from nothing.
+            other = life(pushed_back, back, 0.0)
+            lives = [p for p in (found, other) if p is not None]
+            if not lives:
+                return None
+            shortest = min(lives, key=lambda p: p.cycles())
+            return replace(shortest, on_pin_mpa=max(p.on_pin_mpa for p in lives))
+
         nom_out = _outcome(
             "nominal",
             solution,
             requirement=requirement,
             stress_basis=stress_basis,
             counted=counted,
+            pin=pin_of(solution, loads, "nominal"),
         )
         cre_energy = float(nominal.total_strain_energy_n_mm)
 
@@ -1146,7 +1294,7 @@ def run_part_check(
             "on_clamped_face": hot_tag in clamped_tags,
             "on_loaded_face": hot_tag in loaded_tags,
         }
-        warnings.extend(_peak_warnings(peak, hotspot))
+        warnings.extend(_peak_warnings(peak, hotspot, pinned))
         if cre is None:
             pass
         elif not cre_passed and cre.dual_stress_method == "recovered":
@@ -1210,9 +1358,10 @@ def run_part_check(
                     stress_basis=stress_basis,
                     load_factor=requirement.overload_factor,
                     counted=counted_o,
+                    pin=pin_of(res_o, over, "overload"),
                 )
             )
-            axis = shift_axis_for(traction_bcs, areas)
+            axis = turn_axis_for(checked, traction_bcs, areas)
             shifted = rotate_tractions(loads, axis, requirement.direction_shift_deg)
             res_s = _solve(
                 be,
@@ -1238,6 +1387,7 @@ def run_part_check(
                     shift_deg=requirement.direction_shift_deg,
                     shift_axis=axis,
                     counted=counted_s,
+                    pin=pin_of(res_s, shifted, "direction_shift"),
                 )
             )
 
@@ -1262,7 +1412,6 @@ def run_part_check(
         reasons = tuple(refused_reasons)
     elif nom_out is not None and (said := _cycles_text(requirement, nom_out)):
         reasons = (*reasons, said)
-    cycles = requirement.cycles
     if not refused_reasons and cycles is not None and cycles.curve.estimated:
         # The limit and the count both rest on the curve, so this is said with either.
         from piginot.robotics.part_life_used import estimated_curve_warning
@@ -1329,7 +1478,7 @@ def run_part_check(
     consequence = (
         DecisionConsequence.HIGH if risk_tier == "HIGH" else DecisionConsequence.MEDIUM
     )
-    scope = _scope_of(requirement)
+    scope = _scope_of(requirement, pins=bool(pinned))
     passport_doc: dict[str, Any] | None = None
     passport_sha = ""
     if nominal is not None and cre_evidence is not None:
@@ -1448,4 +1597,5 @@ __all__ = (
     "run_part_check",
     "scale_tractions",
     "shift_axis_for",
+    "turn_axis_for",
 )

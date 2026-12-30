@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,6 +38,7 @@ from piginot.harness.circuit_breaker import (
     MatrixConditioningAudit,
     MeshQualityAudit,
     PathologicalMeshError,
+    writing_results,
 )
 from piginot.harness.contracts import (
     HARNESS_LEDGER_ENTRY_SCHEMA,
@@ -256,6 +257,15 @@ def _error_recovery(exc: Exception) -> tuple[str, str, tuple[str, ...]]:
     progress = sys.modules.get("piginot.training.parametric_3d_progress")
     if progress is not None and isinstance(exc, progress.TrainingStoppedAtTimeLimit):
         done = exc.progress
+        if "reference_total" in done:
+            return (
+                "TRAINING_STOPPED_AT_TIME_LIMIT",
+                f"The time for one call ran out. {done['reference_done']} of "
+                f"{done['reference_total']} load cases are solved and kept, and only "
+                "those were charged. Call the same capability again with the same "
+                "arguments: it goes on from there.",
+                ("validate.check_outside_model_3d", "governance.verify_session_ledger"),
+            )
         if "designs_to_break" in done:
             return (
                 "TRAINING_STOPPED_AT_TIME_LIMIT",
@@ -424,6 +434,10 @@ class HarnessContext:
     def check_matrix(self, matrix: Any) -> MatrixConditioningAudit:
         """Run pre-solve Gershgorin conditioning & projected memory gate."""
         return self._harness.circuit_breaker.check_matrix(matrix)
+
+    def writing_results(self) -> AbstractContextManager[None]:
+        """Around the writing of a result's files: nothing is saved over a limit."""
+        return writing_results()
 
     def record_resolved_argument(self, name: str, value: Any) -> None:
         """Note an argument the capability filled in from session state.
@@ -1774,6 +1788,11 @@ class FormaMechAgentHarness:
                 "governance.verify_session_ledger",
             ),
             "cad.parametric_3d_sample": ("surrogate.train_parametric_3d",),
+            "validate.prepare_model_test_3d": ("validate.check_outside_model_3d",),
+            "validate.check_outside_model_3d": (
+                "validate.prepare_model_test_3d",
+                "governance.verify_session_ledger",
+            ),
             "surrogate.choose_method_3d": ("surrogate.predict_part_3d",),
             "surrogate.teach_solver_3d": (
                 "surrogate.choose_method_3d",

@@ -117,6 +117,8 @@ class ArtifactKind(StrEnum):
     FULL_FIELD_FRAMES = "full_field_frames"
     IDENTIFICATION_OPERATOR = "identification_operator"
     SURROGATE_PREDICTIONS = "surrogate_predictions"
+    MODEL_TEST = "model_test"
+    OUTSIDE_MODEL_CHECK = "outside_model_check"
     CAE_ARCHIVE = "cae_archive"
     SOLVED_FALLBACKS = "solved_fallbacks"
     SHADOW_EVALUATION = "shadow_evaluation"
@@ -229,6 +231,18 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ),
     ArtifactKind.SUDDEN_LOAD: _history(
         "part under a sudden load", "sudden_load", "farthest", "end", "stopped"
+    ),
+    ArtifactKind.MODEL_TEST: KindInfo(
+        "load cases for a model of your own",
+        "model_test/test.json",
+        marker="test.json",
+        follows_geometry=True,
+        with_files=("cases.npz", "practice.npz"),
+    ),
+    ArtifactKind.OUTSIDE_MODEL_CHECK: KindInfo(
+        "check of a model of your own",
+        "model_test/latest_check.json",
+        follows_geometry=True,
     ),
     ArtifactKind.TAUGHT_SOLVER: KindInfo(
         "what the solver was taught about the part",
@@ -708,6 +722,13 @@ def _made_material(arg: str, default: str) -> PathFinder:
         return str(args.get(arg) or default)
 
     return find
+
+
+def _check_of_test(args: Mapping[str, Any], project: ProjectAt) -> str:
+    folder = args.get("test_dir")
+    if folder:
+        return f"{folder}/latest_check.json"
+    return _in_workspace(project, "model_test/latest_check.json")
 
 
 def _is_3d_bundle(arg: str) -> Callable[[Mapping[str, Any], ProjectAt], bool]:
@@ -1897,6 +1918,18 @@ BUILTIN_ARTIFACT_IO: Final[
             ArtifactNeed(K.SURROGATE_PREDICTIONS, path_arg="input_path", optional=True)
         ),
         produces(),
+    ),
+    "validate.prepare_model_test_3d": (
+        needs(*_LOADED_PART),
+        produces(ArtifactOutput(K.MODEL_TEST, path_arg="test_dir")),
+    ),
+    "validate.check_outside_model_3d": (
+        needs(
+            *_LOADED_PART,
+            ArtifactNeed(K.MODEL_TEST, path_arg="test_dir"),
+            ArtifactNeed(K.SURROGATE_PREDICTIONS, path_arg="predictions_path"),
+        ),
+        produces(ArtifactOutput(K.OUTSIDE_MODEL_CHECK, find=_check_of_test)),
     ),
     "validate.list_reference_solvers": (needs(), produces()),
     "validate.select_reference_solver": (needs(), produces()),

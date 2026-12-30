@@ -68,6 +68,7 @@ from piginot.fem.linear_solvers import (
     solve_linear_system,
 )
 from piginot.fem.load_stepping import LoadStepper
+from piginot.fem.pin_load_3d import pin_loads
 from piginot.fem.protocol import BackendCapabilities
 from piginot.fem.tangent_assembly_3d import (
     TangentPattern3D,
@@ -131,6 +132,9 @@ class TractionBC3D:
     name: str
     face_tags: tuple[str, ...]
     traction_mpa: tuple[float, float, float]
+    #: A pin or a bolt pushes these faces of a hole: the same total force then goes in as a
+    #: pressure on the side that it presses against (see :mod:`piginot.fem.pin_load_3d`).
+    pin: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
@@ -147,6 +151,8 @@ class TractionBC3D:
             "name": self.name,
             "face_tags": list(self.face_tags),
             "traction_mpa": [float(v) for v in self.traction_mpa],
+            # Only a pin load carries the key, so other requests keep their hash.
+            **({"pin": True} if self.pin else {}),
         }
 
 
@@ -404,39 +410,61 @@ def assemble_surface_tractions_3d(
     mesh: CanonicalMesh3D, traction_bcs: Sequence[TractionBC3D]
 ) -> FloatArray:
     """Assemble exact consistent nodal force vector ``(N_nodes, 3)`` for dead tractions."""
-    n_nodes = len(mesh.nodes)
-    f_ext = np.zeros((n_nodes, 3), dtype=np.float64)
+    f_ext = np.zeros((len(mesh.nodes), 3), dtype=np.float64)
+    for part in assemble_loads_3d(mesh, traction_bcs):
+        f_ext += part
+    return f_ext
+
+
+def assemble_loads_3d(
+    mesh: CanonicalMesh3D, traction_bcs: Sequence[TractionBC3D]
+) -> list[FloatArray]:
+    """The nodal forces of each load by itself. The faces that one pin pushes are one load."""
     if not traction_bcs:
-        return f_ext
+        return []
     edge_map = _build_edge_midside_map(mesh)
     is_p2 = mesh.cell_type is CellType3D.TET10
     pts = np.asarray(mesh.nodes, dtype=np.float64)
 
+    def add(f_ext: FloatArray, tri_idx: int, t_vec: FloatArray) -> None:
+        a, b, c = mesh.surface_triangles[tri_idx]
+        pa, pb, pc = pts[a], pts[b], pts[c]
+        area = 0.5 * float(np.linalg.norm(np.cross(pb - pa, pc - pa)))
+        if area <= 0.0:
+            return
+        if is_p2:
+            # Exact P2 6-node triangle integral: corners = 0, midsides = A/3 each
+            mids: list[int] = []
+            for u, v in ((a, b), (b, c), (c, a)):
+                key = (u, v) if u < v else (v, u)
+                mid = edge_map.get(key)
+                if mid is not None:
+                    mids.append(mid)
+            if len(mids) == 3:
+                for mid in mids:
+                    f_ext[mid] += (area / 3.0) * t_vec
+                return
+        # Linear triangle fallback: A/3 on each corner
+        for nid in (a, b, c):
+            f_ext[nid] += (area / 3.0) * t_vec
+
+    out: list[FloatArray] = []
     for tbc in traction_bcs:
+        if tbc.pin:
+            continue
+        f_ext = np.zeros((len(mesh.nodes), 3), dtype=np.float64)
         t_vec = np.asarray(tbc.traction_mpa, dtype=np.float64)
         for tag in tbc.face_tags:
             for tri_idx in mesh.semantic_face_tags[tag]:
-                a, b, c = mesh.surface_triangles[tri_idx]
-                pa, pb, pc = pts[a], pts[b], pts[c]
-                area = 0.5 * float(np.linalg.norm(np.cross(pb - pa, pc - pa)))
-                if area <= 0.0:
-                    continue
-                if is_p2:
-                    # Exact P2 6-node triangle integral: corners = 0, midsides = A/3 each
-                    mids: list[int] = []
-                    for u, v in ((a, b), (b, c), (c, a)):
-                        key = (u, v) if u < v else (v, u)
-                        mid = edge_map.get(key)
-                        if mid is not None:
-                            mids.append(mid)
-                    if len(mids) == 3:
-                        for mid in mids:
-                            f_ext[mid] += (area / 3.0) * t_vec
-                        continue
-                # Linear triangle fallback: A/3 on each corner
-                for nid in (a, b, c):
-                    f_ext[nid] += (area / 3.0) * t_vec
-    return f_ext
+                add(f_ext, tri_idx, t_vec)
+        out.append(f_ext)
+    for pin in pin_loads(mesh, traction_bcs):
+        f_ext = np.zeros((len(mesh.nodes), 3), dtype=np.float64)
+        for traction in pin.values():
+            for tri_idx, t_vec in traction.items():
+                add(f_ext, tri_idx, t_vec)
+        out.append(f_ext)
+    return out
 
 
 def _cauchy_von_mises_3d(p_arr: FloatArray, f_arr: FloatArray) -> FloatArray:
@@ -1763,6 +1791,7 @@ __all__ = (
     "TractionBC3D",
     "VolumetricLockingError",
     "analytical_3d_uniaxial_hyperelastic",
+    "assemble_loads_3d",
     "assemble_surface_tractions_3d",
     "compute_3d_element_hotspots",
     "face_node_indices_3d",

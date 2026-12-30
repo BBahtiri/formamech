@@ -326,6 +326,18 @@ def test_a_life_window_reads_the_load_cycles_of_the_check() -> None:
     assert _life_row(_worn(1.4, may_still_rise_by=0.05), 0.3 * lasts)["status"] == "MET"
 
 
+def test_the_life_of_a_rubbed_hole_follows_the_growth_of_its_crack() -> None:
+    report = _worn(1.4, may_still_rise_by=0.05)
+    report["scenarios"][0] |= {
+        "cycles_until_crack": 6_000.0,
+        "pin_hole": {"sets_the_count": True},
+    }
+    report["receipt_sha256"] = part_check_receipt(report)
+    # 5 % more stress leaves 1/1.05**3 of a crack's life, not half as by the S-N curve.
+    assert _life_row(report, 0.8 * 6_000.0)["status"] == "MET"
+    assert _life_row(report, 0.9 * 6_000.0)["status"] == "UNPROVEN"
+
+
 def test_a_life_window_needs_a_brief_that_says_how_often() -> None:
     row = _life_row(_report(held_out=False), 1.0e5)
     assert row["status"] == "MISSING"

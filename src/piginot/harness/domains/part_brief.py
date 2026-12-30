@@ -43,6 +43,14 @@ _FACE_ITEM: dict[str, Any] = {
             "maxItems": 3,
         },
         "pressure_mpa": {"type": "number"},
+        "pin": {
+            "type": "boolean",
+            "description": (
+                "A pin or bolt goes through this hole and gives force_n: it presses on "
+                "the side it is pushed against and lets go of the other. Name every face "
+                "of the hole, each with its share of the force."
+            ),
+        },
     },
     "additionalProperties": False,
 }
@@ -253,57 +261,60 @@ def check_part(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(out_raw, str) and out_raw.strip()
         else ws.root / "certification_3d"
     )
-    out_dir.mkdir(parents=True, exist_ok=True)
-    report_path = out_dir / "part_check.json"
-    doc = dict(report.document)
-    passport = doc.get("credibility_passport")
-    if isinstance(passport, Mapping):
-        # The receipt of the check leaves the passport out, so it can still be added to.
-        passport = with_credibility_table(
-            passport, table_of_check(ctx, ws, doc, report_path)
-        )
-        doc["credibility_passport"] = passport
-        doc["passport_sha256"] = passport["passport_sha256"]
-    report_path.write_bytes(canonical_json_bytes(doc) + b"\n")
-    ctx.record_artifact(report_path)
-    doc["report_path"] = ctx.relative_path(report_path)
-    if isinstance(passport, Mapping):
-        doc.update(write_passport(ctx, out_dir, passport))
-    nominal = report.nominal_result
-    # A nominal solve that did not converge has zero placeholder fields: the check
-    # refuses, and nothing is written that later reads as a result of the part.
-    if nominal is not None and nominal.converged:
-        ws.results_dir.mkdir(parents=True, exist_ok=True)
-        # The check's own copy stays put for the Certify page; "latest" is what
-        # export.vtu_or_glb_3d and the surrogate capabilities read, so a certified
-        # part can be exported and learned from without a second solve.
-        for name in ("part_check_fields.npz", "latest_fem_3d.npz"):
-            npz_path = ws.results_dir / name
-            np.savez(
-                npz_path,
-                nodal_displacement=nominal.nodal_displacement,
-                nodal_von_mises_mpa=nominal.nodal_von_mises_mpa,
+    with ctx.writing_results():
+        out_dir.mkdir(parents=True, exist_ok=True)
+        report_path = out_dir / "part_check.json"
+        doc = dict(report.document)
+        passport = doc.get("credibility_passport")
+        if isinstance(passport, Mapping):
+            # The receipt of the check leaves the passport out, so it can still be added to.
+            passport = with_credibility_table(
+                passport, table_of_check(ctx, ws, doc, report_path)
             )
-            ctx.record_artifact(npz_path)
-        doc["fields_npz"] = ctx.relative_path(ws.results_dir / "part_check_fields.npz")
-    doc["workspace_dir"] = ctx.relative_path(ws.root)
-    from piginot.certify.requirement_contract import ContractError
-    from piginot.harness.domains.requirements import (
-        contract_summary,
-        evaluate_workspace,
-    )
+            doc["credibility_passport"] = passport
+            doc["passport_sha256"] = passport["passport_sha256"]
+        report_path.write_bytes(canonical_json_bytes(doc) + b"\n")
+        ctx.record_artifact(report_path)
+        doc["report_path"] = ctx.relative_path(report_path)
+        if isinstance(passport, Mapping):
+            doc.update(write_passport(ctx, out_dir, passport))
+        nominal = report.nominal_result
+        # A nominal solve that did not converge has zero placeholder fields: the check
+        # refuses, and nothing is written that later reads as a result of the part.
+        if nominal is not None and nominal.converged:
+            ws.results_dir.mkdir(parents=True, exist_ok=True)
+            # The check's own copy stays put for the Certify page; "latest" is what
+            # export.vtu_or_glb_3d and the surrogate capabilities read, so a certified
+            # part can be exported and learned from without a second solve.
+            for name in ("part_check_fields.npz", "latest_fem_3d.npz"):
+                npz_path = ws.results_dir / name
+                np.savez(
+                    npz_path,
+                    nodal_displacement=nominal.nodal_displacement,
+                    nodal_von_mises_mpa=nominal.nodal_von_mises_mpa,
+                )
+                ctx.record_artifact(npz_path)
+            doc["fields_npz"] = ctx.relative_path(
+                ws.results_dir / "part_check_fields.npz"
+            )
+        doc["workspace_dir"] = ctx.relative_path(ws.root)
+        from piginot.certify.requirement_contract import ContractError
+        from piginot.harness.domains.requirements import (
+            contract_summary,
+            evaluate_workspace,
+        )
 
-    # With a requirement contract in the workspace, the agent sees at once which
-    # windows this check proved and what is still missing. A broken contract file
-    # does not undo a valid check; it is reported beside it.
-    try:
-        found = evaluate_workspace(ctx, ws, ctx.relative_path(report_path))
-    except ContractError as exc:
-        doc["contract"] = {"status": "INVALID", "reason": str(exc)}
-    else:
-        if found is not None:
-            doc["contract"] = contract_summary(found[1])
-    ctx.set_receipt(report.receipt_sha256)
+        # With a requirement contract in the workspace, the agent sees at once which
+        # windows this check proved and what is still missing. A broken contract file
+        # does not undo a valid check; it is reported beside it.
+        try:
+            found = evaluate_workspace(ctx, ws, ctx.relative_path(report_path))
+        except ContractError as exc:
+            doc["contract"] = {"status": "INVALID", "reason": str(exc)}
+        else:
+            if found is not None:
+                doc["contract"] = contract_summary(found[1])
+        ctx.set_receipt(report.receipt_sha256)
     return doc
 
 

@@ -65,7 +65,8 @@ orange loaded, grey free). Click a face, or use the table, and choose *Clamp it*
 supported face is a pin or a roller: it holds only the directions you tick (it starts with the direction the face
 looks along) and lets the part slide along the others. A beam on a pin and a roller is a clamp at one end and a
 support at the other, not two clamps; two clamps make it far stiffer than it is. Yellow arrows show the direction of each
-load, so a wrong sign shows up in the picture before it shows up in a result. **Save brief** writes it. The
+load, so a wrong sign shows up in the picture before it shows up in a result. For a round face, *Force from a pin or
+bolt in the hole* states [a load through a pin](#a-pin-or-bolt-in-a-hole). **Save brief** writes it. The
 **Analysis** page says which supports and loads the next solve uses.
 
 ### On the command line
@@ -83,6 +84,7 @@ formamech agent invoke cad.set_design_brief_3d --workspace ./study --args-json '
   "safety_factor_target": 1.5
 }'
 # a pin or roller: {"face_tag": "face-0003", "role": "supported", "fixed": ["y", "z"]}
+# a force through a pin in a hole: {"face_tag": "face-0004", "role": "loaded", "force_n": [900, 0, 0], "pin": true}
 formamech agent invoke certify.check_part_3d   --workspace ./study --args-json '{"workspace_dir":"box"}'
 ```
 
@@ -187,6 +189,37 @@ further off. Give the curve of your material's tests before you decide on a part
 This is the time until a crack starts. How long the part lasts from there until it breaks is a solve of its own,
 [How many load cycles does your part take?](load-cycles.md), which takes the cycles, the load ratio and the curve from
 the brief. A brief without `load_cycles` is checked as before.
+
+### A pin or bolt in a hole
+
+A pin does not pull a hole evenly: it presses on the side it is pushed against and lets go of the other. Add
+`"pin": true` to a loaded face with a `force_n`, and the solve spreads the force that way, most where the wall faces the
+force squarely. Mark every face of the hole, each with its share of the force. A force that no pin in those faces could
+give is refused. Spread evenly over the pressed half instead, the same force gave a test lug a peak stress 1.6 times as
+high. The pin itself is not in the model, so friction, clearance, the pin's bending and a press fit are left out.
+Where the check turns the load to see what a wrong direction would do, it turns a pin load around its hole, and so
+does a [learned part](teach-the-solver.md).
+
+When the load comes again and again, the life of the hole is **not** read off the S-N curve: on test lugs it gave 42
+times the life. A pin frets its hole and a crack starts early, so the check counts how a crack grows from 0.127 mm at
+the most pulled place of the hole (the flaw that aircraft practice assumes there, JSSG-2006, with the growth law of
+BS 7910). `cycles_until_crack` is then the lower of the two answers, and `pin_hole` in the report says where the crack
+is and how much load the planned cycles allow. It needs a steel, aluminium or titanium.
+
+**Read it as a lower bound, not as the life to expect.** Nothing in it is fitted to tests, and on lugs of aluminium
+7075-T651 it came out 8 to 14 times short:
+
+| Lug, largest load | Tests, median | Counted |
+| --- | --- | --- |
+| 9.5 kN | 113,500 cycles | 13,500 |
+| 12 kN | 73,900 | 6,700 |
+| 20 kN | 18,300 | 1,400 |
+| 24 kN | 11,400 | 840 |
+| 28 kN | 6,200 | 530 |
+
+Some tools do not take a pin load yet and say so: the sensor tools, the judge of which design breaks first, and
+`multiphysics.solve_fatigue_life_3d` without a crack to start from (`with_crack`, with the place and direction from
+`pin_hole`).
 
 ### The verdict
 

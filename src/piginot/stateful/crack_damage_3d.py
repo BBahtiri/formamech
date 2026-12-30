@@ -22,7 +22,7 @@ from scipy.sparse.linalg import cg, splu  # type: ignore[import-untyped]
 from piginot.fem.backend_3d import (
     DirichletBC3D,
     TractionBC3D,
-    assemble_surface_tractions_3d,
+    assemble_loads_3d,
     face_node_indices_3d,
 )
 from piginot.geometry.mesh3d import CanonicalMesh3D, CellType3D
@@ -90,7 +90,7 @@ def load_on(
     mesh: CanonicalMesh3D, loads: Sequence[TractionBC3D]
 ) -> tuple[FloatArray, float]:
     """The forces on the nodes (N), and what they add up to, each load by itself."""
-    each = [np.asarray(assemble_surface_tractions_3d(mesh, (bc,))) for bc in loads]
+    each = assemble_loads_3d(mesh, loads)
     whole = np.zeros(3 * len(mesh.nodes))
     for forces in each:
         whole += forces.reshape(-1)
