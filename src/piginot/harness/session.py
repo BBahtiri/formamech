@@ -802,6 +802,16 @@ class FormaMechAgentHarness:
                 ),
                 "reference_solver": self._state_kv.get("reference_solver"),
                 "open_contract": self._state_kv.get("open_contract"),
+                **(
+                    {"last_decision_contract": self._state_kv["last_decision_contract"]}
+                    if "last_decision_contract" in self._state_kv
+                    else {}
+                ),
+                **(
+                    {"last_decision_report": self._state_kv["last_decision_report"]}
+                    if "last_decision_report" in self._state_kv
+                    else {}
+                ),
                 **self.budget_status(),
             },
         )

@@ -53,6 +53,7 @@ from piginot.certify.decision_contract import (
     QoiInterval,
     number_decision_requirement_ids,
 )
+from piginot.certify.load_cycles import MOST_COUNTED
 from piginot.certify.part_histories import NoAnswer, history_receipt, solved_value
 from piginot.certify.requirement_contract import (
     load_case_digest,
@@ -342,17 +343,34 @@ def load_workspace_verification_receipt(
                 )
             if brief_doc is not None:
                 brief_sha = brief_doc.get("brief_sha256")
+                if not isinstance(brief_sha, str) or not brief_sha.strip():
+                    raise DecisionContractError(
+                        f"candidate {BRIEF_FILENAME} is missing brief_sha256"
+                    )
                 prov = doc.get("provenance")
                 part_brief_sha = (
                     prov.get("brief_sha256")
                     if isinstance(prov, Mapping)
                     else doc.get("brief_sha256")
                 )
-                if brief_sha and str(part_brief_sha or "") != str(brief_sha):
+                if str(part_brief_sha or "") != brief_sha:
                     raise DecisionContractError(
                         "part_check.json provenance.brief_sha256 does not match "
                         f"candidate {BRIEF_FILENAME}"
                     )
+                brief_geom_id = brief_doc.get("geometry_id")
+                if isinstance(brief_geom_id, str) and brief_geom_id.strip():
+                    part_info = doc.get("part")
+                    part_mesh_id = (
+                        part_info.get("mesh_id")
+                        if isinstance(part_info, Mapping)
+                        else None
+                    )
+                    if str(part_mesh_id or "") != brief_geom_id:
+                        raise DecisionContractError(
+                            "part_check.json part.mesh_id does not match "
+                            f"candidate {BRIEF_FILENAME} geometry_id"
+                        )
             if doc.get("verdict") == "REFUSED":
                 raise DecisionContractError("part_check.json verdict is REFUSED")
             for qoi in _PART_CHECK_QOIS:
@@ -431,15 +449,24 @@ def load_workspace_verification_receipt(
                     raise DecisionContractError(str(exc)) from exc
                 if math.isfinite(solved.value):
                     qoi_values["cycles_to_break"] = solved.value
+                elif (
+                    math.isinf(solved.value)
+                    and solved.value > 0.0
+                    and bool(findings_map.get("never_breaks"))
+                ):
+                    qoi_values["cycles_to_break"] = float(MOST_COUNTED)
                 if solved.at_least:
                     converged = False
                     failure_reasons.append(
                         "fatigue_life solve ended before failure (lower bound only)"
                     )
             else:
-                raw_cycles = _finite_number(findings_map.get("cycles_to_break"))
-                if raw_cycles is not None:
-                    qoi_values["cycles_to_break"] = raw_cycles
+                if findings_map.get("never_breaks"):
+                    qoi_values["cycles_to_break"] = float(MOST_COUNTED)
+                else:
+                    raw_cycles = _finite_number(findings_map.get("cycles_to_break"))
+                    if raw_cycles is not None:
+                        qoi_values["cycles_to_break"] = raw_cycles
 
         if primary_receipt_sha is None:
             primary_receipt_sha = receipt_sha

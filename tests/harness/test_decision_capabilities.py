@@ -13,6 +13,7 @@ from piginot.certify.decision_contract import (
     DECISION_REPORT_RELPATH,
     verify_decision_report,
 )
+from piginot.certify.load_cycles import MOST_COUNTED
 from piginot.certify.part_check import part_check_receipt
 from piginot.certify.part_histories import history_receipt
 from piginot.certify.requirement_contract import load_case_digest
@@ -196,6 +197,8 @@ def test_end_to_end_incremental_flow_and_non_blocking_complete(tmp_path: Path) -
     )
 
     h = FormaMechAgentHarness(tmp_path)
+    assert "last_decision_contract" not in h.snapshot().metadata
+    assert "last_decision_report" not in h.snapshot().metadata
     env_set = h.invoke(
         "design.set_decision_contract_3d",
         {
@@ -215,6 +218,11 @@ def test_end_to_end_incremental_flow_and_non_blocking_complete(tmp_path: Path) -
     assert env_set.result["contract"]["load_case_sha256"] == load_case_digest(brief)
     assert "design.select_candidate_3d" in env_set.allowed_next_actions
     assert (tmp_path / "study_3d" / DECISION_CONTRACT_FILENAME).is_file()
+    assert (
+        h.snapshot().metadata["last_decision_contract"]["contract_sha256"]
+        == env_set.result["contract"]["contract_sha256"]
+    )
+    assert "last_decision_report" not in h.snapshot().metadata
 
     # Step 1: Advisory pass (no high-fidelity results yet).
     env_adv = h.invoke(
@@ -263,6 +271,16 @@ def test_end_to_end_incremental_flow_and_non_blocking_complete(tmp_path: Path) -
     assert verify_decision_report(env_res.result["report"]) == (True, ())
     assert "last_decision_contract" in h._state_kv
     assert "last_decision_report" in h._state_kv
+    snap_meta = h.snapshot().metadata
+    assert (
+        snap_meta["last_decision_contract"]["contract_sha256"]
+        == env_set.result["contract"]["contract_sha256"]
+    )
+    assert (
+        snap_meta["last_decision_report"]["receipt_sha256"]
+        == env_res.result["report"]["receipt_sha256"]
+    )
+    assert snap_meta["last_decision_report"]["evidence_source"] == "external_table"
     assert h.verify_ledger() == (True, ())
 
     # Decision contract must NOT block harness.complete().
@@ -540,6 +558,51 @@ def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> 
     )
     assert not env_mm.ok
     assert "brief" in (env_mm.error_message or "").lower()
+
+    # Candidate brief missing brief_sha256 must fail closed for part_check.json
+    brief_no_sha = _make_brief(
+        geometry_id="geo-ns", force_n=force, brief_sha256="4" * 64
+    )
+    del brief_no_sha["brief_sha256"]
+    _write_json(tmp_path / "t_ns/design_brief_3d.json", brief_no_sha)
+    _write_json(
+        tmp_path / "t_ns/certification_3d/part_check.json",
+        _make_part_check_receipt(
+            brief_sha256="4" * 64, geometry_id="geo-ns", net_force_n=force
+        ),
+    )
+    env_ns = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": "study_3d",
+            "policy": "random",
+            "workspace_verification_paths": {"c1": "t_ns"},
+        },
+    )
+    assert not env_ns.ok
+    assert "brief_sha256" in (env_ns.error_message or "").lower()
+
+    # Mismatched part.mesh_id vs brief geometry_id must fail closed
+    _write_json(
+        tmp_path / "t_gid/design_brief_3d.json",
+        _make_brief(geometry_id="geo-expected", force_n=force, brief_sha256="8" * 64),
+    )
+    _write_json(
+        tmp_path / "t_gid/certification_3d/part_check.json",
+        _make_part_check_receipt(
+            brief_sha256="8" * 64, geometry_id="geo-other", net_force_n=force
+        ),
+    )
+    env_gid = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": "study_3d",
+            "policy": "random",
+            "workspace_verification_paths": {"c1": "t_gid"},
+        },
+    )
+    assert not env_gid.ok
+    assert "mesh_id" in (env_gid.error_message or "").lower()
 
     # Candidate brief load-case mismatch against contract.load_case_sha256
     _write_json(
@@ -914,4 +977,123 @@ def test_benchmark_selection_policies_and_check_plan_and_mid_file(
     )
     assert (tmp_path / "study_3d" / DECISION_BENCHMARK_RELPATH).is_file()
     assert "## Track 1" in env_bench.result["markdown"]
+    assert read_guard.take_unrecorded() == []
+
+
+def test_prior_external_table_upgraded_to_workspace_receipts(tmp_path: Path) -> None:
+    force = [-35000.0, 0.0, 0.0]
+    brief_main = _make_brief(geometry_id="geo-m", force_n=force, brief_sha256="1" * 64)
+    brief_c1 = _make_brief(geometry_id="geo-c1", force_n=force, brief_sha256="2" * 64)
+    _write_json(tmp_path / "study_3d/design_brief_3d.json", brief_main)
+    _write_json(tmp_path / "cand_c1/design_brief_3d.json", brief_c1)
+    _write_json(
+        tmp_path / "cand_c1/results_3d/breaking_load.json",
+        _make_breaking_load_receipt(
+            brief_sha256=brief_c1["brief_sha256"],
+            highest_load_factor=2.5,
+            highest_load_known=True,
+        ),
+    )
+
+    h = FormaMechAgentHarness(tmp_path)
+    assert h.invoke(
+        "design.set_decision_contract_3d",
+        {
+            "workspace_dir": "study_3d",
+            "candidates": ["c1"],
+            "objective": "find_any_above_threshold",
+            "objective_qoi": "breaking_load_n",
+            "requirements": [{"qoi": "breaking_load_n", "min": 80000.0}],
+            "max_high_fidelity_solves": 1,
+        },
+    ).ok
+
+    env_ext = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": "study_3d",
+            "policy": "random",
+            "high_fidelity_results": [
+                {
+                    "candidate_id": "c1",
+                    "qoi_values": {"breaking_load_n": 85000.0},
+                    "converged": True,
+                    "elapsed_seconds": 100.0,
+                }
+            ],
+        },
+    )
+    assert env_ext.ok and env_ext.result is not None
+    assert env_ext.result["status"] == "RESOLVED"
+    assert env_ext.result["evidence_source"] == "external_table"
+    assert env_ext.result["budget_usage"]["high_fidelity_solves"] == 1
+
+    read_guard.take_unrecorded()
+    env_up = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": "study_3d",
+            "policy": "random",
+            "use_prior_report": True,
+            "workspace_verification_paths": {"c1": "cand_c1"},
+        },
+    )
+    assert env_up.ok, env_up.error_message
+    assert env_up.result is not None
+    assert env_up.result["status"] == "RESOLVED"
+    assert env_up.result["evidence_source"] == "workspace_receipts"
+    assert env_up.result["best_verified_value"] == 2.5 * 35000.0
+    assert env_up.result["budget_usage"]["high_fidelity_solves"] == 1
+    assert any(
+        s["candidate_id"] == "c1" and s["reason"] == "upgraded_to_workspace_receipt"
+        for s in env_up.result["report"]["steps"]
+    )
+    assert verify_decision_report(env_up.result["report"]) == (True, ())
+    assert read_guard.take_unrecorded() == []
+
+
+def test_fatigue_life_never_breaks_clamps_to_most_counted(tmp_path: Path) -> None:
+    force = [0.0, 0.0, -35000.0]
+    brief_main = _make_brief(geometry_id="geo-m", force_n=force, brief_sha256="1" * 64)
+    brief_fl = _make_brief(geometry_id="geo-fl", force_n=force, brief_sha256="2" * 64)
+    _write_json(tmp_path / "study_3d/design_brief_3d.json", brief_main)
+    _write_json(tmp_path / "cand_fl/design_brief_3d.json", brief_fl)
+    fl_doc: dict[str, Any] = {
+        "schema": "formamech.fatigue-life-3d-v1",
+        "design_brief_sha256": brief_fl["brief_sha256"],
+        "settings": {"load_factor": 1.0},
+        "findings": {"never_breaks": True},
+        "wall_time_s": 88.0,
+    }
+    fl_doc["receipt_sha256"] = history_receipt(fl_doc)
+    _write_json(tmp_path / "cand_fl/results_3d/fatigue_life.json", fl_doc)
+
+    h = FormaMechAgentHarness(tmp_path)
+    assert h.invoke(
+        "design.set_decision_contract_3d",
+        {
+            "workspace_dir": "study_3d",
+            "candidates": ["cand_fl"],
+            "objective": "find_best",
+            "objective_qoi": "cycles_to_break",
+            "max_high_fidelity_solves": 1,
+        },
+    ).ok
+
+    read_guard.take_unrecorded()
+    env = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": "study_3d",
+            "policy": "random",
+            "workspace_verification_paths": {"cand_fl": "cand_fl"},
+        },
+    )
+    assert env.ok, env.error_message
+    assert env.result is not None
+    assert env.result["status"] == "RESOLVED"
+    assert env.result["evidence_source"] == "workspace_receipts"
+    assert env.result["best_verified_value"] == float(MOST_COUNTED)
+    qois = env.result["report"]["verified_results"]["cand_fl"]["qoi_values"]
+    assert qois["cycles_to_break"] == float(MOST_COUNTED)
     assert read_guard.take_unrecorded() == []

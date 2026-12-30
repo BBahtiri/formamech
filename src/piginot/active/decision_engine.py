@@ -1679,6 +1679,58 @@ def run_decision_engine(
                 contract, verified_results, model_estimates, mid_estimates
             )
 
+        # Upgrade hydrated non-workspace (or non-converged) entries when a verified
+        # workspace receipt is supplied, without double-counting HF solve slots.
+        if isinstance(verify_oracle, TableVerificationOracle):
+            upgraded = False
+            for cid in sorted(verify_oracle.results):
+                if cid not in pool_by_id or cid not in verified_results:
+                    continue
+                existing = verified_results[cid]
+                if (
+                    existing.evidence_source is EvidenceSource.WORKSPACE_RECEIPTS
+                    and existing.converged
+                ):
+                    continue
+                fresh = verify_oracle.verify(pool_by_id[cid])
+                if (
+                    fresh is None
+                    or fresh.evidence_source is not EvidenceSource.WORKSPACE_RECEIPTS
+                ):
+                    continue
+                if fresh.candidate_id != cid:
+                    raise DecisionContractError(
+                        f"verify_oracle returned result for {fresh.candidate_id!r}, "
+                        f"expected {cid!r}"
+                    )
+                cand = pool_by_id[cid]
+                verified_results[cid] = fresh
+                feasible, _ = check_candidate_feasibility(contract, cand, fresh)
+                obj_val = fresh.qoi_values.get(contract.objective_qoi)
+                if obj_val is None:
+                    obj_val = cand.size_metric(contract.objective_qoi)
+                steps.append(
+                    DecisionStep(
+                        step_index=len(steps),
+                        tier=FidelityTier.HIGH_FIDELITY_FEM,
+                        candidate_id=cid,
+                        reason="upgraded_to_workspace_receipt",
+                        elapsed_seconds=_actual_cost(
+                            budget,
+                            FidelityTier.HIGH_FIDELITY_FEM,
+                            fresh.elapsed_seconds,
+                        ),
+                        value=obj_val,
+                        passed=feasible,
+                        converged=fresh.converged,
+                    )
+                )
+                upgraded = True
+            if upgraded:
+                judgment = judge_decision_status(
+                    contract, verified_results, model_estimates, mid_estimates
+                )
+
         stage3_stop = ""
         for cid, reason in queue:
             if cid in verified_results:

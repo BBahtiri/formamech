@@ -1431,6 +1431,70 @@ def test_stage1_wall_time_exhausted_does_not_leak_stale_stopped_reason() -> None
     assert r_cap.budget_usage.stopped_reason == "high_fidelity_budget_exhausted"
 
 
+def test_prior_external_or_non_converged_upgraded_to_workspace_receipt() -> None:
+    contract = DecisionContract(
+        candidates=(_cand("c1"), _cand("c2")),
+        objective=DecisionObjective.FIND_BEST,
+        objective_qoi="breaking_load_n",
+        budget=DecisionBudget(max_high_fidelity_solves=2),
+    )
+    prior = run_decision_engine(
+        contract,
+        policy=SelectionPolicy.RANDOM,
+        verify_oracle=TableVerificationOracle(
+            results={
+                "c1": HighFidelityResult(
+                    candidate_id="c1",
+                    qoi_values={"breaking_load_n": 85.0},
+                    converged=True,
+                    evidence_source=EvidenceSource.EXTERNAL_TABLE,
+                ),
+                "c2": HighFidelityResult(
+                    candidate_id="c2",
+                    qoi_values={"breaking_load_n": 80.0},
+                    converged=False,
+                    evidence_source=EvidenceSource.WORKSPACE_RECEIPTS,
+                    failure_reason="stopped early",
+                ),
+            }
+        ),
+    )
+    assert prior.status is DecisionStatus.UNRESOLVED
+    assert prior.budget_usage.high_fidelity_solves == 2
+    assert prior.evidence_source is EvidenceSource.MIXED
+
+    upgraded = run_decision_engine(
+        contract,
+        policy=SelectionPolicy.RANDOM,
+        prior_report=prior.document(),
+        verify_oracle=TableVerificationOracle(
+            results={
+                "c1": HighFidelityResult(
+                    candidate_id="c1",
+                    qoi_values={"breaking_load_n": 88.0},
+                    converged=True,
+                    evidence_source=EvidenceSource.WORKSPACE_RECEIPTS,
+                ),
+                "c2": HighFidelityResult(
+                    candidate_id="c2",
+                    qoi_values={"breaking_load_n": 95.0},
+                    converged=True,
+                    evidence_source=EvidenceSource.WORKSPACE_RECEIPTS,
+                ),
+            }
+        ),
+    )
+    assert upgraded.status is DecisionStatus.RESOLVED
+    assert upgraded.evidence_source is EvidenceSource.WORKSPACE_RECEIPTS
+    assert upgraded.best_verified_id == "c2"
+    assert upgraded.best_verified_value == pytest.approx(95.0)
+    assert upgraded.budget_usage.high_fidelity_solves == 2
+    upgrade_steps = [
+        s for s in upgraded.steps if s.reason == "upgraded_to_workspace_receipt"
+    ]
+    assert [s.candidate_id for s in upgrade_steps] == ["c1", "c2"]
+
+
 def test_import_isolation_no_fem_skfem_or_torch() -> None:
     script = (
         "import sys; "
