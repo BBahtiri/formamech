@@ -940,20 +940,55 @@ def _is_straddler(
 def _lightest_screening_order(
     contract: DecisionContract,
     model_estimates: Mapping[str, FidelityEstimate],
+    *,
+    point_feasible_first: bool = False,
 ) -> list[str]:
+    if point_feasible_first:
+        point_feasible: list[tuple[float, str]] = []
+        uncertain: list[tuple[float, str]] = []
+        ruled_out: list[tuple[float, str]] = []
+        for cand in contract.candidates:
+            cid = cand.candidate_id
+            size = cand.size_metric(contract.objective_qoi)
+            assert size is not None
+            status = _req_status(contract, model_estimates.get(cid))
+            if status == "feasible":
+                point_feasible.append((size, cid))
+            elif status == "infeasible":
+                ruled_out.append((size, cid))
+            else:
+                uncertain.append((size, cid))
+        point_feasible.sort()
+        uncertain.sort()
+        ruled_out.sort()
+        return (
+            [cid for _, cid in point_feasible]
+            + [cid for _, cid in uncertain]
+            + [cid for _, cid in ruled_out]
+        )
+
     eligible: list[tuple[float, str]] = []
-    ruled_out: list[tuple[float, str]] = []
+    uncertain_or_missing: list[tuple[float, str]] = []
+    ruled_out = []
     for cand in contract.candidates:
         cid = cand.candidate_id
         size = cand.size_metric(contract.objective_qoi)
         assert size is not None
-        if _req_status(contract, model_estimates.get(cid)) == "infeasible":
+        status = _req_status(contract, model_estimates.get(cid))
+        if status in ("feasible", "straddle"):
+            eligible.append((size, cid))
+        elif status == "infeasible":
             ruled_out.append((size, cid))
         else:
-            eligible.append((size, cid))
+            uncertain_or_missing.append((size, cid))
     eligible.sort()
+    uncertain_or_missing.sort()
     ruled_out.sort()
-    return [cid for _, cid in eligible] + [cid for _, cid in ruled_out]
+    return (
+        [cid for _, cid in eligible]
+        + [cid for _, cid in uncertain_or_missing]
+        + [cid for _, cid in ruled_out]
+    )
 
 
 def _mid_screening_cap(
@@ -1260,7 +1295,9 @@ def _build_queue_for_policy(
         if contract.objective is DecisionObjective.LIGHTEST_FEASIBLE:
             return [
                 (cid, "mid_lightest_rank")
-                for cid in _lightest_screening_order(contract, mid_estimates)
+                for cid in _lightest_screening_order(
+                    contract, mid_estimates, point_feasible_first=True
+                )
             ]
         ranked, _ = _ranked_candidates(contract, pool_by_id, mid_estimates)
         queued = set(ranked)
@@ -1290,7 +1327,9 @@ def _build_queue_for_policy(
     if contract.objective is DecisionObjective.LIGHTEST_FEASIBLE:
         return [
             (cid, "model_lightest_rank")
-            for cid in _lightest_screening_order(contract, model_estimates)
+            for cid in _lightest_screening_order(
+                contract, model_estimates, point_feasible_first=True
+            )
         ]
     ranked, _ = _ranked_candidates(contract, pool_by_id, model_estimates)
     queued = set(ranked)
@@ -1811,16 +1850,34 @@ def run_decision_engine(
             stopped_reason = "resolved"
         elif judgment.status is DecisionStatus.INFEASIBLE:
             stopped_reason = "infeasible"
-        elif stage3_stop:
-            stopped_reason = stage3_stop
         elif tracker.high_fidelity_solves >= budget.max_high_fidelity_solves:
             stopped_reason = "high_fidelity_budget_exhausted"
+        elif stage3_stop:
+            stopped_reason = stage3_stop
         else:
             stopped_reason = "pool_exhausted"
 
-    remaining_hf = max(
-        0, budget.max_high_fidelity_solves - tracker.high_fidelity_solves
-    )
+    if stopped_reason == "wall_time_budget_exhausted":
+        remaining_hf = 0
+    else:
+        remaining_hf = max(
+            0, budget.max_high_fidelity_solves - tracker.high_fidelity_solves
+        )
+        if (
+            policy is not SelectionPolicy.UNVERIFIED_SURROGATE
+            and budget.max_wall_seconds is not None
+            and c_hf > 0.0
+        ):
+            affordable_hf = int(
+                math.floor(
+                    (
+                        max(0.0, budget.max_wall_seconds - tracker.total_wall_seconds)
+                        + _WALL_TOL
+                    )
+                    / c_hf
+                )
+            )
+            remaining_hf = min(remaining_hf, affordable_hf)
     recommendations = _build_recommendations(
         contract,
         pool_by_id,

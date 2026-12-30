@@ -65,7 +65,7 @@ from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClas
 from piginot.harness.domains.part_brief import _workspace
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
-from piginot.ui.workbench_3d.brief_3d import BRIEF_FILENAME
+from piginot.ui.workbench_3d.brief_3d import BRIEF_FILENAME, BriefError, DesignBrief3D
 
 _PART_CHECK_SCHEMA: Final = "formamech.part-check-3d-v1"
 _JUDGEMENTS_RELPATH: Final = Path("results_3d") / "design_judgements.json"
@@ -236,8 +236,23 @@ def _verify_history_receipt_or_raise(doc: Mapping[str, Any], filename: str) -> s
     return str(doc["receipt_sha256"])
 
 
+def _verify_brief_integrity(brief_doc: Mapping[str, Any], label: str) -> str:
+    """Parse ``brief_doc`` and verify its ``brief_sha256`` matches its canonical content."""
+    try:
+        brief = DesignBrief3D.from_document(brief_doc)
+    except (BriefError, TypeError, ValueError) as exc:
+        raise DecisionContractError(f"{label} is invalid: {exc}") from exc
+    recorded = brief_doc.get("brief_sha256")
+    if not isinstance(recorded, str) or not recorded.strip():
+        raise DecisionContractError(f"{label} is missing brief_sha256")
+    expected = brief.brief_sha256
+    if recorded != expected:
+        raise DecisionContractError(f"{label} brief_sha256 does not match its contents")
+    return recorded
+
+
 def _receipt_targets(
-    resolved: Path, target_label: str
+    resolved: Path, target_label: str, workspace_root: Path
 ) -> tuple[Path, list[tuple[str, Path, ArtifactKind]]]:
     if resolved.is_dir():
         candidates = (
@@ -286,11 +301,16 @@ def _receipt_targets(
             "expected part_check.json, breaking_load.json, or fatigue_life.json"
         )
     kind_name, expected_parent, artifact_kind = entry
-    cand_ws_root = (
-        resolved.parent.parent
-        if resolved.parent.name == expected_parent
-        else resolved.parent
-    )
+    ws_root_resolved = workspace_root.resolve()
+    parent_resolved = resolved.parent.resolve()
+    if (
+        resolved.parent.name == expected_parent
+        and parent_resolved != ws_root_resolved
+        and resolved.parent.parent.resolve().is_relative_to(ws_root_resolved)
+    ):
+        cand_ws_root = resolved.parent.parent
+    else:
+        cand_ws_root = resolved.parent
     return cand_ws_root, [(kind_name, resolved, artifact_kind)]
 
 
@@ -303,8 +323,13 @@ def load_workspace_verification_receipt(
 ) -> HighFidelityResult:
     """Load and cryptographically verify workspace receipt(s) for ``candidate_id``."""
     resolved = ctx.resolve_path(target)
-    cand_ws_root, receipt_files = _receipt_targets(resolved, str(target))
+    cand_ws_root, receipt_files = _receipt_targets(
+        resolved, str(target), ctx.workspace_root
+    )
     brief_doc = _read_brief_doc(cand_ws_root, ctx=ctx, record=True)
+
+    if brief_doc is not None:
+        _verify_brief_integrity(brief_doc, f"candidate {BRIEF_FILENAME}")
 
     if expected_load_case_sha256 is not None:
         if brief_doc is None:
@@ -373,11 +398,35 @@ def load_workspace_verification_receipt(
                         )
             if doc.get("verdict") == "REFUSED":
                 raise DecisionContractError("part_check.json verdict is REFUSED")
+            raw_scenarios = doc.get("scenarios")
+            nominal_scenario: Mapping[str, Any] | None = None
+            if isinstance(raw_scenarios, Sequence) and not isinstance(
+                raw_scenarios, (str, bytes)
+            ):
+                for item in raw_scenarios:
+                    if isinstance(item, Mapping) and item.get("name") == "nominal":
+                        nominal_scenario = item
+                        break
+            if (
+                nominal_scenario is None
+                or nominal_scenario.get("converged") is not True
+            ):
+                converged = False
+                failure_reasons.append(
+                    "part_check.json nominal scenario is missing or did not converge"
+                )
             for qoi in _PART_CHECK_QOIS:
                 points = dict(scenario_values(qoi, doc))
                 nominal = points.get("nominal")
-                if nominal is not None and math.isfinite(nominal):
-                    qoi_values[qoi] = nominal
+                if nominal is not None:
+                    if math.isfinite(nominal):
+                        qoi_values[qoi] = nominal
+                    elif (
+                        qoi == "cycles_until_crack"
+                        and math.isinf(nominal)
+                        and nominal > 0.0
+                    ):
+                        qoi_values[qoi] = float(MOST_COUNTED)
             part_doc = doc.get("part")
             if isinstance(part_doc, Mapping):
                 mass = _finite_number(part_doc.get("mass_g"))
@@ -461,12 +510,22 @@ def load_workspace_verification_receipt(
                         "fatigue_life solve ended before failure (lower bound only)"
                     )
             else:
+                settings = doc.get("settings")
+                settings_map = settings if isinstance(settings, Mapping) else {}
+                raw_factor = settings_map.get("load_factor", 1.0)
+                factor_val = _finite_number(raw_factor)
+                if factor_val is None or not math.isclose(factor_val, 1.0):
+                    raise DecisionContractError(
+                        f"fatigue_life.json load_factor must be 1.0, got {raw_factor!r}"
+                    )
                 if findings_map.get("never_breaks"):
                     qoi_values["cycles_to_break"] = float(MOST_COUNTED)
                 else:
                     raw_cycles = _finite_number(findings_map.get("cycles_to_break"))
                     if raw_cycles is not None:
-                        qoi_values["cycles_to_break"] = raw_cycles
+                        qoi_values["cycles_to_break"] = min(
+                            raw_cycles, float(MOST_COUNTED)
+                        )
 
         if primary_receipt_sha is None:
             primary_receipt_sha = receipt_sha
@@ -945,7 +1004,14 @@ def _select_candidate(
         )
 
     brief_doc = _read_brief_doc(ws.root)
-    if contract.load_case_sha256 is not None and brief_doc is not None:
+    if contract.load_case_sha256 is not None:
+        if brief_doc is None:
+            raise DecisionContractError(
+                "workspace design brief is missing for a load-case-bound decision "
+                "contract; restore design_brief_3d.json or call "
+                "design.set_decision_contract_3d with replace=true and a change_reason"
+            )
+        _verify_brief_integrity(brief_doc, f"workspace {BRIEF_FILENAME}")
         if load_case_digest(brief_doc) != contract.load_case_sha256:
             raise DecisionContractError(
                 "workspace load case changed since the decision contract was frozen; "

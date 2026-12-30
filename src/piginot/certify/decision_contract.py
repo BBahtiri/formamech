@@ -48,9 +48,9 @@ DECISION_SCOPE: Final[str] = (
     "never resolve a decision on their own."
 )
 
-_ID_RE: Final = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
-_CANDIDATE_ID_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-/]{0,127}$")
-_SHA256_RE: Final = re.compile(r"^[0-9a-f]{64}$")
+_ID_RE: Final = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}\Z")
+_CANDIDATE_ID_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-/]{0,127}\Z")
+_SHA256_RE: Final = re.compile(r"^[0-9a-f]{64}\Z")
 _DRIVE_RE: Final = re.compile(r"^[A-Za-z]:")
 _BOUND_TOL: Final = 1.0e-9
 _SIZE_QOIS: Final = frozenset({"mass_g", "volume_cm3"})
@@ -245,7 +245,7 @@ class DecisionRequirement:
     note: str = ""
 
     def __post_init__(self) -> None:
-        if not isinstance(self.id, str) or not _ID_RE.match(self.id):
+        if not isinstance(self.id, str) or not _ID_RE.fullmatch(self.id):
             raise DecisionContractError(
                 f"requirement id {self.id!r} must match {_ID_RE.pattern}"
             )
@@ -386,7 +386,7 @@ class CandidateSpec:
     metadata: Mapping[str, str] = field(default_factory=lambda: _EMPTY_STR_MAP)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.candidate_id, str) or not _CANDIDATE_ID_RE.match(
+        if not isinstance(self.candidate_id, str) or not _CANDIDATE_ID_RE.fullmatch(
             self.candidate_id
         ):
             raise DecisionContractError(
@@ -720,7 +720,7 @@ class DecisionContract:
 
         if self.load_case_sha256 is not None and (
             not isinstance(self.load_case_sha256, str)
-            or not _SHA256_RE.match(self.load_case_sha256)
+            or not _SHA256_RE.fullmatch(self.load_case_sha256)
         ):
             raise DecisionContractError(
                 "load_case_sha256 must be a lowercase 64-hex SHA-256 digest"
@@ -740,7 +740,7 @@ class DecisionContract:
         object.__setattr__(self, "revision", rev)
         if self.supersedes is not None and (
             not isinstance(self.supersedes, str)
-            or not _SHA256_RE.match(self.supersedes)
+            or not _SHA256_RE.fullmatch(self.supersedes)
         ):
             raise DecisionContractError(
                 "supersedes must be a lowercase 64-hex SHA-256 digest"
@@ -1241,6 +1241,27 @@ class StatusJudgment:
     explanation: str
 
 
+def _classify_candidate_requirements(
+    contract: DecisionContract,
+    candidate: CandidateSpec,
+    result: HighFidelityResult,
+) -> tuple[list[str], list[str]]:
+    """Return ``(violated_reasons, missing_reasons)`` for a converged result."""
+    violated: list[str] = []
+    missing: list[str] = []
+    for req in contract.requirements:
+        value = result.qoi_values.get(req.qoi)
+        if value is None:
+            value = candidate.size_metric(req.qoi)
+        if value is None:
+            missing.append(f"{req.id}: missing required quantity {req.qoi!r}")
+        elif not req.is_satisfied(value):
+            violated.append(
+                f"{req.id}: {req.qoi}={value:g} violates bounds [{req.min}, {req.max}]"
+            )
+    return violated, missing
+
+
 def check_candidate_feasibility(
     contract: DecisionContract,
     candidate: CandidateSpec,
@@ -1252,18 +1273,9 @@ def check_candidate_feasibility(
             False,
             (result.failure_reason or "high-fidelity solve did not converge",),
         )
-    reasons: list[str] = []
-    for req in contract.requirements:
-        value = result.qoi_values.get(req.qoi)
-        if value is None:
-            value = candidate.size_metric(req.qoi)
-        if value is None:
-            reasons.append(f"{req.id}: missing required quantity {req.qoi!r}")
-        elif not req.is_satisfied(value):
-            reasons.append(
-                f"{req.id}: {req.qoi}={value:g} violates bounds [{req.min}, {req.max}]"
-            )
-    return (not reasons, tuple(reasons))
+    violated, missing = _classify_candidate_requirements(contract, candidate, result)
+    reasons = (*violated, *missing)
+    return (not reasons, reasons)
 
 
 def _is_better(value: float, incumbent: float, sense: ObjectiveSense) -> bool:
@@ -1381,10 +1393,30 @@ def judge_decision_status(
     assert contract.objective_sense is not None
     sense = contract.objective_sense
 
+    for key, res_item in verified.items():
+        if res_item.candidate_id != key:
+            raise DecisionContractError(
+                f"verified[{key!r}] has mismatched candidate_id "
+                f"{res_item.candidate_id!r}"
+            )
+    for key, est_item in model_estimates.items():
+        if est_item.candidate_id != key:
+            raise DecisionContractError(
+                f"model_estimates[{key!r}] has mismatched candidate_id "
+                f"{est_item.candidate_id!r}"
+            )
+    for key, est_item in mid_estimates.items():
+        if est_item.candidate_id != key:
+            raise DecisionContractError(
+                f"mid_estimates[{key!r}] has mismatched candidate_id "
+                f"{est_item.candidate_id!r}"
+            )
+
     feasible_ids: list[str] = []
     infeasible_ids: list[str] = []
     non_converged_ids: list[str] = []
     missing_obj_ids: list[str] = []
+    missing_req_reasons: dict[str, str] = {}
     best_id: str | None = None
     best_value: float | None = None
 
@@ -1396,9 +1428,12 @@ def judge_decision_status(
         if not res.converged:
             non_converged_ids.append(cid)
             continue
-        is_feasible, _ = check_candidate_feasibility(contract, cand, res)
-        if not is_feasible:
+        violated, missing = _classify_candidate_requirements(contract, cand, res)
+        if violated:
             infeasible_ids.append(cid)
+            continue
+        if missing:
+            missing_req_reasons[cid] = "; ".join(missing)
             continue
         obj_val = _objective_value(contract, cand, res)
         if (
@@ -1424,6 +1459,7 @@ def judge_decision_status(
         len(feasible_ids) + len(infeasible_ids) == len(contract.candidates)
         and not non_converged_ids
         and not missing_obj_ids
+        and not missing_req_reasons
     )
     verified_set = set(feasible_ids) | set(infeasible_ids)
     non_converged_set = set(non_converged_ids)
@@ -1461,6 +1497,16 @@ def judge_decision_status(
                 unresolved.append(
                     _make_unresolved(contract, cand, reason, model_est, mid_est)
                 )
+            elif cid in missing_req_reasons:
+                unresolved.append(
+                    _make_unresolved(
+                        contract,
+                        cand,
+                        missing_req_reasons[cid],
+                        model_est,
+                        mid_est,
+                    )
+                )
             elif cid in missing_obj_set:
                 unresolved.append(
                     _make_unresolved(
@@ -1496,6 +1542,10 @@ def judge_decision_status(
         if non_converged_ids:
             explanation += (
                 f"; {len(non_converged_ids)} non-converged solve(s) remain unresolved"
+            )
+        if missing_req_reasons:
+            explanation += (
+                f"; {len(missing_req_reasons)} solve(s) missing required QoI value(s)"
             )
         if outside_band:
             explanation += f"; {outside_band} unverified candidate(s) lie outside marginal bands only"
@@ -1545,6 +1595,8 @@ def judge_decision_status(
                     verified[cid].failure_reason
                     or "strictly lighter candidate solve did not converge"
                 )
+            elif cid in missing_req_reasons:
+                reason = missing_req_reasons[cid]
             elif cid in missing_obj_set:
                 reason = f"missing objective_qoi {contract.objective_qoi!r}"
             else:
@@ -1581,9 +1633,9 @@ def judge_decision_status(
             verified_infeasible_ids=tuple(infeasible_ids),
             non_converged_ids=tuple(non_converged_ids),
             explanation=(
-                f"{len(unresolved)} strictly lighter candidate(s) remain unverified or "
-                f"non-converged compared with {best_id!r} "
-                f"({contract.objective_qoi}={best_value:g})."
+                f"{len(unresolved)} strictly lighter candidate(s) remain unverified, "
+                "non-converged, or missing required values compared with "
+                f"{best_id!r} ({contract.objective_qoi}={best_value:g})."
             ),
         )
 
@@ -1602,6 +1654,17 @@ def judge_decision_status(
             )
             unresolved.append(
                 _make_unresolved(contract, cand, reason, model_est, mid_est)
+            )
+            continue
+        if cid in missing_req_reasons:
+            unresolved.append(
+                _make_unresolved(
+                    contract,
+                    cand,
+                    missing_req_reasons[cid],
+                    model_est,
+                    mid_est,
+                )
             )
             continue
         if cid in missing_obj_set:
@@ -1688,7 +1751,7 @@ def verify_decision_report(doc: Mapping[str, Any]) -> tuple[bool, tuple[str, ...
             f"expected {DECISION_REPORT_SCHEMA!r}"
         )
     receipt = doc.get("receipt_sha256")
-    if not isinstance(receipt, str) or not _SHA256_RE.match(receipt):
+    if not isinstance(receipt, str) or not _SHA256_RE.fullmatch(receipt):
         errors.append("receipt_sha256 must be a lowercase 64-hex SHA-256 digest")
     else:
         unsigned = {k: v for k, v in doc.items() if k != "receipt_sha256"}
@@ -1705,10 +1768,32 @@ def verify_decision_report(doc: Mapping[str, Any]) -> tuple[bool, tuple[str, ...
     if not isinstance(contract_doc, Mapping):
         errors.append("embedded contract must be an object")
     else:
+        embedded_sha = contract_doc.get("contract_sha256")
+        if not isinstance(embedded_sha, str) or not _SHA256_RE.fullmatch(embedded_sha):
+            errors.append(
+                "embedded contract.contract_sha256 must be a lowercase 64-hex "
+                "SHA-256 digest"
+            )
         try:
-            DecisionContract.from_document(contract_doc)
+            parsed_contract = DecisionContract.from_document(contract_doc)
         except DecisionContractError as exc:
             errors.append(f"invalid embedded contract: {exc}")
+        else:
+            if doc.get("contract_sha256") != parsed_contract.contract_sha256:
+                errors.append(
+                    "top-level contract_sha256 does not match embedded contract"
+                )
+    claim = doc.get("claim")
+    if not isinstance(claim, Mapping):
+        errors.append("claim must be an object")
+    else:
+        if claim.get("numerical_only") is not True:
+            errors.append("claim.numerical_only must be True")
+        if claim.get("experimental_validation_tier") != "UNVALIDATED":
+            errors.append("claim.experimental_validation_tier must be 'UNVALIDATED'")
+        scope = claim.get("scope")
+        if not isinstance(scope, str) or not scope.strip():
+            errors.append("claim.scope must be a non-empty string")
     return (not errors, tuple(errors))
 
 

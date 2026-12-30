@@ -18,6 +18,7 @@ from piginot.certify.part_check import part_check_receipt
 from piginot.certify.part_histories import history_receipt
 from piginot.certify.requirement_contract import load_case_digest
 from piginot.harness import FormaMechAgentHarness
+from piginot.ui.workbench_3d.brief_3d import DesignBrief3D
 from tests import read_guard
 
 
@@ -61,7 +62,9 @@ def _make_brief(
         "safety_factor_target": 1.5,
     }
     doc["brief_sha256"] = (
-        brief_sha256 if brief_sha256 is not None else load_case_digest(doc)
+        brief_sha256
+        if brief_sha256 is not None
+        else DesignBrief3D.from_document(doc).brief_sha256
     )
     return doc
 
@@ -301,12 +304,10 @@ def test_valid_workspace_receipts_breaking_load_part_check_and_fatigue(
     tmp_path: Path,
 ) -> None:
     force = [0.0, 0.0, -35000.0]
-    brief_main = _make_brief(
-        geometry_id="geo-main", force_n=force, brief_sha256="1" * 64
-    )
-    brief_a = _make_brief(geometry_id="geo-a", force_n=force, brief_sha256="2" * 64)
-    brief_b = _make_brief(geometry_id="geo-b", force_n=force, brief_sha256="3" * 64)
-    brief_c = _make_brief(geometry_id="geo-c", force_n=force, brief_sha256="4" * 64)
+    brief_main = _make_brief(geometry_id="geo-main", force_n=force)
+    brief_a = _make_brief(geometry_id="geo-a", force_n=force)
+    brief_b = _make_brief(geometry_id="geo-b", force_n=force)
+    brief_c = _make_brief(geometry_id="geo-c", force_n=force)
 
     _write_json(tmp_path / "study_3d/design_brief_3d.json", brief_main)
     _write_json(tmp_path / "cand_a/design_brief_3d.json", brief_a)
@@ -441,14 +442,12 @@ def test_valid_workspace_receipts_breaking_load_part_check_and_fatigue(
     assert read_guard.take_unrecorded() == []
 
     # Incomplete breaking load (highest_load_known=False) stays non-converged.
-    _write_json(
-        tmp_path / "cand_inc/design_brief_3d.json",
-        _make_brief(geometry_id="geo-i", force_n=force, brief_sha256="5" * 64),
-    )
+    brief_inc = _make_brief(geometry_id="geo-i", force_n=force)
+    _write_json(tmp_path / "cand_inc/design_brief_3d.json", brief_inc)
     _write_json(
         tmp_path / "cand_inc/results_3d/breaking_load.json",
         _make_breaking_load_receipt(
-            brief_sha256="5" * 64,
+            brief_sha256=brief_inc["brief_sha256"],
             highest_load_factor=3.0,
             highest_load_known=False,
         ),
@@ -484,7 +483,7 @@ def test_valid_workspace_receipts_breaking_load_part_check_and_fatigue(
 
 def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> None:
     force = [0.0, 0.0, -35000.0]
-    brief = _make_brief(geometry_id="geo-main", force_n=force, brief_sha256="1" * 64)
+    brief = _make_brief(geometry_id="geo-main", force_n=force)
     _write_json(tmp_path / "study_3d/design_brief_3d.json", brief)
 
     h = FormaMechAgentHarness(tmp_path)
@@ -500,12 +499,10 @@ def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> 
     ).ok
 
     # Tampered breaking_load.json
-    bl_tampered = _make_breaking_load_receipt(brief_sha256="2" * 64)
+    brief_t1 = _make_brief(geometry_id="geo-t1", force_n=force)
+    bl_tampered = _make_breaking_load_receipt(brief_sha256=brief_t1["brief_sha256"])
     bl_tampered["findings"]["highest_load_factor"] = 99.0
-    _write_json(
-        tmp_path / "t_bl/design_brief_3d.json",
-        _make_brief(geometry_id="geo-t1", force_n=force, brief_sha256="2" * 64),
-    )
+    _write_json(tmp_path / "t_bl/design_brief_3d.json", brief_t1)
     _write_json(tmp_path / "t_bl/results_3d/breaking_load.json", bl_tampered)
     env_bl = h.invoke(
         "design.select_candidate_3d",
@@ -519,14 +516,12 @@ def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> 
     assert "receipt" in (env_bl.error_message or "").lower()
 
     # Tampered part_check.json
+    brief_t2 = _make_brief(geometry_id="geo-t2", force_n=force)
     pc_tampered = _make_part_check_receipt(
-        brief_sha256="3" * 64, geometry_id="geo-t2", net_force_n=force
+        brief_sha256=brief_t2["brief_sha256"], geometry_id="geo-t2", net_force_n=force
     )
     pc_tampered["scenarios"][0]["safety_factor"] = 99.0
-    _write_json(
-        tmp_path / "t_pc/design_brief_3d.json",
-        _make_brief(geometry_id="geo-t2", force_n=force, brief_sha256="3" * 64),
-    )
+    _write_json(tmp_path / "t_pc/design_brief_3d.json", brief_t2)
     _write_json(tmp_path / "t_pc/certification_3d/part_check.json", pc_tampered)
     env_pc = h.invoke(
         "design.select_candidate_3d",
@@ -540,13 +535,11 @@ def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> 
     assert "receipt" in (env_pc.error_message or "").lower()
 
     # Brief-mismatched part_check.json
+    brief_t3 = _make_brief(geometry_id="geo-t3", force_n=force)
     pc_mismatch = _make_part_check_receipt(
         brief_sha256="9" * 64, geometry_id="geo-t3", net_force_n=force
     )
-    _write_json(
-        tmp_path / "t_mm/design_brief_3d.json",
-        _make_brief(geometry_id="geo-t3", force_n=force, brief_sha256="4" * 64),
-    )
+    _write_json(tmp_path / "t_mm/design_brief_3d.json", brief_t3)
     _write_json(tmp_path / "t_mm/certification_3d/part_check.json", pc_mismatch)
     env_mm = h.invoke(
         "design.select_candidate_3d",
@@ -560,15 +553,14 @@ def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> 
     assert "brief" in (env_mm.error_message or "").lower()
 
     # Candidate brief missing brief_sha256 must fail closed for part_check.json
-    brief_no_sha = _make_brief(
-        geometry_id="geo-ns", force_n=force, brief_sha256="4" * 64
-    )
+    brief_no_sha = _make_brief(geometry_id="geo-ns", force_n=force)
+    saved_ns_sha = brief_no_sha["brief_sha256"]
     del brief_no_sha["brief_sha256"]
     _write_json(tmp_path / "t_ns/design_brief_3d.json", brief_no_sha)
     _write_json(
         tmp_path / "t_ns/certification_3d/part_check.json",
         _make_part_check_receipt(
-            brief_sha256="4" * 64, geometry_id="geo-ns", net_force_n=force
+            brief_sha256=saved_ns_sha, geometry_id="geo-ns", net_force_n=force
         ),
     )
     env_ns = h.invoke(
@@ -583,14 +575,14 @@ def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> 
     assert "brief_sha256" in (env_ns.error_message or "").lower()
 
     # Mismatched part.mesh_id vs brief geometry_id must fail closed
-    _write_json(
-        tmp_path / "t_gid/design_brief_3d.json",
-        _make_brief(geometry_id="geo-expected", force_n=force, brief_sha256="8" * 64),
-    )
+    brief_gid = _make_brief(geometry_id="geo-expected", force_n=force)
+    _write_json(tmp_path / "t_gid/design_brief_3d.json", brief_gid)
     _write_json(
         tmp_path / "t_gid/certification_3d/part_check.json",
         _make_part_check_receipt(
-            brief_sha256="8" * 64, geometry_id="geo-other", net_force_n=force
+            brief_sha256=brief_gid["brief_sha256"],
+            geometry_id="geo-other",
+            net_force_n=force,
         ),
     )
     env_gid = h.invoke(
@@ -605,17 +597,11 @@ def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> 
     assert "mesh_id" in (env_gid.error_message or "").lower()
 
     # Candidate brief load-case mismatch against contract.load_case_sha256
-    _write_json(
-        tmp_path / "t_lc/design_brief_3d.json",
-        _make_brief(
-            geometry_id="geo-t4",
-            force_n=[0.0, 0.0, -9000.0],
-            brief_sha256="5" * 64,
-        ),
-    )
+    brief_lc = _make_brief(geometry_id="geo-t4", force_n=[0.0, 0.0, -9000.0])
+    _write_json(tmp_path / "t_lc/design_brief_3d.json", brief_lc)
     _write_json(
         tmp_path / "t_lc/results_3d/breaking_load.json",
-        _make_breaking_load_receipt(brief_sha256="5" * 64),
+        _make_breaking_load_receipt(brief_sha256=brief_lc["brief_sha256"]),
     )
     env_lc = h.invoke(
         "design.select_candidate_3d",
@@ -629,13 +615,13 @@ def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> 
     assert "load case" in (env_lc.error_message or "").lower()
 
     # Ductile breaking load refused
-    _write_json(
-        tmp_path / "t_duc/design_brief_3d.json",
-        _make_brief(geometry_id="geo-t5", force_n=force, brief_sha256="6" * 64),
-    )
+    brief_duc = _make_brief(geometry_id="geo-t5", force_n=force)
+    _write_json(tmp_path / "t_duc/design_brief_3d.json", brief_duc)
     _write_json(
         tmp_path / "t_duc/results_3d/breaking_load.json",
-        _make_breaking_load_receipt(brief_sha256="6" * 64, crack_model="ductile"),
+        _make_breaking_load_receipt(
+            brief_sha256=brief_duc["brief_sha256"], crack_model="ductile"
+        ),
     )
     env_duc = h.invoke(
         "design.select_candidate_3d",
@@ -648,12 +634,10 @@ def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> 
     assert not env_duc.ok
 
     # Tampered fatigue_life.json
-    fl_tampered = _make_fatigue_life_receipt(brief_sha256="7" * 64)
+    brief_fl = _make_brief(geometry_id="geo-t6", force_n=force)
+    fl_tampered = _make_fatigue_life_receipt(brief_sha256=brief_fl["brief_sha256"])
     fl_tampered["findings"]["cycles_to_break"] = 9999999.0
-    _write_json(
-        tmp_path / "t_fl/design_brief_3d.json",
-        _make_brief(geometry_id="geo-t6", force_n=force, brief_sha256="7" * 64),
-    )
+    _write_json(tmp_path / "t_fl/design_brief_3d.json", brief_fl)
     _write_json(tmp_path / "t_fl/results_3d/fatigue_life.json", fl_tampered)
     env_fl = h.invoke(
         "design.select_candidate_3d",
@@ -665,6 +649,26 @@ def test_tampered_and_mismatched_workspace_receipts_rejected(tmp_path: Path) -> 
     )
     assert not env_fl.ok
     assert "receipt" in (env_fl.error_message or "").lower()
+
+    # Tampered candidate brief (force_n mutated without updating brief_sha256)
+    brief_tampered_cand = _make_brief(geometry_id="geo-tb", force_n=force)
+    orig_tb_sha = brief_tampered_cand["brief_sha256"]
+    brief_tampered_cand["faces"][1]["force_n"] = [0.0, 0.0, -10.0]
+    _write_json(tmp_path / "t_tb/design_brief_3d.json", brief_tampered_cand)
+    _write_json(
+        tmp_path / "t_tb/results_3d/breaking_load.json",
+        _make_breaking_load_receipt(brief_sha256=orig_tb_sha),
+    )
+    env_tb = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": "study_3d",
+            "policy": "random",
+            "workspace_verification_paths": {"c1": "t_tb"},
+        },
+    )
+    assert not env_tb.ok
+    assert "brief_sha256" in (env_tb.error_message or "").lower()
 
     # Sandbox escape refused
     env_esc = h.invoke(
@@ -764,7 +768,7 @@ def test_anti_forgery_external_table_and_unverified_policy_refused(
 def test_load_case_drift_refusal_contract_replacement_and_stale_prior_ignored(
     tmp_path: Path,
 ) -> None:
-    brief_v1 = _make_brief(force_n=[0.0, 0.0, -500.0], brief_sha256="1" * 64)
+    brief_v1 = _make_brief(force_n=[0.0, 0.0, -500.0])
     _write_json(tmp_path / "study_3d/design_brief_3d.json", brief_v1)
 
     h = FormaMechAgentHarness(tmp_path)
@@ -800,10 +804,31 @@ def test_load_case_drift_refusal_contract_replacement_and_stale_prior_ignored(
     assert env_rep1.ok and env_rep1.result is not None
     assert env_rep1.result["status"] == "RESOLVED"
 
-    # Mutate brief load case -> select_candidate_3d must refuse.
+    # Mutate workspace brief without updating brief_sha256 -> must fail closed.
+    brief_tampered_ws = copy.deepcopy(brief_v1)
+    brief_tampered_ws["faces"][1]["force_n"] = [0.0, 0.0, -900.0]
+    _write_json(tmp_path / "study_3d/design_brief_3d.json", brief_tampered_ws)
+
+    env_ws_tamper = h.invoke(
+        "design.select_candidate_3d",
+        {"workspace_dir": "study_3d", "policy": "random"},
+    )
+    assert not env_ws_tamper.ok
+    assert "brief_sha256" in (env_ws_tamper.error_message or "").lower()
+
+    # Deleting workspace brief on a load-case-bound contract must refuse.
+    (tmp_path / "study_3d/design_brief_3d.json").unlink()
+    env_missing_brief = h.invoke(
+        "design.select_candidate_3d",
+        {"workspace_dir": "study_3d", "policy": "random"},
+    )
+    assert not env_missing_brief.ok
+    assert "missing" in (env_missing_brief.error_message or "").lower()
+
+    # Mutate brief load case with valid brief_sha256 -> select_candidate_3d must refuse.
     brief_v2 = copy.deepcopy(brief_v1)
     brief_v2["faces"][1]["force_n"] = [0.0, 0.0, -900.0]
-    brief_v2["brief_sha256"] = "2" * 64
+    brief_v2["brief_sha256"] = DesignBrief3D.from_document(brief_v2).brief_sha256
     _write_json(tmp_path / "study_3d/design_brief_3d.json", brief_v2)
 
     env_drift = h.invoke(
@@ -982,8 +1007,8 @@ def test_benchmark_selection_policies_and_check_plan_and_mid_file(
 
 def test_prior_external_table_upgraded_to_workspace_receipts(tmp_path: Path) -> None:
     force = [-35000.0, 0.0, 0.0]
-    brief_main = _make_brief(geometry_id="geo-m", force_n=force, brief_sha256="1" * 64)
-    brief_c1 = _make_brief(geometry_id="geo-c1", force_n=force, brief_sha256="2" * 64)
+    brief_main = _make_brief(geometry_id="geo-m", force_n=force)
+    brief_c1 = _make_brief(geometry_id="geo-c1", force_n=force)
     _write_json(tmp_path / "study_3d/design_brief_3d.json", brief_main)
     _write_json(tmp_path / "cand_c1/design_brief_3d.json", brief_c1)
     _write_json(
@@ -1054,8 +1079,8 @@ def test_prior_external_table_upgraded_to_workspace_receipts(tmp_path: Path) -> 
 
 def test_fatigue_life_never_breaks_clamps_to_most_counted(tmp_path: Path) -> None:
     force = [0.0, 0.0, -35000.0]
-    brief_main = _make_brief(geometry_id="geo-m", force_n=force, brief_sha256="1" * 64)
-    brief_fl = _make_brief(geometry_id="geo-fl", force_n=force, brief_sha256="2" * 64)
+    brief_main = _make_brief(geometry_id="geo-m", force_n=force)
+    brief_fl = _make_brief(geometry_id="geo-fl", force_n=force)
     _write_json(tmp_path / "study_3d/design_brief_3d.json", brief_main)
     _write_json(tmp_path / "cand_fl/design_brief_3d.json", brief_fl)
     fl_doc: dict[str, Any] = {
@@ -1096,4 +1121,184 @@ def test_fatigue_life_never_breaks_clamps_to_most_counted(tmp_path: Path) -> Non
     assert env.result["best_verified_value"] == float(MOST_COUNTED)
     qois = env.result["report"]["verified_results"]["cand_fl"]["qoi_values"]
     assert qois["cycles_to_break"] == float(MOST_COUNTED)
+    assert read_guard.take_unrecorded() == []
+
+
+def test_part_check_non_converged_and_never_cracks_clamping(tmp_path: Path) -> None:
+    force = [0.0, 0.0, -35000.0]
+    brief_main = _make_brief(geometry_id="geo-m", force_n=force)
+    brief_nc = _make_brief(geometry_id="geo-nc", force_n=force)
+    brief_inf = _make_brief(geometry_id="geo-inf", force_n=force)
+    _write_json(tmp_path / "study_3d/design_brief_3d.json", brief_main)
+
+    # Non-converged nominal scenario with part.mass_g present must stay converged=False.
+    pc_nc = _make_part_check_receipt(
+        brief_sha256=brief_nc["brief_sha256"],
+        geometry_id="geo-nc",
+        net_force_n=force,
+        mass_g=120.0,
+    )
+    pc_nc["scenarios"][0]["converged"] = False
+    pc_nc["receipt_sha256"] = part_check_receipt(pc_nc)
+    _write_json(tmp_path / "cand_nc/design_brief_3d.json", brief_nc)
+    _write_json(tmp_path / "cand_nc/certification_3d/part_check.json", pc_nc)
+
+    # never_cracks=True on nominal scenario must clamp cycles_until_crack to MOST_COUNTED.
+    pc_inf = _make_part_check_receipt(
+        brief_sha256=brief_inf["brief_sha256"],
+        geometry_id="geo-inf",
+        net_force_n=force,
+        mass_g=120.0,
+    )
+    pc_inf["scenarios"][0]["never_cracks"] = True
+    pc_inf["receipt_sha256"] = part_check_receipt(pc_inf)
+    _write_json(tmp_path / "cand_inf/design_brief_3d.json", brief_inf)
+    _write_json(tmp_path / "cand_inf/certification_3d/part_check.json", pc_inf)
+
+    h = FormaMechAgentHarness(tmp_path)
+    assert h.invoke(
+        "design.set_decision_contract_3d",
+        {
+            "workspace_dir": "study_3d",
+            "candidates": ["cand_nc"],
+            "objective": "find_best",
+            "objective_qoi": "mass_g",
+            "max_high_fidelity_solves": 1,
+        },
+    ).ok
+    read_guard.take_unrecorded()
+    env_nc = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": "study_3d",
+            "policy": "random",
+            "workspace_verification_paths": {"cand_nc": "cand_nc"},
+        },
+    )
+    assert env_nc.ok and env_nc.result is not None
+    assert env_nc.result["status"] == "UNRESOLVED"
+    nc_res = env_nc.result["report"]["verified_results"]["cand_nc"]
+    assert nc_res["converged"] is False
+    assert "nominal" in nc_res["failure_reason"].lower()
+
+    assert h.invoke(
+        "design.set_decision_contract_3d",
+        {
+            "workspace_dir": "study_3d",
+            "candidates": ["cand_inf"],
+            "objective": "find_best",
+            "objective_qoi": "cycles_until_crack",
+            "max_high_fidelity_solves": 1,
+            "replace": True,
+            "change_reason": "Verify never_cracks clamping",
+        },
+    ).ok
+    env_inf = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": "study_3d",
+            "policy": "random",
+            "workspace_verification_paths": {"cand_inf": "cand_inf"},
+        },
+    )
+    assert env_inf.ok and env_inf.result is not None
+    assert env_inf.result["status"] == "RESOLVED"
+    assert env_inf.result["best_verified_value"] == float(MOST_COUNTED)
+    assert read_guard.take_unrecorded() == []
+
+
+def test_receipt_targets_does_not_escape_workspace_root_named_results_3d(
+    tmp_path: Path,
+) -> None:
+    # Decoy invalid brief sitting one level above workspace_root.
+    (tmp_path / "design_brief_3d.json").write_text("{not-json", encoding="utf-8")
+    ws_root = tmp_path / "results_3d"
+    bl_doc = _make_breaking_load_receipt(
+        brief_sha256="1" * 64, highest_load_factor=2.0, highest_load_known=True
+    )
+    _write_json(ws_root / "breaking_load.json", bl_doc)
+
+    h = FormaMechAgentHarness(ws_root)
+    assert h.invoke(
+        "design.set_decision_contract_3d",
+        {
+            "workspace_dir": ".",
+            "candidates": ["c1"],
+            "objective": "find_best",
+            "objective_qoi": "breaking_load_factor",
+            "max_high_fidelity_solves": 1,
+        },
+    ).ok
+    read_guard.take_unrecorded()
+    env = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": ".",
+            "policy": "random",
+            "workspace_verification_paths": {"c1": "breaking_load.json"},
+        },
+    )
+    assert env.ok, env.error_message
+    assert env.result is not None
+    assert env.result["status"] == "RESOLVED"
+    assert env.result["best_verified_value"] == 2.0
+    used_paths = {r["path"] for r in h.read_ledger()[-1]["used_files"]}
+    assert "breaking_load.json" in used_paths
+    assert read_guard.take_unrecorded() == []
+
+
+def test_standalone_fatigue_life_checks_load_factor_and_clamps_most_counted(
+    tmp_path: Path,
+) -> None:
+    h = FormaMechAgentHarness(tmp_path)
+    assert h.invoke(
+        "design.set_decision_contract_3d",
+        {
+            "workspace_dir": "study_3d",
+            "candidates": ["c1"],
+            "objective": "find_best",
+            "objective_qoi": "cycles_to_break",
+            "max_high_fidelity_solves": 1,
+        },
+    ).ok
+
+    # Standalone fatigue_life.json with load_factor != 1.0 must fail closed.
+    bad_fl: dict[str, Any] = {
+        "schema": "formamech.fatigue-life-3d-v1",
+        "design_brief_sha256": "1" * 64,
+        "settings": {"load_factor": 2.0},
+        "findings": {"cycles_to_break": 50000.0},
+        "wall_time_s": 10.0,
+    }
+    bad_fl["receipt_sha256"] = history_receipt(bad_fl)
+    _write_json(tmp_path / "cand_bad/results_3d/fatigue_life.json", bad_fl)
+    env_bad = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": "study_3d",
+            "policy": "random",
+            "workspace_verification_paths": {"c1": "cand_bad"},
+        },
+    )
+    assert not env_bad.ok
+    assert "load_factor" in (env_bad.error_message or "").lower()
+
+    # Standalone fatigue_life.json with cycles_to_break > MOST_COUNTED must clamp.
+    huge_fl = _make_fatigue_life_receipt(
+        brief_sha256="1" * 64, cycles_to_break=float(MOST_COUNTED) * 100.0
+    )
+    _write_json(tmp_path / "cand_huge/results_3d/fatigue_life.json", huge_fl)
+    read_guard.take_unrecorded()
+    env_huge = h.invoke(
+        "design.select_candidate_3d",
+        {
+            "workspace_dir": "study_3d",
+            "policy": "random",
+            "workspace_verification_paths": {"c1": "cand_huge"},
+        },
+    )
+    assert env_huge.ok, env_huge.error_message
+    assert env_huge.result is not None
+    assert env_huge.result["status"] == "RESOLVED"
+    assert env_huge.result["best_verified_value"] == float(MOST_COUNTED)
     assert read_guard.take_unrecorded() == []

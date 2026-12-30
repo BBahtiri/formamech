@@ -891,6 +891,24 @@ def test_tight_wall_time_smaller_than_one_hf_solve_and_mid_reservation() -> None
     assert report.budget_usage.high_fidelity_solves == 0
     assert report.budget_usage.stopped_reason == "wall_time_budget_exhausted"
     assert report.budget_usage.total_wall_seconds <= 10.0 + 1e-9
+    assert report.recommended_next_verifications == ()
+
+    # Remaining wall time caps recommended_next_verifications even in advisory mode.
+    c_cap, m_cap, mid_cap, _ = _study5_fixture(
+        max_hf=3,
+        max_wall_seconds=25.0,
+        hf_cost=15.0,
+        mid_cost=0.0,
+        model_cost=0.01,
+    )
+    r_cap = run_decision_engine(
+        c_cap,
+        policy=SelectionPolicy.TOP_K_MODEL,
+        model_oracle=m_cap,
+        mid_oracle=mid_cap,
+        verify_oracle=None,
+    )
+    assert len(r_cap.recommended_next_verifications) == 1
 
     # Fair mid-fidelity wall-time reservation shared by TOP_K_MID_FIDELITY.
     # Pool=20, max_hf=3, max_mid=None, max_wall=60, c_hf=15, c_mid=2:
@@ -1509,3 +1527,101 @@ def test_import_isolation_no_fem_skfem_or_torch() -> None:
         check=False,
     )
     assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+def test_out_of_order_partial_oracle_budget_exhaustion_stopped_reason() -> None:
+    contract, model_oracle, mid_oracle, verify_oracle = _study5_fixture(max_hf=2)
+    # Only supply candidates NOT at the front of the queue (rank 1 is 12_525).
+    out_of_order = TableVerificationOracle(
+        results={
+            "14_107": verify_oracle.results["14_107"],
+            "125_58": verify_oracle.results["125_58"],
+        },
+        default_elapsed_seconds=15.0,
+    )
+    report = run_decision_engine(
+        contract,
+        policy=SelectionPolicy.TOP_K_MODEL,
+        model_oracle=model_oracle,
+        mid_oracle=mid_oracle,
+        verify_oracle=out_of_order,
+    )
+    assert report.status is DecisionStatus.UNRESOLVED
+    assert report.budget_usage.high_fidelity_solves == 2
+    assert report.budget_usage.stopped_reason == "high_fidelity_budget_exhausted"
+    assert report.recommended_next_verifications == ()
+
+
+def test_lightest_feasible_top_k_model_vs_ucb_conformal_order() -> None:
+    contract = DecisionContract(
+        candidates=(
+            _cand("light_straddler", mass_g=40.0),
+            _cand("heavy_feasible", mass_g=60.0),
+        ),
+        objective=DecisionObjective.LIGHTEST_FEASIBLE,
+        objective_qoi="mass_g",
+        requirements=(DecisionRequirement(id="sf", qoi="safety_factor", min=2.0),),
+        budget=DecisionBudget(max_high_fidelity_solves=1),
+    )
+    model_oracle = TableScreeningOracle(
+        tier=FidelityTier.MODEL_SURROGATE,
+        estimates={
+            "light_straddler": _est(
+                "light_straddler",
+                FidelityTier.MODEL_SURROGATE,
+                "safety_factor",
+                1.9,
+                low=1.6,
+                high=2.3,
+            ),
+            "heavy_feasible": _est(
+                "heavy_feasible",
+                FidelityTier.MODEL_SURROGATE,
+                "safety_factor",
+                2.5,
+                low=2.2,
+                high=2.8,
+            ),
+        },
+    )
+    mid_oracle = TableScreeningOracle(
+        tier=FidelityTier.MID_FIDELITY_FEM,
+        estimates={
+            cid: _est(
+                cid,
+                FidelityTier.MID_FIDELITY_FEM,
+                "safety_factor",
+                est.interval_for("safety_factor").value,  # type: ignore[union-attr]
+                low=est.interval_for("safety_factor").low,  # type: ignore[union-attr]
+                high=est.interval_for("safety_factor").high,  # type: ignore[union-attr]
+            )
+            for cid, est in model_oracle.estimates.items()
+        },
+    )
+    r_model = run_decision_engine(
+        contract,
+        policy=SelectionPolicy.TOP_K_MODEL,
+        model_oracle=model_oracle,
+        verify_oracle=None,
+    )
+    r_ucb = run_decision_engine(
+        contract,
+        policy=SelectionPolicy.UCB_CONFORMAL,
+        model_oracle=model_oracle,
+        verify_oracle=None,
+    )
+    r_mid = run_decision_engine(
+        contract,
+        policy=SelectionPolicy.TOP_K_MID_FIDELITY,
+        mid_oracle=mid_oracle,
+        verify_oracle=None,
+    )
+    assert [r.candidate_id for r in r_model.recommended_next_verifications] == [
+        "heavy_feasible"
+    ]
+    assert [r.candidate_id for r in r_ucb.recommended_next_verifications] == [
+        "light_straddler"
+    ]
+    assert [r.candidate_id for r in r_mid.recommended_next_verifications] == [
+        "heavy_feasible"
+    ]

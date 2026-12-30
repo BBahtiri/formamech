@@ -65,14 +65,15 @@ Every contract specifies a `DecisionBudget`:
 - `max_physical_tests` (reserved integer ≥ 0, default `0`; physical test execution is deferred to a later release)
 - `unit_costs_seconds` (optional map of `FidelityTier` → seconds used when oracle timings are zero or for wall-time reservation)
 
-Every `DecisionReport` ends in one of four terminal states:
+Every persisted `DecisionReport` ends in one of three terminal states (`RESOLVED`, `UNRESOLVED`, or `INFEASIBLE`):
 
 | Status | Meaning |
 | --- | --- |
 | `RESOLVED` | Objective-specific proof criterion is met using converged high-fidelity results (and trusted certified bounds where applicable). |
 | `UNRESOLVED` | High-fidelity or wall-clock budget exhausted, or advisory mode (`verify_oracle` absent / partial), with remaining candidates that could still alter the decision listed in `unresolved_alternatives`. |
 | `INFEASIBLE` | Every candidate in the pool has a **converged** high-fidelity solve and none satisfies all requirements. Non-converged solves never count as feasible and never prove infeasibility. |
-| `REFUSED` | Invalid contract or schema, load-case drift against `design_brief_3d.json`, or requesting the benchmark-only `unverified_surrogate` policy on `design.select_candidate_3d`. |
+
+> **Refusals (`REFUSED`):** `REFUSED` is not written as a `DecisionReport.status`. Invalid contracts or schemas, tampered contracts/receipts/briefs, load-case drift against `design_brief_3d.json`, missing workspace briefs for load-case-bound contracts, or requesting the benchmark-only `unverified_surrogate` policy on `design.select_candidate_3d` fail closed as capability refusals (`ok=False` / `DecisionContractError`) without persisting a report.
 
 ### Revision lineage, drift protection, and session status
 

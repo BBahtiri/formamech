@@ -618,12 +618,17 @@ def test_verify_decision_report() -> None:
         objective_qoi="stiffness_n_per_mm",
         budget=_make_budget(),
     )
+    signed_contract = contract.signed_document()
     unsigned: dict[str, Any] = {
         "schema": DECISION_REPORT_SCHEMA,
+        "contract_sha256": contract.contract_sha256,
         "status": DecisionStatus.RESOLVED.value,
-        "contract": contract.signed_document(),
-        "numerical_only": True,
-        "experimental_validation_tier": "UNVALIDATED",
+        "contract": signed_contract,
+        "claim": {
+            "numerical_only": True,
+            "experimental_validation_tier": "UNVALIDATED",
+            "scope": DECISION_SCOPE,
+        },
     }
     receipt = hashlib.sha256(canonical_json_bytes(unsigned)).hexdigest()
     valid_report = {**unsigned, "receipt_sha256": receipt}
@@ -640,7 +645,7 @@ def test_verify_decision_report() -> None:
     assert any("receipt_sha256" in e for e in errs_field)
 
     # Tampered embedded contract (even if outer receipt is recomputed)
-    bad_contract = dict(contract.signed_document())
+    bad_contract = dict(signed_contract)
     bad_contract["title"] = "forged"
     unsigned_forged = {**unsigned, "contract": bad_contract}
     forged_report = {
@@ -653,6 +658,69 @@ def test_verify_decision_report() -> None:
     assert ok_contract is False
     assert any("contract_sha256" in e for e in errs_contract)
 
+    # Split-brain top-level contract_sha256 vs embedded contract
+    split_brain = {**unsigned, "contract_sha256": "0" * 64}
+    split_brain_signed = {
+        **split_brain,
+        "receipt_sha256": hashlib.sha256(canonical_json_bytes(split_brain)).hexdigest(),
+    }
+    ok_split, errs_split = verify_decision_report(split_brain_signed)
+    assert ok_split is False
+    assert any("contract_sha256" in e for e in errs_split)
+
+    # Missing embedded contract.contract_sha256
+    no_sha_contract = {
+        k: v for k, v in signed_contract.items() if k != "contract_sha256"
+    }
+    no_sha_unsigned = {**unsigned, "contract": no_sha_contract}
+    no_sha_signed = {
+        **no_sha_unsigned,
+        "receipt_sha256": hashlib.sha256(
+            canonical_json_bytes(no_sha_unsigned)
+        ).hexdigest(),
+    }
+    ok_nosha, errs_nosha = verify_decision_report(no_sha_signed)
+    assert ok_nosha is False
+    assert any("contract.contract_sha256" in e for e in errs_nosha)
+
+    # Forged epistemic claim fields
+    for bad_claim, expected_substr in (
+        (
+            {
+                "numerical_only": False,
+                "experimental_validation_tier": "UNVALIDATED",
+                "scope": DECISION_SCOPE,
+            },
+            "numerical_only",
+        ),
+        (
+            {
+                "numerical_only": True,
+                "experimental_validation_tier": "VALIDATED",
+                "scope": DECISION_SCOPE,
+            },
+            "experimental_validation_tier",
+        ),
+        (
+            {
+                "numerical_only": True,
+                "experimental_validation_tier": "UNVALIDATED",
+                "scope": "   ",
+            },
+            "scope",
+        ),
+    ):
+        bad_claim_unsigned = {**unsigned, "claim": bad_claim}
+        bad_claim_signed = {
+            **bad_claim_unsigned,
+            "receipt_sha256": hashlib.sha256(
+                canonical_json_bytes(bad_claim_unsigned)
+            ).hexdigest(),
+        }
+        ok_claim, errs_claim = verify_decision_report(bad_claim_signed)
+        assert ok_claim is False
+        assert any(expected_substr in e for e in errs_claim)
+
     # Wrong schema
     wrong_schema = {**unsigned, "schema": "wrong"}
     wrong_schema_signed = {
@@ -664,6 +732,12 @@ def test_verify_decision_report() -> None:
     ok_schema, errs_schema = verify_decision_report(wrong_schema_signed)
     assert ok_schema is False
     assert any("schema" in e for e in errs_schema)
+
+    # Trailing newline in receipt_sha256 rejected
+    nl_report = {**valid_report, "receipt_sha256": receipt + "\n"}
+    ok_nl, errs_nl = verify_decision_report(nl_report)
+    assert ok_nl is False
+    assert any("receipt_sha256" in e for e in errs_nl)
 
 
 def test_fidelity_estimate_doubts_and_extra_validation() -> None:
@@ -779,3 +853,147 @@ def test_qoi_interval_tolerance_does_not_exclude_boundary_tie() -> None:
     )
     assert j_min.status is DecisionStatus.UNRESOLVED
     assert [a.candidate_id for a in j_min.unresolved_alternatives] == ["c2"]
+
+
+def test_missing_required_qoi_is_unresolved_not_infeasible() -> None:
+    # 1. FIND_ANY_ABOVE_THRESHOLD must NOT emit INFEASIBLE when a converged result
+    #    is missing a required QoI (and violates none).
+    c_any = DecisionContract(
+        candidates=_make_candidates("c1", "c2"),
+        objective=DecisionObjective.FIND_ANY_ABOVE_THRESHOLD,
+        objective_qoi="safety_factor",
+        budget=_make_budget(),
+        requirements=(
+            DecisionRequirement(id="sf", qoi="safety_factor", min=2.0),
+            DecisionRequirement(id="bl", qoi="breaking_load_n", min=50000.0),
+        ),
+    )
+    verified_any = {
+        # Missing breaking_load_n, satisfies safety_factor -> unresolved, NOT infeasible.
+        "c1": HighFidelityResult("c1", {"safety_factor": 3.0}, converged=True),
+        # Violates safety_factor AND missing breaking_load_n -> genuinely infeasible.
+        "c2": HighFidelityResult("c2", {"safety_factor": 1.0}, converged=True),
+    }
+    ok_c1, reasons_c1 = check_candidate_feasibility(
+        c_any, c_any.candidate_map()["c1"], verified_any["c1"]
+    )
+    assert ok_c1 is False
+    assert any("missing required quantity 'breaking_load_n'" in r for r in reasons_c1)
+
+    j_any = judge_decision_status(c_any, verified_any)
+    assert j_any.status is DecisionStatus.UNRESOLVED
+    assert j_any.verified_infeasible_ids == ("c2",)
+    assert [a.candidate_id for a in j_any.unresolved_alternatives] == ["c1"]
+    assert "breaking_load_n" in j_any.unresolved_alternatives[0].reason
+
+    # 2. LIGHTEST_FEASIBLE must NOT falsely resolve heavier c2 when strictly lighter
+    #    c1 is merely missing a required QoI.
+    c_light = DecisionContract(
+        candidates=_make_candidates("c1", "c2", masses={"c1": 50.0, "c2": 100.0}),
+        objective=DecisionObjective.LIGHTEST_FEASIBLE,
+        objective_qoi="mass_g",
+        budget=_make_budget(),
+        requirements=(
+            DecisionRequirement(id="sf", qoi="safety_factor", min=2.0),
+            DecisionRequirement(id="disp", qoi="max_displacement_mm", max=1.0),
+        ),
+    )
+    verified_light = {
+        "c1": HighFidelityResult("c1", {"safety_factor": 3.0}, converged=True),
+        "c2": HighFidelityResult(
+            "c2",
+            {"safety_factor": 2.5, "max_displacement_mm": 0.5},
+            converged=True,
+        ),
+    }
+    j_light = judge_decision_status(c_light, verified_light)
+    assert j_light.status is DecisionStatus.UNRESOLVED
+    assert j_light.best_verified_id == "c2"
+    assert j_light.verified_feasible_ids == ("c2",)
+    assert j_light.verified_infeasible_ids == ()
+    assert [a.candidate_id for a in j_light.unresolved_alternatives] == ["c1"]
+    assert "max_displacement_mm" in j_light.unresolved_alternatives[0].reason
+
+    # 3. FIND_BEST must keep missing-req candidate unresolved as well.
+    c_best = DecisionContract(
+        candidates=_make_candidates("c1", "c2"),
+        objective=DecisionObjective.FIND_BEST,
+        objective_qoi="stiffness_n_per_mm",
+        budget=_make_budget(),
+        requirements=(DecisionRequirement(id="sf", qoi="safety_factor", min=2.0),),
+    )
+    j_best = judge_decision_status(
+        c_best,
+        {
+            "c1": HighFidelityResult(
+                "c1", {"stiffness_n_per_mm": 99.0}, converged=True
+            ),
+            "c2": HighFidelityResult(
+                "c2", {"stiffness_n_per_mm": 50.0, "safety_factor": 2.5}, converged=True
+            ),
+        },
+    )
+    assert j_best.status is DecisionStatus.UNRESOLVED
+    assert j_best.best_verified_id == "c2"
+    assert j_best.verified_infeasible_ids == ()
+    assert [a.candidate_id for a in j_best.unresolved_alternatives] == ["c1"]
+    assert "safety_factor" in j_best.unresolved_alternatives[0].reason
+
+
+def test_trailing_newline_rejected_by_ids_and_sha256() -> None:
+    with pytest.raises(DecisionContractError, match="requirement id"):
+        DecisionRequirement(id="req-1\n", qoi="safety_factor", min=1.5)
+    with pytest.raises(DecisionContractError, match="candidate_id"):
+        CandidateSpec(candidate_id="c1\n")
+    with pytest.raises(DecisionContractError, match="load_case_sha256"):
+        DecisionContract(
+            candidates=_make_candidates("c1"),
+            objective=DecisionObjective.FIND_BEST,
+            objective_qoi="stiffness_n_per_mm",
+            budget=_make_budget(),
+            load_case_sha256="a" * 64 + "\n",
+        )
+    with pytest.raises(DecisionContractError, match="supersedes"):
+        DecisionContract(
+            candidates=_make_candidates("c1"),
+            objective=DecisionObjective.FIND_BEST,
+            objective_qoi="stiffness_n_per_mm",
+            budget=_make_budget(),
+            revision=2,
+            supersedes="a" * 64 + "\n",
+            change_reason="revision test",
+        )
+
+
+def test_judge_decision_status_rejects_mismatched_candidate_keys() -> None:
+    contract = DecisionContract(
+        candidates=_make_candidates("c1", "c2"),
+        objective=DecisionObjective.FIND_BEST,
+        objective_qoi="stiffness_n_per_mm",
+        budget=_make_budget(),
+    )
+    with pytest.raises(DecisionContractError, match="verified\\['c1'\\]"):
+        judge_decision_status(
+            contract,
+            {"c1": HighFidelityResult("c2", {"stiffness_n_per_mm": 10.0})},
+        )
+    with pytest.raises(DecisionContractError, match="model_estimates\\['c1'\\]"):
+        judge_decision_status(
+            contract,
+            {},
+            model_estimates={
+                "c1": FidelityEstimate.scalar(
+                    "c2", FidelityTier.MODEL_SURROGATE, "stiffness_n_per_mm", 10.0
+                )
+            },
+        )
+    with pytest.raises(DecisionContractError, match="mid_estimates\\['c1'\\]"):
+        judge_decision_status(
+            contract,
+            {},
+            mid_estimates={
+                "c1": FidelityEstimate.scalar(
+                    "c2", FidelityTier.MID_FIDELITY_FEM, "stiffness_n_per_mm", 10.0
+                )
+            },
+        )
