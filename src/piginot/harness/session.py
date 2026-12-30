@@ -816,6 +816,16 @@ class FormaMechAgentHarness:
                 ),
                 "reference_solver": self._state_kv.get("reference_solver"),
                 "open_contract": self._state_kv.get("open_contract"),
+                **(
+                    {"last_decision_contract": self._state_kv["last_decision_contract"]}
+                    if "last_decision_contract" in self._state_kv
+                    else {}
+                ),
+                **(
+                    {"last_decision_report": self._state_kv["last_decision_report"]}
+                    if "last_decision_report" in self._state_kv
+                    else {}
+                ),
                 **self.budget_status(),
             },
         )
@@ -1725,7 +1735,21 @@ class FormaMechAgentHarness:
             "surrogate.teach_design_judge_3d": ("surrogate.judge_designs_3d",),
             "surrogate.judge_designs_3d": (
                 "design.adopt_judged_design_3d",
+                "design.set_decision_contract_3d",
                 "multiphysics.solve_phase_field_fracture_3d",
+            ),
+            "design.set_decision_contract_3d": (
+                "design.select_candidate_3d",
+                "design.benchmark_selection_policies",
+            ),
+            "design.select_candidate_3d": (
+                "design.adopt_judged_design_3d",
+                "certify.check_part_3d",
+                "governance.verify_session_ledger",
+            ),
+            "design.benchmark_selection_policies": (
+                "design.set_decision_contract_3d",
+                "governance.verify_session_ledger",
             ),
             "design.adopt_judged_design_3d": (
                 "multiphysics.solve_phase_field_fracture_3d",
