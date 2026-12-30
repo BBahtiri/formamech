@@ -104,7 +104,7 @@ _REPORT_KEYS: Final[frozenset[str]] = frozenset(
         "receipt_sha256",
     }
 )
-_STANDARD_FILLET_RADII_MM: Final[tuple[float, ...]] = (
+_STANDARD_CORNER_RADII_MM: Final[tuple[float, ...]] = (
     0.5,
     1.0,
     1.5,
@@ -176,10 +176,10 @@ def _sha256_canonical(doc: object) -> str:
 
 
 def _round_up_standard_radius_mm(radius_mm: float) -> float:
-    """Pure-Python standard engineering fillet radius rounding (no CAD import)."""
+    """Pure-Python standard engineering corner radius rounding (no CAD import)."""
     if radius_mm <= 0.0:
-        return _STANDARD_FILLET_RADII_MM[0]
-    for step in _STANDARD_FILLET_RADII_MM:
+        return _STANDARD_CORNER_RADII_MM[0]
+    for step in _STANDARD_CORNER_RADII_MM:
         if radius_mm <= step + 1.0e-9:
             return step
     return float(math.ceil(radius_mm - 1.0e-9))
@@ -915,7 +915,7 @@ def _build_edit_hints(
                 {"corners": [corner_arg]},
                 (
                     f"Inner corner between {a} and {b} needs at least "
-                    f"{rounded:g} mm fillet radius (above assumed "
+                    f"{rounded:g} mm corner radius (above assumed "
                     f"{requirement.corner_radius_mm:g} mm)."
                 ),
             )
