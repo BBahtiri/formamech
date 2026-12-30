@@ -64,6 +64,25 @@ _CASE_ID_RE: Final = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}\Z")
 _SUITE_KEYS: Final[frozenset[str]] = frozenset(
     {"schema", "geometry_id", "last_brief_sha256", "cases", "suite_sha256"}
 )
+_FACE_FORCE_KEYS: Final[frozenset[str]] = frozenset({"face", "force_n"})
+_CASE_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "case_id",
+        "label",
+        "face_forces",
+        "discovered_on_geometry_id",
+        "discovered_on_brief_sha256",
+        "trigger_qoi",
+        "discovered_value",
+        "limit_value",
+        "basis_names",
+        "coefficients",
+        "source_envelope_receipt_sha256",
+        "max_displacement_mm_limit",
+        "material_perturbation",
+        "support_perturbation",
+    }
+)
 _REPLAY_KEYS: Final[frozenset[str]] = frozenset(
     {
         "schema",
@@ -168,8 +187,11 @@ class FaceForceEntry:
     def from_document(cls, doc: Mapping[str, Any]) -> FaceForceEntry:
         if not isinstance(doc, Mapping):
             raise FailureRegressionError("face_force entry must be an object")
-        if "face" not in doc or "force_n" not in doc:
-            raise FailureRegressionError("face_force entry needs 'face' and 'force_n'")
+        diff = set(doc.keys()) ^ _FACE_FORCE_KEYS
+        if diff:
+            raise FailureRegressionError(
+                f"face_force entry keys mismatch: {sorted(diff)}"
+            )
         return cls(
             face=_clean_nonempty_str(doc["face"], "face"),
             force_n=_clean_force_vec(doc["force_n"], "force_n"),
@@ -346,25 +368,20 @@ class FailureRegressionCase:
     def from_document(cls, doc: Mapping[str, Any]) -> FailureRegressionCase:
         if not isinstance(doc, Mapping):
             raise FailureRegressionError("regression case must be an object")
-        raw_forces = doc.get("face_forces")
+        diff = set(doc.keys()) ^ _CASE_KEYS
+        if diff:
+            raise FailureRegressionError(
+                f"regression case keys mismatch: {sorted(diff)}"
+            )
+        raw_forces = doc["face_forces"]
         if not isinstance(raw_forces, Sequence) or isinstance(raw_forces, (str, bytes)):
             raise FailureRegressionError("face_forces must be a list")
-        raw_bnames = doc.get("basis_names", ())
+        raw_bnames = doc["basis_names"]
         if not isinstance(raw_bnames, Sequence) or isinstance(raw_bnames, (str, bytes)):
             raise FailureRegressionError("basis_names must be a list")
-        raw_coeffs = doc.get("coefficients", ())
+        raw_coeffs = doc["coefficients"]
         if not isinstance(raw_coeffs, Sequence) or isinstance(raw_coeffs, (str, bytes)):
             raise FailureRegressionError("coefficients must be a list")
-        required = (
-            "case_id",
-            "label",
-            "discovered_on_geometry_id",
-            "discovered_on_brief_sha256",
-            "trigger_qoi",
-        )
-        for key in required:
-            if key not in doc:
-                raise FailureRegressionError(f"regression case missing {key!r}")
         raw_trigger = doc["trigger_qoi"]
         if not isinstance(raw_trigger, str) or raw_trigger not in _VALID_TRIGGERS:
             raise FailureRegressionError(
@@ -381,17 +398,17 @@ class FailureRegressionCase:
                 doc["discovered_on_brief_sha256"], "discovered_on_brief_sha256"
             ),
             trigger_qoi=cast(TriggerQoi, raw_trigger),
-            discovered_value=doc.get("discovered_value"),
-            limit_value=doc.get("limit_value"),
+            discovered_value=doc["discovered_value"],
+            limit_value=doc["limit_value"],
             basis_names=tuple(_clean_nonempty_str(b, "basis_name") for b in raw_bnames),
             coefficients=tuple(_clean_float(c, "coefficient") for c in raw_coeffs),
             source_envelope_receipt_sha256=_clean_optional_str(
-                doc.get("source_envelope_receipt_sha256"),
+                doc["source_envelope_receipt_sha256"],
                 "source_envelope_receipt_sha256",
             ),
-            max_displacement_mm_limit=doc.get("max_displacement_mm_limit"),
-            material_perturbation=doc.get("material_perturbation"),
-            support_perturbation=doc.get("support_perturbation"),
+            max_displacement_mm_limit=doc["max_displacement_mm_limit"],
+            material_perturbation=doc["material_perturbation"],
+            support_perturbation=doc["support_perturbation"],
         )
 
 
@@ -479,18 +496,26 @@ class FailureRegressionSuite:
         raw_cases = doc.get("cases")
         if not isinstance(raw_cases, Sequence) or isinstance(raw_cases, (str, bytes)):
             raise FailureRegressionError("regression suite cases must be a list")
+        unsigned_raw = {k: v for k, v in doc.items() if k != "suite_sha256"}
+        try:
+            expected_raw = _sha256_canonical(unsigned_raw)
+        except (ContractValidationError, TypeError, ValueError) as exc:
+            raise FailureRegressionError(
+                f"regression suite is not canonical JSON: {exc}"
+            ) from exc
+        if not hmac.compare_digest(
+            expected_raw.encode("utf-8"), raw_sha.encode("utf-8")
+        ):
+            raise FailureRegressionError(
+                f"regression suite suite_sha256 mismatch (expected {expected_raw}, got {raw_sha})"
+            )
         suite = cls(
             geometry_id=_clean_nonempty_str(doc["geometry_id"], "geometry_id"),
             cases=tuple(FailureRegressionCase.from_document(c) for c in raw_cases),
             last_brief_sha256=_clean_optional_str(
-                doc.get("last_brief_sha256"), "last_brief_sha256"
+                doc["last_brief_sha256"], "last_brief_sha256"
             ),
         )
-        expected = suite.suite_sha256
-        if not hmac.compare_digest(expected, raw_sha):
-            raise FailureRegressionError(
-                f"regression suite suite_sha256 mismatch (expected {expected}, got {raw_sha})"
-            )
         return suite
 
     def with_merged_cases(
@@ -908,6 +933,8 @@ def replay_regression_suite(
             status: RegressionStatus = "REFUSED"
         elif not converged or report.verdict == "UNPROVEN":
             status = "UNPROVEN"
+        elif report.verdict == "REFUSED":
+            status = "REFUSED"
         elif violates_stress or violates_displacement:
             status = "FAIL"
         else:
@@ -1041,7 +1068,9 @@ def verify_regression_replay_report(
         except (ContractValidationError, TypeError, ValueError) as exc:
             errors.append(f"replay report is not canonical JSON: {exc}")
         else:
-            if not hmac.compare_digest(expected, raw_receipt):
+            if not hmac.compare_digest(
+                expected.encode("utf-8"), raw_receipt.encode("utf-8")
+            ):
                 errors.append(
                     f"receipt_sha256 mismatch (expected {expected}, got {raw_receipt})"
                 )

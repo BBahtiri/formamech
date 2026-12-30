@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
+import math
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -26,7 +29,8 @@ from piginot.certify.failure_regression import (
     verify_regression_replay_report,
 )
 from piginot.certify.part_check import PartRequirement, face_areas_mm2
-from piginot.fem.backend_3d import DirichletBC3D
+from piginot.contracts.canonical import canonical_json_bytes
+from piginot.fem.backend_3d import DirichletBC3D, FemRequest3D, FemResult3D
 from piginot.geometry.mesh3d import make_brick_tet4_mesh, make_brick_tet10_mesh
 from piginot.ui.workbench_3d import Workbench3DWorkspace
 from piginot.ui.workbench_3d.brief_3d import (
@@ -565,3 +569,197 @@ def test_import_with_brief_carries_and_fails_closed_on_lost_regression_face(
     _, tampered_info = import_with_brief(ws, box_longer, mesh_size_mm=6.0)
     assert tampered_info["regression_suite"]["status"] == "lost"
     assert suite_path.read_bytes() == tampered_bytes
+
+    # Part B3: Valid schema/keys with non-ASCII suite_sha256 -> does not crash with TypeError.
+    non_ascii_doc = suite.signed_document()
+    non_ascii_doc["suite_sha256"] = "héllo"
+    non_ascii_bytes = json.dumps(non_ascii_doc, ensure_ascii=False).encode("utf-8")
+    suite_path.write_bytes(non_ascii_bytes)
+    _, non_ascii_info = import_with_brief(ws, box_longer, mesh_size_mm=6.0)
+    assert non_ascii_info["regression_suite"]["status"] == "lost"
+    assert "suite_sha256" in non_ascii_info["regression_suite"]["reason"]
+    assert suite_path.read_bytes() == non_ascii_bytes
+
+
+def test_suite_rejects_nested_extra_and_deleted_keys(tmp_path: Path) -> None:
+    suite = FailureRegressionSuite(
+        geometry_id="geom-1",
+        cases=(_sf_case(),),
+        last_brief_sha256=_BRIEF_A,
+    )
+    path = tmp_path / FAILURE_REGRESSION_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    base = suite.signed_document()
+
+    def _resign(doc: dict[str, Any]) -> dict[str, Any]:
+        unsigned = {k: v for k, v in doc.items() if k != "suite_sha256"}
+        digest = hashlib.sha256(canonical_json_bytes(unsigned)).hexdigest()
+        return {**unsigned, "suite_sha256": digest}
+
+    # Extra key in cases[0] (both original hash and re-signed hash must fail).
+    extra_case = copy.deepcopy(base)
+    extra_case["cases"][0]["injected"] = True
+    for candidate in (extra_case, _resign(extra_case)):
+        path.write_text(json.dumps(candidate), encoding="utf-8")
+        with pytest.raises(FailureRegressionError):
+            load_failure_regression_suite(path)
+
+    # Extra key in cases[0].face_forces[0] (both original and re-signed must fail).
+    extra_ff = copy.deepcopy(base)
+    extra_ff["cases"][0]["face_forces"][0]["injected"] = 1
+    for candidate in (extra_ff, _resign(extra_ff)):
+        path.write_text(json.dumps(candidate), encoding="utf-8")
+        with pytest.raises(FailureRegressionError):
+            load_failure_regression_suite(path)
+
+    # Deleted defaulted key in cases[0] (both original and re-signed must fail).
+    for omitted_key in ("material_perturbation", "basis_names"):
+        missing = copy.deepcopy(base)
+        del missing["cases"][0][omitted_key]
+        for candidate in (missing, _resign(missing)):
+            path.write_text(json.dumps(candidate), encoding="utf-8")
+            with pytest.raises(FailureRegressionError):
+                load_failure_regression_suite(path)
+
+
+def test_non_ascii_hash_fails_closed_without_type_error(tmp_path: Path) -> None:
+    suite = FailureRegressionSuite(
+        geometry_id="geom-1",
+        cases=(_sf_case(),),
+        last_brief_sha256=_BRIEF_A,
+    )
+    path = tmp_path / FAILURE_REGRESSION_FILENAME
+    doc = suite.signed_document()
+    doc["suite_sha256"] = "héllo"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(FailureRegressionError, match="suite_sha256"):
+        load_failure_regression_suite(path)
+
+    mesh = make_brick_tet10_mesh(24.0, 10.0, 8.0, nx=2, ny=1, nz=1)
+    rep_suite = FailureRegressionSuite(
+        geometry_id=mesh.mesh_id,
+        cases=(_sf_case(geometry_id=mesh.mesh_id),),
+        last_brief_sha256=_BRIEF_A,
+    )
+    report = replay_regression_suite(
+        rep_suite,
+        mesh=mesh,
+        dirichlet_bcs=_clamp_x_min(),
+        youngs_modulus_mpa=70_000.0,
+        poisson_ratio=0.30,
+        density_g_per_cm3=2.70,
+        requirement=PartRequirement(
+            allowable_von_mises_mpa=1_000.0, safety_factor_target=1.5
+        ),
+        current_brief_sha256=_BRIEF_A,
+        peak_check="never",
+        load_steps=2,
+    )
+    rep_doc = report.document()
+    rep_doc["receipt_sha256"] = "héllo"
+    ok, errors = verify_regression_replay_report(rep_doc)
+    assert ok is False
+    assert any("receipt_sha256" in err for err in errors)
+
+
+def test_replay_post_solve_clamp_compliance_refusal_is_refused() -> None:
+    mesh = make_brick_tet10_mesh(24.0, 10.0, 8.0, nx=2, ny=1, nz=1)
+    suite = FailureRegressionSuite(
+        geometry_id=mesh.mesh_id,
+        cases=(_sf_case(geometry_id=mesh.mesh_id),),
+        last_brief_sha256=_BRIEF_A,
+    )
+
+    class _MovingClampBackend:
+        backend_name = "stub-moving-clamp"
+
+        def solve(
+            self,
+            request: FemRequest3D,
+            *,
+            initial_displacement: Any = None,
+            snap_proposer: Any = None,
+            snap_config: Any = None,
+        ) -> FemResult3D:
+            n_nodes = len(request.mesh.nodes)
+            disp = np.ones((n_nodes, 3), dtype=np.float64)
+            vm = np.full(n_nodes, 1.0, dtype=np.float64)
+            return FemResult3D(
+                request_id=request.request_id,
+                backend_name=self.backend_name,
+                mesh_id=request.mesh.mesh_id,
+                converged=True,
+                nodal_displacement=disp,
+                nodal_von_mises_mpa=vm,
+                reactions_n={"clamp_x_min": (0.0, 0.0, 400.0)},
+                total_strain_energy_n_mm=1.0,
+                external_work_n_mm=1.0,
+                min_det_f=1.0,
+                max_displacement_mm=math.sqrt(3.0),
+                peak_von_mises_mpa=1.0,
+                final_residual_norm=0.0,
+                total_newton_iterations=1,
+                wall_time_s=0.0,
+                reason="converged",
+            )
+
+    class _NonConvergedBackend:
+        backend_name = "stub-non-converged"
+
+        def solve(
+            self,
+            request: FemRequest3D,
+            *,
+            initial_displacement: Any = None,
+            snap_proposer: Any = None,
+            snap_config: Any = None,
+        ) -> FemResult3D:
+            n_nodes = len(request.mesh.nodes)
+            disp = np.zeros((n_nodes, 3), dtype=np.float64)
+            vm = np.zeros(n_nodes, dtype=np.float64)
+            return FemResult3D(
+                request_id=request.request_id,
+                backend_name=self.backend_name,
+                mesh_id=request.mesh.mesh_id,
+                converged=False,
+                nodal_displacement=disp,
+                nodal_von_mises_mpa=vm,
+                reactions_n={},
+                total_strain_energy_n_mm=0.0,
+                external_work_n_mm=0.0,
+                min_det_f=1.0,
+                max_displacement_mm=0.0,
+                peak_von_mises_mpa=0.0,
+                final_residual_norm=1.0,
+                total_newton_iterations=1,
+                wall_time_s=0.0,
+                reason="line search failed",
+            )
+
+    common: dict[str, Any] = {
+        "mesh": mesh,
+        "dirichlet_bcs": _clamp_x_min(),
+        "youngs_modulus_mpa": 70_000.0,
+        "poisson_ratio": 0.30,
+        "density_g_per_cm3": 2.70,
+        "requirement": PartRequirement(
+            allowable_von_mises_mpa=1_000.0, safety_factor_target=1.5
+        ),
+        "current_brief_sha256": _BRIEF_A,
+        "peak_check": "never",
+    }
+
+    refused_report = replay_regression_suite(
+        suite, backend=_MovingClampBackend(), **common
+    )
+    assert refused_report.status == "REFUSED"
+    assert refused_report.outcomes[0].status == "REFUSED"
+    assert refused_report.outcomes[0].verdict == "REFUSED"
+    assert refused_report.outcomes[0].converged is True
+    assert refused_report.outcomes[0].tier0_refused is False
+
+    nc_report = replay_regression_suite(suite, backend=_NonConvergedBackend(), **common)
+    assert nc_report.status == "UNPROVEN"
+    assert nc_report.outcomes[0].status == "UNPROVEN"
+    assert nc_report.outcomes[0].converged is False
