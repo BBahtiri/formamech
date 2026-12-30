@@ -65,6 +65,9 @@ class ArtifactKind(StrEnum):
     ANSWERED_HEATING = "answered_heating"
     DESIGN_JUDGE = "design_judge"
     JUDGED_DESIGNS = "judged_designs"
+    DECISION_CONTRACT = "decision_contract"
+    DECISION_REPORT = "decision_report"
+    DECISION_BENCHMARK = "decision_benchmark"
     SENSOR_READINGS = "sensor_readings"
     SENSOR_LAYOUT = "sensor_layout"
     SENSOR_LOG = "sensor_log"
@@ -279,6 +282,15 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ArtifactKind.JUDGED_DESIGNS: KindInfo(
         "designs ranked by the load at which they break",
         "results_3d/design_judgements.json",
+    ),
+    ArtifactKind.DECISION_CONTRACT: KindInfo(
+        "decision contract", "decision_contract_3d.json"
+    ),
+    ArtifactKind.DECISION_REPORT: KindInfo(
+        "decision selection report", "results_3d/decision_report_3d.json"
+    ),
+    ArtifactKind.DECISION_BENCHMARK: KindInfo(
+        "decision-quality benchmark", "results_3d/decision_benchmark_3d.json"
     ),
     ArtifactKind.SENSOR_READINGS: KindInfo(
         "sensor readings", "identification/simulated_readings.csv"
@@ -1537,6 +1549,27 @@ BUILTIN_ARTIFACT_IO: Final[
                 )
             )
         ),
+    ),
+    "design.set_decision_contract_3d": (
+        needs(
+            ArtifactNeed(K.JUDGED_DESIGNS, side_input=True),
+            ArtifactNeed(K.DESIGN_BRIEF, side_input=True),
+            ArtifactNeed(K.DECISION_CONTRACT, side_input=True),
+        ),
+        produces(K.DECISION_CONTRACT),
+    ),
+    "design.select_candidate_3d": (
+        needs(
+            K.DECISION_CONTRACT,
+            ArtifactNeed(K.DESIGN_BRIEF, side_input=True),
+            ArtifactNeed(K.JUDGED_DESIGNS, side_input=True),
+            ArtifactNeed(K.DECISION_REPORT, side_input=True),
+        ),
+        produces(K.DECISION_REPORT),
+    ),
+    "design.benchmark_selection_policies": (
+        needs(),
+        produces(K.DECISION_BENCHMARK),
     ),
     "surrogate.recheck_bands_3d": (
         needs(

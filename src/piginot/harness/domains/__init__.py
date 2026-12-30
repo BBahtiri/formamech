@@ -7,6 +7,7 @@ from typing import Final
 
 from piginot.harness.domains import (
     cad,
+    decision,
     discover,
     elastomer,
     fem_multiphysics,
@@ -32,6 +33,7 @@ DOMAIN_REGISTRARS: Final[tuple[tuple[str, DomainRegistrar], ...]] = (
     ("snap_femu_trust", snap_femu_trust.register_capabilities),
     ("spine_v2", spine_v2.register_capabilities),
     ("elastomer", elastomer.register_capabilities),
+    ("decision", decision.register_capabilities),
 )
 
 
