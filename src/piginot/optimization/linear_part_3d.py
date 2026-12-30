@@ -99,6 +99,17 @@ class LinearPart:
             )
         return total, each
 
+    def stress_tensors(self, u: FloatArray) -> FloatArray:
+        """Symmetric 3x3 Cauchy stress tensors in MPa at every quadrature point."""
+        slope = np.einsum("eai,eqaj->eqij", u[self.cells], self.grads, optimize=True)
+        strain = 0.5 * (slope + np.swapaxes(slope, 2, 3))
+        tr = np.trace(strain, axis1=2, axis2=3)
+        return np.asarray(
+            self.lam * tr[..., None, None] * np.eye(3, dtype=np.float64)
+            + 2.0 * self.mu * strain,
+            dtype=np.float64,
+        )
+
     def von_mises(self, u: FloatArray) -> FloatArray:
         """Stress in MPa at every quadrature point of every element."""
         slope = np.einsum("eai,eqaj->eqij", u[self.cells], self.grads, optimize=True)
@@ -112,4 +123,16 @@ class LinearPart:
         )
 
 
-__all__ = ("LinearPart",)
+def von_mises_from_tensors(sigma: FloatArray) -> FloatArray:
+    """Von Mises equivalent stress in MPa from ``(..., 3, 3)`` Cauchy stress tensors."""
+    arr = np.asarray(sigma, dtype=np.float64)
+    if arr.shape[-2:] != (3, 3):
+        raise ValueError(
+            f"von_mises_from_tensors expected trailing shape (3, 3), got {arr.shape}"
+        )
+    tr = np.trace(arr, axis1=-2, axis2=-1)
+    dev = arr - (tr / 3.0)[..., None, None] * np.eye(3, dtype=np.float64)
+    return np.asarray(np.sqrt(1.5 * np.sum(dev * dev, axis=(-2, -1))), dtype=np.float64)
+
+
+__all__ = ("LinearPart", "von_mises_from_tensors")
