@@ -44,6 +44,9 @@ class ArtifactKind(StrEnum):
     DESIGN_BRIEF = "design_brief"
     REQUIREMENT_CONTRACT = "requirement_contract"
     PART_CHECK = "part_check"
+    LOAD_ENVELOPE = "load_envelope"
+    FAILURE_REGRESSION_SUITE = "failure_regression_suite"
+    REGRESSION_REPLAY = "regression_replay"
     CONTRACT_CLOSURE = "contract_closure"
     CANDIDATE_RANKING = "candidate_ranking"
     FEM_RESULT_3D = "fem_result_3d"
@@ -179,6 +182,19 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ),
     ArtifactKind.PART_CHECK: KindInfo(
         "part check", "certification_3d/part_check.json", follows_geometry=True
+    ),
+    ArtifactKind.LOAD_ENVELOPE: KindInfo(
+        "load envelope", "certification_3d/load_envelope.json", follows_geometry=True
+    ),
+    ArtifactKind.FAILURE_REGRESSION_SUITE: KindInfo(
+        "failure regression suite",
+        "certification_3d/failure_regression_cases.json",
+        follows_geometry=True,
+    ),
+    ArtifactKind.REGRESSION_REPLAY: KindInfo(
+        "regression replay",
+        "certification_3d/regression_replay.json",
+        follows_geometry=True,
     ),
     ArtifactKind.CONTRACT_CLOSURE: KindInfo(
         "closed contract",
@@ -1348,6 +1364,7 @@ BUILTIN_ARTIFACT_IO: Final[
             _ANY_PART,
             _ANY_BRIEF,
             _LOADS,
+            ArtifactNeed(K.FAILURE_REGRESSION_SUITE, side_input=True),
         ),
         produces(K.PART_MESH, K.LOADS_AND_SUPPORTS),
     ),
@@ -1413,6 +1430,8 @@ BUILTIN_ARTIFACT_IO: Final[
             ArtifactNeed(K.BREAKING_LOAD, side_input=True),
             ArtifactNeed(K.METHOD_CHOICE, side_input=True),
             ArtifactNeed(K.SENSOR_TWIN, side_input=True),
+            ArtifactNeed(K.FAILURE_REGRESSION_SUITE, side_input=True),
+            ArtifactNeed(K.REGRESSION_REPLAY, side_input=True),
         ),
         produces(
             *(
@@ -1439,6 +1458,7 @@ BUILTIN_ARTIFACT_IO: Final[
             ArtifactNeed(K.PART_CHECK, when=lambda a: not a.get("corners")),
             _ANY_BRIEF,
             _LOADS,
+            ArtifactNeed(K.FAILURE_REGRESSION_SUITE, side_input=True),
         ),
         produces(
             K.PART_MESH,
