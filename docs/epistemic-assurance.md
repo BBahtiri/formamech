@@ -81,7 +81,10 @@ $$
 
 Any engineer running a PyTorch, NVIDIA PhysicsNeMo, Transolver, or custom
 surrogate can qualify predictions with FormaMech in a few lines of Python or
-from the CLI without migrating their model architecture:
+from the CLI without migrating their model architecture. For a part in a
+FormaMech project, [check your own model against the solver](check-your-own-model.md)
+instead: FormaMech writes the load cases, solves the references and computes the
+residuals itself. To bring your own references:
 
 ```python
 from piginot.qualify import (

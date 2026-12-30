@@ -20,6 +20,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+import numpy as np
+
 from piginot import __version__
 from piginot.bounds.picp import (
     FloatArray,
@@ -200,6 +202,9 @@ class ExternalQualificationPolicy:
     max_width_inflation: float | None = 1.08
     require_positive_residual_correlation: bool = False
     require_physical_admissibility: bool = False
+    #: Largest share of the answered holdout cases (those not sent to the solver) that
+    #: may be further off than ``tolerance``. ``None`` does not check it.
+    max_wrong_answer_rate: float | None = None
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.alpha) or not (0.0 < self.alpha < 1.0):
@@ -219,6 +224,11 @@ class ExternalQualificationPolicy:
             or not (0.0 <= self.max_fallback_rate <= 1.0)
         ):
             raise ValueError("max_fallback_rate must lie in [0, 1]")
+        if self.max_wrong_answer_rate is not None:
+            if not (0.0 <= self.max_wrong_answer_rate <= 1.0):
+                raise ValueError("max_wrong_answer_rate must lie in [0, 1]")
+            if self.tolerance is None:
+                raise ValueError("max_wrong_answer_rate needs a tolerance")
         _opt_nonneg(self.max_mean_rel_error, "max_mean_rel_error")
         _opt_nonneg(self.min_width_cv, "min_width_cv")
         if self.max_width_inflation is not None and (
@@ -258,6 +268,12 @@ class ExternalQualificationPolicy:
                 self.require_positive_residual_correlation
             ),
             "require_physical_admissibility": self.require_physical_admissibility,
+            # Written only when set, so that other dossiers keep their hashes.
+            **(
+                {}
+                if self.max_wrong_answer_rate is None
+                else {"max_wrong_answer_rate": float(self.max_wrong_answer_rate)}
+            ),
         }
 
 
@@ -535,6 +551,44 @@ def qualify_external_surrogate(
             )
         )
 
+    if pol.max_wrong_answer_rate is not None:
+        intervals = calibrator.predict_intervals(
+            cal_record,
+            y_holdout_pred,
+            r_holdout,
+            tolerance=pol.tolerance,
+            ood_flags=holdout_ood_flags,
+        )
+        assert pol.tolerance is not None
+        error = np.abs(
+            np.asarray(y_holdout_true, dtype=np.float64)
+            - np.asarray(y_holdout_pred, dtype=np.float64)
+        )
+        off = error > pol.tolerance
+        if off.ndim > 1:
+            off = np.any(off, axis=1)
+        answered = np.logical_not(intervals.escalate_to_fem)
+        n_answered = int(np.sum(answered))
+        n_wrong = int(np.sum(np.logical_and(answered, off)))
+        rate = n_wrong / n_answered if n_answered else 0.0
+        wrong_ok = rate <= pol.max_wrong_answer_rate + 1.0e-12
+        checks.append(
+            QualificationCheckResult(
+                check_id="picp.wrong_answer_rate",
+                family_id="fail_closed_guard",
+                status=CheckStatus.PASS if wrong_ok else CheckStatus.FAIL,
+                detail=(
+                    f"{n_wrong} of {n_answered} answered holdout cases were off by more "
+                    f"than the tolerance, at most {pol.max_wrong_answer_rate:.3%} allowed"
+                ),
+                measured={
+                    "answered_count": n_answered,
+                    "wrong_count": n_wrong,
+                    "max_wrong_answer_rate": pol.max_wrong_answer_rate,
+                },
+            )
+        )
+
     if pol.max_mean_rel_error is not None:
         mre = holdout_report.physical_error_summary.mean_rel_error
         mre_ok = mre <= pol.max_mean_rel_error + 1.0e-12
@@ -789,6 +843,11 @@ def qualify_external_from_document(
         ),
         require_physical_admissibility=bool(
             pol_raw.get("require_physical_admissibility", False)
+        ),
+        max_wrong_answer_rate=(
+            None
+            if pol_raw.get("max_wrong_answer_rate") is None
+            else float(pol_raw["max_wrong_answer_rate"])
         ),
     )
 

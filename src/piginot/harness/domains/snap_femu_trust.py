@@ -11,6 +11,7 @@ import numpy as np
 
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.convergence import NONLINEAR_SOLVE_OUTPUT
+from piginot.harness.domains.outside_model import register_outside_model
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
 
@@ -711,6 +712,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register all snap_femu_trust capabilities into ``reg``."""
     _register_v8_snap_and_femu_capabilities(reg)
     _register_v9_picp_and_trust_capabilities(reg)
+    register_outside_model(reg)
 
 
 __all__ = ("register_capabilities",)
