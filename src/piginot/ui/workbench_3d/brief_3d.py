@@ -615,28 +615,76 @@ def import_with_brief(
     Returns the preview, and what became of the brief: ``status`` is ``none`` when there
     was none, ``carried`` with the brief that is applied now, or ``lost`` with the reason.
     A carried brief has ``warnings`` when a face with a pressure changed its area.
+    When a permanent failure regression suite exists on ``ws`` before import, it is
+    remapped in place and reported under ``regression_suite`` (``carried`` or ``lost``).
     ``keep_push`` is for a design step, see :func:`brief_at_same_place`.
     """
+    from piginot.certify.failure_regression import (
+        FAILURE_REGRESSION_FILENAME,
+        FailureRegressionError,
+        load_failure_regression_suite,
+        save_failure_regression_suite,
+    )
+
     before = ws.load_mesh()
     had = load_design_brief(ws)
     if had is not None and not brief_in_sync(ws, had[1]):
         had = None
+    suite_path = ws.root / FAILURE_REGRESSION_FILENAME
+    had_suite = suite_path.is_file()
     preview = ws.import_step_path(step, **import_options)
     after = ws.load_mesh()
+
+    carried_faces_map: dict[str, list[str]] | None = None
     if had is None or before is None or after is None:
-        return preview, {"status": "none"}
-    try:
-        brief, faces = brief_at_same_place(had[0], before, after, keep_push=keep_push)
-        notes = changed_load_notes(had[0], before, brief, after, faces)
-        doc = apply_design_brief(ws, brief)
-    except BriefError as exc:
-        return preview, {"status": "lost", "reason": str(exc)}
-    return preview, {
-        "status": "carried",
-        "faces": faces,
-        "brief": doc,
-        **({"warnings": notes} if notes else {}),
-    }
+        result: dict[str, Any] = {"status": "none"}
+    else:
+        try:
+            brief, faces = brief_at_same_place(
+                had[0], before, after, keep_push=keep_push
+            )
+            notes = changed_load_notes(had[0], before, brief, after, faces)
+            doc = apply_design_brief(ws, brief)
+        except BriefError as exc:
+            result = {"status": "lost", "reason": str(exc)}
+        else:
+            carried_faces_map = faces
+            result = {
+                "status": "carried",
+                "faces": faces,
+                "brief": doc,
+                **({"warnings": notes} if notes else {}),
+            }
+
+    if had_suite:
+        if before is None or after is None:
+            result["regression_suite"] = {
+                "status": "lost",
+                "reason": "previous or imported mesh is missing",
+            }
+        else:
+            try:
+                old_suite = load_failure_regression_suite(suite_path)
+                if old_suite is None:
+                    raise FailureRegressionError(
+                        "regression suite disappeared during import"
+                    )
+                if old_suite.geometry_id != before.mesh_id:
+                    raise FailureRegressionError(
+                        "regression suite belongs to a different geometry"
+                    )
+                carried = old_suite.remap_faces(
+                    before, after, known_map=carried_faces_map
+                )
+                save_failure_regression_suite(suite_path, carried)
+                result["regression_suite"] = {
+                    "status": "carried",
+                    "case_count": len(carried.cases),
+                }
+            except (FailureRegressionError, ValueError, OSError) as exc:
+                result["regression_suite"] = {"status": "lost", "reason": str(exc)}
+
+    return preview, result
 
 
 def load_design_brief(
