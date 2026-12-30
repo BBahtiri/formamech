@@ -1225,6 +1225,212 @@ def test_b3_distinct_leaders_and_oracle_default_elapsed() -> None:
     assert res is not None and res.elapsed_seconds == pytest.approx(4.5)
 
 
+def test_selection_audit_excludes_non_converged_from_verified_count() -> None:
+    ids = ["c1", "c2", "c3", "c4"]
+    contract = DecisionContract(
+        candidates=tuple(_cand(cid) for cid in ids),
+        objective=DecisionObjective.FIND_BEST,
+        objective_qoi="stiffness_n_per_mm",
+        budget=DecisionBudget(max_high_fidelity_solves=2),
+    )
+    model_oracle = TableScreeningOracle(
+        tier=FidelityTier.MODEL_SURROGATE,
+        estimates={
+            cid: _est(
+                cid,
+                FidelityTier.MODEL_SURROGATE,
+                "stiffness_n_per_mm",
+                100.0 - 5.0 * i,
+                low=80.0,
+                high=120.0,
+                marginal_coverage=0.9,
+            )
+            for i, cid in enumerate(ids)
+        },
+    )
+    verify_oracle = TableVerificationOracle(
+        results={
+            "c1": _hf("c1", {"stiffness_n_per_mm": 100.0}, converged=True),
+            "c2": _hf(
+                "c2",
+                {"stiffness_n_per_mm": 95.0},
+                converged=False,
+                failure_reason="newton_diverged",
+            ),
+        }
+    )
+    report = run_decision_engine(
+        contract,
+        policy=SelectionPolicy.TOP_K_MODEL,
+        model_oracle=model_oracle,
+        verify_oracle=verify_oracle,
+    )
+    assert len(report.verified_results) == 2
+    audit = report.selection_audit
+    assert audit.verified_high_fidelity_count == 1
+    assert audit.unverified_count == 3
+    # max(0.0, 1.0 - 3 * (1.0 - 0.9)) = 0.7 (not 0.8 from counting non-converged c2)
+    assert audit.bonferroni_simultaneous_lower_bound == pytest.approx(0.7)
+
+
+def test_lightest_feasible_model_feasible_mid_straddle_classification() -> None:
+    contract = DecisionContract(
+        candidates=(
+            _cand("c_z_straddle", mass_g=50.0),
+            _cand("c_a_untrusted", mass_g=50.0),
+        ),
+        objective=DecisionObjective.LIGHTEST_FEASIBLE,
+        objective_qoi="mass_g",
+        requirements=(DecisionRequirement(id="sf", qoi="safety_factor", min=2.0),),
+        budget=DecisionBudget(max_high_fidelity_solves=2),
+    )
+    model_oracle = TableScreeningOracle(
+        tier=FidelityTier.MODEL_SURROGATE,
+        estimates={
+            "c_z_straddle": _est(
+                "c_z_straddle", FidelityTier.MODEL_SURROGATE, "safety_factor", 2.3
+            ),
+            "c_a_untrusted": _est(
+                "c_a_untrusted",
+                FidelityTier.MODEL_SURROGATE,
+                "safety_factor",
+                2.5,
+                trusted=False,
+            ),
+        },
+    )
+    mid_oracle = TableScreeningOracle(
+        tier=FidelityTier.MID_FIDELITY_FEM,
+        estimates={
+            "c_z_straddle": _est(
+                "c_z_straddle",
+                FidelityTier.MID_FIDELITY_FEM,
+                "safety_factor",
+                1.9,
+                low=1.7,
+                high=2.2,
+            ),
+            "c_a_untrusted": _est(
+                "c_a_untrusted",
+                FidelityTier.MID_FIDELITY_FEM,
+                "safety_factor",
+                2.4,
+                trusted=False,
+            ),
+        },
+    )
+    verify_oracle = TableVerificationOracle(
+        results={
+            "c_z_straddle": _hf("c_z_straddle", {"safety_factor": 1.8}),
+            "c_a_untrusted": _hf("c_a_untrusted", {"safety_factor": 1.8}),
+        }
+    )
+    report = run_decision_engine(
+        contract,
+        policy=SelectionPolicy.CHALLENGER_DISAGREEMENT,
+        model_oracle=model_oracle,
+        mid_oracle=mid_oracle,
+        verify_oracle=verify_oracle,
+    )
+    hf_steps = [s for s in report.steps if s.tier is FidelityTier.HIGH_FIDELITY_FEM]
+    assert [(s.candidate_id, s.reason) for s in hf_steps] == [
+        ("c_z_straddle", "lightweight_straddler"),
+        ("c_a_untrusted", "untrusted_fallback"),
+    ]
+
+
+def test_stage1_wall_time_exhausted_does_not_leak_stale_stopped_reason() -> None:
+    # Stage 1 stops on wall time (1.0s with 0.6s per model eval), while c_hf=0.0
+    # lets Stage 3 verify all candidates and reach RESOLVED / INFEASIBLE / budget cap.
+    c_resolved = DecisionContract(
+        candidates=(_cand("c1"), _cand("c2")),
+        objective=DecisionObjective.FIND_ANY_ABOVE_THRESHOLD,
+        objective_qoi="safety_factor",
+        requirements=(DecisionRequirement(id="sf", qoi="safety_factor", min=2.0),),
+        budget=DecisionBudget(
+            max_high_fidelity_solves=2,
+            max_wall_seconds=1.0,
+            unit_costs_seconds={
+                FidelityTier.MODEL_SURROGATE: 0.6,
+                FidelityTier.HIGH_FIDELITY_FEM: 0.0,
+            },
+        ),
+    )
+    model_oracle = TableScreeningOracle(
+        tier=FidelityTier.MODEL_SURROGATE,
+        estimates={
+            "c1": _est("c1", FidelityTier.MODEL_SURROGATE, "safety_factor", 2.5),
+            "c2": _est("c2", FidelityTier.MODEL_SURROGATE, "safety_factor", 2.6),
+        },
+        default_elapsed_seconds=0.6,
+    )
+    r_res = run_decision_engine(
+        c_resolved,
+        policy=SelectionPolicy.TOP_K_MODEL,
+        model_oracle=model_oracle,
+        verify_oracle=TableVerificationOracle(
+            results={
+                "c1": _hf("c1", {"safety_factor": 1.0}),
+                "c2": _hf("c2", {"safety_factor": 2.5}),
+            }
+        ),
+    )
+    assert r_res.budget_usage.model_evals == 1
+    assert r_res.status is DecisionStatus.RESOLVED
+    assert r_res.budget_usage.stopped_reason == "resolved"
+
+    r_inf = run_decision_engine(
+        c_resolved,
+        policy=SelectionPolicy.TOP_K_MODEL,
+        model_oracle=model_oracle,
+        verify_oracle=TableVerificationOracle(
+            results={
+                "c1": _hf("c1", {"safety_factor": 1.0}),
+                "c2": _hf("c2", {"safety_factor": 1.2}),
+            }
+        ),
+    )
+    assert r_inf.budget_usage.model_evals == 1
+    assert r_inf.status is DecisionStatus.INFEASIBLE
+    assert r_inf.budget_usage.stopped_reason == "infeasible"
+
+    c_cap = DecisionContract(
+        candidates=(_cand("c1"), _cand("c2"), _cand("c3")),
+        objective=DecisionObjective.FIND_BEST,
+        objective_qoi="stiffness_n_per_mm",
+        budget=DecisionBudget(
+            max_high_fidelity_solves=2,
+            max_wall_seconds=1.0,
+            unit_costs_seconds={
+                FidelityTier.MODEL_SURROGATE: 0.6,
+                FidelityTier.HIGH_FIDELITY_FEM: 0.0,
+            },
+        ),
+    )
+    m_cap = TableScreeningOracle(
+        tier=FidelityTier.MODEL_SURROGATE,
+        estimates={
+            cid: _est(cid, FidelityTier.MODEL_SURROGATE, "stiffness_n_per_mm", 10.0)
+            for cid in ("c1", "c2", "c3")
+        },
+        default_elapsed_seconds=0.6,
+    )
+    r_cap = run_decision_engine(
+        c_cap,
+        policy=SelectionPolicy.TOP_K_MODEL,
+        model_oracle=m_cap,
+        verify_oracle=TableVerificationOracle(
+            results={
+                cid: _hf(cid, {"stiffness_n_per_mm": 10.0})
+                for cid in ("c1", "c2", "c3")
+            }
+        ),
+    )
+    assert r_cap.budget_usage.model_evals == 1
+    assert r_cap.budget_usage.high_fidelity_solves == 2
+    assert r_cap.budget_usage.stopped_reason == "high_fidelity_budget_exhausted"
+
+
 def test_import_isolation_no_fem_skfem_or_torch() -> None:
     script = (
         "import sys; "

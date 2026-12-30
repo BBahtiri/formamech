@@ -1039,7 +1039,9 @@ def _build_challenger_queue(
                 primary.append((size, 0, cid, "lightest_consensus_feasible"))
             elif mid_status in ("feasible", "straddle") and model_status != "feasible":
                 primary.append((size, 1, cid, "lightweight_mid_challenger"))
-            elif not has_mid and model_status == "straddle":
+            elif mid_status == "straddle" or (
+                not has_mid and model_status == "straddle"
+            ):
                 primary.append((size, 2, cid, "lightweight_straddler"))
             else:
                 primary.append((size, 3, cid, "untrusted_fallback"))
@@ -1318,7 +1320,9 @@ def _build_selection_audit(
     judgment: StatusJudgment,
 ) -> SelectionAudit:
     pool_size = len(contract.candidates)
-    verified_count = len(verified_results)
+    verified_count = len(judgment.verified_feasible_ids) + len(
+        judgment.verified_infeasible_ids
+    )
     unverified_count = pool_size - verified_count
 
     straddler_count = 0
@@ -1675,6 +1679,7 @@ def run_decision_engine(
                 contract, verified_results, model_estimates, mid_estimates
             )
 
+        stage3_stop = ""
         for cid, reason in queue:
             if cid in verified_results:
                 continue
@@ -1686,28 +1691,28 @@ def run_decision_engine(
                 if cand_size is not None and cand_size >= judgment.best_verified_value:
                     continue
             if judgment.status is DecisionStatus.RESOLVED:
-                stopped_reason = "resolved"
+                stage3_stop = "resolved"
                 break
             if judgment.status is DecisionStatus.INFEASIBLE:
-                stopped_reason = "infeasible"
+                stage3_stop = "infeasible"
                 break
             if tracker.high_fidelity_solves >= budget.max_high_fidelity_solves:
-                stopped_reason = "high_fidelity_budget_exhausted"
+                stage3_stop = "high_fidelity_budget_exhausted"
                 break
             if not tracker.can_afford_wall(c_hf):
-                stopped_reason = "wall_time_budget_exhausted"
+                stage3_stop = "wall_time_budget_exhausted"
                 break
             if verify_oracle is None:
-                stopped_reason = "advisory_no_verification_oracle"
+                stage3_stop = "advisory_no_verification_oracle"
                 break
             res = verify_oracle.verify(pool_by_id[cid])
             if res is None:
-                stopped_reason = "partial_verification_oracle_exhausted"
+                stage3_stop = "partial_verification_oracle_exhausted"
                 break
             _record_hf(cid, res, reason)
 
         # Ingest out-of-order caller-provided results in TableVerificationOracle.
-        if stopped_reason == "partial_verification_oracle_exhausted" and isinstance(
+        if stage3_stop == "partial_verification_oracle_exhausted" and isinstance(
             verify_oracle, TableVerificationOracle
         ):
             ordered_extra = [
@@ -1735,39 +1740,31 @@ def run_decision_engine(
                     ):
                         continue
                 if judgment.status is DecisionStatus.RESOLVED:
-                    stopped_reason = "resolved"
+                    stage3_stop = "resolved"
                     break
                 if judgment.status is DecisionStatus.INFEASIBLE:
-                    stopped_reason = "infeasible"
+                    stage3_stop = "infeasible"
                     break
                 if tracker.high_fidelity_solves >= budget.max_high_fidelity_solves:
-                    stopped_reason = "high_fidelity_budget_exhausted"
+                    stage3_stop = "high_fidelity_budget_exhausted"
                     break
                 if not tracker.can_afford_wall(c_hf):
-                    stopped_reason = "wall_time_budget_exhausted"
+                    stage3_stop = "wall_time_budget_exhausted"
                     break
                 res = verify_oracle.verify(pool_by_id[cid])
                 if res is not None:
                     _record_hf(cid, res, "caller_provided_verification")
 
-        if not stopped_reason:
-            if judgment.status is DecisionStatus.RESOLVED:
-                stopped_reason = "resolved"
-            elif judgment.status is DecisionStatus.INFEASIBLE:
-                stopped_reason = "infeasible"
-            elif tracker.high_fidelity_solves >= budget.max_high_fidelity_solves:
-                stopped_reason = "high_fidelity_budget_exhausted"
-            else:
-                stopped_reason = "pool_exhausted"
-        elif (
-            stopped_reason == "partial_verification_oracle_exhausted"
-            and judgment.status in (DecisionStatus.RESOLVED, DecisionStatus.INFEASIBLE)
-        ):
-            stopped_reason = (
-                "resolved"
-                if judgment.status is DecisionStatus.RESOLVED
-                else "infeasible"
-            )
+        if judgment.status is DecisionStatus.RESOLVED:
+            stopped_reason = "resolved"
+        elif judgment.status is DecisionStatus.INFEASIBLE:
+            stopped_reason = "infeasible"
+        elif stage3_stop:
+            stopped_reason = stage3_stop
+        elif tracker.high_fidelity_solves >= budget.max_high_fidelity_solves:
+            stopped_reason = "high_fidelity_budget_exhausted"
+        else:
+            stopped_reason = "pool_exhausted"
 
     remaining_hf = max(
         0, budget.max_high_fidelity_solves - tracker.high_fidelity_solves
