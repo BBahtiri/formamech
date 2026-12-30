@@ -664,3 +664,118 @@ def test_verify_decision_report() -> None:
     ok_schema, errs_schema = verify_decision_report(wrong_schema_signed)
     assert ok_schema is False
     assert any("schema" in e for e in errs_schema)
+
+
+def test_fidelity_estimate_doubts_and_extra_validation() -> None:
+    base_doc: dict[str, Any] = {
+        "candidate_id": "c1",
+        "tier": FidelityTier.MODEL_SURROGATE.value,
+        "qoi_estimates": {"stiffness_n_per_mm": {"value": 100.0}},
+    }
+
+    for bad_doubts in ("bad", b"bad", None, 42, {"a": "b"}):
+        doc = {**base_doc, "doubts": bad_doubts}
+        with pytest.raises(DecisionContractError, match="doubts"):
+            FidelityEstimate.from_document(doc)
+
+    for bad_extra in ({1: "a"}, {1: "a", "b": 2}, {1: "a", "1": "b"}):
+        with pytest.raises(DecisionContractError, match="extra keys"):
+            FidelityEstimate(
+                candidate_id="c1",
+                tier=FidelityTier.MODEL_SURROGATE,
+                qoi_estimates={"stiffness_n_per_mm": QoiInterval(value=100.0)},
+                extra=bad_extra,
+            )
+
+
+def test_qoi_interval_tolerance_does_not_exclude_boundary_tie() -> None:
+    # Tolerance-inverted high = value - 5e-10 must not falsely exclude tie at min=10.0 or best=10.0
+    req_contract = DecisionContract(
+        candidates=_make_candidates("c1", "c2"),
+        objective=DecisionObjective.FIND_BEST,
+        objective_qoi="stiffness_n_per_mm",
+        budget=_make_budget(),
+        requirements=(DecisionRequirement(id="sf", qoi="safety_factor", min=10.0),),
+    )
+    verified = {
+        "c1": HighFidelityResult(
+            candidate_id="c1",
+            qoi_values={"stiffness_n_per_mm": 10.0, "safety_factor": 12.0},
+            converged=True,
+        )
+    }
+    tie_req_est = {
+        "c2": FidelityEstimate(
+            candidate_id="c2",
+            tier=FidelityTier.MID_FIDELITY_FEM,
+            qoi_estimates={
+                "stiffness_n_per_mm": QoiInterval(
+                    value=15.0, low=14.0, high=16.0, is_certified_bound=True
+                ),
+                "safety_factor": QoiInterval(
+                    value=10.0,
+                    low=10.0,
+                    high=10.0 - 5e-10,
+                    is_certified_bound=True,
+                ),
+            },
+        )
+    }
+    j_req = judge_decision_status(req_contract, verified, mid_estimates=tie_req_est)
+    assert j_req.status is DecisionStatus.UNRESOLVED
+    assert [a.candidate_id for a in j_req.unresolved_alternatives] == ["c2"]
+
+    # Same for objective tie in FIND_BEST (MAXIMIZE) at best_value=10.0
+    obj_contract = DecisionContract(
+        candidates=_make_candidates("c1", "c2"),
+        objective=DecisionObjective.FIND_BEST,
+        objective_qoi="stiffness_n_per_mm",
+        budget=_make_budget(),
+    )
+    tie_obj_est = {
+        "c2": FidelityEstimate.scalar(
+            "c2",
+            FidelityTier.MID_FIDELITY_FEM,
+            "stiffness_n_per_mm",
+            10.0,
+            low=10.0,
+            high=10.0 - 5e-10,
+            is_certified_bound=True,
+        )
+    }
+    j_obj = judge_decision_status(
+        obj_contract,
+        {"c1": HighFidelityResult("c1", {"stiffness_n_per_mm": 10.0}, converged=True)},
+        mid_estimates=tie_obj_est,
+    )
+    assert j_obj.status is DecisionStatus.UNRESOLVED
+    assert [a.candidate_id for a in j_obj.unresolved_alternatives] == ["c2"]
+
+    # Same for MINIMIZE tie where low = value + 5e-10 against best_value=10.0 and max=10.0
+    min_contract = DecisionContract(
+        candidates=_make_candidates("c1", "c2"),
+        objective=DecisionObjective.FIND_BEST,
+        objective_qoi="max_displacement_mm",
+        budget=_make_budget(),
+        requirements=(
+            DecisionRequirement(id="disp", qoi="max_displacement_mm", max=10.0),
+        ),
+    )
+    tie_min_est = {
+        "c2": FidelityEstimate.scalar(
+            "c2",
+            FidelityTier.MID_FIDELITY_FEM,
+            "max_displacement_mm",
+            10.0,
+            low=10.0 + 5e-10,
+            high=10.0,
+            is_certified_bound=True,
+        )
+    }
+    j_min = judge_decision_status(
+        min_contract,
+        {"c1": HighFidelityResult("c1", {"max_displacement_mm": 10.0}, converged=True)},
+        mid_estimates=tie_min_est,
+    )
+    assert j_min.status is DecisionStatus.UNRESOLVED
+    assert [a.candidate_id for a in j_min.unresolved_alternatives] == ["c2"]

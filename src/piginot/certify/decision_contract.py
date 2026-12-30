@@ -999,7 +999,10 @@ class FidelityEstimate:
         elapsed = _non_negative_finite(self.elapsed_seconds, "elapsed_seconds")
         if not isinstance(self.extra, Mapping):
             raise DecisionContractError("extra must be a mapping")
-        clean_extra = {str(k): v for k, v in sorted(self.extra.items())}
+        for k in self.extra:
+            if not isinstance(k, str):
+                raise DecisionContractError("extra keys must be strings")
+        clean_extra = {k: self.extra[k] for k in sorted(self.extra)}
         object.__setattr__(self, "qoi_estimates", MappingProxyType(clean_est))
         object.__setattr__(self, "doubts", doubts_tuple)
         object.__setattr__(self, "elapsed_seconds", elapsed)
@@ -1088,12 +1091,15 @@ class FidelityEstimate:
         if not isinstance(raw_qois, Mapping):
             raise DecisionContractError("qoi_estimates must be an object")
         parsed_qois = {k: QoiInterval.from_document(v) for k, v in raw_qois.items()}
+        raw_doubts = doc.get("doubts", ())
+        if not isinstance(raw_doubts, Sequence) or isinstance(raw_doubts, (str, bytes)):
+            raise DecisionContractError("doubts must be a sequence of strings")
         return cls(
             candidate_id=doc.get("candidate_id"),  # type: ignore[arg-type]
             tier=tier,
             qoi_estimates=parsed_qois,
             trusted=doc.get("trusted", True),
-            doubts=tuple(doc.get("doubts", ())),
+            doubts=tuple(raw_doubts),
             elapsed_seconds=doc.get("elapsed_seconds", 0.0),
             extra=doc.get("extra", {}),
         )
@@ -1266,10 +1272,27 @@ def _is_better(value: float, incumbent: float, sense: ObjectiveSense) -> bool:
     return value < incumbent
 
 
+def _effective_interval_bounds(
+    iv: QoiInterval,
+) -> tuple[float | None, float | None]:
+    eff_low = iv.low
+    if eff_low is not None:
+        eff_low = min(eff_low, iv.value)
+        if iv.high is not None:
+            eff_low = min(eff_low, iv.high)
+    eff_high = iv.high
+    if eff_high is not None:
+        eff_high = max(eff_high, iv.value)
+        if iv.low is not None:
+            eff_high = max(eff_high, iv.low)
+    return eff_low, eff_high
+
+
 def _interval_rules_out_req(req: DecisionRequirement, iv: QoiInterval) -> bool:
-    if req.min is not None and iv.high is not None and iv.high < req.min:
+    eff_low, eff_high = _effective_interval_bounds(iv)
+    if req.min is not None and eff_high is not None and eff_high < req.min:
         return True
-    if req.max is not None and iv.low is not None and iv.low > req.max:
+    if req.max is not None and eff_low is not None and eff_low > req.max:
         return True
     return False
 
@@ -1277,9 +1300,10 @@ def _interval_rules_out_req(req: DecisionRequirement, iv: QoiInterval) -> bool:
 def _interval_rules_out_objective(
     sense: ObjectiveSense, best_value: float, iv: QoiInterval
 ) -> bool:
+    eff_low, eff_high = _effective_interval_bounds(iv)
     if sense is ObjectiveSense.MAXIMIZE:
-        return iv.high is not None and iv.high < best_value
-    return iv.low is not None and iv.low > best_value
+        return eff_high is not None and eff_high < best_value
+    return eff_low is not None and eff_low > best_value
 
 
 def _estimate_exclusion_kind(
