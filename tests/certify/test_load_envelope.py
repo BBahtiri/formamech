@@ -566,3 +566,66 @@ def test_hunt_displacement_only_failure_non_converged_and_tier0_refusal() -> Non
     assert clamp_report.verified_vertices[0].verdict == "REFUSED"
     assert clamp_report.verified_vertices[0].converged is True
     assert regression_cases_from_hunt(clamp_report) == ()
+
+
+def test_verify_load_envelope_rejects_malformed_operating_envelope_2d() -> None:
+    mesh = make_brick_tet10_mesh(24.0, 10.0, 8.0, nx=2, ny=1, nz=1)
+    axial = LoadBasisCase(
+        name="axial", face_forces_n=(FaceForceEntry("x_max", (100.0, 0.0, 0.0)),)
+    )
+    lateral = LoadBasisCase(
+        name="lateral", face_forces_n=(FaceForceEntry("x_max", (0.0, 30.0, 0.0)),)
+    )
+    polygon = LoadPolygon(
+        basis_names=("axial", "lateral"),
+        vertices=((0.0, -1.0), (1.0, -1.0), (1.0, 1.0), (0.0, 1.0)),
+    )
+    report = hunt_worst_load_3d(
+        mesh,
+        dirichlet_bcs=_clamp_x_min(),
+        basis_cases=(axial, lateral),
+        polygon=polygon,
+        youngs_modulus_mpa=70_000.0,
+        poisson_ratio=0.30,
+        density_g_per_cm3=2.70,
+        requirement=PartRequirement(
+            allowable_von_mises_mpa=1_000.0, safety_factor_target=1.5
+        ),
+        brief_sha256=_BRIEF_SHA,
+        load_case_sha256=_LOAD_SHA,
+        max_verified_vertices=1,
+        peak_check="never",
+    )
+    base_doc = report.document()
+    ok, errors = verify_load_envelope_report(base_doc)
+    assert ok is True, errors
+
+    # Re-signed report omitting operating_envelope_2d.verified_points must fail closed.
+    missing_vpts = copy.deepcopy(base_doc)
+    del missing_vpts["operating_envelope_2d"]["verified_points"]
+    ok_missing, errs_missing = verify_load_envelope_report(_resign(missing_vpts))
+    assert ok_missing is False
+    assert any("verified_points" in err for err in errs_missing)
+
+    # Re-signed report with non-sequence verified_points must fail closed.
+    bogus_vpts = copy.deepcopy(base_doc)
+    bogus_vpts["operating_envelope_2d"]["verified_points"] = "bogus"
+    ok_bogus, errs_bogus = verify_load_envelope_report(_resign(bogus_vpts))
+    assert ok_bogus is False
+    assert any("verified_points" in err for err in errs_bogus)
+
+    # Re-signed report with non-mapping operating_envelope_2d must fail closed.
+    non_map_env = copy.deepcopy(base_doc)
+    non_map_env["operating_envelope_2d"] = "bogus"
+    ok_nm, errs_nm = verify_load_envelope_report(_resign(non_map_env))
+    assert ok_nm is False
+    assert any("operating_envelope_2d" in err for err in errs_nm)
+
+    # Re-signed report with wrong verification_basis must fail closed.
+    bad_basis = copy.deepcopy(base_doc)
+    bad_basis["operating_envelope_2d"]["verified_points"][0]["verification_basis"] = (
+        "linear_screen"
+    )
+    ok_bb, errs_bb = verify_load_envelope_report(_resign(bad_basis))
+    assert ok_bb is False
+    assert any("verification_basis" in err for err in errs_bb)

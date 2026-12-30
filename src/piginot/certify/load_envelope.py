@@ -1642,9 +1642,15 @@ def verify_load_envelope_report(
     if env_doc is not None:
         if not isinstance(env_doc, Mapping):
             errors.append("operating_envelope_2d must be a mapping or None")
+        elif "verified_points" not in env_doc:
+            errors.append("operating_envelope_2d must include verified_points")
         else:
             vpts = env_doc.get("verified_points")
-            if isinstance(vpts, Sequence) and not isinstance(vpts, (str, bytes)):
+            if not isinstance(vpts, Sequence) or isinstance(vpts, (str, bytes)):
+                errors.append(
+                    "operating_envelope_2d.verified_points must be a sequence"
+                )
+            else:
                 for pt in vpts:
                     if (
                         not isinstance(pt, Mapping)
