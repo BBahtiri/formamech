@@ -336,6 +336,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     _register_cad_capabilities(reg)
     from piginot.harness.domains import (
         candidates,
+        decision,
         identify,
         load_envelope,
         part_brief,
@@ -349,6 +350,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     load_envelope.register_capabilities(reg)
     revision.register_capabilities(reg)
     candidates.register_capabilities(reg)
+    decision.register_capabilities(reg)
     part_design.register_capabilities(reg)
     identify.register_capabilities(reg)
 
