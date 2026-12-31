@@ -22,10 +22,10 @@ import io
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, TypeGuard
 
 import numpy as np
 from numpy.typing import NDArray
@@ -133,6 +133,24 @@ _VALID_DECISIONS: Final[frozenset[str]] = frozenset(
 _VALID_RECOMMENDED_KINDS: Final[frozenset[str]] = frozenset(
     {"sensor_placement", "support_inspection", "no_further_evidence", "refused"}
 )
+_HEX64_CHARS: Final[frozenset[str]] = frozenset("0123456789abcdef")
+
+
+def _is_hex64(value: object) -> TypeGuard[str]:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(ch in _HEX64_CHARS for ch in value)
+    )
+
+
+def _safe_digest_eq(expected_hex: str, candidate: str) -> bool:
+    try:
+        return hmac.compare_digest(
+            expected_hex.encode("ascii"), candidate.encode("utf-8")
+        )
+    except UnicodeEncodeError:
+        return False
 
 
 def _require_finite_float(
@@ -788,7 +806,7 @@ def load_candidate_sensors(path: Path) -> list[SensorReading]:
             f"the candidate sensor file is larger than {MAX_SENSOR_FILE_BYTES} bytes"
         )
     try:
-        return list(read_sensor_file(path).readings)
+        return [replace(r, value=0.0) for r in read_sensor_file(path).readings]
     except ObservationError:
         pass
 
@@ -844,6 +862,7 @@ def generate_candidate_sensor_actions(
     count: int = 8,
     kind: SensorKind = "strain",
     exclude_faces: Sequence[str] = (),
+    reserved_sensor_ids: Collection[str] = (),
     gage_length_mm: float = 5.0,
     expected_sigma: float | None = None,
     cost: float = 1.0,
@@ -961,12 +980,21 @@ def generate_candidate_sensor_actions(
 
     prefix_id = "sg" if kind == "strain" else "d"
     prefix_sensor = "CSG" if kind == "strain" else "CD"
+    reserved_sensors = set(reserved_sensor_ids)
+    next_num = 1
     actions: list[CandidateMeasurementAction] = []
     for k, c in enumerate(chosen):
+        sensor_id = f"{prefix_sensor}{next_num:02d}"
+        while sensor_id in reserved_sensors:
+            next_num += 1
+            sensor_id = f"{prefix_sensor}{next_num:02d}"
+        reserved_sensors.add(sensor_id)
+        seq = next_num
+        next_num += 1
         p = pts[c]
         d = dirs[c]
         sensor = SensorReading(
-            sensor_id=f"{prefix_sensor}{k + 1:02d}",
+            sensor_id=sensor_id,
             kind=kind,
             position_mm=(float(p[0]), float(p[1]), float(p[2])),
             direction=(float(d[0]), float(d[1]), float(d[2])),
@@ -977,7 +1005,7 @@ def generate_candidate_sensor_actions(
         )
         actions.append(
             CandidateMeasurementAction(
-                action_id=f"cand_{prefix_id}_{k + 1:02d}",
+                action_id=f"cand_{prefix_id}_{seq:02d}",
                 kind="sensor_placement",
                 label=(
                     f"Add {kind} sensor on {tags[c]} "
@@ -1113,6 +1141,9 @@ def plan_next_measurement(
         raise ObservationError("at least one Hypothesis is required")
     cfg = settings or TwinSettings()
     pol = policy or ExperimentPolicy()
+    max_surface_i = _require_int_in_range(
+        max_surface_candidates, "max_surface_candidates", minimum=0
+    )
     m = obs.count
     if len({r.group or r.sensor_id for r in obs.readings}) < 2 or m < 3:
         raise ObservationError(
@@ -1437,15 +1468,23 @@ def plan_next_measurement(
 
     # Build final candidate action list (optionally auto-generating surface placements).
     actions: list[CandidateMeasurementAction] = list(explicit_actions)
-    if auto_generate_surface_candidates and max_surface_candidates > 0:
+    if auto_generate_surface_candidates and max_surface_i > 0:
         room = MAX_CANDIDATE_ACTIONS - len(actions)
-        gen_count = min(max_surface_candidates, room)
+        gen_count = min(max_surface_i, room)
         if gen_count > 0:
             exclude: set[str] = set()
             for model in models:
                 exclude.update(model.held_tags)
             for h in active_hyps:
                 exclude.update(h.load_faces)
+            reserved_sensor_ids: set[str] = {r.sensor_id for r in obs.readings}
+            for explicit_act in explicit_actions:
+                if explicit_act.sensor is not None:
+                    reserved_sensor_ids.add(explicit_act.sensor.sensor_id)
+            reserved_sensor_ids.update(cfg.model_error_by_sensor.keys())
+            reserved_sensor_ids.update(cfg.influence_error_by_sensor.keys())
+            for inf_map in cfg.influence.values():
+                reserved_sensor_ids.update(inf_map.keys())
             exp_sigma = _default_sensor_sigma(
                 candidate_sensor_kind, cfg, obs, noise_sigma
             )
@@ -1460,6 +1499,7 @@ def plan_next_measurement(
                     count=gen_count,
                     kind=candidate_sensor_kind,
                     exclude_faces=sorted(exclude),
+                    reserved_sensor_ids=reserved_sensor_ids,
                     gage_length_mm=gage_length_mm,
                     expected_sigma=exp_sigma,
                     cost=sensor_cost,
@@ -1476,6 +1516,7 @@ def plan_next_measurement(
                     count=gen_count,
                     kind=candidate_sensor_kind,
                     exclude_faces=sorted(clamp_only),
+                    reserved_sensor_ids=reserved_sensor_ids,
                     gage_length_mm=gage_length_mm,
                     expected_sigma=exp_sigma,
                     cost=sensor_cost,
@@ -1899,17 +1940,42 @@ def verify_active_twin_report(doc: Mapping[str, Any]) -> tuple[bool, tuple[str, 
         return False, ("report document must be a mapping",)
 
     actual_keys = set(doc.keys())
-    missing = sorted(_REQUIRED_REPORT_KEYS - actual_keys)
-    extra = sorted(actual_keys - _REQUIRED_REPORT_KEYS)
+    missing = sorted(_REQUIRED_REPORT_KEYS - actual_keys, key=repr)
+    extra = sorted(actual_keys - _REQUIRED_REPORT_KEYS, key=repr)
     if missing:
-        errors.append(f"missing required key(s): {', '.join(missing)}")
+        errors.append(f"missing required key(s): {', '.join(repr(k) for k in missing)}")
     if extra:
-        errors.append(f"unexpected key(s): {', '.join(extra)}")
+        errors.append(f"unexpected key(s): {', '.join(repr(k) for k in extra)}")
 
     if doc.get("schema") != ACTIVE_TWIN_REQUEST_SCHEMA:
         errors.append(
             f"schema must be {ACTIVE_TWIN_REQUEST_SCHEMA!r}, got {doc.get('schema')!r}"
         )
+
+    raw_pol_sha = doc.get("policy_sha256")
+    if not _is_hex64(raw_pol_sha):
+        errors.append("policy_sha256 must be a 64-character lowercase hex string")
+    else:
+        policy_doc = doc.get("policy")
+        if not isinstance(policy_doc, Mapping):
+            errors.append("policy must be a mapping")
+        else:
+            try:
+                expected_pol_sha = _sha256_canonical(policy_doc)
+            except (
+                ContractValidationError,
+                TypeError,
+                ValueError,
+                UnicodeEncodeError,
+            ) as exc:
+                errors.append(f"policy document is not canonical JSON: {exc}")
+            else:
+                if not _safe_digest_eq(expected_pol_sha, raw_pol_sha):
+                    errors.append(
+                        f"policy_sha256 mismatch (expected {expected_pol_sha}, "
+                        f"got {raw_pol_sha!r})"
+                    )
+
     if doc.get("current_decision") not in _VALID_DECISIONS:
         errors.append(f"invalid current_decision {doc.get('current_decision')!r}")
     if doc.get("recommended_action_kind") not in _VALID_RECOMMENDED_KINDS:
@@ -1944,13 +2010,7 @@ def verify_active_twin_report(doc: Mapping[str, Any]) -> tuple[bool, tuple[str, 
         ) as exc:
             errors.append(f"active twin report is not canonical JSON: {exc}")
         else:
-            try:
-                digest_ok = hmac.compare_digest(
-                    expected.encode("ascii"), raw_receipt.encode("utf-8")
-                )
-            except UnicodeEncodeError:
-                digest_ok = False
-            if not digest_ok:
+            if not _safe_digest_eq(expected, raw_receipt):
                 errors.append(
                     f"receipt_sha256 mismatch (expected {expected}, got {raw_receipt!r})"
                 )

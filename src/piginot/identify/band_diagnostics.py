@@ -77,8 +77,11 @@ _REQUIRED_REPORT_KEYS: Final[frozenset[str]] = frozenset(
 
 _FM_Q_COL: Final[re.Pattern[str]] = re.compile(r"^q_(.+)_(rad|deg|m|mm)$")
 _FM_TAU_COL: Final[re.Pattern[str]] = re.compile(r"^tau_(.+)_(nm|n)$")
-_GEN_TAU_COL: Final[re.Pattern[str]] = re.compile(
-    r"^(?:tau|torque)_(.+)$", re.IGNORECASE
+_GEN_TAU_PREFIX: Final[re.Pattern[str]] = re.compile(
+    r"^(?:tau|torque|effort)_(.+)$", re.IGNORECASE
+)
+_GEN_TAU_SUFFIX: Final[re.Pattern[str]] = re.compile(
+    r"^(.+)_(?:tau|torque|effort)$", re.IGNORECASE
 )
 _GEN_POS_PREFIX: Final[re.Pattern[str]] = re.compile(
     r"^(?:pos|position|angle|q)_(.+)$", re.IGNORECASE
@@ -93,6 +96,58 @@ _GENERIC_POS_TOKENS: Final[tuple[str, ...]] = (
     "angle",
     "q_",
     "joint",
+)
+_NON_POS_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "cmd",
+        "command",
+        "target",
+        "ref",
+        "setpoint",
+        "error",
+        "err",
+        "mode",
+        "status",
+        "state",
+        "enable",
+        "enabled",
+        "flag",
+        "limit",
+        "max",
+        "min",
+        "nominal",
+        "rated",
+        "peak",
+        "bound",
+        "thresh",
+        "threshold",
+        "scale",
+        "gain",
+        "offset",
+        "bias",
+        "vel",
+        "velocity",
+        "speed",
+        "rate",
+        "acc",
+        "accel",
+        "acceleration",
+        "dq",
+        "ddq",
+        "omega",
+        "torque",
+        "tau",
+        "effort",
+        "current",
+        "curr",
+        "load",
+        "pwm",
+        "temp",
+        "temperature",
+        "volt",
+        "voltage",
+        "power",
+    }
 )
 _TORQUE_METADATA_TOKENS: Final[frozenset[str]] = frozenset(
     {
@@ -342,20 +397,40 @@ def _is_torque_metadata_suffix(suffix: str) -> bool:
     return not tokens or any(token in _TORQUE_METADATA_TOKENS for token in tokens)
 
 
+def _has_non_pos_token(text: str) -> bool:
+    tokens = [part for part in re.split(r"[_-]+", text.lower()) if part]
+    return any(token in _NON_POS_TOKENS for token in tokens)
+
+
+def _classify_generic_torque_joint(col: str) -> str | None:
+    lowered = col.lower()
+    if lowered in {"torque", "tau", "effort"}:
+        return "all"
+    for pattern in (_GEN_TAU_PREFIX, _GEN_TAU_SUFFIX):
+        if match := pattern.match(col):
+            joint = match.group(1).strip()
+            if joint and not _is_torque_metadata_suffix(joint):
+                return joint
+    return None
+
+
 def _classify_generic_position_joint(col: str) -> str | None:
     lowered = col.lower()
     if lowered.endswith(_NON_POS_SUFFIXES):
         return None
     if match := _GEN_POS_PREFIX.match(col):
-        return match.group(1).strip() or "all"
+        joint = match.group(1).strip()
+        return None if not joint or _has_non_pos_token(joint) else joint
     if match := _GEN_POS_SUFFIX.match(col):
-        return match.group(1).strip() or "all"
+        joint = match.group(1).strip()
+        return None if not joint or _has_non_pos_token(joint) else joint
     if lowered in {"pos", "position", "angle"}:
         return "all"
     if match := _GEN_JOINT_COL.match(col):
-        return match.group(1).strip() or "all"
+        joint = match.group(1).strip()
+        return None if not joint or _has_non_pos_token(joint) else joint
     if any(token in lowered for token in _GENERIC_POS_TOKENS):
-        return col
+        return None if _has_non_pos_token(col) else col
     return None
 
 
@@ -364,28 +439,31 @@ def _classify_csv_columns(
 ) -> tuple[str, tuple[str, ...], tuple[str, ...], dict[str, int]]:
     fm_pos: dict[str, int] = {}
     fm_tau: dict[str, int] = {}
+    gen_tau_candidates: dict[str, int] = {}
     for idx, col in enumerate(headers):
         if m_q := _FM_Q_COL.match(col):
             fm_pos[m_q.group(1)] = idx
         elif m_tau := _FM_TAU_COL.match(col):
             fm_tau[m_tau.group(1)] = idx
+        elif (gen_joint := _classify_generic_torque_joint(col)) is not None:
+            gen_tau_candidates[gen_joint] = idx
 
     if fm_pos or fm_tau:
+        # Also accept generic torque headers matching discovered FormaMech joints
+        # (e.g., q_j1_rad paired with torque_j1, j1_torque, tau_j1, or effort_j1).
+        for joint, idx in gen_tau_candidates.items():
+            if joint in fm_pos and joint not in fm_tau:
+                fm_tau[joint] = idx
         audited = tuple(sorted(set(fm_pos) | set(fm_tau)))
         missing = tuple(joint for joint in audited if joint not in fm_tau)
         return "formamech_joint_log", audited, missing, fm_tau
 
     gen_pos: dict[str, int] = {}
-    gen_tau: dict[str, int] = {}
+    gen_tau: dict[str, int] = dict(gen_tau_candidates)
     for idx, col in enumerate(headers):
-        lowered = col.lower()
-        if m_gen_tau := _GEN_TAU_COL.match(col):
-            joint = m_gen_tau.group(1).strip()
-            if joint and not _is_torque_metadata_suffix(joint):
-                gen_tau[joint] = idx
-        elif lowered in {"torque", "tau"}:
-            gen_tau["all"] = idx
-        elif (pos_joint := _classify_generic_position_joint(col)) is not None:
+        if _classify_generic_torque_joint(col) is not None:
+            continue
+        if (pos_joint := _classify_generic_position_joint(col)) is not None:
             gen_pos[pos_joint] = idx
 
     if not gen_pos and not gen_tau:
@@ -584,7 +662,11 @@ def _audit_motion_bands(
                 f"motion {motion!r}: largest_off_command must be a mapping"
             )
 
-        for joint in sorted(share_map.keys()):
+        for joint in sorted(share_map.keys(), key=repr):
+            if not isinstance(joint, str) or not joint.strip():
+                raise ObservationError(
+                    f"motion {motion!r}: joint keys must be non-empty strings"
+                )
             share_inside = _require_finite_float(
                 share_map[joint], f"{motion}.{joint}.share_of_the_run_inside"
             )

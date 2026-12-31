@@ -68,7 +68,9 @@ hypothesis set and stated loss model.
   along the field difference between the leading competing hypotheses.
 - **Value-free candidate files** (`candidate_sensors_path`): accepts a CSV or JSON file
   listing sensor positions, directions, and optional `sigma` with *no* measured `value`
-  column so held-out readings cannot leak into planning.
+  column so held-out readings cannot leak into planning. Standard observation files that
+  already include a `value` column have their `value` zeroed when loaded as candidate
+  locations.
 - **Support inspection** (`include_support_inspection: true`, default): when two or more
   support configurations are included via `alternative_supports`, adds a
   `"support_inspection"` action at `support_inspection_cost` (default `1.0`).
@@ -77,7 +79,7 @@ hypothesis set and stated loss model.
 
 When `reconstruct()` refuses the current observation because of a falsified held-out fit
 (`heldout.calibrated_misfit > max_heldout_misfit`), a yield breach
-(`peak_von_mises > allowable_von_mises_mpa`), or a small-strain limit breach,
+(`estimate.peak_von_mises_mpa.mean > allowable_von_mises_mpa`), or a small-strain limit breach,
 `identify.recommend_next_measurement_3d` emits `current_decision: "REFUSED"`, blocks
 `"no_further_evidence"`, and produces no action ranking. Unilateral `pin: true` loaded
 faces in the design brief are refused up front because they are not linearly superposable.
@@ -87,8 +89,10 @@ continues with warnings so the next separating measurement can be requested.
 ## Frozen-policy 3-channel benchmark and SUM4Re study
 
 `governance.run_active_twin_benchmark` runs a built-in 3D linear-elastic steel beam
-benchmark (`moments=12`, default) comparing four policies under identical candidate
-costs (`fourth_channel_cost` and `support_inspection_cost`):
+benchmark (`moments=12`, default policy `false_pass_cost=30.0`, `false_fail_cost=10.0`,
+`unresolved_cost=4.0`, `mc_outer_samples=64`, `stress_draws_per_hypothesis=256`)
+comparing four policies under identical candidate costs (`fourth_channel_cost` and
+`support_inspection_cost`):
 
 1. `decision_voi` — EVSI with asymmetric decision loss.
 2. `information_gain_matched` — information gain constrained to matched measurement cost.
@@ -100,8 +104,15 @@ leakage of the held-out fourth channel's reading value into planning (`value=0.0
 
 For recorded laboratory beam data, `scripts/studies_3d/study7_active_twin_sum4re.py`
 supports both the zero-download synthetic benchmark and leave-one-channel-out evaluation
-on the CC-BY-4.0 SUM4Re dataset (retrospective `test1` split and clean frozen `test2` /
-`test3` splits):
+on the CC-BY-4.0 SUM4Re dataset (retrospective `test1` split and `test2` / `test3`
+splits). Pass `--stress-limit-mpa` and `--allowable-von-mises-mpa` (default `275.0` MPa
+for S275 steel) independently so tightening the serviceability stress limit adjusts
+`safety_factor_target = allowable_von_mises_mpa / stress_limit_mpa` without shrinking
+the material yield refusal threshold. Note that `CHANNEL_X_MM` reuses Study 3's
+`TEST1`-calibrated fiber x-coordinates (`study3_digital_twin_3d.py`), so `test2` and
+`test3` splits isolate `between_test_scale` and influence calibration from `TEST1` while
+sharing those geometric channel coordinates (recorded under `sensor_position_provenance`
+in the JSON output):
 
 ```powershell
 python scripts/studies_3d/study7_active_twin_sum4re.py --mode synthetic

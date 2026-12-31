@@ -357,3 +357,46 @@ def test_generic_csv_ignores_non_position_suffixes_and_torque_metadata(
     assert summary_with_limit.log_format == "motor_state_csv"
     assert summary_with_limit.joints_audited == ("0",)
     assert summary_with_limit.joints_missing_torque == ()
+
+    # (c) Metadata / non-position columns must not invent phantom joints.
+    for filename, header in (
+        ("err_col.csv", "timestamp, pos_0, torque_0, pos_0_error"),
+        ("mode_col.csv", "timestamp, q_0, torque_0, joint_mode"),
+        ("cmd_col.csv", "timestamp, pos_0, torque_0, pos_0_cmd"),
+    ):
+        csv_path = _write_csv(
+            tmp_path / filename,
+            [header, "0.00, 0.0, 2.0, 1.0", "0.01, 0.1, -2.0, 1.0"],
+        )
+        summary = inspect_joint_log_torque(csv_path)
+        assert summary.status == "present", filename
+        assert summary.log_format == "motor_state_csv", filename
+        assert summary.joints_audited == ("0",), filename
+        assert summary.joints_missing_torque == (), filename
+
+    # (d) Mixed FormaMech position header + generic torque header matches joint.
+    for filename, header in (
+        ("mixed_prefix.csv", "time_s, q_j1_rad, torque_j1"),
+        ("mixed_suffix.csv", "time_s, q_j1_rad, j1_torque"),
+        ("mixed_tau.csv", "time_s, q_j1_rad, tau_j1"),
+        ("mixed_effort.csv", "time_s, q_j1_rad, effort_j1"),
+    ):
+        mixed_csv = _write_csv(
+            tmp_path / filename,
+            [header, "0.00, 0.0, 2.0", "0.01, 0.1, -2.0"],
+        )
+        summary_mixed = inspect_joint_log_torque(mixed_csv)
+        assert summary_mixed.status == "present", filename
+        assert summary_mixed.log_format == "formamech_joint_log", filename
+        assert summary_mixed.joints_audited == ("j1",), filename
+        assert summary_mixed.joints_missing_torque == (), filename
+
+    # (e) Mixed-type joint keys do not raise TypeError in sorting.
+    mixed_keys_motions: dict[str, dict[str, Any]] = {
+        "m": {
+            "share_of_the_run_inside": {"j1": 1.0, 123: 1.0},
+            "widest_band": {"j1": 10.0, 123: 10.0},
+        }
+    }
+    with pytest.raises(ObservationError):
+        audit_band_identifiability(motions=mixed_keys_motions)

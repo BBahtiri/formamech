@@ -955,9 +955,11 @@ def _band_audit_output(args: Mapping[str, Any], _project: ProjectAt) -> str | No
 
 
 def _benchmark_output(args: Mapping[str, Any], _project: ProjectAt) -> str | None:
-    folder = str(args.get("output_dir") or "benchmarks").strip("/")
+    raw = args.get("output_dir")
+    cleaned = raw.strip().strip("/") if isinstance(raw, str) else ""
+    folder = cleaned or "benchmarks"
     filename = Path(str(KIND_INFO[K.ACTIVE_TWIN_BENCHMARK].workspace_file)).name
-    return f"{folder}/{filename}" if folder and folder != "." else filename
+    return f"{folder}/{filename}" if folder != "." else filename
 
 
 _ROBOT = ArtifactNeed(K.ROBOT, path_arg="robot")

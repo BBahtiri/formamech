@@ -14,6 +14,7 @@ always pass ``value=0.0``.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import math
@@ -260,12 +261,12 @@ class ActiveTwinBenchmarkReport:
             "retrospective": self.retrospective,
             "moments": self.moments,
             "policy_sha256": self.policy_sha256,
-            "requirement": dict(self.requirement),
-            "policy": dict(self.policy),
-            "action_costs": dict(self.action_costs),
+            "requirement": copy.deepcopy(dict(self.requirement)),
+            "policy": copy.deepcopy(dict(self.policy)),
+            "action_costs": copy.deepcopy(dict(self.action_costs)),
             "policies": [p.document() for p in self.policies],
-            "moment_summaries": [dict(s) for s in self.moment_summaries],
-            "claim": dict(self.claim),
+            "moment_summaries": [copy.deepcopy(dict(s)) for s in self.moment_summaries],
+            "claim": copy.deepcopy(dict(self.claim)),
             "receipt_sha256": self.receipt_sha256,
         }
 
@@ -343,6 +344,15 @@ def evaluate_active_twin_policies(
             raise ObservationError(
                 f"moment {m.moment_id!r} true_support_index {m.true_support_index} "
                 "has no matching hypothesis"
+            )
+        if requirement.max_displacement_mm_limit is not None and (
+            m.true_max_displacement_mm is None
+            or not math.isfinite(m.true_max_displacement_mm)
+        ):
+            raise ObservationError(
+                f"moment {m.moment_id!r} must provide finite "
+                "true_max_displacement_mm when "
+                "requirement.max_displacement_mm_limit is set"
             )
 
     cfg = settings or TwinSettings()
@@ -433,8 +443,10 @@ def evaluate_active_twin_policies(
 
         true_pass = m.true_peak_von_mises_mpa <= requirement.stress_limit_mpa and (
             requirement.max_displacement_mm_limit is None
-            or m.true_max_displacement_mm is None
-            or m.true_max_displacement_mm <= requirement.max_displacement_mm_limit
+            or (
+                m.true_max_displacement_mm is not None
+                and m.true_max_displacement_mm <= requirement.max_displacement_mm_limit
+            )
         )
         moment_evals.append(
             _MomentEval(
@@ -783,11 +795,17 @@ def run_builtin_active_twin_benchmark(
             p_mpa = float(rng.uniform(8.90, 9.50))
             built_moments.append(_make_moment("clear_fail", 1, p_mpa, 0.05))
 
-    for _k in range(n_ambig):
-        # Propped tip at ~161 MPa (PASS, < 183.3 MPa) where near-root channels
-        # leave the safety decision unresolved until CH4 separates the support.
-        p_mpa = float(rng.uniform(6.38, 6.45))
-        built_moments.append(_make_moment("ambiguous", 1, p_mpa, 0.02))
+    for k in range(n_ambig):
+        if k % 2 == 0:
+            # Cantilever at ~189-204 MPa (FAIL vs. SF=1.5 limit 183.3 MPa, yet
+            # strictly elastic below 275.0 MPa yield so no REFUSED breach fires).
+            p_mpa = float(rng.uniform(1.85, 2.00))
+            built_moments.append(_make_moment("ambiguous", 0, p_mpa, 0.02))
+        else:
+            # Propped tip at ~161-172 MPa (PASS, < 183.3 MPa) where near-root
+            # channels leave the safety decision unresolved until CH4 resolves it.
+            p_mpa = float(rng.uniform(6.40, 6.85))
+            built_moments.append(_make_moment("ambiguous", 1, p_mpa, 0.02))
 
     return evaluate_active_twin_policies(
         models,

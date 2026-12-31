@@ -72,12 +72,31 @@ def test_builtin_active_twin_benchmark_runs_fast_and_enforces_equal_cost() -> No
     always4 = by_name["always_fourth_channel"]
     never = by_name["never_ask"]
 
+    assert voi.total_measurement_cost > 0.0
     assert ig.total_measurement_cost <= voi.total_measurement_cost + 1.0e-12
     assert voi.total_measurement_cost < always4.total_measurement_cost
     assert voi.action_counts.get("no_further_evidence", 0) > 0
+    assert voi.mean_bayes_risk < never.mean_bayes_risk
     assert voi.mean_bayes_risk <= ig.mean_bayes_risk + 1.0e-9
     assert (voi.wrong_decisions + voi.unresolved) < (
         never.wrong_decisions + never.unresolved
+    )
+    ambiguous = [
+        s
+        for s in report.moment_summaries
+        if str(s["moment_id"]).startswith("ambiguous")
+    ]
+    assert {bool(s["true_pass"]) for s in ambiguous} == {True, False}
+    assert {int(s["true_support_index"]) for s in ambiguous} == {0, 1}
+    assert all(s["initial_decision"] != "REFUSED" for s in report.moment_summaries)
+
+    # Mutating report.document() must not corrupt internal report state.
+    mutated = report.document()
+    mutated["claim"]["experimental_validation_tier"] = "VALIDATED"
+    mutated["moment_summaries"][0]["actions"]["decision_voi"]["action_id"] = "hacked"
+    assert report.claim["experimental_validation_tier"] == "UNVALIDATED"
+    assert (
+        report.moment_summaries[0]["actions"]["decision_voi"]["action_id"] != "hacked"
     )
 
 
@@ -233,6 +252,17 @@ def test_evaluate_rejects_invalid_inputs() -> None:
             (m0,), hyps, (moment,), requirement=req, policy=pol_ig
         )
 
+    # Missing true_max_displacement_mm must fail closed when a displacement limit is set.
+    disp_req = TwinDecisionRequirement(
+        allowable_von_mises_mpa=275.0,
+        safety_factor_target=1.5,
+        max_displacement_mm_limit=5.0,
+    )
+    with pytest.raises(ObservationError, match="true_max_displacement_mm"):
+        evaluate_active_twin_policies(
+            (m0,), hyps, (moment,), requirement=disp_req, policy=pol_voi
+        )
+
 
 def test_benchmark_report_tamper_and_lazy_import_isolation() -> None:
     report = run_builtin_active_twin_benchmark(moments=6, seed=1)
@@ -318,3 +348,74 @@ def test_benchmark_report_tamper_and_lazy_import_isolation() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert np.isfinite(report.policies[0].mean_bayes_risk)
+
+
+def test_study7_cli_validation_provenance_and_atomic_output(tmp_path: Path) -> None:
+    script = (
+        Path(__file__).resolve().parents[2]
+        / "scripts"
+        / "studies_3d"
+        / "study7_active_twin_sum4re.py"
+    )
+    out_file = tmp_path / "study7_out.json"
+    ok_proc = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--mode",
+            "synthetic",
+            "--moments",
+            "12",
+            "--seed",
+            "0",
+            "--stress-limit-mpa",
+            "120.0",
+            "--allowable-von-mises-mpa",
+            "275.0",
+            "--output",
+            str(out_file),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stderr
+    assert out_file.is_file()
+    import json
+
+    saved = json.loads(out_file.read_text(encoding="utf-8"))
+    assert saved["verified"] is True
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+    # Invalid arguments must fail cleanly with non-zero exit code.
+    for bad_args in (
+        ["--calibration-frames", "0"],
+        ["--blind-frames", "0"],
+        ["--stress-limit-mpa", "0"],
+        ["--allowable-von-mises-mpa", "-10"],
+        ["--stress-limit-mpa", "300", "--allowable-von-mises-mpa", "275"],
+    ):
+        bad_proc = subprocess.run(
+            [sys.executable, str(script), "--mode", "synthetic", *bad_args],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert bad_proc.returncode != 0, bad_args
+
+    # Confirm decoupled allowable_von_mises_mpa and provenance constant exist.
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("study7_mod", script)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert "TEST1" in mod.SENSOR_POSITION_PROVENANCE
+    assert "study3_digital_twin_3d.py" in mod.SENSOR_POSITION_PROVENANCE
+    parsed = mod.build_parser().parse_args(
+        ["--stress-limit-mpa", "100.0", "--allowable-von-mises-mpa", "275.0"]
+    )
+    assert parsed.stress_limit_mpa == 100.0
+    assert parsed.allowable_von_mises_mpa == 275.0

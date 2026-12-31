@@ -769,3 +769,142 @@ def test_load_candidate_sensors_accepts_value_free_and_standard_files_and_auto_s
     bad_claim = copy.deepcopy(report_doc)
     bad_claim["claim"]["numerical_only"] = False
     assert not verify_active_twin_report(bad_claim)[0]
+
+    # Forged policy_sha256 must fail even when receipt_sha256 is re-signed.
+    import hashlib
+
+    from piginot.contracts.canonical import canonical_json_bytes
+
+    forged_pol = copy.deepcopy(report_doc)
+    forged_pol["policy_sha256"] = "0" * 64
+    unsigned_forged = {k: v for k, v in forged_pol.items() if k != "receipt_sha256"}
+    forged_pol["receipt_sha256"] = hashlib.sha256(
+        canonical_json_bytes(unsigned_forged)
+    ).hexdigest()
+    ok_fp, errs_fp = verify_active_twin_report(forged_pol)
+    assert not ok_fp and any("policy_sha256" in e for e in errs_fp)
+
+    # Mixed-type (non-string) key must return (False, ...) instead of TypeError.
+    non_str_key: dict[Any, Any] = dict(report_doc)
+    non_str_key[123] = "bad"
+    ok_nk, errs_nk = verify_active_twin_report(non_str_key)
+    assert not ok_nk and any("123" in e for e in errs_nk)
+
+
+def test_auto_candidates_skip_reserved_sensor_ids_and_standard_values_are_zeroed(
+    tmp_path: Path,
+    two_support_models: tuple[LinearPartModel, LinearPartModel],
+) -> None:
+    from piginot.identify.sensor_twin import influence_key
+
+    m0, _m1 = two_support_models
+    h0 = Hypothesis("H01", 0, ("x_min",), ("x_max",), "pressure")
+    h1 = Hypothesis("H02", 1, ("x_min", "z_min:z"), ("x_max",), "pressure")
+    cols = (LoadColumn("x_max", "pressure"),)
+    obs_readings = [
+        SensorReading(
+            "CSG01",
+            "strain",
+            (25.0, 5.0, 10.0),
+            (1.0, 0.0, 0.0),
+            0.0,
+            gage_length_mm=5.0,
+        ),
+        SensorReading(
+            "SG2", "strain", (45.0, 5.0, 10.0), (1.0, 0.0, 0.0), 0.0, gage_length_mm=5.0
+        ),
+        SensorReading(
+            "SG3", "strain", (65.0, 5.0, 10.0), (1.0, 0.0, 0.0), 0.0, gage_length_mm=5.0
+        ),
+        SensorReading(
+            "SG4", "strain", (85.0, 5.0, 10.0), (1.0, 0.0, 0.0), 0.0, gage_length_mm=5.0
+        ),
+    ]
+    obs = _observe_clean(m0, obs_readings, cols, (0.05,), sigma=2.0e-5)
+    op = build_sensor_operator(m0.mesh, obs.readings)
+
+    # Reserve CSG01 via obs, CSG02 via influence calibration, CSG03 via explicit action.
+    explicit_sensor = SensorReading(
+        "CSG03",
+        "strain",
+        (55.0, 5.0, 10.0),
+        (1.0, 0.0, 0.0),
+        0.0,
+        sigma=2.0e-5,
+        gage_length_mm=5.0,
+    )
+    settings = TwinSettings(
+        draws=64,
+        influence={
+            influence_key(h0.clamped_faces, cols[0]): {"CSG02": (9.0, 0.1)},
+            influence_key(h1.clamped_faces, cols[0]): {"CSG02": (9.0, 0.1)},
+        },
+        influence_error_by_sensor={"CSG02": 0.05},
+    )
+    report = plan_next_measurement(
+        two_support_models,
+        op,
+        obs,
+        (h0, h1),
+        requirement=TwinDecisionRequirement(allowable_von_mises_mpa=500.0),
+        policy=ExperimentPolicy(mc_outer_samples=24, stress_draws_per_hypothesis=64),
+        candidate_actions=(
+            CandidateMeasurementAction(
+                action_id="explicit_csg03",
+                kind="sensor_placement",
+                label="Explicit CSG03",
+                cost=1.0,
+                sensor=explicit_sensor,
+            ),
+        ),
+        settings=settings,
+        auto_generate_surface_candidates=True,
+        max_surface_candidates=3,
+    )
+    auto_actions = [
+        a
+        for a in report.ranked_actions
+        if a.kind == "sensor_placement" and a.action_id != "explicit_csg03"
+    ]
+    assert len(auto_actions) == 3
+    auto_sensor_ids = {
+        str(a.sensor_spec["sensor_id"])
+        for a in auto_actions
+        if a.sensor_spec is not None
+    }
+    assert auto_sensor_ids.isdisjoint({"CSG01", "CSG02", "CSG03"})
+    assert len(auto_sensor_ids) == 3
+
+    # Direct call also skips reserved_sensor_ids and keeps action_ids unique.
+    gen = generate_candidate_sensor_actions(
+        two_support_models,
+        (h0, h1),
+        count=2,
+        exclude_faces=("x_min", "x_max", "z_min"),
+        reserved_sensor_ids={"CSG01", "CSG02"},
+    )
+    assert [a.sensor.sensor_id for a in gen if a.sensor is not None] == [
+        "CSG03",
+        "CSG04",
+    ]
+    assert len({a.action_id for a in gen}) == 2
+
+    # Invalid max_surface_candidates is rejected cleanly.
+    with pytest.raises(ObservationError):
+        plan_next_measurement(
+            two_support_models,
+            op,
+            obs,
+            (h0, h1),
+            requirement=TwinDecisionRequirement(allowable_von_mises_mpa=500.0),
+            max_surface_candidates=-1,
+        )
+
+    # Standard observation files loaded via load_candidate_sensors have value zeroed.
+    std_csv = tmp_path / "nonzero_standard.csv"
+    nonzero_readings = [
+        dataclasses.replace(r, value=123.0e-6) for r in obs.readings[:2]
+    ]
+    write_gage_table(std_csv, nonzero_readings, comment="nonzero values")
+    loaded = load_candidate_sensors(std_csv)
+    assert all(r.value == 0.0 for r in loaded)

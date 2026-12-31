@@ -397,17 +397,15 @@ def test_audit_band_identifiability_capability_on_report_and_csv(
 
 
 def test_run_active_twin_benchmark_capability(tmp_path: Path) -> None:
-    harness = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=4))
+    harness = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=8))
     read_guard.take_unrecorded()
+    # Default-argument invocation must mirror run_builtin_active_twin_benchmark
+    # defaults and acquire at least one measurement under decision_voi.
     env = harness.invoke(
         "governance.run_active_twin_benchmark",
         {
             "output_dir": "bench_out",
-            "moments": 9,
-            "fourth_channel_cost": 1.0,
-            "support_inspection_cost": 1.0,
-            "mc_outer_samples": 24,
-            "stress_draws_per_hypothesis": 64,
+            "moments": 12,
             "seed": 0,
         },
     )
@@ -421,13 +419,14 @@ def test_run_active_twin_benchmark_capability(tmp_path: Path) -> None:
         env.result["action_costs"]["fourth_channel"]
         == env.result["action_costs"]["support_inspection"]
     )
-    policy_names = {p["policy_name"] for p in env.result["policies"]}
-    assert policy_names == {
+    by_policy = {p["policy_name"]: p for p in env.result["policies"]}
+    assert set(by_policy) == {
         "decision_voi",
         "information_gain_matched",
         "always_fourth_channel",
         "never_ask",
     }
+    assert by_policy["decision_voi"]["total_measurement_cost"] > 0.0
 
     out_path = tmp_path / "bench_out" / Path(ACTIVE_TWIN_BENCHMARK_FILENAME).name
     assert out_path.is_file()
@@ -435,6 +434,53 @@ def test_run_active_twin_benchmark_capability(tmp_path: Path) -> None:
     ok_rep, errs_rep = verify_active_twin_benchmark_report(saved)
     assert ok_rep, errs_rep
     assert saved["receipt_sha256"] == env.receipt_sha256
+
+    # Empty/whitespace output_dir matches artifacts.py _benchmark_output -> benchmarks/
+    plan = harness.invoke(
+        "discover.check_plan",
+        {
+            "steps": [
+                {
+                    "capability": "governance.run_active_twin_benchmark",
+                    "arguments": {"output_dir": "", "moments": 6, "seed": 0},
+                }
+            ]
+        },
+    )
+    assert plan.ok and plan.result is not None, plan.error_message
+    assert (
+        plan.result["steps"][0]["produces"][0]["path"] == ACTIVE_TWIN_BENCHMARK_FILENAME
+    )
+    plan_ws = harness.invoke(
+        "discover.check_plan",
+        {
+            "steps": [
+                {
+                    "capability": "governance.run_active_twin_benchmark",
+                    "arguments": {"output_dir": "   ", "moments": 6, "seed": 0},
+                }
+            ]
+        },
+    )
+    assert plan_ws.ok and plan_ws.result is not None, plan_ws.error_message
+    assert (
+        plan_ws.result["steps"][0]["produces"][0]["path"]
+        == ACTIVE_TWIN_BENCHMARK_FILENAME
+    )
+    env_empty = harness.invoke(
+        "governance.run_active_twin_benchmark",
+        {
+            "output_dir": "",
+            "moments": 6,
+            "mc_outer_samples": 16,
+            "stress_draws_per_hypothesis": 32,
+            "seed": 0,
+        },
+    )
+    assert env_empty.ok and env_empty.result is not None, env_empty.error_message
+    assert env_empty.result["report_path"] == ACTIVE_TWIN_BENCHMARK_FILENAME
+    assert (tmp_path / ACTIVE_TWIN_BENCHMARK_FILENAME).is_file()
+    assert not (tmp_path / Path(ACTIVE_TWIN_BENCHMARK_FILENAME).name).exists()
 
     ledger = harness.invoke("governance.verify_session_ledger", {})
     assert ledger.ok and ledger.result is not None
@@ -509,7 +555,22 @@ assert not added, f'active_twin.register_capabilities() imported modules: {added
     )
     assert band_props["max_outside_share"]["default"] == DEFAULT_MAX_OUTSIDE_SHARE
     assert band_props["min_sign_share"]["default"] == DEFAULT_MIN_SIGN_SHARE
-    assert (
-        default_reg.get("governance.run_active_twin_benchmark")[0].epistemic_scope
-        == ACTIVE_TWIN_BENCHMARK_SCOPE
+    bench_spec = default_reg.get("governance.run_active_twin_benchmark")[0]
+    assert bench_spec.epistemic_scope == ACTIVE_TWIN_BENCHMARK_SCOPE
+    from piginot.benchmarks.active_twin_benchmark import (
+        run_builtin_active_twin_benchmark,
     )
+
+    builtin_policy = run_builtin_active_twin_benchmark(moments=6, seed=0).policy
+    bench_props = bench_spec.input_schema["properties"]
+    for key in (
+        "false_pass_cost",
+        "false_fail_cost",
+        "unresolved_cost",
+        "mc_outer_samples",
+        "stress_draws_per_hypothesis",
+    ):
+        assert bench_props[key]["default"] == builtin_policy[key], (
+            f"governance.run_active_twin_benchmark default {key}="
+            f"{bench_props[key]['default']!r} != builtin {builtin_policy[key]!r}"
+        )

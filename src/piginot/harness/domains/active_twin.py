@@ -69,6 +69,11 @@ _DEFAULT_MAX_INFORMATIVE_BAND_DEG = 45.0
 _DEFAULT_MAX_INFORMATIVE_BAND_MM = 10.0
 _DEFAULT_MAX_OUTSIDE_SHARE = 0.05
 _DEFAULT_MIN_SIGN_SHARE = 0.05
+_DEFAULT_BENCH_FALSE_PASS_COST = 30.0
+_DEFAULT_BENCH_FALSE_FAIL_COST = 10.0
+_DEFAULT_BENCH_UNRESOLVED_COST = 4.0
+_DEFAULT_BENCH_MC_OUTER_SAMPLES = 64
+_DEFAULT_BENCH_STRESS_DRAWS = 256
 
 _SHARED_TWIN_KEYS: tuple[str, ...] = (
     "workspace_dir",
@@ -592,13 +597,21 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
 
         policy = ExperimentPolicy(
             mode="decision_voi",
-            false_pass_cost=float(args.get("false_pass_cost", 15.0)),
-            false_fail_cost=float(args.get("false_fail_cost", 5.0)),
-            unresolved_cost=float(args.get("unresolved_cost", 2.0)),
+            false_pass_cost=float(
+                args.get("false_pass_cost", _DEFAULT_BENCH_FALSE_PASS_COST)
+            ),
+            false_fail_cost=float(
+                args.get("false_fail_cost", _DEFAULT_BENCH_FALSE_FAIL_COST)
+            ),
+            unresolved_cost=float(
+                args.get("unresolved_cost", _DEFAULT_BENCH_UNRESOLVED_COST)
+            ),
             min_net_benefit=float(args.get("min_net_benefit", 0.0)),
-            mc_outer_samples=int(args.get("mc_outer_samples", 96)),
+            mc_outer_samples=int(
+                args.get("mc_outer_samples", _DEFAULT_BENCH_MC_OUTER_SAMPLES)
+            ),
             stress_draws_per_hypothesis=int(
-                args.get("stress_draws_per_hypothesis", 128)
+                args.get("stress_draws_per_hypothesis", _DEFAULT_BENCH_STRESS_DRAWS)
             ),
             seed=int(args.get("seed", 0)),
         )
@@ -610,7 +623,11 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
             policy=policy,
             seed=int(args.get("seed", 0)),
         )
-        out_dir = ctx.resolve_path(str(args.get("output_dir", "benchmarks")))
+        raw_out_dir = args.get("output_dir")
+        cleaned_out_dir = (
+            raw_out_dir.strip().strip("/") if isinstance(raw_out_dir, str) else ""
+        )
+        out_dir = ctx.resolve_path(cleaned_out_dir or "benchmarks")
         out_path = out_dir / Path(ACTIVE_TWIN_BENCHMARK_FILENAME).name
         with ctx.writing_results():
             _write_json_atomic(out_path, report.document())
@@ -659,17 +676,17 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
                     "false_pass_cost": {
                         "type": "number",
                         "exclusiveMinimum": 0.0,
-                        "default": 15.0,
+                        "default": _DEFAULT_BENCH_FALSE_PASS_COST,
                     },
                     "false_fail_cost": {
                         "type": "number",
                         "exclusiveMinimum": 0.0,
-                        "default": 5.0,
+                        "default": _DEFAULT_BENCH_FALSE_FAIL_COST,
                     },
                     "unresolved_cost": {
                         "type": "number",
                         "exclusiveMinimum": 0.0,
-                        "default": 2.0,
+                        "default": _DEFAULT_BENCH_UNRESOLVED_COST,
                     },
                     "min_net_benefit": {
                         "type": "number",
@@ -680,13 +697,13 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
                         "type": "integer",
                         "minimum": 16,
                         "maximum": 1000,
-                        "default": 96,
+                        "default": _DEFAULT_BENCH_MC_OUTER_SAMPLES,
                     },
                     "stress_draws_per_hypothesis": {
                         "type": "integer",
                         "minimum": 32,
                         "maximum": 2000,
-                        "default": 128,
+                        "default": _DEFAULT_BENCH_STRESS_DRAWS,
                     },
                     "seed": {"type": "integer", "minimum": 0, "default": 0},
                 },

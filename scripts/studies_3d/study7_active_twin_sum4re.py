@@ -12,6 +12,11 @@ Supports two modes:
 
 All outputs are numerical verification or retrospective evaluation analyses only
 (ASME V&V 10 epistemic tier ``"UNVALIDATED"``).
+
+Note on ``sensor_position_provenance``: ``CHANNEL_X_MM`` reuses Study 3's
+``TEST1``-calibrated fiber x-coordinates (``study3_digital_twin_3d.py``), so
+``test2`` and ``test3`` splits isolate ``between_test_scale`` and influence
+calibration from ``TEST1`` while sharing those geometric channel coordinates.
 """
 
 from __future__ import annotations
@@ -20,7 +25,10 @@ import argparse
 import hashlib
 import itertools
 import json
+import math
+import os
 import sys
+import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -62,7 +70,17 @@ from piginot.identify.sensor_twin import (  # noqa: E402
 from piginot.identify.sensors import second_difference_sigma  # noqa: E402
 
 CHANNELS: tuple[str, ...] = ("CH4", "CH5", "CH7", "CH8")
+# Reused from Study 3's TEST1-calibrated fiber x-coordinates (study3_digital_twin_3d.py);
+# test2/test3 splits therefore isolate between_test_scale / influence calibration from
+# TEST1 while sharing these geometric channel coordinates.
 CHANNEL_X_MM: tuple[float, ...] = (490.0, 1440.0, 2620.0, 3830.0)
+SENSOR_POSITION_PROVENANCE: str = (
+    "CHANNEL_X_MM = (490.0, 1440.0, 2620.0, 3830.0) reuses Study 3's "
+    "TEST1-calibrated lower-flange fiber x-coordinates (study3_digital_twin_3d.py). "
+    "Accordingly, test2 and test3 splits (retrospective=False) isolate "
+    "between_test_scale and influence calibration from TEST1 while sharing those "
+    "geometric channel coordinates."
+)
 CHANNEL_LENGTH_MM: float = 420.0
 ALL_SPLITS: dict[str, tuple[tuple[str, ...], bool]] = {
     "test1": (("TEST2", "TEST3"), True),
@@ -259,10 +277,12 @@ def _run_sum4re(args: argparse.Namespace) -> dict[str, Any]:
         list(CHANNELS) if args.holdout_channel == "all" else [args.holdout_channel]
     )
 
-    allowable_mpa = float(args.stress_limit_mpa) * 1.5
+    allowable_mpa = float(args.allowable_von_mises_mpa)
+    stress_limit_mpa = float(args.stress_limit_mpa)
+    safety_factor_target = allowable_mpa / stress_limit_mpa
     requirement = TwinDecisionRequirement(
         allowable_von_mises_mpa=allowable_mpa,
-        safety_factor_target=1.5,
+        safety_factor_target=safety_factor_target,
     )
     policy = ExperimentPolicy(
         mode="decision_voi",
@@ -384,12 +404,54 @@ def _run_sum4re(args: argparse.Namespace) -> dict[str, Any]:
         "mode": "sum4re",
         "dataset": "SUM4Re FOS steel beam, doi:10.5281/zenodo.22686007, CC-BY-4.0",
         "dataset_sha256": dataset_sha,
+        "sensor_position_provenance": SENSOR_POSITION_PROVENANCE,
         "elapsed_s": round(time.perf_counter() - t0, 4),
         "mesh_size_mm": float(args.mesh_size_mm),
         "include_force": bool(args.include_force),
         "aggregate": _aggregate_reports(all_reports),
         "splits": split_results,
     }
+
+
+def _validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    if int(args.calibration_frames) <= 0:
+        parser.error("--calibration-frames must be strictly positive")
+    if int(args.blind_frames) <= 0:
+        parser.error("--blind-frames must be strictly positive")
+    stress_limit = float(args.stress_limit_mpa)
+    allowable = float(args.allowable_von_mises_mpa)
+    if not (math.isfinite(stress_limit) and stress_limit > 0.0):
+        parser.error("--stress-limit-mpa must be finite and strictly positive")
+    if not (math.isfinite(allowable) and allowable > 0.0):
+        parser.error("--allowable-von-mises-mpa must be finite and strictly positive")
+    if allowable < stress_limit:
+        parser.error(
+            "--allowable-von-mises-mpa must be >= --stress-limit-mpa so "
+            "safety_factor_target >= 1.0"
+        )
+
+
+def _write_json_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -412,6 +474,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Include 3-component force hypotheses alongside pressure hypotheses.",
     )
     parser.add_argument("--stress-limit-mpa", type=float, default=275.0 / 1.5)
+    parser.add_argument(
+        "--allowable-von-mises-mpa",
+        type=float,
+        default=275.0,
+        help=(
+            "Material yield threshold (MPa) decoupled from --stress-limit-mpa; "
+            "safety_factor_target = allowable_von_mises_mpa / stress_limit_mpa."
+        ),
+    )
     parser.add_argument("--fourth-channel-cost", type=float, default=1.0)
     parser.add_argument("--support-inspection-cost", type=float, default=1.0)
     parser.add_argument("--calibration-frames", type=int, default=60)
@@ -424,12 +495,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    args = build_parser().parse_args(list(argv) if argv is not None else None)
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    _validate_args(args, parser)
     payload = _run_synthetic(args) if args.mode == "synthetic" else _run_sum4re(args)
-    text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    text = json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
     if args.output is not None:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(text, encoding="utf-8")
+        _write_json_atomic(args.output, text)
     if args.mode == "synthetic":
         summary = {
             "mode": payload["mode"],
@@ -439,15 +511,16 @@ def main(argv: Sequence[str] | None = None) -> None:
             "policy_sha256": payload["report"]["policy_sha256"],
             "policies": payload["report"]["policies"],
         }
-        print(json.dumps(summary, indent=2, sort_keys=True))
+        print(json.dumps(summary, indent=2, sort_keys=True, allow_nan=False))
     else:
         summary = {
             "mode": payload["mode"],
             "elapsed_s": payload["elapsed_s"],
             "dataset_sha256": payload["dataset_sha256"],
+            "sensor_position_provenance": payload["sensor_position_provenance"],
             "aggregate": payload["aggregate"],
         }
-        print(json.dumps(summary, indent=2, sort_keys=True))
+        print(json.dumps(summary, indent=2, sort_keys=True, allow_nan=False))
 
 
 if __name__ == "__main__":
