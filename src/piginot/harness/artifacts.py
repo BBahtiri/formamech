@@ -77,6 +77,9 @@ class ArtifactKind(StrEnum):
     SENSOR_TWIN = "sensor_twin"
     LOAD_RECONSTRUCTION = "load_reconstruction"
     SENSOR_LOG_REPLAY = "sensor_log_replay"
+    ACTIVE_TWIN_REQUEST = "active_twin_request"
+    BAND_IDENTIFIABILITY_AUDIT = "band_identifiability_audit"
+    ACTIVE_TWIN_BENCHMARK = "active_twin_benchmark"
     HYSTERESIS_TEST = "hysteresis_test"
     BUSHING_TWIN = "bushing_twin"
     BUSHING_DESIGN_SEARCH = "bushing_design_search"
@@ -341,6 +344,19 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
         "sensor log replay",
         "identification/sensor_log_replay.json",
         follows_geometry=True,
+    ),
+    ArtifactKind.ACTIVE_TWIN_REQUEST: KindInfo(
+        "active digital twin measurement request",
+        "identification/active_twin_request.json",
+        follows_geometry=True,
+    ),
+    ArtifactKind.BAND_IDENTIFIABILITY_AUDIT: KindInfo(
+        "band-width and torque identifiability audit",
+        "identification/band_identifiability_audit.json",
+    ),
+    ArtifactKind.ACTIVE_TWIN_BENCHMARK: KindInfo(
+        "active digital twin benchmark",
+        "benchmarks/active_twin_benchmark.json",
     ),
     ArtifactKind.HYSTERESIS_TEST: KindInfo("hysteresis test table (CSV)", None),
     ArtifactKind.BUSHING_TWIN: KindInfo(
@@ -927,6 +943,21 @@ def _in_folder(arg: str, kind: ArtifactKind) -> PathFinder:
         return f"{folder}/{name or KIND_INFO[kind].workspace_file}" if folder else None
 
     return find
+
+
+def _band_audit_output(args: Mapping[str, Any], _project: ProjectAt) -> str | None:
+    raw_out = args.get("output_path")
+    if isinstance(raw_out, str) and raw_out.strip():
+        return raw_out.strip()
+    name = str(KIND_INFO[K.BAND_IDENTIFIABILITY_AUDIT].workspace_file)
+    ws = str(args.get("workspace_dir") or "").strip("/")
+    return f"{ws}/{name}" if ws and ws != "." else name
+
+
+def _benchmark_output(args: Mapping[str, Any], _project: ProjectAt) -> str | None:
+    folder = str(args.get("output_dir") or "benchmarks").strip("/")
+    filename = Path(str(KIND_INFO[K.ACTIVE_TWIN_BENCHMARK].workspace_file)).name
+    return f"{folder}/{filename}" if folder and folder != "." else filename
 
 
 _ROBOT = ArtifactNeed(K.ROBOT, path_arg="robot")
@@ -1781,6 +1812,25 @@ BUILTIN_ARTIFACT_IO: Final[
         ),
         produces(K.SENSOR_LOG_REPLAY),
     ),
+    "identify.recommend_next_measurement_3d": (
+        needs(
+            K.PART_MESH,
+            ArtifactNeed(K.SENSOR_READINGS, path_arg="readings_path"),
+            ArtifactNeed(
+                K.SENSOR_LAYOUT, path_arg="candidate_sensors_path", optional=True
+            ),
+            _ANY_BRIEF,
+            _CALIBRATION,
+        ),
+        produces(K.ACTIVE_TWIN_REQUEST),
+    ),
+    "identify.audit_band_identifiability": (
+        needs(
+            ArtifactNeed(K.TRUST_RECEIPT, path_arg="report_path", optional=True),
+            ArtifactNeed(K.JOINT_LOG, path_arg="joint_log_path", optional=True),
+        ),
+        produces(ArtifactOutput(K.BAND_IDENTIFIABILITY_AUDIT, find=_band_audit_output)),
+    ),
     # Material models
     "identify.amortized_material": (
         needs(
@@ -2068,6 +2118,10 @@ BUILTIN_ARTIFACT_IO: Final[
     "governance.fleet_submit_3d": (needs(), produces()),
     "governance.run_benchmarks_3d": (needs(), produces()),
     "governance.run_industry_benchmarks": (needs(), produces()),
+    "governance.run_active_twin_benchmark": (
+        needs(),
+        produces(ArtifactOutput(K.ACTIVE_TWIN_BENCHMARK, find=_benchmark_output)),
+    ),
     # Controllers and exports that work on built-in plants
     "control.filter_rollout_cbf": (needs(), produces()),
     "control.mpc_track": (needs(), produces()),
