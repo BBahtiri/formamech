@@ -136,6 +136,7 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
     )
 
     def _import_3d(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.certify.failure_regression import FAILURE_REGRESSION_FILENAME
         from piginot.contracts import Unit
         from piginot.geometry.mesh3d import CellType3D
         from piginot.ui.workbench_3d.brief_3d import BRIEF_FILENAME, import_with_brief
@@ -159,6 +160,8 @@ def _register_cad_capabilities(reg: CapabilityRegistry) -> None:
         ctx.record_artifact(ws.mesh_path)
         if brief["status"] == "carried":
             ctx.record_artifact(ws.root / BRIEF_FILENAME)
+        if (brief.get("regression_suite") or {}).get("status") == "carried":
+            ctx.record_artifact(ws.root / FAILURE_REGRESSION_FILENAME)
         ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws_path)
         return {
             "workspace_dir": ctx.relative_path(ws_path),
@@ -335,6 +338,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
         candidates,
         decision,
         identify,
+        load_envelope,
         part_brief,
         part_design,
         requirements,
@@ -343,6 +347,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
 
     part_brief.register_capabilities(reg)
     requirements.register_capabilities(reg)
+    load_envelope.register_capabilities(reg)
     revision.register_capabilities(reg)
     candidates.register_capabilities(reg)
     decision.register_capabilities(reg)

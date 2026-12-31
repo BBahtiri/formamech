@@ -15,10 +15,13 @@ import hashlib
 import math
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
+
+if TYPE_CHECKING:
+    from piginot.certify.failure_regression import FailureRegressionSuite
 
 from piginot.certify.load_cycles import in_cycles
 from piginot.certify.part_check import SAME_LOADED_AREA, face_areas_mm2
@@ -909,6 +912,158 @@ def physical_test_row(
     )
 
 
+def regression_load_cases_row(
+    old_suite: FailureRegressionSuite | None,
+    new_replay: Mapping[str, Any] | None,
+    *,
+    unchanged: bool,
+    blocked: bool,
+    suite_edited: bool = False,
+    unmapped_reason: str = "",
+) -> dict[str, Any] | None:
+    """What became of the part's saved failure regression load cases.
+
+    None when the part had no saved failure regression suite and none was edited.
+    """
+    if old_suite is None and not suite_edited:
+        return None
+    label = "Saved failure load cases"
+    limit = "all saved failure cases pass"
+    if suite_edited:
+        return _row(
+            "regression-load-cases",
+            label,
+            limit=limit,
+            before="edited",
+            after="not replayed",
+            decision=REVIEW,
+            why="saved failure regression cases do not match their receipt",
+            capabilities=("certify.hunt_worst_load_3d",),
+        )
+    assert old_suite is not None
+    n = len(old_suite.cases)
+    before = f"{n} saved case{'s' if n != 1 else ''}"
+    if blocked:
+        return _row(
+            "regression-load-cases",
+            label,
+            limit=limit,
+            before=before,
+            after="not replayed",
+            decision=SOLVE_AGAIN,
+            why=(
+                "supports and loads must be confirmed before replaying saved "
+                "failure cases"
+            ),
+            capabilities=("cad.set_design_brief_3d",),
+        )
+    if unmapped_reason:
+        return _row(
+            "regression-load-cases",
+            label,
+            limit=limit,
+            before=before,
+            after="face not found",
+            decision=REVIEW,
+            why=f"could not map saved failure load cases to the new shape: {unmapped_reason}",
+            capabilities=("certify.hunt_worst_load_3d",),
+        )
+    if new_replay is None:
+        return _row(
+            "regression-load-cases",
+            label,
+            limit=limit,
+            before=before,
+            after="not replayed",
+            decision=SOLVE_AGAIN,
+            why="saved failure load cases have not been replayed on the new shape",
+            capabilities=("certify.replay_regression_loads_3d",),
+        )
+    status = str(new_replay.get("status", ""))
+    outcomes = new_replay.get("outcomes") or ()
+    if status == "PASS":
+        return _row(
+            "regression-load-cases",
+            label,
+            limit=limit,
+            before=before,
+            after=f"{n}/{n} pass",
+            decision=PASS,
+            why=(
+                "all saved failure load cases pass on the same shape"
+                if unchanged
+                else "all saved failure load cases pass on the new shape"
+            ),
+        )
+    if status == "FAIL":
+        failing = [
+            o
+            for o in outcomes
+            if isinstance(o, Mapping) and str(o.get("status", "")) == "FAIL"
+        ]
+        failing_ids = [str(o.get("case_id", "unknown")) for o in failing]
+        n_fail = len(failing)
+        details: list[str] = []
+        sfs = [
+            float(o["safety_factor"])
+            for o in failing
+            if isinstance(o.get("safety_factor"), (int, float))
+            and not isinstance(o.get("safety_factor"), bool)
+            and math.isfinite(float(o["safety_factor"]))
+        ]
+        disps = [
+            float(o["max_displacement_mm"])
+            for o in failing
+            if isinstance(o.get("max_displacement_mm"), (int, float))
+            and not isinstance(o.get("max_displacement_mm"), bool)
+            and math.isfinite(float(o["max_displacement_mm"]))
+        ]
+        if sfs:
+            details.append(f"worst SF {_number(min(sfs))}")
+        if disps:
+            details.append(f"worst displacement {_number(max(disps))} mm")
+        suffix = f" ({'; '.join(details)})" if details else ""
+        ids_text = ", ".join(failing_ids) if failing_ids else "unknown"
+        return _row(
+            "regression-load-cases",
+            label,
+            limit=limit,
+            before=before,
+            after=f"{n_fail}/{n} fail",
+            decision=FAIL,
+            why=f"saved failure case(s) still fail: {ids_text}{suffix}",
+            capabilities=(
+                "design.reshape_part_3d",
+                "design.round_corners_3d",
+                "certify.replay_regression_loads_3d",
+            ),
+        )
+    if status == "UNPROVEN":
+        return _row(
+            "regression-load-cases",
+            label,
+            limit=limit,
+            before=before,
+            after="unproven",
+            decision=SOLVE_AGAIN,
+            why=(
+                "one or more saved failure load cases could not be proven "
+                "(unproven or non-converged)"
+            ),
+            capabilities=("certify.replay_regression_loads_3d",),
+        )
+    return _row(
+        "regression-load-cases",
+        label,
+        limit=limit,
+        before=before,
+        after="refused",
+        decision=REVIEW,
+        why="replay of saved failure load cases was refused",
+        capabilities=("certify.replay_regression_loads_3d",),
+    )
+
+
 def decide(rows: Sequence[Mapping[str, Any]], *, blocked: bool) -> str:
     """The decision on the whole revision: the worst of its rows."""
     if blocked:
@@ -1044,6 +1199,7 @@ __all__ = (
     "pressure_load_row",
     "physical_test_row",
     "quick_answers_row",
+    "regression_load_cases_row",
     "report_markdown",
     "requirement_rows",
     "revision_receipt",

@@ -44,6 +44,9 @@ class ArtifactKind(StrEnum):
     DESIGN_BRIEF = "design_brief"
     REQUIREMENT_CONTRACT = "requirement_contract"
     PART_CHECK = "part_check"
+    LOAD_ENVELOPE = "load_envelope"
+    FAILURE_REGRESSION_SUITE = "failure_regression_suite"
+    REGRESSION_REPLAY = "regression_replay"
     CONTRACT_CLOSURE = "contract_closure"
     CANDIDATE_RANKING = "candidate_ranking"
     FEM_RESULT_3D = "fem_result_3d"
@@ -182,6 +185,19 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ),
     ArtifactKind.PART_CHECK: KindInfo(
         "part check", "certification_3d/part_check.json", follows_geometry=True
+    ),
+    ArtifactKind.LOAD_ENVELOPE: KindInfo(
+        "load envelope", "certification_3d/load_envelope.json", follows_geometry=True
+    ),
+    ArtifactKind.FAILURE_REGRESSION_SUITE: KindInfo(
+        "failure regression suite",
+        "certification_3d/failure_regression_cases.json",
+        follows_geometry=True,
+    ),
+    ArtifactKind.REGRESSION_REPLAY: KindInfo(
+        "regression replay",
+        "certification_3d/regression_replay.json",
+        follows_geometry=True,
     ),
     ArtifactKind.CONTRACT_CLOSURE: KindInfo(
         "closed contract",
@@ -933,6 +949,11 @@ _TAUGHT_SOLVER = ArtifactNeed(
     when=lambda a: a.get("trained_start") != "off",
     side_input=True,
 )
+_TAUGHT_SOLVER_BOOL = ArtifactNeed(
+    K.TAUGHT_SOLVER,
+    when=lambda a: a.get("use_taught_solver", True) is not False,
+    side_input=True,
+)
 
 
 # The part with its supports, loads and material, as its analyses read it.
@@ -1360,6 +1381,7 @@ BUILTIN_ARTIFACT_IO: Final[
             _ANY_PART,
             _ANY_BRIEF,
             _LOADS,
+            ArtifactNeed(K.FAILURE_REGRESSION_SUITE, side_input=True),
         ),
         produces(K.PART_MESH, K.LOADS_AND_SUPPORTS),
     ),
@@ -1394,6 +1416,39 @@ BUILTIN_ARTIFACT_IO: Final[
         ),
         produces(K.PART_CHECK, K.CREDIBILITY_PASSPORT),
     ),
+    "certify.hunt_worst_load_3d": (
+        needs(
+            K.PART_MESH,
+            K.DESIGN_BRIEF,
+            _LOADS,
+            _TAUGHT_SOLVER_BOOL,
+            ArtifactNeed(
+                K.FAILURE_REGRESSION_SUITE,
+                side_input=True,
+                when=lambda a: (
+                    bool(a.get("save_failures_as_regression", True))
+                    and not bool(a.get("replace_regression_suite", False))
+                ),
+            ),
+        ),
+        produces(
+            K.LOAD_ENVELOPE,
+            ArtifactOutput(
+                K.FAILURE_REGRESSION_SUITE,
+                when=lambda a: bool(a.get("save_failures_as_regression", True)),
+            ),
+        ),
+    ),
+    "certify.replay_regression_loads_3d": (
+        needs(
+            K.PART_MESH,
+            K.DESIGN_BRIEF,
+            _LOADS,
+            _TAUGHT_SOLVER_BOOL,
+            K.FAILURE_REGRESSION_SUITE,
+        ),
+        produces(K.REGRESSION_REPLAY),
+    ),
     "certify.evaluate_contract_3d": (
         needs(
             K.REQUIREMENT_CONTRACT,
@@ -1425,6 +1480,8 @@ BUILTIN_ARTIFACT_IO: Final[
             ArtifactNeed(K.BREAKING_LOAD, side_input=True),
             ArtifactNeed(K.METHOD_CHOICE, side_input=True),
             ArtifactNeed(K.SENSOR_TWIN, side_input=True),
+            ArtifactNeed(K.FAILURE_REGRESSION_SUITE, side_input=True),
+            ArtifactNeed(K.REGRESSION_REPLAY, side_input=True),
         ),
         produces(
             *(
@@ -1451,6 +1508,7 @@ BUILTIN_ARTIFACT_IO: Final[
             ArtifactNeed(K.PART_CHECK, when=lambda a: not a.get("corners")),
             _ANY_BRIEF,
             _LOADS,
+            ArtifactNeed(K.FAILURE_REGRESSION_SUITE, side_input=True),
         ),
         produces(
             K.PART_MESH,

@@ -1703,6 +1703,7 @@ class FormaMechAgentHarness:
             "certify.check_part_3d": (
                 "certify.evaluate_contract_3d",
                 "certify.close_contract_3d",
+                "certify.hunt_worst_load_3d",
                 "design.round_corners_3d",
                 "design.reshape_part_3d",
                 "design.lighten_part_3d",
@@ -1710,6 +1711,17 @@ class FormaMechAgentHarness:
                 "cad.set_design_brief_3d",
                 "certify.check_revision_3d",
                 "export.vtu_or_glb_3d",
+                "governance.verify_session_ledger",
+            ),
+            "certify.hunt_worst_load_3d": (
+                "design.round_corners_3d",
+                "design.reshape_part_3d",
+                "certify.replay_regression_loads_3d",
+                "certify.check_revision_3d",
+            ),
+            "certify.replay_regression_loads_3d": (
+                "design.reshape_part_3d",
+                "certify.check_revision_3d",
                 "governance.verify_session_ledger",
             ),
             "design.rank_candidates_3d": (
@@ -1726,6 +1738,7 @@ class FormaMechAgentHarness:
             ),
             "design.round_corners_3d": (
                 "certify.check_part_3d",
+                "certify.replay_regression_loads_3d",
                 "export.vtu_or_glb_3d",
             ),
             "design.adopt_candidate_3d": (

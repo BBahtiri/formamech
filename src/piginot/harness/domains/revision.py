@@ -12,17 +12,30 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from piginot.certify.failure_regression import (
+    FAILURE_REGRESSION_FILENAME,
+    REGRESSION_REPLAY_FILENAME,
+    FailureRegressionError,
+    FailureRegressionSuite,
+    load_failure_regression_suite,
+    replay_regression_suite,
+    save_failure_regression_suite,
+    verify_regression_replay_report,
+)
 from piginot.certify.requirement_contract import (
     CONTRACT_FILENAME,
     RequirementContract,
     load_case_digest,
 )
-from piginot.contracts.canonical import canonical_json_bytes
+from piginot.contracts.canonical import canonical_json_bytes, strict_json_loads
+from piginot.contracts.errors import ContractValidationError
 from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
 from piginot.harness.domains.part_brief import (
@@ -221,6 +234,173 @@ def _stale(
     return stale
 
 
+def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> Path:
+    """Atomically write canonical UTF-8 JSON (rejecting NaN/Infinity)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = canonical_json_bytes(payload) + b"\n"
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def _record_taught_solver_inputs(ctx: HarnessContext, ws: Workbench3DWorkspace) -> None:
+    report = ws.part_model_dir / "report.json"
+    if report.is_file():
+        ctx.record_input(report, ArtifactKind.TAUGHT_SOLVER)
+    model_npz = ws.part_model_dir / "model.npz"
+    if model_npz.is_file():
+        ctx.record_input(model_npz)
+
+
+def _read_cached_replay(
+    ctx: HarnessContext,
+    path: Path,
+    *,
+    geometry_id: str,
+    suite_sha256: str,
+    brief_sha256: str,
+    requirement_doc: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Return a verified cached replay matching geometry, suite, brief, and requirement."""
+    if not path.is_file():
+        return None
+    ctx.record_input(path, ArtifactKind.REGRESSION_REPLAY)
+    try:
+        parsed = strict_json_loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, ContractValidationError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    ok, _ = verify_regression_replay_report(parsed)
+    if not ok:
+        return None
+    req_summary = parsed.get("requirement_summary")
+    if (
+        parsed.get("geometry_id") != geometry_id
+        or parsed.get("suite_sha256") != suite_sha256
+        or parsed.get("current_brief_sha256") != brief_sha256
+        or not isinstance(req_summary, Mapping)
+        or dict(req_summary) != dict(requirement_doc)
+    ):
+        return None
+    return parsed
+
+
+def _run_regression_replay(
+    ctx: HarnessContext,
+    *,
+    old_suite: FailureRegressionSuite,
+    old_mesh: CanonicalMesh3D,
+    new: Workbench3DWorkspace,
+    new_mesh: CanonicalMesh3D,
+    new_brief_doc: Mapping[str, Any],
+    settings: Mapping[str, float],
+    moved_faces: Mapping[str, list[str]],
+    unchanged: bool,
+) -> tuple[dict[str, Any] | None, str]:
+    """Carry (when changed) and replay saved failure cases, reusing a valid cached replay."""
+    from piginot.harness.domains.part_learning import taught_solver
+    from piginot.ui.workbench_3d.brief_3d import DesignBrief3D
+
+    if unchanged:
+        target_suite = old_suite
+    else:
+        try:
+            target_suite = old_suite.remap_faces(
+                old_mesh, new_mesh, known_map=moved_faces or None
+            )
+        except FailureRegressionError as exc:
+            return None, str(exc)
+        carried_path = new.root / FAILURE_REGRESSION_FILENAME
+        folder = ctx.relative_path(new.root)
+        need_write = True
+        if carried_path.is_file():
+            ctx.record_input(carried_path, ArtifactKind.FAILURE_REGRESSION_SUITE)
+            try:
+                existing_new = load_failure_regression_suite(carried_path)
+                if existing_new is not None:
+                    if existing_new.geometry_id != new_mesh.mesh_id:
+                        raise FailureRegressionError(
+                            f"geometry_id mismatch ({existing_new.geometry_id!r} "
+                            f"!= {new_mesh.mesh_id!r})"
+                        )
+                    merged = existing_new.with_merged_cases(
+                        target_suite.cases,
+                        brief_sha256=(
+                            existing_new.last_brief_sha256
+                            or target_suite.last_brief_sha256
+                        ),
+                    )
+                    need_write = merged.suite_sha256 != existing_new.suite_sha256
+                    target_suite = merged
+            except (FailureRegressionError, ValueError, OSError) as exc:
+                return (
+                    None,
+                    f"existing regression suite in {folder} cannot be merged ({exc})",
+                )
+        if need_write:
+            with ctx.writing_results():
+                save_failure_regression_suite(carried_path, target_suite)
+                ctx.record_artifact(carried_path)
+
+    brief_obj = DesignBrief3D.from_document(new_brief_doc)
+    requirement = brief_obj.requirement(settings)
+    brief_sha = str(new_brief_doc["brief_sha256"])
+    replay_path = new.root / REGRESSION_REPLAY_FILENAME
+    cached = _read_cached_replay(
+        ctx,
+        replay_path,
+        geometry_id=new_mesh.mesh_id,
+        suite_sha256=target_suite.suite_sha256,
+        brief_sha256=brief_sha,
+        requirement_doc=requirement.document(),
+    )
+    if cached is not None:
+        return cached, ""
+
+    dirichlet_bcs, _ = new.boundary_conditions()
+    _record_taught_solver_inputs(ctx, new)
+    try:
+        report = replay_regression_suite(
+            target_suite,
+            mesh=new_mesh,
+            dirichlet_bcs=dirichlet_bcs,
+            youngs_modulus_mpa=brief_obj.material.youngs_modulus_mpa,
+            poisson_ratio=brief_obj.material.poisson_ratio,
+            density_g_per_cm3=brief_obj.material.density_g_per_cm3,
+            requirement=requirement,
+            current_brief_sha256=brief_sha,
+            peak_check="never",
+            charge=ctx.consume_fem_solves,
+            backend=taught_solver(ctx, new, {}),
+            max_nodes=ctx.max_dofs // 3,
+            deadline=ctx.stop_at,
+        )
+    except FailureRegressionError as exc:
+        return None, str(exc)
+    doc = report.document()
+    with ctx.writing_results():
+        _write_json_atomic(replay_path, doc)
+        ctx.record_artifact(replay_path)
+    return doc, ""
+
+
 def _earlier(
     ws: Workbench3DWorkspace,
     *,
@@ -237,6 +417,7 @@ def _earlier(
         ("part_answers_3d/answer_bands.json", "Quick answers for other loads"),
         ("part_model_3d/report.json", "What the solver was taught about the part"),
         (_CALIBRATION, "Sensor calibration"),
+        (FAILURE_REGRESSION_FILENAME, "Saved failure load cases"),
     ]
     out = []
     for file, name in kept:
@@ -253,7 +434,11 @@ def _earlier(
             else:
                 why = "it is of the old shape"
         elif unchanged:
-            why = "the part's brief changed since"
+            why = (
+                "it was edited or made for another shape"
+                if file == FAILURE_REGRESSION_FILENAME
+                else "the part's brief changed since"
+            )
         else:
             why = "it is of the old shape"
         out.append({"name": name, "holds": holds, "why": why})
@@ -519,6 +704,29 @@ def _check_revision(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, A
     old_results = _results(ctx, old)
     old_choice = _read(ctx, old.part_answers_dir / CHOICE_FILE)
     calibration, edited = _calibration(ctx, old, old_mesh.mesh_id)
+    old_suite_path = old.root / FAILURE_REGRESSION_FILENAME
+    old_suite: FailureRegressionSuite | None = None
+    suite_edited = False
+    suite_unmapped_reason = ""
+    if old_suite_path.is_file():
+        ctx.record_input(old_suite_path, ArtifactKind.FAILURE_REGRESSION_SUITE)
+        try:
+            loaded_suite = load_failure_regression_suite(old_suite_path)
+            if (
+                loaded_suite is not None
+                and loaded_suite.geometry_id != old_mesh.mesh_id
+            ):
+                old_suite = loaded_suite
+                suite_unmapped_reason = (
+                    "saved failure regression cases belong to an earlier geometry"
+                )
+                stale.add(FAILURE_REGRESSION_FILENAME)
+            else:
+                old_suite = loaded_suite
+        except (FailureRegressionError, ValueError, OSError):
+            old_suite = None
+            suite_edited = True
+            stale.add(FAILURE_REGRESSION_FILENAME)
 
     folder = old_folder
     new = old
@@ -655,6 +863,24 @@ def _check_revision(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, A
                 "next_capabilities": ["cad.set_requirement_contract_3d"],
             }
         )
+    new_replay: Mapping[str, Any] | None = None
+    if (
+        not blocked
+        and not suite_edited
+        and old_suite is not None
+        and not suite_unmapped_reason
+    ):
+        new_replay, suite_unmapped_reason = _run_regression_replay(
+            ctx,
+            old_suite=old_suite,
+            old_mesh=old_mesh,
+            new=new,
+            new_mesh=new_mesh,
+            new_brief_doc=new_brief_doc,
+            settings=settings,
+            moved_faces=moved_faces,
+            unchanged=unchanged,
+        )
     new_calibration = None
     if not unchanged and calibration is not None:
         twin, bad = _calibration(ctx, new, new_mesh.mesh_id)
@@ -674,6 +900,14 @@ def _check_revision(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, A
             unchanged=unchanged,
             new_calibration=new_calibration,
             edited=edited,
+        ),
+        rc.regression_load_cases_row(
+            old_suite,
+            new_replay,
+            unchanged=unchanged,
+            blocked=bool(blocked),
+            suite_edited=suite_edited,
+            unmapped_reason=suite_unmapped_reason,
         ),
     ):
         if row is not None:
@@ -778,6 +1012,16 @@ def _ahead(ctx: HarnessContext, args: Mapping[str, Any]) -> dict[str, Any]:
     kept = old.geometry_dir / str((old.load_preview() or {}).get("step_file", ""))
     same = step.is_file() and kept.is_file() and kept.read_bytes() == step.read_bytes()
     solves = _CHECK_SOLVES * (int(baseline) + int(not same))
+    if not same:
+        suite_path = old.root / FAILURE_REGRESSION_FILENAME
+        if suite_path.is_file():
+            ctx.record_input(suite_path, ArtifactKind.FAILURE_REGRESSION_SUITE)
+            try:
+                suite = load_failure_regression_suite(suite_path)
+            except (FailureRegressionError, ValueError, OSError):
+                suite = None
+            if suite is not None:
+                solves += len(suite.cases)
     if args.get("rebuild_quick_answers") and not same:
         solves += _MEASURE_SOLVES
     return {
