@@ -94,6 +94,29 @@ _GENERIC_POS_TOKENS: Final[tuple[str, ...]] = (
     "q_",
     "joint",
 )
+_TORQUE_METADATA_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "limit",
+        "max",
+        "min",
+        "cap",
+        "bound",
+        "threshold",
+        "cmd",
+        "command",
+        "target",
+        "ref",
+        "setpoint",
+        "unit",
+        "units",
+        "scale",
+        "rms",
+        "std",
+        "sigma",
+        "error",
+        "err",
+    }
+)
 _SIGN_EPS: Final[float] = 1.0e-9
 _TOL: Final[float] = 1.0e-12
 
@@ -314,14 +337,19 @@ _NON_POS_SUFFIXES: Final[tuple[str, ...]] = (
 )
 
 
+def _is_torque_metadata_suffix(suffix: str) -> bool:
+    tokens = [part for part in re.split(r"[_-]+", suffix.lower()) if part]
+    return not tokens or any(token in _TORQUE_METADATA_TOKENS for token in tokens)
+
+
 def _classify_generic_position_joint(col: str) -> str | None:
+    lowered = col.lower()
+    if lowered.endswith(_NON_POS_SUFFIXES):
+        return None
     if match := _GEN_POS_PREFIX.match(col):
         return match.group(1).strip() or "all"
     if match := _GEN_POS_SUFFIX.match(col):
         return match.group(1).strip() or "all"
-    lowered = col.lower()
-    if lowered.endswith(_NON_POS_SUFFIXES):
-        return None
     if lowered in {"pos", "position", "angle"}:
         return "all"
     if match := _GEN_JOINT_COL.match(col):
@@ -352,8 +380,9 @@ def _classify_csv_columns(
     for idx, col in enumerate(headers):
         lowered = col.lower()
         if m_gen_tau := _GEN_TAU_COL.match(col):
-            joint = m_gen_tau.group(1).strip() or "all"
-            gen_tau[joint] = idx
+            joint = m_gen_tau.group(1).strip()
+            if joint and not _is_torque_metadata_suffix(joint):
+                gen_tau[joint] = idx
         elif lowered in {"torque", "tau"}:
             gen_tau["all"] = idx
         elif (pos_joint := _classify_generic_position_joint(col)) is not None:

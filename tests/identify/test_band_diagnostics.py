@@ -308,3 +308,52 @@ def test_input_validation_rejects_invalid_arguments(tmp_path: Path) -> None:
     bad_csv = _write_csv(tmp_path / "bad.csv", ["time_s,foo,bar", "0.0,1.0,2.0"])
     with pytest.raises(ObservationError):
         inspect_joint_log_torque(bad_csv)
+
+
+def test_generic_csv_ignores_non_position_suffixes_and_torque_metadata(
+    tmp_path: Path,
+) -> None:
+    # (a) Generic CSV with pos_0, pos_0_vel, torque_0 -> present (pos_0_vel ignored)
+    vel_csv = _write_csv(
+        tmp_path / "generic_vel.csv",
+        [
+            "timestamp, pos_0, pos_0_vel, torque_0",
+            "0.00, 0.0, 0.5, 1.5",
+            "0.01, 0.1, 0.5, -1.5",
+        ],
+    )
+    summary_vel = inspect_joint_log_torque(vel_csv)
+    assert summary_vel.status == "present"
+    assert summary_vel.log_format == "motor_state_csv"
+    assert summary_vel.joints_audited == ("0",)
+    assert summary_vel.joints_missing_torque == ()
+
+    # (b1) Generic CSV with pos_0, torque_limit -> missing (torque_limit ignored)
+    limit_only_csv = _write_csv(
+        tmp_path / "generic_limit_only.csv",
+        [
+            "timestamp, pos_0, torque_limit, torque_max, tau_ref",
+            "0.00, 0.0, 10.0, 10.0, 1.0",
+            "0.01, 0.1, 10.0, 10.0, -1.0",
+        ],
+    )
+    summary_limit_only = inspect_joint_log_torque(limit_only_csv)
+    assert summary_limit_only.status == "missing"
+    assert summary_limit_only.log_format == "motor_state_csv"
+    assert summary_limit_only.joints_audited == ("0",)
+    assert summary_limit_only.joints_missing_torque == ("0",)
+
+    # (b2) Generic CSV with pos_0, torque_0, torque_limit -> present with ("0",)
+    with_limit_csv = _write_csv(
+        tmp_path / "generic_with_limit.csv",
+        [
+            "timestamp, pos_0, torque_0, torque_limit",
+            "0.00, 0.0, 2.0, 10.0",
+            "0.01, 0.1, -2.0, 10.0",
+        ],
+    )
+    summary_with_limit = inspect_joint_log_torque(with_limit_csv)
+    assert summary_with_limit.status == "present"
+    assert summary_with_limit.log_format == "motor_state_csv"
+    assert summary_with_limit.joints_audited == ("0",)
+    assert summary_with_limit.joints_missing_torque == ()
