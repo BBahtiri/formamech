@@ -4,20 +4,29 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 from piginot.benchmarks.active_twin_benchmark import (
     ACTIVE_TWIN_BENCHMARK_FILENAME,
+    ACTIVE_TWIN_BENCHMARK_SCOPE,
     verify_active_twin_benchmark_report,
 )
 from piginot.harness import FormaMechAgentHarness, HarnessBudget
 from piginot.harness.catalog import DOMAIN_REGISTRARS
 from piginot.identify.band_diagnostics import (
+    BAND_AUDIT_SCOPE,
     BAND_IDENTIFIABILITY_FILENAME,
+    DEFAULT_MAX_INFORMATIVE_BAND_DEG,
+    DEFAULT_MAX_INFORMATIVE_BAND_MM,
+    DEFAULT_MAX_OUTSIDE_SHARE,
+    DEFAULT_MIN_SIGN_SHARE,
     verify_band_identifiability_report,
 )
 from piginot.identify.experiment_planner import (
     ACTIVE_TWIN_REQUEST_FILENAME,
+    ACTIVE_TWIN_SCOPE,
     verify_active_twin_report,
 )
 from tests import read_guard
@@ -430,3 +439,77 @@ def test_run_active_twin_benchmark_capability(tmp_path: Path) -> None:
     ledger = harness.invoke("governance.verify_session_ledger", {})
     assert ledger.ok and ledger.result is not None
     assert ledger.result["verified"] is True
+
+
+def test_build_default_registry_keeps_active_twin_engines_lazy() -> None:
+    # Note: torch and piginot.fem are pre-loaded outside active_twin.py by
+    # piginot/verification/confidence.py:29 (via harness.catalog) and
+    # piginot/ui/workbench_3d/state_3d.py:25 (via harness.domains.load_envelope).
+    # Assert here that (a) build_default_registry() never imports any v0.8
+    # active-twin engine module and (b) active_twin.register_capabilities()
+    # adds zero modules to sys.modules (no torch/scipy/fem/engine imports).
+    program = """
+import sys
+from piginot.harness.catalog import build_default_registry
+from piginot.harness.domains import active_twin, cad
+from piginot.harness.registry import CapabilityRegistry
+
+reg = build_default_registry()
+for name in (
+    'identify.recommend_next_measurement_3d',
+    'identify.audit_band_identifiability',
+    'governance.run_active_twin_benchmark',
+):
+    assert reg.has(name), f'missing {name}'
+
+forbidden_engines = (
+    'piginot.identify.experiment_planner',
+    'piginot.identify.band_diagnostics',
+    'piginot.benchmarks.active_twin_benchmark',
+)
+loaded_engines = sorted(
+    mod
+    for mod in sys.modules
+    if any(
+        mod == prefix or mod.startswith(prefix + '.')
+        for prefix in forbidden_engines
+    )
+)
+assert not loaded_engines, f'eagerly loaded v0.8 engine modules: {loaded_engines}'
+
+sub = CapabilityRegistry()
+cad._register_cad_capabilities(sub)
+before = set(sys.modules)
+active_twin.register_capabilities(sub)
+added = sorted(set(sys.modules) - before)
+assert not added, f'active_twin.register_capabilities() imported modules: {added}'
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, text=True, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    from piginot.harness.catalog import build_default_registry
+
+    default_reg = build_default_registry()
+    assert (
+        default_reg.get("identify.recommend_next_measurement_3d")[0].epistemic_scope
+        == ACTIVE_TWIN_SCOPE
+    )
+    band_spec = default_reg.get("identify.audit_band_identifiability")[0]
+    assert band_spec.epistemic_scope == BAND_AUDIT_SCOPE
+    band_props = band_spec.input_schema["properties"]
+    assert (
+        band_props["max_informative_band_deg"]["default"]
+        == DEFAULT_MAX_INFORMATIVE_BAND_DEG
+    )
+    assert (
+        band_props["max_informative_band_mm"]["default"]
+        == DEFAULT_MAX_INFORMATIVE_BAND_MM
+    )
+    assert band_props["max_outside_share"]["default"] == DEFAULT_MAX_OUTSIDE_SHARE
+    assert band_props["min_sign_share"]["default"] == DEFAULT_MIN_SIGN_SHARE
+    assert (
+        default_reg.get("governance.run_active_twin_benchmark")[0].epistemic_scope
+        == ACTIVE_TWIN_BENCHMARK_SCOPE
+    )

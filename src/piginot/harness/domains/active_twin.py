@@ -19,13 +19,8 @@ import re
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
-from piginot.benchmarks.active_twin_benchmark import (
-    ACTIVE_TWIN_BENCHMARK_FILENAME,
-    ACTIVE_TWIN_BENCHMARK_SCOPE,
-    run_builtin_active_twin_benchmark,
-)
 from piginot.contracts.canonical import canonical_json_bytes
 from piginot.harness.artifacts import ArtifactKind
 from piginot.harness.contracts import CapabilityDomain, CapabilitySpec, CostClass
@@ -38,26 +33,42 @@ from piginot.harness.domains.identify import (
 )
 from piginot.harness.registry import CapabilityRegistry
 from piginot.harness.session import HarnessContext
-from piginot.identify.band_diagnostics import (
-    BAND_AUDIT_SCOPE,
-    BAND_IDENTIFIABILITY_FILENAME,
-    DEFAULT_MAX_INFORMATIVE_BAND_DEG,
-    DEFAULT_MAX_INFORMATIVE_BAND_MM,
-    DEFAULT_MAX_OUTSIDE_SHARE,
-    DEFAULT_MIN_SIGN_SHARE,
-    JointUnit,
-    audit_band_identifiability,
+
+if TYPE_CHECKING:
+    from piginot.identify.band_diagnostics import JointUnit
+    from piginot.identify.experiment_planner import PolicyMode
+
+# Mirrored lightweight constants so build_default_registry() never imports
+# scipy/torch/fem engines at discovery time (parity verified in tests).
+_ACTIVE_TWIN_SCOPE = (
+    "Decision-driven experimental design over linear-elastic FEM sensor-twin "
+    "hypotheses (small strain, elastic regime, stated supports and material). "
+    "Expected decision-risk reduction and information gain are computed from "
+    "the Gaussian posterior predictive distribution of the tested hypotheses "
+    "only. A recommendation to take no further evidence holds only within the "
+    "candidate hypothesis set and stated loss model; unmodelled supports, "
+    "yielding, contact, or sensor placement errors remain outside scope. "
+    "Numerical inference only; not an experimental validation."
 )
-from piginot.identify.experiment_planner import (
-    ACTIVE_TWIN_REQUEST_FILENAME,
-    ACTIVE_TWIN_SCOPE,
-    CandidateMeasurementAction,
-    ExperimentPolicy,
-    PolicyMode,
-    TwinDecisionRequirement,
-    load_candidate_sensors,
-    plan_next_measurement,
+_BAND_AUDIT_SCOPE = (
+    "Diagnostic audit of prediction-band coverage, width informativeness, "
+    "missing bands, and presence or bidirectionality of signed torque "
+    "telemetry. Numerical diagnostic only; not an experimental validation."
 )
+_ACTIVE_TWIN_BENCHMARK_SCOPE = (
+    "Equal-cost frozen-policy benchmark of decision-driven 3-channel active "
+    "digital twin measurement planning against matched-budget information gain, "
+    "always-read-fourth-channel, and never-ask baselines. Synthetic LinearPartModel "
+    "runs evaluate linear-elastic FEM surrogates under stated supports and noise; "
+    "retrospective SUM4Re replays re-score recorded laboratory beam datasets using "
+    "a split-calibrated model. All outputs are numerical verification or "
+    "retrospective evaluation only and do not establish blind experimental "
+    "validation (experimental_validation_tier remains UNVALIDATED)."
+)
+_DEFAULT_MAX_INFORMATIVE_BAND_DEG = 45.0
+_DEFAULT_MAX_INFORMATIVE_BAND_MM = 10.0
+_DEFAULT_MAX_OUTSIDE_SHARE = 0.05
+_DEFAULT_MIN_SIGN_SHARE = 0.05
 
 _SHARED_TWIN_KEYS: tuple[str, ...] = (
     "workspace_dir",
@@ -138,6 +149,14 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     """Register active digital twin capabilities into ``reg``."""
 
     def _recommend(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.identify.experiment_planner import (
+            ACTIVE_TWIN_REQUEST_FILENAME,
+            CandidateMeasurementAction,
+            ExperimentPolicy,
+            TwinDecisionRequirement,
+            load_candidate_sensors,
+            plan_next_measurement,
+        )
         from piginot.identify.response import LinearPartModel, build_sensor_operator
         from piginot.identify.sensors import read_sensor_file
 
@@ -163,7 +182,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
             max_displacement_mm_limit=disp_limit,
         )
         policy = ExperimentPolicy(
-            mode=cast(PolicyMode, str(args.get("policy_mode", "decision_voi"))),
+            mode=cast("PolicyMode", str(args.get("policy_mode", "decision_voi"))),
             false_pass_cost=float(args.get("false_pass_cost", 15.0)),
             false_fail_cost=float(args.get("false_fail_cost", 5.0)),
             unresolved_cost=float(args.get("unresolved_cost", 2.0)),
@@ -401,12 +420,17 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
                 "experiment-design",
                 "evsi",
             ),
-            epistemic_scope=ACTIVE_TWIN_SCOPE,
+            epistemic_scope=_ACTIVE_TWIN_SCOPE,
         ),
         _recommend,
     )
 
     def _audit_bands(ctx: HarnessContext, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        from piginot.identify.band_diagnostics import (
+            BAND_IDENTIFIABILITY_FILENAME,
+            audit_band_identifiability,
+        )
+
         rp: Path | None = None
         raw_report_path = args.get("report_path")
         if isinstance(raw_report_path, str) and raw_report_path.strip():
@@ -427,7 +451,9 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
         )
         raw_units = args.get("joint_units")
         joint_units = (
-            cast(Mapping[str, JointUnit], raw_units) if raw_units is not None else None
+            cast("Mapping[str, JointUnit]", raw_units)
+            if raw_units is not None
+            else None
         )
         expected_motions = tuple(str(m) for m in (args.get("expected_motions") or ()))
 
@@ -438,15 +464,15 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
             joint_log_path=jp,
             joint_units=joint_units,
             max_informative_band_deg=float(
-                args.get("max_informative_band_deg", DEFAULT_MAX_INFORMATIVE_BAND_DEG)
+                args.get("max_informative_band_deg", _DEFAULT_MAX_INFORMATIVE_BAND_DEG)
             ),
             max_informative_band_mm=float(
-                args.get("max_informative_band_mm", DEFAULT_MAX_INFORMATIVE_BAND_MM)
+                args.get("max_informative_band_mm", _DEFAULT_MAX_INFORMATIVE_BAND_MM)
             ),
             max_outside_share=float(
-                args.get("max_outside_share", DEFAULT_MAX_OUTSIDE_SHARE)
+                args.get("max_outside_share", _DEFAULT_MAX_OUTSIDE_SHARE)
             ),
-            min_sign_share=float(args.get("min_sign_share", DEFAULT_MIN_SIGN_SHARE)),
+            min_sign_share=float(args.get("min_sign_share", _DEFAULT_MIN_SIGN_SHARE)),
         )
 
         raw_out = args.get("output_path")
@@ -518,24 +544,24 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
                     "max_informative_band_deg": {
                         "type": "number",
                         "exclusiveMinimum": 0.0,
-                        "default": DEFAULT_MAX_INFORMATIVE_BAND_DEG,
+                        "default": _DEFAULT_MAX_INFORMATIVE_BAND_DEG,
                     },
                     "max_informative_band_mm": {
                         "type": "number",
                         "exclusiveMinimum": 0.0,
-                        "default": DEFAULT_MAX_INFORMATIVE_BAND_MM,
+                        "default": _DEFAULT_MAX_INFORMATIVE_BAND_MM,
                     },
                     "max_outside_share": {
                         "type": "number",
                         "minimum": 0.0,
                         "maximum": 1.0,
-                        "default": DEFAULT_MAX_OUTSIDE_SHARE,
+                        "default": _DEFAULT_MAX_OUTSIDE_SHARE,
                     },
                     "min_sign_share": {
                         "type": "number",
                         "exclusiveMinimum": 0.0,
                         "maximum": 0.5,
-                        "default": DEFAULT_MIN_SIGN_SHARE,
+                        "default": _DEFAULT_MIN_SIGN_SHARE,
                     },
                     "output_path": {"type": "string"},
                 },
@@ -550,7 +576,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
                 "torque",
                 "identifiability",
             ),
-            epistemic_scope=BAND_AUDIT_SCOPE,
+            epistemic_scope=_BAND_AUDIT_SCOPE,
         ),
         _audit_bands,
     )
@@ -558,6 +584,12 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     def _run_benchmark(
         ctx: HarnessContext, args: Mapping[str, Any]
     ) -> Mapping[str, Any]:
+        from piginot.benchmarks.active_twin_benchmark import (
+            ACTIVE_TWIN_BENCHMARK_FILENAME,
+            run_builtin_active_twin_benchmark,
+        )
+        from piginot.identify.experiment_planner import ExperimentPolicy
+
         policy = ExperimentPolicy(
             mode="decision_voi",
             false_pass_cost=float(args.get("false_pass_cost", 15.0)),
@@ -670,7 +702,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
                 "evsi",
                 "information-gain",
             ),
-            epistemic_scope=ACTIVE_TWIN_BENCHMARK_SCOPE,
+            epistemic_scope=_ACTIVE_TWIN_BENCHMARK_SCOPE,
         ),
         _run_benchmark,
     )
