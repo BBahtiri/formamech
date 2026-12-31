@@ -1,8 +1,8 @@
-"""As-built inspection metrology, rigid registration, and 3D pore extraction.
+"""As-built inspection metrology, rigid registration, 3D pores, and mechanics.
 
 All exports are resolved lazily via PEP 562 ``__getattr__`` so importing
-``piginot.as_built`` never eagerly imports ``metrology``, NumPy, SciPy,
-``piginot.fem``, or PyTorch.
+``piginot.as_built`` never eagerly imports ``metrology``, ``mechanics``, NumPy,
+SciPy, ``piginot.fem``, or PyTorch.
 """
 
 from __future__ import annotations
@@ -10,6 +10,81 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from piginot.as_built.mechanics import (
+        AS_BUILT_REPORT_FILENAME as AS_BUILT_REPORT_FILENAME,
+    )
+    from piginot.as_built.mechanics import (
+        AS_BUILT_REPORT_SCHEMA as AS_BUILT_REPORT_SCHEMA,
+    )
+    from piginot.as_built.mechanics import (
+        AS_BUILT_SCOPE as AS_BUILT_SCOPE,
+    )
+    from piginot.as_built.mechanics import (
+        FATIGUE_RANKING_SCOPE_WARNING as FATIGUE_RANKING_SCOPE_WARNING,
+    )
+    from piginot.as_built.mechanics import (
+        ApplicabilityThresholds as ApplicabilityThresholds,
+    )
+    from piginot.as_built.mechanics import (
+        AsBuiltInspectionReport as AsBuiltInspectionReport,
+    )
+    from piginot.as_built.mechanics import (
+        AsBuiltStiffnessResult as AsBuiltStiffnessResult,
+    )
+    from piginot.as_built.mechanics import (
+        FatigueCriticalityReport as FatigueCriticalityReport,
+    )
+    from piginot.as_built.mechanics import (
+        FatigueCriticalLocation as FatigueCriticalLocation,
+    )
+    from piginot.as_built.mechanics import (
+        FixtureComplianceSpec as FixtureComplianceSpec,
+    )
+    from piginot.as_built.mechanics import (
+        FixtureCorrectionResult as FixtureCorrectionResult,
+    )
+    from piginot.as_built.mechanics import (
+        HomogenizationConfig as HomogenizationConfig,
+    )
+    from piginot.as_built.mechanics import (
+        HomogenizationLaw as HomogenizationLaw,
+    )
+    from piginot.as_built.mechanics import (
+        ReceiptApplicabilityItem as ReceiptApplicabilityItem,
+    )
+    from piginot.as_built.mechanics import (
+        ReceiptApplicabilityReport as ReceiptApplicabilityReport,
+    )
+    from piginot.as_built.mechanics import (
+        ReceiptApplicabilityStatus as ReceiptApplicabilityStatus,
+    )
+    from piginot.as_built.mechanics import (
+        calibrate_fixture_compliance_from_records as calibrate_fixture_compliance_from_records,
+    )
+    from piginot.as_built.mechanics import (
+        evaluate_as_built_stiffness as evaluate_as_built_stiffness,
+    )
+    from piginot.as_built.mechanics import (
+        evaluate_receipt_applicability as evaluate_receipt_applicability,
+    )
+    from piginot.as_built.mechanics import (
+        inspect_as_built_specimen as inspect_as_built_specimen,
+    )
+    from piginot.as_built.mechanics import (
+        map_as_built_element_scales as map_as_built_element_scales,
+    )
+    from piginot.as_built.mechanics import (
+        rank_fatigue_critical_locations as rank_fatigue_critical_locations,
+    )
+    from piginot.as_built.mechanics import (
+        rank_specimens_by_fatigue_criticality as rank_specimens_by_fatigue_criticality,
+    )
+    from piginot.as_built.mechanics import (
+        separate_fixture_compliance as separate_fixture_compliance,
+    )
+    from piginot.as_built.mechanics import (
+        verify_as_built_report as verify_as_built_report,
+    )
     from piginot.as_built.metrology import (
         MAX_CT_VOXELS as MAX_CT_VOXELS,
     )
@@ -86,8 +161,37 @@ _METROLOGY_EXPORTS: tuple[str, ...] = (
     "register_scan_to_nominal",
 )
 
+_MECHANICS_EXPORTS: tuple[str, ...] = (
+    "AS_BUILT_REPORT_FILENAME",
+    "AS_BUILT_REPORT_SCHEMA",
+    "AS_BUILT_SCOPE",
+    "FATIGUE_RANKING_SCOPE_WARNING",
+    "ApplicabilityThresholds",
+    "AsBuiltInspectionReport",
+    "AsBuiltStiffnessResult",
+    "FatigueCriticalLocation",
+    "FatigueCriticalityReport",
+    "FixtureComplianceSpec",
+    "FixtureCorrectionResult",
+    "HomogenizationConfig",
+    "HomogenizationLaw",
+    "ReceiptApplicabilityItem",
+    "ReceiptApplicabilityReport",
+    "ReceiptApplicabilityStatus",
+    "calibrate_fixture_compliance_from_records",
+    "evaluate_as_built_stiffness",
+    "evaluate_receipt_applicability",
+    "inspect_as_built_specimen",
+    "map_as_built_element_scales",
+    "rank_fatigue_critical_locations",
+    "rank_specimens_by_fatigue_criticality",
+    "separate_fixture_compliance",
+    "verify_as_built_report",
+)
+
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
-    name: ("piginot.as_built.metrology", name) for name in _METROLOGY_EXPORTS
+    **{name: ("piginot.as_built.metrology", name) for name in _METROLOGY_EXPORTS},
+    **{name: ("piginot.as_built.mechanics", name) for name in _MECHANICS_EXPORTS},
 }
 
 
