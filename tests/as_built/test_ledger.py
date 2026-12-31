@@ -433,6 +433,18 @@ def test_serial_sanitization_tamper_detection_and_geometry_conflict_refusal(
     with pytest.raises(AsBuiltError):
         load_specimen_twin_record(ledger_path)
 
+    # Non-ASCII events[0].prev_event_sha256 must fail closed without TypeError
+    d_non_ascii_genesis = copy.deepcopy(valid_doc)
+    d_non_ascii_genesis["events"][0]["prev_event_sha256"] = "GENÉSIS"
+    ok, errs = verify_specimen_twin_record(d_non_ascii_genesis)
+    assert not ok
+    assert any("prev_event_sha256" in err for err in errs)
+    ledger_path.write_text(
+        json.dumps(d_non_ascii_genesis, ensure_ascii=False), encoding="utf-8"
+    )
+    with pytest.raises(AsBuiltError):
+        load_specimen_twin_record(ledger_path)
+
 
 def test_as_built_init_lazily_exports_ledger_symbols() -> None:
     code = (

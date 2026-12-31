@@ -182,15 +182,21 @@ def _is_real_number(value: object) -> bool:
     )
 
 
-def _digest_matches(expected_hex: str, recorded: object) -> bool:
-    if not isinstance(recorded, str) or not _SHA256_RE.fullmatch(recorded):
+def _ascii_text_matches(expected_ascii: str, recorded: object) -> bool:
+    if not isinstance(recorded, str):
         return False
     try:
         return hmac.compare_digest(
-            expected_hex.encode("ascii"), recorded.encode("utf-8")
+            expected_ascii.encode("ascii"), recorded.encode("utf-8")
         )
     except UnicodeEncodeError:
         return False
+
+
+def _digest_matches(expected_hex: str, recorded: object) -> bool:
+    if not isinstance(recorded, str) or not _SHA256_RE.fullmatch(recorded):
+        return False
+    return _ascii_text_matches(expected_hex, recorded)
 
 
 def _validate_key_set(
@@ -861,9 +867,7 @@ def verify_specimen_twin_record(doc: Mapping[str, Any]) -> tuple[bool, tuple[str
 
             ev_prev = ev.get("prev_event_sha256")
             if expected_i == 0:
-                if not isinstance(ev_prev, str) or not hmac.compare_digest(
-                    "GENESIS", ev_prev
-                ):
+                if not _ascii_text_matches("GENESIS", ev_prev):
                     errors.append(f"{label}.prev_event_sha256 must be 'GENESIS'")
             else:
                 if not prev_sha or not _digest_matches(prev_sha, ev_prev):
