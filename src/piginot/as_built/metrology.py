@@ -997,7 +997,10 @@ class _NominalSurfaceQuery:
             np.add.at(edge_sum, edge_of[:, slot], self.face_normals)
         edge_norm = np.linalg.norm(edge_sum, axis=1, keepdims=True)
         edge_unit = np.divide(
-            edge_sum, np.maximum(edge_norm, 1.0e-18), where=edge_norm > 0.0
+            edge_sum,
+            np.maximum(edge_norm, 1.0e-18),
+            out=np.zeros_like(edge_sum),
+            where=edge_norm > 0.0,
         )
         self._edge_normals = edge_unit[edge_of]
 
@@ -1016,7 +1019,10 @@ class _NominalSurfaceQuery:
             )
         vert_norm = np.linalg.norm(vert_sum, axis=1, keepdims=True)
         vert_unit = np.divide(
-            vert_sum, np.maximum(vert_norm, 1.0e-18), where=vert_norm > 0.0
+            vert_sum,
+            np.maximum(vert_norm, 1.0e-18),
+            out=np.zeros_like(vert_sum),
+            where=vert_norm > 0.0,
         )
         self._vertex_normals = vert_unit[self.triangles]
 
@@ -1106,14 +1112,20 @@ class _NominalSurfaceQuery:
             normals = self.face_normals[best_tri].copy()
             on_edge = (best_feat >= 3) & (best_feat < 6)
             if np.any(on_edge):
-                normals[on_edge] = self._edge_normals[
+                cand_edge = self._edge_normals[
                     best_tri[on_edge], best_feat[on_edge] - 3
                 ]
+                valid_edge = np.linalg.norm(cand_edge, axis=1) > 0.0
+                edge_rows = np.nonzero(on_edge)[0][valid_edge]
+                normals[edge_rows] = cand_edge[valid_edge]
             on_corner = best_feat >= 6
             if np.any(on_corner):
-                normals[on_corner] = self._vertex_normals[
+                cand_corner = self._vertex_normals[
                     best_tri[on_corner], best_feat[on_corner] - 6
                 ]
+                valid_corner = np.linalg.norm(cand_corner, axis=1) > 0.0
+                corner_rows = np.nonzero(on_corner)[0][valid_corner]
+                normals[corner_rows] = cand_corner[valid_corner]
             dots = np.einsum("ni,ni->n", pts - best_closest, normals)
             signed = np.where(upper > 0.0, np.where(dots < 0.0, -upper, upper), 0.0)
 
