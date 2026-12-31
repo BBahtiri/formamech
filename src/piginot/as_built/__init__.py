@@ -1,8 +1,8 @@
-"""As-built inspection metrology, rigid registration, 3D pores, and mechanics.
+"""As-built inspection metrology, rigid registration, 3D pores, mechanics, and ledger.
 
 All exports are resolved lazily via PEP 562 ``__getattr__`` so importing
-``piginot.as_built`` never eagerly imports ``metrology``, ``mechanics``, NumPy,
-SciPy, ``piginot.fem``, or PyTorch.
+``piginot.as_built`` never eagerly imports ``metrology``, ``mechanics``, ``ledger``,
+NumPy, SciPy, ``piginot.fem``, or PyTorch.
 """
 
 from __future__ import annotations
@@ -10,6 +10,42 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from piginot.as_built.ledger import (
+        SPECIMEN_TWIN_FILENAME as SPECIMEN_TWIN_FILENAME,
+    )
+    from piginot.as_built.ledger import (
+        SPECIMEN_TWIN_SCHEMA as SPECIMEN_TWIN_SCHEMA,
+    )
+    from piginot.as_built.ledger import (
+        SPECIMEN_TWIN_SCOPE as SPECIMEN_TWIN_SCOPE,
+    )
+    from piginot.as_built.ledger import (
+        SpecimenEvent as SpecimenEvent,
+    )
+    from piginot.as_built.ledger import (
+        SpecimenEventKind as SpecimenEventKind,
+    )
+    from piginot.as_built.ledger import (
+        SpecimenLatestStatus as SpecimenLatestStatus,
+    )
+    from piginot.as_built.ledger import (
+        SpecimenTwinRecord as SpecimenTwinRecord,
+    )
+    from piginot.as_built.ledger import (
+        create_or_update_specimen_twin as create_or_update_specimen_twin,
+    )
+    from piginot.as_built.ledger import (
+        load_specimen_twin_record as load_specimen_twin_record,
+    )
+    from piginot.as_built.ledger import (
+        record_physical_test_event as record_physical_test_event,
+    )
+    from piginot.as_built.ledger import (
+        validate_serial_number as validate_serial_number,
+    )
+    from piginot.as_built.ledger import (
+        verify_specimen_twin_record as verify_specimen_twin_record,
+    )
     from piginot.as_built.mechanics import (
         AS_BUILT_REPORT_FILENAME as AS_BUILT_REPORT_FILENAME,
     )
@@ -189,9 +225,25 @@ _MECHANICS_EXPORTS: tuple[str, ...] = (
     "verify_as_built_report",
 )
 
+_LEDGER_EXPORTS: tuple[str, ...] = (
+    "SPECIMEN_TWIN_FILENAME",
+    "SPECIMEN_TWIN_SCHEMA",
+    "SPECIMEN_TWIN_SCOPE",
+    "SpecimenEvent",
+    "SpecimenEventKind",
+    "SpecimenLatestStatus",
+    "SpecimenTwinRecord",
+    "create_or_update_specimen_twin",
+    "load_specimen_twin_record",
+    "record_physical_test_event",
+    "validate_serial_number",
+    "verify_specimen_twin_record",
+)
+
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     **{name: ("piginot.as_built.metrology", name) for name in _METROLOGY_EXPORTS},
     **{name: ("piginot.as_built.mechanics", name) for name in _MECHANICS_EXPORTS},
+    **{name: ("piginot.as_built.ledger", name) for name in _LEDGER_EXPORTS},
 }
 
 
