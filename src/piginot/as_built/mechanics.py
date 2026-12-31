@@ -14,7 +14,7 @@ import hmac
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Final, Literal, TypeAlias, cast
 
 import numpy as np
@@ -185,6 +185,35 @@ def _worst_status(
     a: ReceiptApplicabilityStatus, b: ReceiptApplicabilityStatus
 ) -> ReceiptApplicabilityStatus:
     return a if _SEVERITY[a] >= _SEVERITY[b] else b
+
+
+def _nonempty_str_match(left: object, right: object) -> bool:
+    return (
+        isinstance(left, str)
+        and isinstance(right, str)
+        and bool(left.strip())
+        and left == right
+    )
+
+
+def _safe_verify_part_check_receipt(doc: Mapping[str, Any]) -> bool:
+    if not isinstance(doc, Mapping):
+        return False
+    try:
+        return bool(verify_part_check_receipt(doc))
+    except (ContractValidationError, TypeError, ValueError):
+        return False
+
+
+def _safe_positive_float(value: object) -> float | None:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number <= 0.0:
+        return None
+    return number
 
 
 def _digest_matches(expected_hex: str, recorded: object) -> bool:
@@ -400,6 +429,11 @@ class FatigueCriticalityReport:
     top_locations: tuple[FatigueCriticalLocation, ...]
     fatigue_scope_warning: str
     warnings: tuple[str, ...]
+    # Internal full-pore stress records kept across top_k truncation so high-stress
+    # compressive/shear pores (k_proxy == 0) still trigger receipt invalidation.
+    _all_pore_stress_records: tuple[tuple[str, float, float], ...] = field(
+        default=(), repr=False, compare=False
+    )
 
     def document(self) -> dict[str, Any]:
         return {
@@ -1265,6 +1299,9 @@ def rank_fatigue_critical_locations(
         warnings.append("Internal pore analysis was refused; no pores were ranked.")
 
     candidates.sort(key=lambda c: (c[0], c[1], c[2], c[3]), reverse=True)
+    all_pore_stress_records = (
+        tuple((c[3], c[2], c[11]) for c in candidates) if internal_evaluated else ()
+    )
     selected = candidates[:top_k]
     top_locations = tuple(
         FatigueCriticalLocation(
@@ -1297,6 +1334,7 @@ def rank_fatigue_critical_locations(
         top_locations=top_locations,
         fatigue_scope_warning=FATIGUE_RANKING_SCOPE_WARNING,
         warnings=tuple(warnings),
+        _all_pore_stress_records=all_pore_stress_records,
     )
 
 
@@ -1353,6 +1391,22 @@ def _has_high_stress_pore(
     ):
         return False, None
     stress_cut = 0.50 * stiffness.nominal_peak_von_mises_mpa
+    if fatigue_criticality._all_pore_stress_records:
+        for (
+            loc_id,
+            sqrt_area_mm,
+            nom_vm_mpa,
+        ) in fatigue_criticality._all_pore_stress_records:
+            if (
+                sqrt_area_mm >= thr.pore_resolve_sqrt_area_mm
+                and nom_vm_mpa >= stress_cut
+            ):
+                return (
+                    True,
+                    f"Defect {loc_id} (sqrt(area)={sqrt_area_mm:.3f} mm) sits in "
+                    f"a high-stress region ({nom_vm_mpa:.3g} MPa >= 50% of nominal peak).",
+                )
+        return False, None
     for loc in fatigue_criticality.top_locations:
         if (
             loc.source_kind in ("internal_pore", "surface_connected_pore")
@@ -1388,14 +1442,16 @@ def _evaluate_part_check_item(
     common_reasons: Sequence[str],
     common_actions: Sequence[str],
 ) -> ReceiptApplicabilityItem:
-    verified_hash = verify_part_check_receipt(doc)
+    verified_hash = _safe_verify_part_check_receipt(doc)
     part_doc = doc.get("part")
     prov_doc = doc.get("provenance")
     binding_matched = (
         isinstance(part_doc, Mapping)
         and isinstance(prov_doc, Mapping)
-        and part_doc.get("mesh_id") == brief_doc.get("geometry_id")
-        and prov_doc.get("brief_sha256") == brief_doc.get("brief_sha256")
+        and _nonempty_str_match(part_doc.get("mesh_id"), brief_doc.get("geometry_id"))
+        and _nonempty_str_match(
+            prov_doc.get("brief_sha256"), brief_doc.get("brief_sha256")
+        )
     )
     if not verified_hash or not binding_matched:
         reasons: list[str] = []
@@ -1434,9 +1490,22 @@ def _evaluate_part_check_item(
 
     req_doc = doc.get("requirement")
     req_map = req_doc if isinstance(req_doc, Mapping) else {}
-    sf_target = float(
-        req_map.get("safety_factor_target", brief_doc.get("safety_factor_target", 1.5))
+    raw_sf_target = req_map.get(
+        "safety_factor_target", brief_doc.get("safety_factor_target", 1.5)
     )
+    sf_target = _safe_positive_float(raw_sf_target)
+    if sf_target is None:
+        return ReceiptApplicabilityItem(
+            artifact_kind="part_check",
+            artifact_path=relpath,
+            status="REFUSED",
+            verified_hash=True,
+            binding_matched=True,
+            reasons=(
+                f"part_check safety_factor_target {raw_sf_target!r} is missing or invalid.",
+            ),
+            recommended_actions=("certify.check_part_3d",),
+        )
     nominal_scen = next(
         (
             s
@@ -1515,9 +1584,9 @@ def _evaluate_load_envelope_item(
     common_actions: Sequence[str],
 ) -> ReceiptApplicabilityItem:
     verified_hash, _ = verify_load_envelope_report(doc)
-    binding_matched = doc.get("geometry_id") == brief_doc.get(
-        "geometry_id"
-    ) and doc.get("brief_sha256") == brief_doc.get("brief_sha256")
+    binding_matched = _nonempty_str_match(
+        doc.get("geometry_id"), brief_doc.get("geometry_id")
+    ) and _nonempty_str_match(doc.get("brief_sha256"), brief_doc.get("brief_sha256"))
     if not verified_hash or not binding_matched:
         reasons: list[str] = []
         if not verified_hash:
@@ -1562,9 +1631,22 @@ def _evaluate_load_envelope_item(
 
     req_sum = doc.get("requirement_summary")
     req_map = req_sum if isinstance(req_sum, Mapping) else {}
-    sf_target = float(
-        req_map.get("safety_factor_target", brief_doc.get("safety_factor_target", 1.5))
+    raw_sf_target = req_map.get(
+        "safety_factor_target", brief_doc.get("safety_factor_target", 1.5)
     )
+    sf_target = _safe_positive_float(raw_sf_target)
+    if sf_target is None:
+        return ReceiptApplicabilityItem(
+            artifact_kind="load_envelope",
+            artifact_path=relpath,
+            status="REFUSED",
+            verified_hash=True,
+            binding_matched=True,
+            reasons=(
+                f"load_envelope safety_factor_target {raw_sf_target!r} is missing or invalid.",
+            ),
+            recommended_actions=("certify.hunt_worst_load_3d",),
+        )
     disp_limit_raw = req_map.get("max_displacement_mm_limit")
     disp_limit = (
         float(disp_limit_raw)
@@ -1663,7 +1745,9 @@ def _evaluate_failure_regression_item(
             recommended_actions=("certify.replay_regression_3d",),
         )
 
-    binding_matched = suite.geometry_id == brief_doc.get("geometry_id")
+    binding_matched = _nonempty_str_match(
+        suite.geometry_id, brief_doc.get("geometry_id")
+    )
     if not binding_matched:
         return ReceiptApplicabilityItem(
             artifact_kind="failure_regression",
@@ -1920,24 +2004,32 @@ def evaluate_receipt_applicability(
             verified = False
             matched = False
             if kind == "part_check":
-                verified = verify_part_check_receipt(doc)
+                verified = _safe_verify_part_check_receipt(doc)
                 matched = (
                     isinstance(doc.get("part"), Mapping)
                     and isinstance(doc.get("provenance"), Mapping)
-                    and doc["part"].get("mesh_id") == brief_doc.get("geometry_id")
-                    and doc["provenance"].get("brief_sha256")
-                    == brief_doc.get("brief_sha256")
+                    and _nonempty_str_match(
+                        doc["part"].get("mesh_id"), brief_doc.get("geometry_id")
+                    )
+                    and _nonempty_str_match(
+                        doc["provenance"].get("brief_sha256"),
+                        brief_doc.get("brief_sha256"),
+                    )
                 )
             elif kind == "load_envelope":
                 verified = verify_load_envelope_report(doc)[0]
-                matched = doc.get("geometry_id") == brief_doc.get(
-                    "geometry_id"
-                ) and doc.get("brief_sha256") == brief_doc.get("brief_sha256")
+                matched = _nonempty_str_match(
+                    doc.get("geometry_id"), brief_doc.get("geometry_id")
+                ) and _nonempty_str_match(
+                    doc.get("brief_sha256"), brief_doc.get("brief_sha256")
+                )
             elif kind == "failure_regression":
                 try:
                     suite = FailureRegressionSuite.from_document(doc)
                     verified = True
-                    matched = suite.geometry_id == brief_doc.get("geometry_id")
+                    matched = _nonempty_str_match(
+                        suite.geometry_id, brief_doc.get("geometry_id")
+                    )
                 except (FailureRegressionError, TypeError, ValueError):
                     verified = False
                     matched = False

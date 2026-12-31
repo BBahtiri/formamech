@@ -1262,3 +1262,319 @@ def test_verify_as_built_report_detects_tamper_mixed_keys_and_epistemic_violatio
         check=False,
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+
+def test_receipt_binding_rejects_null_or_empty_identifiers_and_malformed_part_check() -> (
+    None
+):
+    from piginot.as_built.mechanics import (
+        FATIGUE_RANKING_SCOPE_WARNING,
+        AsBuiltStiffnessResult,
+        FatigueCriticalityReport,
+        evaluate_receipt_applicability,
+    )
+    from piginot.as_built.metrology import (
+        FaceDeviationSummary,
+        PoreAnalysisResult,
+        RegistrationResult,
+    )
+
+    mesh = make_brick_tet4_mesh(20.0, 10.0, 10.0, 2, 2, 2)
+    base_brief = _make_brief_doc(mesh, allowable_mpa=250.0, safety_factor_target=1.5)
+    base_reg = RegistrationResult(
+        status="REGISTERED",
+        modality="ct_volume",
+        rotation_matrix=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+        translation_mm=(0.0, 0.0, 0.0),
+        rms_deviation_mm=0.02,
+        mean_signed_deviation_mm=0.0,
+        p95_abs_deviation_mm=0.02,
+        max_abs_deviation_mm=0.02,
+        max_underbuild_mm=0.02,
+        max_overbuild_mm=0.02,
+        surface_coverage_fraction=0.99,
+        face_deviations={
+            tag: FaceDeviationSummary(tag, 10, 0.0, 0.02, 0.02, 0.02, 1.0)
+            for tag in sorted(mesh.semantic_face_tags)
+        },
+        refusal_reasons=(),
+        icp_iterations=1,
+    )
+    base_pa = PoreAnalysisResult(
+        internal_inspection_available=True,
+        status="EVALUATED",
+        threshold_used=500.0,
+        sensitivity_method="none",
+        nominal_solid_volume_mm3=2000.0,
+        as_built_solid_volume_mm3=1998.0,
+        internal_porosity_fraction=0.001,
+        total_pore_count=0,
+        pores=(),
+        threshold_sweep=(),
+        warnings=(),
+    )
+    base_stiff = AsBuiltStiffnessResult(
+        homogenization_law="mori_tanaka",
+        mapping_basis="ct_voxel_occupancy",
+        nominal_stiffness_n_per_mm=100.0,
+        as_built_stiffness_n_per_mm=99.0,
+        stiffness_ratio=0.99,
+        stiffness_change_pct=-1.0,
+        threshold_stiffness_band_n_per_mm=(98.0, 100.0),
+        threshold_sensitivity_pct=2.0,
+        nominal_peak_von_mises_mpa=80.0,
+        as_built_macro_peak_von_mises_mpa=81.0,
+        stress_amplification_ratio=1.0125,
+        nominal_max_displacement_mm=0.01,
+        as_built_max_displacement_mm=0.0101,
+        displacement_amplification_ratio=1.01,
+        effective_solid_fraction=0.995,
+        nominal_mass_g=5.4,
+        as_built_mass_g=5.37,
+        warnings=(),
+    )
+    base_fc = FatigueCriticalityReport(
+        internal_pores_evaluated=True,
+        absolute_fatigue_life_claimed=False,
+        cycles_to_failure_predicted=None,
+        specimen_criticality_index_mpa_sqrt_m=0.0,
+        specimen_vm_criticality_index_mpa_sqrt_m=0.0,
+        top_locations=(),
+        fatigue_scope_warning=FATIGUE_RANKING_SCOPE_WARNING,
+        warnings=(),
+    )
+
+    # 1. Missing and empty identifiers on BOTH brief and receipts MUST NOT match (None != None, "" != "")
+    for missing_val in (None, ""):
+        brief_bad = copy.deepcopy(base_brief)
+        pc_bad = _make_part_check_doc(mesh, base_brief)
+        env_bad = _make_load_envelope_doc(mesh, base_brief)
+        if missing_val is None:
+            brief_bad.pop("geometry_id")
+            brief_bad.pop("brief_sha256")
+            pc_bad["part"].pop("mesh_id")
+            pc_bad["provenance"].pop("brief_sha256")
+            env_bad.pop("geometry_id")
+            env_bad.pop("brief_sha256")
+        else:
+            brief_bad["geometry_id"] = ""
+            brief_bad["brief_sha256"] = ""
+            pc_bad["part"]["mesh_id"] = ""
+            pc_bad["provenance"]["brief_sha256"] = ""
+            env_bad["geometry_id"] = ""
+            env_bad["brief_sha256"] = ""
+        pc_bad["receipt_sha256"] = part_check_receipt(pc_bad)
+        env_unsigned = {k: v for k, v in env_bad.items() if k != "receipt_sha256"}
+        env_bad["receipt_sha256"] = _sha256_canonical(env_unsigned)
+
+        rep_null = evaluate_receipt_applicability(
+            brief_bad,
+            base_reg,
+            base_pa,
+            base_stiff,
+            base_fc,
+            saved_receipts={
+                "part_check": ("certification_3d/part_check.json", pc_bad),
+                "load_envelope": ("certification_3d/load_envelope.json", env_bad),
+            },
+        )
+        assert rep_null.overall_status == "REFUSED"
+        for item in rep_null.items:
+            assert item.status == "REFUSED"
+            assert item.binding_matched is False
+
+        # Also check the registration.status == "REFUSED" branch
+        ref_reg = replace(base_reg, status="REFUSED", refusal_reasons=("bad rms",))
+        rep_null_ref = evaluate_receipt_applicability(
+            brief_bad,
+            ref_reg,
+            base_pa,
+            None,
+            None,
+            saved_receipts={
+                "part_check": ("certification_3d/part_check.json", pc_bad),
+                "load_envelope": ("certification_3d/load_envelope.json", env_bad),
+            },
+        )
+        assert rep_null_ref.overall_status == "REFUSED"
+        for item in rep_null_ref.items:
+            assert item.binding_matched is False
+
+    # 2a. Non-canonical part_check (NaN) fails closed without raising
+    pc_nan = _make_part_check_doc(mesh, base_brief)
+    pc_nan["scenarios"][0]["max_displacement_mm"] = float("nan")
+    rep_nan = evaluate_receipt_applicability(
+        base_brief,
+        base_reg,
+        base_pa,
+        base_stiff,
+        base_fc,
+        saved_receipts={"part_check": ("certification_3d/part_check.json", pc_nan)},
+    )
+    assert rep_nan.overall_status == "REFUSED"
+    assert rep_nan.items[0].status == "REFUSED"
+    assert rep_nan.items[0].verified_hash is False
+
+    # Also non-canonical part_check on REFUSED registration branch
+    ref_reg = replace(base_reg, status="REFUSED", refusal_reasons=("bad rms",))
+    rep_nan_ref = evaluate_receipt_applicability(
+        base_brief,
+        ref_reg,
+        base_pa,
+        None,
+        None,
+        saved_receipts={"part_check": ("certification_3d/part_check.json", pc_nan)},
+    )
+    assert rep_nan_ref.overall_status == "REFUSED"
+    assert rep_nan_ref.items[0].verified_hash is False
+
+    # 2b. safety_factor_target: None in signed part_check or load_envelope fails safely
+    pc_none_sf = _make_part_check_doc(mesh, base_brief)
+    pc_none_sf["requirement"]["safety_factor_target"] = None
+    pc_none_sf["receipt_sha256"] = part_check_receipt(pc_none_sf)
+    env_none_sf = _make_load_envelope_doc(mesh, base_brief)
+    env_none_sf["requirement_summary"]["safety_factor_target"] = None
+    env_none_sf_unsigned = {
+        k: v for k, v in env_none_sf.items() if k != "receipt_sha256"
+    }
+    env_none_sf["receipt_sha256"] = _sha256_canonical(env_none_sf_unsigned)
+
+    rep_none_sf = evaluate_receipt_applicability(
+        base_brief,
+        base_reg,
+        base_pa,
+        base_stiff,
+        base_fc,
+        saved_receipts={
+            "part_check": ("certification_3d/part_check.json", pc_none_sf),
+            "load_envelope": ("certification_3d/load_envelope.json", env_none_sf),
+        },
+    )
+    assert rep_none_sf.overall_status == "REFUSED"
+    assert all(item.status == "REFUSED" for item in rep_none_sf.items)
+
+
+def test_high_stress_compressive_pore_beyond_top_k_still_triggers_resolve_required() -> (
+    None
+):
+    from piginot.as_built.mechanics import (
+        AsBuiltStiffnessResult,
+        evaluate_receipt_applicability,
+        rank_fatigue_critical_locations,
+    )
+    from piginot.as_built.metrology import (
+        DetectedPore,
+        FaceDeviationSummary,
+        PoreAnalysisResult,
+        RegistrationResult,
+    )
+
+    mesh = make_brick_tet4_mesh(20.0, 10.0, 10.0, 2, 2, 2)
+    brief_doc = _make_brief_doc(mesh, allowable_mpa=250.0, safety_factor_target=1.5)
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    n_elem = len(mesh.cells)
+    # x < 10: modest uniaxial tension (+40 MPa < 50% of 100 MPa peak)
+    # x >= 10: high uniaxial compression (-100 MPa -> sigma_1 = 0, sigma_vm = 100 MPa)
+    sigma_elem = np.zeros((n_elem, 3, 3), dtype=np.float64)
+    for e_idx, cell in enumerate(mesh.cells):
+        cx = float(np.mean(nodes[list(cell), 0]))
+        sigma_elem[e_idx, 0, 0] = 40.0 if cx < 10.0 else -100.0
+
+    reg = RegistrationResult(
+        status="REGISTERED",
+        modality="ct_volume",
+        rotation_matrix=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+        translation_mm=(0.0, 0.0, 0.0),
+        rms_deviation_mm=0.02,
+        mean_signed_deviation_mm=0.0,
+        p95_abs_deviation_mm=0.02,
+        max_abs_deviation_mm=0.02,
+        max_underbuild_mm=0.02,
+        max_overbuild_mm=0.02,
+        surface_coverage_fraction=0.99,
+        face_deviations={
+            tag: FaceDeviationSummary(tag, 10, 0.0, 0.02, 0.02, 0.02, 1.0)
+            for tag in sorted(mesh.semantic_face_tags)
+        },
+        refusal_reasons=(),
+        icp_iterations=1,
+    )
+    # 17 larger tensile pores fill top_k=16; 18th pore is compressive with k_proxy == 0
+    # and high von Mises (100 MPa >= 50% of 100 MPa nominal peak).
+    pores = tuple(
+        DetectedPore(
+            pore_id=f"P{i:03d}",
+            centroid_mm=(4.0, 5.0, 5.0),
+            voxel_count=8,
+            volume_mm3=8.0,
+            equivalent_diameter_mm=2.0,
+            bounding_box_mm=(2.0, 2.0, 2.0),
+            sphericity=0.8,
+            projected_area_mm2=1.0,
+            sqrt_area_mm=1.0,
+            distance_to_surface_mm=2.0,
+            surface_connected=False,
+            near_surface=False,
+            nearest_face_tag=None,
+        )
+        for i in range(1, 18)
+    ) + (
+        DetectedPore(
+            pore_id="P018",
+            centroid_mm=(16.0, 5.0, 5.0),
+            voxel_count=8,
+            volume_mm3=8.0,
+            equivalent_diameter_mm=2.0,
+            bounding_box_mm=(2.0, 2.0, 2.0),
+            sphericity=0.8,
+            projected_area_mm2=0.64,
+            sqrt_area_mm=0.8,
+            distance_to_surface_mm=2.0,
+            surface_connected=False,
+            near_surface=False,
+            nearest_face_tag=None,
+        ),
+    )
+    pa = PoreAnalysisResult(
+        internal_inspection_available=True,
+        status="EVALUATED",
+        threshold_used=500.0,
+        sensitivity_method="none",
+        nominal_solid_volume_mm3=2000.0,
+        as_built_solid_volume_mm3=1900.0,
+        internal_porosity_fraction=0.05,
+        total_pore_count=18,
+        pores=pores,
+        threshold_sweep=(),
+        warnings=(),
+    )
+    fc = rank_fatigue_critical_locations(mesh, reg, pa, sigma_elem, top_k=16)
+    assert len(fc.top_locations) == 16
+    assert all(loc.location_id != "P018" for loc in fc.top_locations)
+    assert all(loc.nominal_von_mises_mpa < 50.0 for loc in fc.top_locations)
+
+    stiff = AsBuiltStiffnessResult(
+        homogenization_law="mori_tanaka",
+        mapping_basis="ct_voxel_occupancy",
+        nominal_stiffness_n_per_mm=100.0,
+        as_built_stiffness_n_per_mm=98.0,
+        stiffness_ratio=0.98,
+        stiffness_change_pct=-2.0,
+        threshold_stiffness_band_n_per_mm=(97.0, 99.0),
+        threshold_sensitivity_pct=2.0,
+        nominal_peak_von_mises_mpa=100.0,
+        as_built_macro_peak_von_mises_mpa=102.0,
+        stress_amplification_ratio=1.02,
+        nominal_max_displacement_mm=0.01,
+        as_built_max_displacement_mm=0.0102,
+        displacement_amplification_ratio=1.02,
+        effective_solid_fraction=0.95,
+        nominal_mass_g=5.4,
+        as_built_mass_g=5.13,
+        warnings=(),
+    )
+    rep = evaluate_receipt_applicability(
+        brief_doc, reg, pa, stiff, fc, saved_receipts={}
+    )
+    assert rep.overall_status == "RESOLVE_REQUIRED"
+    assert any("P018" in r for r in rep.reasons)
