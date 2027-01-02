@@ -1717,6 +1717,22 @@ class FormaMechAgentHarness:
                 "identify.recommend_next_measurement_3d",
                 "governance.verify_session_ledger",
             ),
+            "validate.inspect_as_built_specimen_3d": (
+                "validate.get_specimen_twin_record",
+                "certify.check_part_3d",
+                "certify.hunt_worst_load_3d",
+                "governance.run_as_built_benchmark",
+                "governance.verify_session_ledger",
+            ),
+            "validate.get_specimen_twin_record": (
+                "validate.inspect_as_built_specimen_3d",
+                "governance.run_as_built_benchmark",
+                "governance.verify_session_ledger",
+            ),
+            "governance.run_as_built_benchmark": (
+                "validate.inspect_as_built_specimen_3d",
+                "governance.verify_session_ledger",
+            ),
             "certify.check_part_3d": (
                 "certify.evaluate_contract_3d",
                 "certify.close_contract_3d",
@@ -1727,6 +1743,7 @@ class FormaMechAgentHarness:
                 "design.rank_candidates_3d",
                 "cad.set_design_brief_3d",
                 "certify.check_revision_3d",
+                "validate.inspect_as_built_specimen_3d",
                 "export.vtu_or_glb_3d",
                 "governance.verify_session_ledger",
             ),
@@ -1735,6 +1752,7 @@ class FormaMechAgentHarness:
                 "design.reshape_part_3d",
                 "certify.replay_regression_loads_3d",
                 "certify.check_revision_3d",
+                "validate.inspect_as_built_specimen_3d",
             ),
             "certify.replay_regression_loads_3d": (
                 "design.reshape_part_3d",

@@ -80,6 +80,10 @@ class ArtifactKind(StrEnum):
     ACTIVE_TWIN_REQUEST = "active_twin_request"
     BAND_IDENTIFIABILITY_AUDIT = "band_identifiability_audit"
     ACTIVE_TWIN_BENCHMARK = "active_twin_benchmark"
+    INSPECTION_SCAN = "inspection_scan"
+    AS_BUILT_REPORT = "as_built_report"
+    SPECIMEN_TWIN_RECORD = "specimen_twin_record"
+    AS_BUILT_BENCHMARK = "as_built_benchmark"
     HYSTERESIS_TEST = "hysteresis_test"
     BUSHING_TWIN = "bushing_twin"
     BUSHING_DESIGN_SEARCH = "bushing_design_search"
@@ -357,6 +361,21 @@ KIND_INFO: Final[Mapping[ArtifactKind, KindInfo]] = {
     ArtifactKind.ACTIVE_TWIN_BENCHMARK: KindInfo(
         "active digital twin benchmark",
         "benchmarks/active_twin_benchmark.json",
+    ),
+    ArtifactKind.INSPECTION_SCAN: KindInfo("as-built inspection scan", None),
+    ArtifactKind.AS_BUILT_REPORT: KindInfo(
+        "as-built specimen inspection report",
+        None,
+        follows_geometry=True,
+    ),
+    ArtifactKind.SPECIMEN_TWIN_RECORD: KindInfo(
+        "specimen twin evidence ledger",
+        None,
+        follows_geometry=True,
+    ),
+    ArtifactKind.AS_BUILT_BENCHMARK: KindInfo(
+        "as-built specimen benchmark",
+        "benchmarks/as_built_benchmark.json",
     ),
     ArtifactKind.HYSTERESIS_TEST: KindInfo("hysteresis test table (CSV)", None),
     ArtifactKind.BUSHING_TWIN: KindInfo(
@@ -960,6 +979,58 @@ def _benchmark_output(args: Mapping[str, Any], _project: ProjectAt) -> str | Non
     folder = cleaned or "benchmarks"
     filename = Path(str(KIND_INFO[K.ACTIVE_TWIN_BENCHMARK].workspace_file)).name
     return f"{folder}/{filename}" if folder != "." else filename
+
+
+_SERIAL_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+
+
+def _safe_serial(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    if not raw or raw != raw.strip():
+        return None
+    if ".." in raw or "/" in raw or "\\" in raw:
+        return None
+    if not _SERIAL_RE.fullmatch(raw):
+        return None
+    return raw
+
+
+def _specimen_file(name: str) -> PathFinder:
+    def find(args: Mapping[str, Any], project: ProjectAt) -> str | None:
+        serial = _safe_serial(args.get("serial_number"))
+        if serial is None:
+            return None
+        raw_ws = args.get("workspace_dir")
+        ws = (
+            raw_ws.strip()
+            if isinstance(raw_ws, str) and raw_ws.strip()
+            else (project.workspace or "study_3d")
+        )
+        rel = f"specimens/{serial}/{name}"
+        if ws == ".":
+            return rel
+        base = ws.rstrip("/")
+        return f"{base}/{rel}" if base else f"/{rel}"
+
+    return find
+
+
+_specimen_report_output = _specimen_file("as_built_report.json")
+_specimen_twin_output = _specimen_file("specimen_twin.json")
+_specimen_twin_input = _specimen_file("specimen_twin.json")
+
+
+def _as_built_benchmark_output(
+    args: Mapping[str, Any], _project: ProjectAt
+) -> str | None:
+    raw = args.get("output_dir")
+    folder = raw.strip() if isinstance(raw, str) and raw.strip() else "benchmarks"
+    filename = Path(str(KIND_INFO[K.AS_BUILT_BENCHMARK].workspace_file)).name
+    if folder == ".":
+        return filename
+    base = folder.rstrip("/")
+    return f"{base}/{filename}" if base else f"/{filename}"
 
 
 _ROBOT = ArtifactNeed(K.ROBOT, path_arg="robot")
@@ -2043,6 +2114,43 @@ BUILTIN_ARTIFACT_IO: Final[
     ),
     "validate.list_reference_solvers": (needs(), produces()),
     "validate.select_reference_solver": (needs(), produces()),
+    "validate.inspect_as_built_specimen_3d": (
+        needs(
+            K.PART_MESH,
+            K.DESIGN_BRIEF,
+            _LOADS,
+            ArtifactNeed(K.INSPECTION_SCAN, path_arg="scan_path"),
+            ArtifactNeed(K.INSPECTION_SCAN, path_arg="metadata_path", optional=True),
+            ArtifactNeed(K.PART_CHECK, side_input=True),
+            ArtifactNeed(K.LOAD_ENVELOPE, side_input=True),
+            ArtifactNeed(K.FAILURE_REGRESSION_SUITE, side_input=True),
+            ArtifactNeed(K.REQUIREMENT_CONTRACT, side_input=True),
+            ArtifactNeed(
+                K.SPECIMEN_TWIN_RECORD,
+                find=_specimen_twin_input,
+                when=lambda a: bool(a.get("update_ledger", True)),
+                side_input=True,
+            ),
+        ),
+        produces(
+            ArtifactOutput(K.AS_BUILT_REPORT, find=_specimen_report_output),
+            ArtifactOutput(
+                K.SPECIMEN_TWIN_RECORD,
+                find=_specimen_twin_output,
+                when=lambda a: bool(a.get("update_ledger", True)),
+            ),
+        ),
+    ),
+    "validate.get_specimen_twin_record": (
+        needs(ArtifactNeed(K.SPECIMEN_TWIN_RECORD, find=_specimen_twin_input)),
+        produces(
+            ArtifactOutput(
+                K.SPECIMEN_TWIN_RECORD,
+                find=_specimen_twin_output,
+                when=lambda a: a.get("record_physical_test") is not None,
+            )
+        ),
+    ),
     # Records and governance
     "governance.verify_receipt": (
         needs(ArtifactNeed(K.TRUST_RECEIPT, path_arg="receipt_path", optional=True)),
@@ -2123,6 +2231,10 @@ BUILTIN_ARTIFACT_IO: Final[
     "governance.run_active_twin_benchmark": (
         needs(),
         produces(ArtifactOutput(K.ACTIVE_TWIN_BENCHMARK, find=_benchmark_output)),
+    ),
+    "governance.run_as_built_benchmark": (
+        needs(),
+        produces(ArtifactOutput(K.AS_BUILT_BENCHMARK, find=_as_built_benchmark_output)),
     ),
     # Controllers and exports that work on built-in plants
     "control.filter_rollout_cbf": (needs(), produces()),

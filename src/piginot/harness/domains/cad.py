@@ -336,6 +336,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     _register_cad_capabilities(reg)
     from piginot.harness.domains import (
         active_twin,
+        as_built,
         candidates,
         decision,
         identify,
@@ -355,6 +356,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
     part_design.register_capabilities(reg)
     identify.register_capabilities(reg)
     active_twin.register_capabilities(reg)
+    as_built.register_capabilities(reg)
 
 
 __all__ = ("register_capabilities",)
