@@ -1274,6 +1274,22 @@ def verify_as_built_benchmark_report(
                 "fatigue_ranking_validation.cycles_to_failure_predicted must be None"
             )
 
+    syn_flags: dict[str, bool] = {}
+    if isinstance(stiff, Mapping):
+        raw_s_syn = stiff.get("is_synthetic_only")
+        if not isinstance(raw_s_syn, bool):
+            errors.append("stiffness_validation.is_synthetic_only must be a boolean")
+        else:
+            syn_flags["stiffness_validation"] = raw_s_syn
+    if isinstance(fat, Mapping):
+        raw_f_syn = fat.get("is_synthetic_only")
+        if not isinstance(raw_f_syn, bool):
+            errors.append(
+                "fatigue_ranking_validation.is_synthetic_only must be a boolean"
+            )
+        else:
+            syn_flags["fatigue_ranking_validation"] = raw_f_syn
+
     claim = doc.get("claim")
     if not isinstance(claim, Mapping):
         errors.append("claim must be a mapping")
@@ -1286,18 +1302,26 @@ def verify_as_built_benchmark_report(
         scope = claim_map.get("scope")
         if not isinstance(scope, str) or not scope.strip():
             errors.append("claim.scope must be a non-empty string")
-        if (
-            claim_map.get("is_synthetic_only") is True
-            and claim_map.get("numerical_only") is not True
-        ):
-            errors.append("claim.numerical_only must be True for synthetic reports")
+        raw_c_syn = claim_map.get("is_synthetic_only")
+        if not isinstance(raw_c_syn, bool):
+            errors.append("claim.is_synthetic_only must be a boolean")
+        else:
+            syn_flags["claim"] = raw_c_syn
 
+    if len(set(syn_flags.values())) > 1:
+        detail = ", ".join(f"{k}={v}" for k, v in sorted(syn_flags.items()))
+        errors.append(
+            f"is_synthetic_only must agree across claim, stiffness_validation, and "
+            f"fatigue_ranking_validation (got {detail})"
+        )
+
+    synthetic = any(val is True for val in syn_flags.values())
+    if isinstance(claim, Mapping):
+        claim_map = cast(Mapping[str, Any], claim)
+        if synthetic and claim_map.get("numerical_only") is not True:
+            errors.append("claim.numerical_only must be True for synthetic reports")
         if isinstance(stiff, Mapping):
             stiff_map = cast(Mapping[str, Any], stiff)
-            synthetic = (
-                claim_map.get("is_synthetic_only") is True
-                or stiff_map.get("is_synthetic_only") is True
-            )
             if synthetic:
                 if stiff_map.get("experimental_validation_tier") != "UNVALIDATED":
                     errors.append(

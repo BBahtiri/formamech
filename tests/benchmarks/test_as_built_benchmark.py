@@ -776,3 +776,310 @@ def test_study8_cli_synthetic_and_manifest_modes_with_atomic_output(
         timeout=30,
     )
     assert proc_missing.returncode != 0
+
+
+def _write_brick_binary_stl(path: Path) -> None:
+    """Write a watertight binary STL for the 40x12x12 cantilever brick."""
+    mesh = make_brick_tet4_mesh(40.0, 12.0, 12.0, nx=6, ny=2, nz=2)
+    verts = np.asarray(mesh.nodes, dtype=np.float32)
+    tris = np.asarray(mesh.surface_triangles, dtype=np.int64)
+    tri_corners = verts[tris]
+    e1 = tri_corners[:, 1] - tri_corners[:, 0]
+    e2 = tri_corners[:, 2] - tri_corners[:, 0]
+    normals = np.cross(e1, e2)
+    norms = np.linalg.norm(normals, axis=1, keepdims=True)
+    normals = np.divide(normals, np.maximum(norms, 1.0e-12))
+
+    header = b"FormaMech study8 surface STL".ljust(80, b"\x00")
+    count = np.uint32(len(tris)).tobytes()
+    record = np.dtype([("normal", "<f4", 3), ("at", "<f4", (3, 3)), ("rest", "<u2")])
+    records = np.zeros(len(tris), dtype=record)
+    records["normal"] = normals
+    records["at"] = tri_corners
+    path.write_bytes(header + count + records.tobytes())
+
+
+def _resign_report(doc: dict[str, Any]) -> dict[str, Any]:
+    import hashlib
+
+    from piginot.contracts.canonical import canonical_json_bytes
+
+    out = json.loads(json.dumps(doc))
+    unsigned = {k: v for k, v in out.items() if k != "receipt_sha256"}
+    out["receipt_sha256"] = hashlib.sha256(canonical_json_bytes(unsigned)).hexdigest()
+    return out
+
+
+def test_study8_manifest_rejects_non_boolean_flags(tmp_path: Path) -> None:
+    ws_dir = tmp_path / "ws"
+    _setup_cantilever_workspace(ws_dir)
+    scan_path = tmp_path / "sn1.npz"
+    _write_synthetic_ct_npz(scan_path, pore_center=(8.0, 6.0, 9.2), pore_radius=1.6)
+
+    for bad_val in (0, ""):
+        han_manifest = tmp_path / f"han_{type(bad_val).__name__}.json"
+        han_manifest.write_text(
+            json.dumps(
+                {
+                    "schema": STIFFNESS_MANIFEST_SCHEMA,
+                    "dataset_name": "bad-bool",
+                    "is_synthetic_only": bad_val,
+                    "youngs_modulus_mpa": 70_000.0,
+                    "poisson_ratio": 0.33,
+                    "density_g_per_cm3": 2.67,
+                    "specimens": [
+                        {
+                            "serial_number": "SN-01",
+                            "role": "VALIDATION_HOLDOUT",
+                            "workspace_dir": "ws",
+                            "scan_path": "sn1.npz",
+                            "measured_stiffness_n_per_mm": 1200.0,
+                            "measurement_std_n_per_mm": 15.0,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(_STUDY8_SCRIPT),
+                "--mode",
+                "hannover",
+                "--manifest",
+                str(han_manifest),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert proc.returncode != 0
+        assert "is_synthetic_only" in proc.stderr
+        assert "boolean" in proc.stderr.lower()
+
+    fat_bad_syn = tmp_path / "fat_bad_syn.json"
+    fat_bad_syn.write_text(
+        json.dumps(
+            {
+                "schema": FATIGUE_MANIFEST_SCHEMA,
+                "dataset_name": "bad-syn",
+                "is_synthetic_only": 0,
+                "youngs_modulus_mpa": 200_000.0,
+                "poisson_ratio": 0.30,
+                "density_g_per_cm3": 8.0,
+                "specimens": [
+                    {
+                        "serial_number": "SN-01",
+                        "condition_group": "g1",
+                        "workspace_dir": "ws",
+                        "scan_path": "sn1.npz",
+                        "observed_cycles_to_failure": 50_000.0,
+                        "runout": False,
+                        "initial_rotation": [
+                            [1.0, 0.0, 0.0],
+                            [0.0, 1.0, 0.0],
+                            [0.0, 0.0, 1.0],
+                        ],
+                        "initial_translation_mm": [0.0, 0.0, 0.0],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc_fs = subprocess.run(
+        [
+            sys.executable,
+            str(_STUDY8_SCRIPT),
+            "--mode",
+            "fatigue-316l",
+            "--manifest",
+            str(fat_bad_syn),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_fs.returncode != 0
+    assert "is_synthetic_only" in proc_fs.stderr
+    assert "boolean" in proc_fs.stderr.lower()
+
+    fat_bad_runout = tmp_path / "fat_bad_runout.json"
+    fat_bad_runout.write_text(
+        json.dumps(
+            {
+                "schema": FATIGUE_MANIFEST_SCHEMA,
+                "dataset_name": "bad-runout",
+                "is_synthetic_only": True,
+                "youngs_modulus_mpa": 200_000.0,
+                "poisson_ratio": 0.30,
+                "density_g_per_cm3": 8.0,
+                "specimens": [
+                    {
+                        "serial_number": "SN-01",
+                        "condition_group": "g1",
+                        "workspace_dir": "ws",
+                        "scan_path": "sn1.npz",
+                        "observed_cycles_to_failure": 50_000.0,
+                        "runout": "false",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc_ro = subprocess.run(
+        [
+            sys.executable,
+            str(_STUDY8_SCRIPT),
+            "--mode",
+            "fatigue-316l",
+            "--manifest",
+            str(fat_bad_runout),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_ro.returncode != 0
+    assert "runout" in proc_ro.stderr
+    assert "boolean" in proc_ro.stderr.lower()
+
+
+def test_study8_manifest_rejects_surface_only_scan_missing_porosity(
+    tmp_path: Path,
+) -> None:
+    ws_dir = tmp_path / "ws"
+    _setup_cantilever_workspace(ws_dir)
+    stl_path = tmp_path / "surface_only.stl"
+    _write_brick_binary_stl(stl_path)
+
+    for mode, manifest_doc in (
+        (
+            "hannover",
+            {
+                "schema": STIFFNESS_MANIFEST_SCHEMA,
+                "dataset_name": "stl-hannover",
+                "is_synthetic_only": True,
+                "youngs_modulus_mpa": 70_000.0,
+                "poisson_ratio": 0.33,
+                "density_g_per_cm3": 2.67,
+                "specimens": [
+                    {
+                        "serial_number": "SN-01",
+                        "role": "VALIDATION_HOLDOUT",
+                        "workspace_dir": "ws",
+                        "scan_path": "surface_only.stl",
+                        "measured_stiffness_n_per_mm": 1200.0,
+                        "measurement_std_n_per_mm": 15.0,
+                        "initial_rotation": [
+                            [1.0, 0.0, 0.0],
+                            [0.0, 1.0, 0.0],
+                            [0.0, 0.0, 1.0],
+                        ],
+                        "initial_translation_mm": [0.0, 0.0, 0.0],
+                    }
+                ],
+            },
+        ),
+        (
+            "fatigue-316l",
+            {
+                "schema": FATIGUE_MANIFEST_SCHEMA,
+                "dataset_name": "stl-fatigue",
+                "is_synthetic_only": True,
+                "youngs_modulus_mpa": 200_000.0,
+                "poisson_ratio": 0.30,
+                "density_g_per_cm3": 8.0,
+                "specimens": [
+                    {
+                        "serial_number": "SN-01",
+                        "condition_group": "g1",
+                        "workspace_dir": "ws",
+                        "scan_path": "surface_only.stl",
+                        "observed_cycles_to_failure": 50_000.0,
+                        "runout": False,
+                        "initial_rotation": [
+                            [1.0, 0.0, 0.0],
+                            [0.0, 1.0, 0.0],
+                            [0.0, 0.0, 1.0],
+                        ],
+                        "initial_translation_mm": [0.0, 0.0, 0.0],
+                    }
+                ],
+            },
+        ),
+    ):
+        manifest_path = tmp_path / f"{mode}_stl.json"
+        manifest_path.write_text(json.dumps(manifest_doc), encoding="utf-8")
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(_STUDY8_SCRIPT),
+                "--mode",
+                mode,
+                "--manifest",
+                str(manifest_path),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert proc.returncode != 0
+        assert "not observable" in proc.stderr.lower()
+        assert "volumetric ct" in proc.stderr.lower()
+
+
+def test_verifier_rejects_non_bool_and_mismatched_is_synthetic_only() -> None:
+    report = run_builtin_as_built_benchmark(n_specimens=6, seed=2)
+    base_doc = report.document()
+    ok, errs = verify_as_built_benchmark_report(base_doc)
+    assert ok, errs
+
+    # 1. Integer 1 instead of boolean True in each section (even when re-signed)
+    for section in ("claim", "stiffness_validation", "fatigue_ranking_validation"):
+        tampered = json.loads(json.dumps(base_doc))
+        tampered[section]["is_synthetic_only"] = 1
+        resigned = _resign_report(tampered)
+        ok_t, errs_t = verify_as_built_benchmark_report(resigned)
+        assert not ok_t
+        assert any(
+            f"{section}.is_synthetic_only" in e and "boolean" in e.lower()
+            for e in errs_t
+        )
+
+    # 2. stiffness_validation.is_synthetic_only=True with claim.numerical_only=False
+    stiff_only_syn = json.loads(json.dumps(base_doc))
+    stiff_only_syn["claim"]["is_synthetic_only"] = False
+    stiff_only_syn["fatigue_ranking_validation"]["is_synthetic_only"] = False
+    stiff_only_syn["stiffness_validation"]["is_synthetic_only"] = True
+    stiff_only_syn["claim"]["numerical_only"] = False
+    ok_m, errs_m = verify_as_built_benchmark_report(_resign_report(stiff_only_syn))
+    assert not ok_m
+    assert any("must agree" in e for e in errs_m)
+    assert any("claim.numerical_only must be True" in e for e in errs_m)
+
+    # 3. fatigue_ranking_validation.is_synthetic_only=True blocks VV10 promotion
+    fat_only_syn = json.loads(json.dumps(base_doc))
+    fat_only_syn["claim"]["is_synthetic_only"] = False
+    fat_only_syn["stiffness_validation"]["is_synthetic_only"] = False
+    fat_only_syn["fatigue_ranking_validation"]["is_synthetic_only"] = True
+    fat_only_syn["claim"]["numerical_only"] = False
+    fat_only_syn["claim"]["experimental_validation_tier"] = (
+        "HOLDOUT_EXPERIMENTALLY_VALIDATED"
+    )
+    fat_only_syn["stiffness_validation"]["experimental_validation_tier"] = (
+        "HOLDOUT_EXPERIMENTALLY_VALIDATED"
+    )
+    fat_only_syn["stiffness_validation"]["passed_vv10"] = True
+    ok_f, errs_f = verify_as_built_benchmark_report(_resign_report(fat_only_syn))
+    assert not ok_f
+    assert any("must agree" in e for e in errs_f)
+    assert any("claim.numerical_only must be True" in e for e in errs_f)
+    assert any("UNVALIDATED" in e for e in errs_f)
+    assert any("passed_vv10 must be False" in e for e in errs_f)

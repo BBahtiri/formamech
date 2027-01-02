@@ -95,6 +95,14 @@ def _resolve_manifest_path(base_dir: Path, raw: object, field_name: str) -> Path
     return candidate if candidate.is_absolute() else (base_dir / candidate).resolve()
 
 
+def _require_bool(raw: object, field_name: str) -> bool:
+    if not isinstance(raw, bool):
+        raise AsBuiltError(
+            f"{field_name} must be a JSON boolean (true/false), got {raw!r}"
+        )
+    return raw
+
+
 def _load_manifest(manifest_path: Path, expected_schema: str) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise AsBuiltError(f"Manifest file does not exist: {manifest_path}")
@@ -218,6 +226,16 @@ def _evaluate_specimen_entry(
         thresholds=thresholds,
         principal_load_axis=principal_axis,
     )
+    if pores.status == "REFUSED":
+        raise AsBuiltError(
+            f"{serial}: internal pore analysis was refused "
+            f"({'; '.join(pores.warnings) or 'unknown reason'})"
+        )
+    if pores.internal_porosity_fraction is None:
+        raise AsBuiltError(
+            f"{serial}: internal porosity is not observable (status={pores.status}); "
+            "Study 8 micro-CT manifest modes require a volumetric CT scan"
+        )
     stiffness, sigma_nom = evaluate_as_built_stiffness(
         mesh,
         scan,
@@ -240,7 +258,7 @@ def _evaluate_specimen_entry(
         "scan_source_sha256": scan.source_sha256,
         "registration_status": registration.status,
         "pore_status": pores.status,
-        "internal_porosity_fraction": float(pores.internal_porosity_fraction or 0.0),
+        "internal_porosity_fraction": float(pores.internal_porosity_fraction),
         "stiffness": stiffness.document(),
         "fatigue_criticality": fatigue.document(),
     }
@@ -272,7 +290,9 @@ def _run_hannover(args: argparse.Namespace) -> dict[str, Any]:
     manifest = _load_manifest(manifest_path, STIFFNESS_MANIFEST_SCHEMA)
     base_dir = manifest_path.parent
     dataset_name = str(manifest["dataset_name"])
-    is_synthetic_only = bool(manifest.get("is_synthetic_only", True))
+    is_synthetic_only = _require_bool(
+        manifest.get("is_synthetic_only", True), "is_synthetic_only"
+    )
     default_e = float(manifest["youngs_modulus_mpa"])
     default_nu = float(manifest["poisson_ratio"])
     default_density = float(manifest["density_g_per_cm3"])
@@ -347,7 +367,9 @@ def _run_fatigue_316l(args: argparse.Namespace) -> dict[str, Any]:
     manifest = _load_manifest(manifest_path, FATIGUE_MANIFEST_SCHEMA)
     base_dir = manifest_path.parent
     dataset_name = str(manifest["dataset_name"])
-    is_synthetic_only = bool(manifest.get("is_synthetic_only", True))
+    is_synthetic_only = _require_bool(
+        manifest.get("is_synthetic_only", True), "is_synthetic_only"
+    )
     default_e = float(manifest["youngs_modulus_mpa"])
     default_nu = float(manifest["poisson_ratio"])
     default_density = float(manifest["density_g_per_cm3"])
@@ -384,7 +406,9 @@ def _run_fatigue_316l(args: argparse.Namespace) -> dict[str, Any]:
                 ),
                 bulk_porosity_fraction=ev["internal_porosity_fraction"],
                 observed_cycles_to_failure=float(entry["observed_cycles_to_failure"]),
-                runout=bool(entry.get("runout", False)),
+                runout=_require_bool(
+                    entry.get("runout", False), f"{ev['serial_number']}.runout"
+                ),
             )
         )
         evaluations.append(ev)
