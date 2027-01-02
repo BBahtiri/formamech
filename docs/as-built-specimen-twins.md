@@ -178,7 +178,9 @@ bench = harness.invoke(
     "governance.run_as_built_benchmark",
     {"output_dir": "benchmarks", "n_specimens": 8, "seed": 0},
 )
-assert bench.ok and bench.result["claim"]["experimental_validation_tier"] == "UNVALIDATED"
+assert (
+    bench.ok and bench.result["claim"]["experimental_validation_tier"] == "UNVALIDATED"
+)
 ```
 
 Equivalent CLI invocations:
