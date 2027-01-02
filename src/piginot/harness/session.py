@@ -1690,14 +1690,31 @@ class FormaMechAgentHarness:
             ),
             "identify.replay_sensor_log_3d": (
                 "identify.reconstruct_from_sensors_3d",
+                "identify.recommend_next_measurement_3d",
                 "identify.calibrate_sensor_twin_3d",
                 "governance.verify_session_ledger",
             ),
             "identify.reconstruct_from_sensors_3d": (
+                "identify.recommend_next_measurement_3d",
                 "identify.calibrate_sensor_twin_3d",
                 "cad.set_design_brief_3d",
                 "certify.check_part_3d",
                 "export.vtu_or_glb_3d",
+                "governance.verify_session_ledger",
+            ),
+            "identify.recommend_next_measurement_3d": (
+                "identify.reconstruct_from_sensors_3d",
+                "identify.calibrate_sensor_twin_3d",
+                "certify.check_part_3d",
+                "governance.verify_session_ledger",
+            ),
+            "identify.audit_band_identifiability": (
+                "robotics.design_joint_excitation",
+                "robotics.identify_joint_drives",
+                "governance.verify_session_ledger",
+            ),
+            "governance.run_active_twin_benchmark": (
+                "identify.recommend_next_measurement_3d",
                 "governance.verify_session_ledger",
             ),
             "certify.check_part_3d": (

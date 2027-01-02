@@ -6,6 +6,17 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from piginot.benchmarks.active_twin_benchmark import (
+        ACTIVE_TWIN_BENCHMARK_FILENAME,
+        ACTIVE_TWIN_BENCHMARK_SCHEMA,
+        ACTIVE_TWIN_BENCHMARK_SCOPE,
+        ActiveTwinBenchmarkReport,
+        ActiveTwinMoment,
+        PolicyMetrics,
+        evaluate_active_twin_policies,
+        run_builtin_active_twin_benchmark,
+        verify_active_twin_benchmark_report,
+    )
     from piginot.benchmarks.external_data import (
         DATASET_REGISTRY,
         EXTERNAL_DATASET_MANIFEST_SCHEMA,
@@ -43,6 +54,42 @@ if TYPE_CHECKING:
     )
 
 _EXPORTS: dict[str, tuple[str, str]] = {
+    "ACTIVE_TWIN_BENCHMARK_FILENAME": (
+        "piginot.benchmarks.active_twin_benchmark",
+        "ACTIVE_TWIN_BENCHMARK_FILENAME",
+    ),
+    "ACTIVE_TWIN_BENCHMARK_SCHEMA": (
+        "piginot.benchmarks.active_twin_benchmark",
+        "ACTIVE_TWIN_BENCHMARK_SCHEMA",
+    ),
+    "ACTIVE_TWIN_BENCHMARK_SCOPE": (
+        "piginot.benchmarks.active_twin_benchmark",
+        "ACTIVE_TWIN_BENCHMARK_SCOPE",
+    ),
+    "ActiveTwinBenchmarkReport": (
+        "piginot.benchmarks.active_twin_benchmark",
+        "ActiveTwinBenchmarkReport",
+    ),
+    "ActiveTwinMoment": (
+        "piginot.benchmarks.active_twin_benchmark",
+        "ActiveTwinMoment",
+    ),
+    "PolicyMetrics": (
+        "piginot.benchmarks.active_twin_benchmark",
+        "PolicyMetrics",
+    ),
+    "evaluate_active_twin_policies": (
+        "piginot.benchmarks.active_twin_benchmark",
+        "evaluate_active_twin_policies",
+    ),
+    "run_builtin_active_twin_benchmark": (
+        "piginot.benchmarks.active_twin_benchmark",
+        "run_builtin_active_twin_benchmark",
+    ),
+    "verify_active_twin_benchmark_report": (
+        "piginot.benchmarks.active_twin_benchmark",
+        "verify_active_twin_benchmark_report",
+    ),
     "BENCHMARK_REPORT_SCHEMA": (
         "piginot.benchmarks.suite_3d",
         "BENCHMARK_REPORT_SCHEMA",
@@ -133,12 +180,17 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = (
+    "ACTIVE_TWIN_BENCHMARK_FILENAME",
+    "ACTIVE_TWIN_BENCHMARK_SCHEMA",
+    "ACTIVE_TWIN_BENCHMARK_SCOPE",
     "BENCHMARK_REPORT_SCHEMA",
     "DATASET_REGISTRY",
     "EXTERNAL_DATASET_MANIFEST_SCHEMA",
     "FORMABENCH_CANDIDATE_SCHEMA",
     "FORMABENCH_SCHEMA",
     "INDUSTRY_BENCHMARK_SCHEMA",
+    "ActiveTwinBenchmarkReport",
+    "ActiveTwinMoment",
     "BcShiftStressResult",
     "BenchmarkProfile",
     "BenchmarkReport3D",
@@ -151,13 +203,17 @@ __all__ = (
     "IndustryBenchmarkConfig",
     "IndustryBenchmarkReport",
     "LicenseTier",
+    "PolicyMetrics",
     "PreparedDatasetCache",
     "ScaleBenchmarkPoint",
+    "evaluate_active_twin_policies",
     "list_external_datasets",
     "prepare_dataset_cache",
     "resolve_dataset_spec",
     "run_benchmark_suite_3d",
+    "run_builtin_active_twin_benchmark",
     "run_builtin_formabench_suite",
     "run_industry_benchmark_suite",
+    "verify_active_twin_benchmark_report",
     "verify_formabench_leaderboard",
 )

@@ -60,6 +60,7 @@ nav:
       - Requirement contracts: requirement-contracts.md
       - Check a new version of a part (CAD revisions): cad-revisions.md
       - Load envelopes and self-challenging designs: load-envelopes.md
+      - Active digital twins and experiment planning: active-digital-twins.md
       - Loads from sensors, and a brief from words: identify-from-sensors-and-words.md
       - Track V3 — industrial 3D scaling & copilot: v3-capabilities.md
       - Track V4 — AI-ready agent harness & 3D production suite: v4-agent-harness.md
