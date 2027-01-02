@@ -125,6 +125,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
         from piginot.as_built.ledger import (
             SPECIMEN_TWIN_FILENAME,
             create_or_update_specimen_twin,
+            load_specimen_twin_record,
             validate_serial_number,
         )
         from piginot.as_built.mechanics import (
@@ -189,7 +190,9 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
             meta_path = ctx.resolve_path(raw_meta_path)
             ctx.record_input(meta_path, ArtifactKind.INSPECTION_SCAN)
         elif scan_path.suffix.lower() in (".npy", ".raw"):
-            _record_if_present(ctx, scan_path.with_suffix(".json"))
+            _record_if_present(
+                ctx, scan_path.with_suffix(".json"), ArtifactKind.INSPECTION_SCAN
+            )
 
         receipt_specs: tuple[tuple[str, Path, ArtifactKind], ...] = (
             (
@@ -229,12 +232,29 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
                     parsed if isinstance(parsed, dict) else {"_malformed": True},
                 )
 
+        nominal_geometry_id = str(brief_doc.get("geometry_id", mesh.mesh_id))
+        nominal_brief_sha256 = str(brief_doc.get("brief_sha256", ""))
         update_ledger = bool(args.get("update_ledger", True))
         specimen_dir = ctx.resolve_path(ws.root / "specimens" / serial)
         report_path = ctx.resolve_path(specimen_dir / AS_BUILT_REPORT_FILENAME)
         ledger_path = ctx.resolve_path(specimen_dir / SPECIMEN_TWIN_FILENAME)
         if update_ledger:
-            _record_if_present(ctx, ledger_path, ArtifactKind.SPECIMEN_TWIN_RECORD)
+            safe_ledger = _record_if_present(
+                ctx, ledger_path, ArtifactKind.SPECIMEN_TWIN_RECORD
+            )
+            if safe_ledger is not None:
+                existing = load_specimen_twin_record(safe_ledger)
+                if existing.serial_number != serial:
+                    raise AsBuiltError(
+                        f"Existing ledger serial_number {existing.serial_number!r} "
+                        f"conflicts with {serial!r}"
+                    )
+                if existing.nominal_geometry_id != nominal_geometry_id:
+                    raise AsBuiltError(
+                        f"Existing ledger nominal_geometry_id "
+                        f"{existing.nominal_geometry_id!r} conflicts with "
+                        f"{nominal_geometry_id!r}"
+                    )
 
         raw_mfg_meta = args.get("manufacturing_metadata")
         mfg_meta: dict[str, str] | None = None
@@ -613,7 +633,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
 
         out_dir_str = _normalize_benchmark_output_dir(args.get("output_dir"))
         out_dir = ctx.resolve_path(out_dir_str)
-        out_path = out_dir / Path(AS_BUILT_BENCHMARK_FILENAME).name
+        out_path = ctx.resolve_path(out_dir / Path(AS_BUILT_BENCHMARK_FILENAME).name)
 
         ctx.consume_fem_solves(2)
         report = run_builtin_as_built_benchmark(

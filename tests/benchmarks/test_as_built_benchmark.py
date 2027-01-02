@@ -1083,3 +1083,265 @@ def test_verifier_rejects_non_bool_and_mismatched_is_synthetic_only() -> None:
     assert any("claim.numerical_only must be True" in e for e in errs_f)
     assert any("UNVALIDATED" in e for e in errs_f)
     assert any("passed_vv10 must be False" in e for e in errs_f)
+
+
+def _make_valid_nonsynthetic_report() -> dict[str, Any]:
+    import hashlib
+
+    from piginot.contracts.canonical import canonical_json_bytes
+
+    base = run_builtin_as_built_benchmark(n_specimens=6, seed=3).document()
+    base["claim"]["is_synthetic_only"] = False
+    base["claim"]["numerical_only"] = False
+    base["claim"]["experimental_validation_tier"] = "HOLDOUT_EXPERIMENTALLY_VALIDATED"
+    base["stiffness_validation"]["is_synthetic_only"] = False
+    base["stiffness_validation"]["experimental_validation_tier"] = (
+        "HOLDOUT_EXPERIMENTALLY_VALIDATED"
+    )
+    base["stiffness_validation"]["passed_vv10"] = True
+    base["stiffness_validation"]["calibration_specimen_ids"] = ["CAL-01"]
+    base["stiffness_validation"]["holdout_specimen_ids"] = ["HO-01", "HO-02"]
+    base["stiffness_validation"]["max_validation_ratio"] = 0.75
+    base["stiffness_validation"]["calibration_sha256"] = hashlib.sha256(
+        canonical_json_bytes(
+            {
+                "fixture_spec": base["stiffness_validation"]["fixture_spec"],
+                "calibration_specimen_ids": ["CAL-01"],
+            }
+        )
+    ).hexdigest()
+    base["fatigue_ranking_validation"]["is_synthetic_only"] = False
+    return _resign_report(base)
+
+
+def test_verifier_enforces_nonsynthetic_vv10_invariants() -> None:
+    good = _make_valid_nonsynthetic_report()
+    ok, errs = verify_as_built_benchmark_report(good)
+    assert ok, errs
+
+    # passed_vv10 must be strict bool
+    d_bool = json.loads(json.dumps(good))
+    d_bool["stiffness_validation"]["passed_vv10"] = 1
+    assert not verify_as_built_benchmark_report(_resign_report(d_bool))[0]
+
+    # invalid tier string
+    d_tier = json.loads(json.dumps(good))
+    d_tier["stiffness_validation"]["experimental_validation_tier"] = "BOGUS_TIER"
+    d_tier["claim"]["experimental_validation_tier"] = "BOGUS_TIER"
+    assert not verify_as_built_benchmark_report(_resign_report(d_tier))[0]
+
+    # max_validation_ratio = 999.0 with passed_vv10=True
+    d_ratio = json.loads(json.dumps(good))
+    d_ratio["stiffness_validation"]["max_validation_ratio"] = 999.0
+    ok_r, errs_r = verify_as_built_benchmark_report(_resign_report(d_ratio))
+    assert not ok_r
+    assert any("max_validation_ratio" in e for e in errs_r)
+
+    # max_validation_ratio bool rejected
+    d_ratio_b = json.loads(json.dumps(good))
+    d_ratio_b["stiffness_validation"]["max_validation_ratio"] = False
+    assert not verify_as_built_benchmark_report(_resign_report(d_ratio_b))[0]
+
+    # len(holdout_specimen_ids) == 1 with passed_vv10=True
+    d_ho = json.loads(json.dumps(good))
+    d_ho["stiffness_validation"]["holdout_specimen_ids"] = ["HO-01"]
+    ok_h, errs_h = verify_as_built_benchmark_report(_resign_report(d_ho))
+    assert not ok_h
+    assert any("holdout_specimen_ids" in e for e in errs_h)
+
+    # empty calibration_specimen_ids and non-stated fixture_spec with passed_vv10=True
+    d_cal = json.loads(json.dumps(good))
+    d_cal["stiffness_validation"]["calibration_specimen_ids"] = []
+    d_cal["stiffness_validation"]["fixture_spec"] = None
+    d_cal["stiffness_validation"]["calibration_sha256"] = _resign_report(
+        {
+            "fixture_spec": None,
+            "calibration_specimen_ids": [],
+        }
+    )["receipt_sha256"]
+    assert not verify_as_built_benchmark_report(_resign_report(d_cal))[0]
+
+    # passed_vv10=False forbids HOLDOUT_EXPERIMENTALLY_VALIDATED
+    d_false = json.loads(json.dumps(good))
+    d_false["stiffness_validation"]["passed_vv10"] = False
+    ok_f, errs_f = verify_as_built_benchmark_report(_resign_report(d_false))
+    assert not ok_f
+    assert any("HOLDOUT_EXPERIMENTALLY_VALIDATED" in e for e in errs_f)
+
+    # non-string entry in holdout_specimen_ids rejected
+    d_hs = json.loads(json.dumps(good))
+    d_hs["stiffness_validation"]["holdout_specimen_ids"] = ["HO-01", 42]
+    assert not verify_as_built_benchmark_report(_resign_report(d_hs))[0]
+
+
+def test_study8_minor_input_validation_and_lf_output(tmp_path: Path) -> None:
+    out_syn = tmp_path / "syn_lf.json"
+    proc_syn = subprocess.run(
+        [
+            sys.executable,
+            str(_STUDY8_SCRIPT),
+            "--mode",
+            "synthetic",
+            "--n-specimens",
+            "6",
+            "--output",
+            str(out_syn),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc_syn.returncode == 0, proc_syn.stderr
+    assert b"\r\n" not in out_syn.read_bytes()
+
+    ws_dir = tmp_path / "ws"
+    _setup_cantilever_workspace(ws_dir)
+    scan_path = tmp_path / "sn1.npz"
+    _write_synthetic_ct_npz(scan_path, pore_center=(8.0, 6.0, 9.2), pore_radius=1.6)
+
+    # thresholds as string rejected
+    m_thr = tmp_path / "bad_thr.json"
+    m_thr.write_text(
+        json.dumps(
+            {
+                "schema": STIFFNESS_MANIFEST_SCHEMA,
+                "dataset_name": "bad-thr",
+                "is_synthetic_only": True,
+                "youngs_modulus_mpa": 70_000.0,
+                "poisson_ratio": 0.33,
+                "density_g_per_cm3": 2.67,
+                "specimens": [
+                    {
+                        "serial_number": "SN-01",
+                        "role": "VALIDATION_HOLDOUT",
+                        "workspace_dir": "ws",
+                        "scan_path": "sn1.npz",
+                        "thresholds": "abc",
+                        "measured_stiffness_n_per_mm": 1200.0,
+                        "measurement_std_n_per_mm": 15.0,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc_thr = subprocess.run(
+        [
+            sys.executable,
+            str(_STUDY8_SCRIPT),
+            "--mode",
+            "hannover",
+            "--manifest",
+            str(m_thr),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_thr.returncode != 0
+    assert "AsBuiltError" in proc_thr.stderr
+
+    # top_k_worst as bool rejected
+    m_topk = tmp_path / "bad_topk.json"
+    m_topk.write_text(
+        json.dumps(
+            {
+                "schema": FATIGUE_MANIFEST_SCHEMA,
+                "dataset_name": "bad-topk",
+                "is_synthetic_only": True,
+                "youngs_modulus_mpa": 200_000.0,
+                "poisson_ratio": 0.30,
+                "density_g_per_cm3": 8.0,
+                "top_k_worst": True,
+                "specimens": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc_tk = subprocess.run(
+        [
+            sys.executable,
+            str(_STUDY8_SCRIPT),
+            "--mode",
+            "fatigue-316l",
+            "--manifest",
+            str(m_topk),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_tk.returncode != 0
+    assert "AsBuiltError" in proc_tk.stderr
+
+    # fixture_spec bool stiffness rejected
+    m_fix = tmp_path / "bad_fix.json"
+    m_fix.write_text(
+        json.dumps(
+            {
+                "schema": STIFFNESS_MANIFEST_SCHEMA,
+                "dataset_name": "bad-fix",
+                "is_synthetic_only": True,
+                "youngs_modulus_mpa": 70_000.0,
+                "poisson_ratio": 0.33,
+                "density_g_per_cm3": 2.67,
+                "fixture_spec": {
+                    "fixture_stiffness_n_per_mm": True,
+                    "source": "stated",
+                },
+                "specimens": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc_fix = subprocess.run(
+        [
+            sys.executable,
+            str(_STUDY8_SCRIPT),
+            "--mode",
+            "hannover",
+            "--manifest",
+            str(m_fix),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_fix.returncode != 0
+    assert "AsBuiltError" in proc_fix.stderr
+
+    # missing required manifest key raises AsBuiltError (not bare KeyError)
+    m_miss = tmp_path / "miss_key.json"
+    m_miss.write_text(
+        json.dumps(
+            {
+                "schema": STIFFNESS_MANIFEST_SCHEMA,
+                "dataset_name": "miss-key",
+                "is_synthetic_only": True,
+                "poisson_ratio": 0.33,
+                "density_g_per_cm3": 2.67,
+                "specimens": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    proc_miss = subprocess.run(
+        [
+            sys.executable,
+            str(_STUDY8_SCRIPT),
+            "--mode",
+            "hannover",
+            "--manifest",
+            str(m_miss),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc_miss.returncode != 0
+    assert "AsBuiltError" in proc_miss.stderr

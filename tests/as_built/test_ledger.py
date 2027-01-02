@@ -80,13 +80,14 @@ def _inspect_specimen(
     tmp_path: Path,
     *,
     serial_number: str = "SN-001",
+    brief_sha256: str = "a" * 64,
     max_registration_rms_mm: float | None = None,
 ) -> Any:
     from piginot.as_built.mechanics import inspect_as_built_specimen
 
     mesh = make_brick_tet4_mesh(20.0, 10.0, 10.0, 2, 2, 2)
     scan = _make_ct_scan(tmp_path, f"{serial_number}_ct", 20.0, 10.0, 10.0)
-    brief = _make_brief_doc(mesh.mesh_id)
+    brief = _make_brief_doc(mesh.mesh_id, brief_sha256=brief_sha256)
     return inspect_as_built_specimen(
         mesh,
         scan,
@@ -222,6 +223,7 @@ def test_specimen_ledger_lifecycle_appends_hash_chained_events_and_physical_test
     refused_report = _inspect_specimen(
         tmp_path,
         serial_number="SN-2026-01",
+        brief_sha256="b" * 64,
         max_registration_rms_mm=1.0e-12,
     )
     assert refused_report.overall_status == "REFUSED"
@@ -463,3 +465,90 @@ def test_as_built_init_lazily_exports_ledger_symbols() -> None:
         check=False,
     )
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+
+
+def test_ledger_brief_hash_match_registered_nominal_audit_and_overflow_guard(
+    tmp_path: Path,
+) -> None:
+    from piginot.as_built.ledger import (
+        SPECIMEN_TWIN_FILENAME,
+        create_or_update_specimen_twin,
+        verify_specimen_twin_record,
+    )
+    from piginot.as_built.metrology import AsBuiltError
+
+    report = _inspect_specimen(
+        tmp_path, serial_number="SN-AUDIT", brief_sha256="a" * 64
+    )
+    ledger_path = tmp_path / "SN-AUDIT" / SPECIMEN_TWIN_FILENAME
+
+    # Important #7a: mismatched report.nominal_brief_sha256 must raise AsBuiltError
+    with pytest.raises(AsBuiltError, match="nominal_brief_sha256"):
+        create_or_update_specimen_twin(
+            ledger_path,
+            serial_number="SN-AUDIT",
+            nominal_geometry_id=report.nominal_geometry_id,
+            nominal_brief_sha256="c" * 64,
+            report=report,
+            timestamp_utc="2026-01-10T00:00:00Z",
+        )
+    assert not ledger_path.exists()
+
+    # Important #7b: updating brief or metadata with report=None appends registered_nominal event
+    r0 = create_or_update_specimen_twin(
+        ledger_path,
+        serial_number="SN-AUDIT",
+        nominal_geometry_id=report.nominal_geometry_id,
+        nominal_brief_sha256="a" * 64,
+        manufacturing_metadata={"lot": "L1"},
+        timestamp_utc="2026-01-10T00:00:00Z",
+    )
+    assert len(r0.events) == 1
+
+    r_noop = create_or_update_specimen_twin(
+        ledger_path,
+        serial_number="SN-AUDIT",
+        nominal_geometry_id=report.nominal_geometry_id,
+        nominal_brief_sha256="a" * 64,
+        manufacturing_metadata={"lot": "L1"},
+        timestamp_utc="2026-01-10T01:00:00Z",
+    )
+    assert len(r_noop.events) == 1
+
+    r_brief = create_or_update_specimen_twin(
+        ledger_path,
+        serial_number="SN-AUDIT",
+        nominal_geometry_id=report.nominal_geometry_id,
+        nominal_brief_sha256="d" * 64,
+        timestamp_utc="2026-01-10T02:00:00Z",
+    )
+    assert len(r_brief.events) == 2
+    assert r_brief.events[-1].event_kind == "registered_nominal"
+    assert r_brief.events[-1].summary["previous_brief_sha256"] == "a" * 64
+    assert r_brief.events[-1].summary["nominal_brief_sha256"] == "d" * 64
+    assert verify_specimen_twin_record(r_brief.document()) == (True, ())
+
+    r_meta = create_or_update_specimen_twin(
+        ledger_path,
+        serial_number="SN-AUDIT",
+        nominal_geometry_id=report.nominal_geometry_id,
+        nominal_brief_sha256="d" * 64,
+        manufacturing_metadata={"machine": "EOS-M290"},
+        timestamp_utc="2026-01-10T03:00:00Z",
+    )
+    assert len(r_meta.events) == 3
+    assert r_meta.events[-1].event_kind == "registered_nominal"
+    assert r_meta.events[-1].summary["manufacturing_metadata"] == {
+        "lot": "L1",
+        "machine": "EOS-M290",
+    }
+    assert verify_specimen_twin_record(r_meta.document()) == (True, ())
+
+    # Minor 3: gigantic int must not raise OverflowError in verify_specimen_twin_record
+    huge_doc = copy.deepcopy(r_meta.document())
+    huge_doc["latest_as_built_stiffness_n_per_mm"] = 10**400
+    huge_doc["latest_fatigue_criticality_index_mpa_sqrt_m"] = 10**400
+    ok_h, errs_h = verify_specimen_twin_record(huge_doc)
+    assert not ok_h
+    assert any("latest_as_built_stiffness_n_per_mm" in e for e in errs_h)
+    assert any("latest_fatigue_criticality_index_mpa_sqrt_m" in e for e in errs_h)

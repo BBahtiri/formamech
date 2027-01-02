@@ -917,12 +917,19 @@ def evaluate_as_built_stiffness(
         raise AsBuiltError("At least one TractionBC3D load is required")
 
     cfg = HomogenizationConfig() if config is None else config
-    if threshold is not None:
-        eff_threshold: float | None = _as_finite_float(threshold, "threshold")
-    elif thresholds is not None:
+    if thresholds is not None:
         if len(thresholds) != 3:
             raise AsBuiltError("thresholds must be a 3-tuple (low, nominal, high)")
-        eff_threshold = _as_finite_float(thresholds[1], "thresholds[1]")
+        t_mid = _as_finite_float(thresholds[1], "thresholds[1]")
+        if threshold is not None:
+            t_single = _as_finite_float(threshold, "threshold")
+            if not math.isclose(t_single, t_mid, rel_tol=0.0, abs_tol=1.0e-12):
+                raise AsBuiltError(
+                    f"Conflicting threshold ({t_single}) and thresholds[1] ({t_mid})"
+                )
+        eff_threshold: float | None = t_mid
+    elif threshold is not None:
+        eff_threshold = _as_finite_float(threshold, "threshold")
     else:
         eff_threshold = pore_analysis.threshold_used
 
@@ -1165,6 +1172,10 @@ def rank_fatigue_critical_locations(
             f"nominal_element_stress_tensors must have shape ({len(mesh.cells)}, 3, 3), "
             f"got {stress_arr.shape}"
         )
+    if not np.all(np.isfinite(stress_arr)):
+        raise AsBuiltError(
+            "nominal_element_stress_tensors must contain only finite values"
+        )
 
     warnings: list[str] = []
     candidates: list[
@@ -1185,7 +1196,10 @@ def rank_fatigue_critical_locations(
         ]
     ] = []
 
-    if (
+    if registration.status == "REFUSED":
+        internal_evaluated = False
+        warnings.append("Scan-to-CAD registration was refused; no defects were ranked.")
+    elif (
         pore_analysis.internal_inspection_available
         and pore_analysis.status == "EVALUATED"
     ):
@@ -1522,7 +1536,7 @@ def _evaluate_part_check_item(
             and math.isfinite(float(raw_sf))
         ):
             nom_sf = float(raw_sf)
-            alpha_sigma = max(stiffness.stress_amplification_ratio, 1.0e-12)
+            alpha_sigma = max(stiffness.stress_amplification_ratio, 1.0)
             proj_sf = nom_sf / alpha_sigma
             if proj_sf < sf_target:
                 status = _worst_status(status, "RESOLVE_REQUIRED")
@@ -1656,8 +1670,8 @@ def _evaluate_load_envelope_item(
         else None
     )
     if stiffness is not None:
-        alpha_sigma = max(stiffness.stress_amplification_ratio, 1.0e-12)
-        alpha_u = max(stiffness.displacement_amplification_ratio, 1.0e-12)
+        alpha_sigma = max(stiffness.stress_amplification_ratio, 1.0)
+        alpha_u = max(stiffness.displacement_amplification_ratio, 1.0)
         for vtx in doc.get("verified_vertices", []) or ():
             if not isinstance(vtx, Mapping):
                 continue
@@ -1802,9 +1816,11 @@ def _evaluate_requirement_contract_item(
     relpath: str,
     doc: Mapping[str, Any],
     brief_doc: Mapping[str, Any],
+    registration: RegistrationResult,
     pore_analysis: PoreAnalysisResult,
     stiffness: AsBuiltStiffnessResult | None,
     has_high_stress_pore: bool,
+    thr: ApplicabilityThresholds,
     common_status: ReceiptApplicabilityStatus,
     common_reasons: Sequence[str],
     common_actions: Sequence[str],
@@ -1863,13 +1879,33 @@ def _evaluate_requirement_contract_item(
     reasons = list(common_reasons)
     actions = list(common_actions)
     mat = brief_doc.get("material")
-    allowable = (
-        float(mat["allowable_von_mises_mpa"])
-        if isinstance(mat, Mapping)
-        and isinstance(mat.get("allowable_von_mises_mpa"), (int, float))
-        and not isinstance(mat.get("allowable_von_mises_mpa"), bool)
-        and float(mat["allowable_von_mises_mpa"]) > 0.0
-        else None
+    allowable: float | None = None
+    if isinstance(mat, Mapping):
+        raw_allowable = mat.get("allowable_von_mises_mpa")
+        if isinstance(raw_allowable, (int, float)) and not isinstance(
+            raw_allowable, bool
+        ):
+            try:
+                allowable_f = float(raw_allowable)
+            except OverflowError:
+                allowable_f = float("inf")
+            if math.isfinite(allowable_f) and allowable_f > 0.0:
+                allowable = allowable_f
+
+    face_dev_limit = 0.5 * thr.max_surface_deviation_mm
+    max_face_dev = max(
+        (
+            max(summary.max_underbuild_mm, summary.max_overbuild_mm)
+            for summary in registration.face_deviations.values()
+        ),
+        default=0.0,
+    )
+    cyclic_surface_triggered = (
+        max_face_dev > face_dev_limit
+        or registration.p95_abs_deviation_mm > face_dev_limit
+    )
+    cyclic_stiffness_triggered = (
+        stiffness is not None and (-stiffness.stiffness_change_pct) > 2.0
     )
 
     for req in contract.requirements:
@@ -1888,18 +1924,38 @@ def _evaluate_requirement_contract_item(
                     "surface-only scan."
                 )
                 actions.append("ct_rescan")
-            elif has_high_stress_pore:
-                status = _worst_status(status, "RESOLVE_REQUIRED")
-                reasons.append(
-                    f"Cyclic/fracture requirement '{req.id}' is affected by high-stress pore(s)."
-                )
-                actions.append("certify.evaluate_contract_3d")
-            elif req.qoi != "cycles_until_crack":
-                status = _worst_status(status, "RESOLVE_REQUIRED")
-                reasons.append(
-                    f"Requirement '{req.id}' ({req.qoi}) is not computed by immersed inspection."
-                )
-                actions.append("certify.evaluate_contract_3d")
+            else:
+                cyclic_invalidated = False
+                if has_high_stress_pore:
+                    cyclic_invalidated = True
+                    status = _worst_status(status, "RESOLVE_REQUIRED")
+                    reasons.append(
+                        f"Cyclic/fracture requirement '{req.id}' is affected by high-stress pore(s)."
+                    )
+                    actions.append("certify.evaluate_contract_3d")
+                if cyclic_stiffness_triggered and stiffness is not None:
+                    cyclic_invalidated = True
+                    status = _worst_status(status, "RESOLVE_REQUIRED")
+                    reasons.append(
+                        f"Cyclic/fracture requirement '{req.id}' is invalidated by "
+                        f"stiffness drop {-stiffness.stiffness_change_pct:.2f}% (> 2.0%)."
+                    )
+                    actions.append("certify.evaluate_contract_3d")
+                if cyclic_surface_triggered:
+                    cyclic_invalidated = True
+                    status = _worst_status(status, "RESOLVE_REQUIRED")
+                    reasons.append(
+                        f"Cyclic/fracture requirement '{req.id}' is invalidated by "
+                        f"surface deviation exceeding {face_dev_limit:.3f} mm "
+                        "(0.5 * max_surface_deviation_mm)."
+                    )
+                    actions.append("certify.evaluate_contract_3d")
+                if not cyclic_invalidated and req.qoi != "cycles_until_crack":
+                    status = _worst_status(status, "RESOLVE_REQUIRED")
+                    reasons.append(
+                        f"Requirement '{req.id}' ({req.qoi}) is not computed by immersed inspection."
+                    )
+                    actions.append("certify.evaluate_contract_3d")
             continue
 
         if req.qoi in _CONTRACT_STIFFNESS_QOIS:
@@ -2080,6 +2136,10 @@ def evaluate_receipt_applicability(
 
     if stiffness is not None:
         drop_pct = -stiffness.stiffness_change_pct
+        k_lo, k_hi = stiffness.threshold_stiffness_band_n_per_mm
+        k_limit = stiffness.nominal_stiffness_n_per_mm * (
+            1.0 - thr.max_stiffness_drop_pct / 100.0
+        )
         if drop_pct > thr.max_stiffness_drop_pct:
             common_status = _worst_status(common_status, "RESOLVE_REQUIRED")
             common_reasons.append(
@@ -2087,6 +2147,13 @@ def evaluate_receipt_applicability(
                 f"{thr.max_stiffness_drop_pct:.2f}%."
             )
             common_actions.append("resolve_as_built")
+        elif k_lo < k_limit <= k_hi:
+            common_status = _worst_status(common_status, "RESCAN_RECOMMENDED")
+            common_reasons.append(
+                f"Stiffness threshold band [{k_lo:.4g}, {k_hi:.4g}] N/mm straddles "
+                f"allowed stiffness floor {k_limit:.4g} N/mm."
+            )
+            common_actions.append("ct_rescan")
         if stiffness.threshold_sensitivity_pct > thr.max_stiffness_drop_pct:
             common_status = _worst_status(common_status, "RESCAN_RECOMMENDED")
             common_reasons.append(
@@ -2171,9 +2238,11 @@ def evaluate_receipt_applicability(
                 relpath,
                 doc,
                 brief_doc,
+                registration,
                 pore_analysis,
                 stiffness,
                 has_high_pore,
+                thr,
                 common_status,
                 common_reasons,
                 common_actions,
@@ -2383,6 +2452,9 @@ def verify_as_built_report(doc: Mapping[str, Any]) -> tuple[bool, tuple[str, ...
         val = doc.get(str_key)
         if not isinstance(val, str) or not val.strip():
             errors.append(f"{str_key} must be a non-empty string")
+    scan_sha = doc.get("scan_source_sha256")
+    if isinstance(scan_sha, str) and not _SHA256_RE.fullmatch(scan_sha):
+        errors.append("scan_source_sha256 must be a 64-character lowercase hex digest")
     if not isinstance(doc.get("nominal_brief_sha256"), str):
         errors.append("nominal_brief_sha256 must be a string")
 
@@ -2394,6 +2466,7 @@ def verify_as_built_report(doc: Mapping[str, Any]) -> tuple[bool, tuple[str, ...
     ):
         errors.append("stiffness must be a mapping or None")
 
+    reg = doc.get("registration")
     pa = doc.get("pore_analysis")
     if isinstance(pa, Mapping):
         if (
@@ -2419,11 +2492,33 @@ def verify_as_built_report(doc: Mapping[str, Any]) -> tuple[bool, tuple[str, ...
                     "fatigue_criticality.cycles_to_failure_predicted must be None"
                 )
 
+    if isinstance(reg, Mapping) and reg.get("status") == "REFUSED":
+        if doc.get("overall_status") != "REFUSED":
+            errors.append(
+                "overall_status must be 'REFUSED' when registration.status is 'REFUSED'"
+            )
+        if not isinstance(pa, Mapping) or pa.get("status") != "REFUSED":
+            errors.append(
+                "pore_analysis.status must be 'REFUSED' when registration.status is 'REFUSED'"
+            )
+        if doc.get("stiffness") is not None:
+            errors.append(
+                "stiffness must be None when registration.status is 'REFUSED'"
+            )
+        if fc is not None:
+            errors.append(
+                "fatigue_criticality must be None when registration.status is 'REFUSED'"
+            )
+
     ra = doc.get("receipt_applicability")
     if isinstance(ra, Mapping):
         if ra.get("overall_status") not in _VALID_APPLICABILITY_STATUSES:
             errors.append(
                 f"invalid receipt_applicability.overall_status {ra.get('overall_status')!r}"
+            )
+        elif doc.get("overall_status") != ra.get("overall_status"):
+            errors.append(
+                "overall_status must match receipt_applicability.overall_status"
             )
 
     claim = doc.get("claim")

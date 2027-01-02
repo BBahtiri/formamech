@@ -62,7 +62,7 @@ _LENGTH_TO_MM: Final[dict[Unit, float]] = {
     Unit.M: 1000.0,
 }
 _ALLOWED_RAW_DTYPE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^([<>]?)(uint8|uint16|int16|float32|float64)$"
+    r"^([<>]?)(uint8|uint16|int16|float32|float64)\Z"
 )
 _RAW_DTYPE_CODES: Final[dict[str, str]] = {
     "uint8": "u1",
@@ -1468,9 +1468,9 @@ def register_scan_to_nominal(
         if step < icp_tol_mm:
             break
 
-    # Evaluate exact signed deviations on all ICP-sampled scan points (including outliers).
-    pts_eval_cad = (rot @ scan_pts.T).T + trans
-    _, signed_devs, abs_devs, nearest_tris = surface_query.query(pts_eval_cad)
+    # Evaluate exact signed deviations on dense aligned scan points (up to 16,384).
+    dense_scan_cad = (rot @ eval_scan_pts.T).T + trans
+    _, signed_devs, abs_devs, nearest_tris = surface_query.query(dense_scan_cad)
     rms_dev = float(math.sqrt(float(np.mean(abs_devs * abs_devs))))
     mean_signed = float(np.mean(signed_devs))
     p95_abs = float(np.percentile(abs_devs, 95.0))
@@ -1479,7 +1479,6 @@ def register_scan_to_nominal(
     max_underbuild = float(max(0.0, -float(np.min(signed_devs))))
 
     # Nominal surface coverage against the aligned scan surface.
-    dense_scan_cad = (rot @ eval_scan_pts.T).T + trans
     scan_tree_cad = cKDTree(dense_scan_cad)
     nom_dists = np.asarray(scan_tree_cad.query(nom_pts)[0], dtype=np.float64)
     covered_nom = nom_dists <= cov_radius
@@ -2012,7 +2011,9 @@ def extract_internal_pores(
             f"{MAX_REPORTED_PORES} by (sqrt_area_mm, volume_mm3, centroid_mm)."
         )
     voxel_vol = voxel_size[0] * voxel_size[1] * voxel_size[2]
-    as_built_vol_mm3 = float(np.count_nonzero(nominal_sub) * voxel_vol)
+    as_built_vol_mm3 = float(
+        np.count_nonzero(nominal_sub & nominal_solid_mask) * voxel_vol
+    )
 
     return PoreAnalysisResult(
         internal_inspection_available=True,

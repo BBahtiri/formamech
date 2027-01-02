@@ -1578,3 +1578,431 @@ def test_high_stress_compressive_pore_beyond_top_k_still_triggers_resolve_requir
     )
     assert rep.overall_status == "RESOLVE_REQUIRED"
     assert any("P018" in r for r in rep.reasons)
+
+
+def test_final_review_fix_wave_mechanics_and_verifier_invariants(
+    tmp_path: Path,
+) -> None:
+    from piginot.as_built.mechanics import (
+        FATIGUE_RANKING_SCOPE_WARNING,
+        ApplicabilityThresholds,
+        AsBuiltStiffnessResult,
+        FatigueCriticalityReport,
+        evaluate_as_built_stiffness,
+        evaluate_receipt_applicability,
+        inspect_as_built_specimen,
+        rank_fatigue_critical_locations,
+        verify_as_built_report,
+    )
+    from piginot.as_built.metrology import (
+        AsBuiltError,
+        FaceDeviationSummary,
+        PoreAnalysisResult,
+        RegistrationResult,
+        extract_internal_pores,
+        register_scan_to_nominal,
+    )
+
+    mesh = make_brick_tet4_mesh(20.0, 10.0, 10.0, 2, 2, 2)
+    brief_doc = _make_brief_doc(mesh, allowable_mpa=250.0, safety_factor_target=1.5)
+    base_reg = RegistrationResult(
+        status="REGISTERED",
+        modality="ct_volume",
+        rotation_matrix=((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+        translation_mm=(0.0, 0.0, 0.0),
+        rms_deviation_mm=0.02,
+        mean_signed_deviation_mm=0.0,
+        p95_abs_deviation_mm=0.02,
+        max_abs_deviation_mm=0.02,
+        max_underbuild_mm=0.02,
+        max_overbuild_mm=0.02,
+        surface_coverage_fraction=0.99,
+        face_deviations={
+            tag: FaceDeviationSummary(tag, 10, 0.0, 0.02, 0.02, 0.02, 1.0)
+            for tag in sorted(mesh.semantic_face_tags)
+        },
+        refusal_reasons=(),
+        icp_iterations=1,
+    )
+    base_pa = PoreAnalysisResult(
+        internal_inspection_available=True,
+        status="EVALUATED",
+        threshold_used=500.0,
+        sensitivity_method="none",
+        nominal_solid_volume_mm3=2000.0,
+        as_built_solid_volume_mm3=1998.0,
+        internal_porosity_fraction=0.001,
+        total_pore_count=0,
+        pores=(),
+        threshold_sweep=(),
+        warnings=(),
+    )
+    base_fc = FatigueCriticalityReport(
+        internal_pores_evaluated=True,
+        absolute_fatigue_life_claimed=False,
+        cycles_to_failure_predicted=None,
+        specimen_criticality_index_mpa_sqrt_m=0.0,
+        specimen_vm_criticality_index_mpa_sqrt_m=0.0,
+        top_locations=(),
+        fatigue_scope_warning=FATIGUE_RANKING_SCOPE_WARNING,
+        warnings=(),
+    )
+
+    # Critical #1: alpha_sigma < 1.0 and alpha_u < 1.0 must clamp at >= 1.0
+    low_amp_stiff = AsBuiltStiffnessResult(
+        homogenization_law="mori_tanaka",
+        mapping_basis="ct_voxel_occupancy",
+        nominal_stiffness_n_per_mm=100.0,
+        as_built_stiffness_n_per_mm=99.0,
+        stiffness_ratio=0.99,
+        stiffness_change_pct=-1.0,
+        threshold_stiffness_band_n_per_mm=(98.0, 100.0),
+        threshold_sensitivity_pct=2.0,
+        nominal_peak_von_mises_mpa=100.0,
+        as_built_macro_peak_von_mises_mpa=70.0,
+        stress_amplification_ratio=0.7,
+        nominal_max_displacement_mm=1.0,
+        as_built_max_displacement_mm=0.8,
+        displacement_amplification_ratio=0.8,
+        effective_solid_fraction=0.99,
+        nominal_mass_g=5.4,
+        as_built_mass_g=5.35,
+        warnings=(),
+    )
+    pc_low_sf = _make_part_check_doc(mesh, brief_doc)
+    pc_low_sf["scenarios"][0]["safety_factor"] = 1.4  # below target 1.5
+    pc_low_sf["receipt_sha256"] = part_check_receipt(pc_low_sf)
+    env_doc = _make_load_envelope_doc(mesh, brief_doc)
+    env_doc["requirement_summary"]["max_displacement_mm_limit"] = 0.85
+    env_doc["verified_vertices"][0]["safety_factor"] = 1.4
+    env_doc["verified_vertices"][0]["max_displacement_mm"] = 0.90  # above 0.85
+    env_doc["receipt_sha256"] = _sha256_canonical(
+        {k: v for k, v in env_doc.items() if k != "receipt_sha256"}
+    )
+    rep_clamp = evaluate_receipt_applicability(
+        brief_doc,
+        base_reg,
+        base_pa,
+        low_amp_stiff,
+        base_fc,
+        saved_receipts={
+            "part_check": ("certification_3d/part_check.json", pc_low_sf),
+            "load_envelope": ("certification_3d/load_envelope.json", env_doc),
+        },
+    )
+    assert rep_clamp.overall_status == "RESOLVE_REQUIRED"
+    by_kind = {item.artifact_kind: item for item in rep_clamp.items}
+    assert by_kind["part_check"].status == "RESOLVE_REQUIRED"
+    assert any("alpha_sigma 1.00" in r for r in by_kind["part_check"].reasons)
+    assert by_kind["load_envelope"].status == "RESOLVE_REQUIRED"
+    assert any(
+        "0.9 mm exceeds limit 0.85 mm" in r for r in by_kind["load_envelope"].reasons
+    )
+
+    # Damaged CT cantilever with stress redistribution check
+    ct_damaged = _brick_ct_scan(
+        tmp_path,
+        "damaged_redist",
+        20.0,
+        10.0,
+        10.0,
+        void_boxes=[((8.0, 12.0), (0.0, 5.0), (0.0, 10.0))],
+    )
+    bcs = [DirichletBC3D("clamp", ("x_min",), ("x", "y", "z"), (0.0, 0.0, 0.0))]
+    loads = [TractionBC3D("pull", ("x_max",), (10.0, 0.0, 0.0))]
+    reg_dmg = register_scan_to_nominal(mesh, ct_damaged)
+    pa_dmg = extract_internal_pores(mesh, ct_damaged, reg_dmg)
+    stiff_dmg, sigma_dmg = evaluate_as_built_stiffness(
+        mesh,
+        ct_damaged,
+        reg_dmg,
+        pa_dmg,
+        youngs_modulus_mpa=70_000.0,
+        poisson_ratio=0.30,
+        density_g_per_cm3=2.70,
+        dirichlet_bcs=bcs,
+        load_cases=loads,
+    )
+    assert stiff_dmg.stress_amplification_ratio > 1.0
+    assert stiff_dmg.as_built_stiffness_n_per_mm < stiff_dmg.nominal_stiffness_n_per_mm
+
+    # Important #10: conflicting threshold and thresholds[1] rejected
+    with pytest.raises(AsBuiltError, match="Conflicting threshold"):
+        evaluate_as_built_stiffness(
+            mesh,
+            ct_damaged,
+            reg_dmg,
+            pa_dmg,
+            youngs_modulus_mpa=70_000.0,
+            poisson_ratio=0.30,
+            density_g_per_cm3=2.70,
+            dirichlet_bcs=bcs,
+            load_cases=loads,
+            threshold=400.0,
+            thresholds=(300.0, 500.0, 700.0),
+        )
+    stiff_match, _ = evaluate_as_built_stiffness(
+        mesh,
+        ct_damaged,
+        reg_dmg,
+        pa_dmg,
+        youngs_modulus_mpa=70_000.0,
+        poisson_ratio=0.30,
+        density_g_per_cm3=2.70,
+        dirichlet_bcs=bcs,
+        load_cases=loads,
+        threshold=500.0,
+        thresholds=(300.0, 500.0, 700.0),
+    )
+    assert math.isfinite(stiff_match.as_built_stiffness_n_per_mm)
+
+    # Important #9: NaN/Inf stress tensors rejected; REFUSED registration checked first
+    bad_stress = np.array(sigma_dmg, copy=True)
+    bad_stress[0, 0, 0] = float("nan")
+    with pytest.raises(AsBuiltError, match="finite"):
+        rank_fatigue_critical_locations(mesh, reg_dmg, pa_dmg, bad_stress)
+
+    surf_pa = PoreAnalysisResult(
+        internal_inspection_available=False,
+        status="NOT_OBSERVABLE_FROM_SURFACE_SCAN",
+        threshold_used=None,
+        sensitivity_method="none",
+        nominal_solid_volume_mm3=2000.0,
+        as_built_solid_volume_mm3=None,
+        internal_porosity_fraction=None,
+        total_pore_count=None,
+        pores=(),
+        threshold_sweep=(),
+        warnings=("surface only",),
+    )
+    ref_reg = replace(
+        base_reg,
+        modality="stl_surface",
+        status="REFUSED",
+        refusal_reasons=("bad registration",),
+        face_deviations={
+            tag: FaceDeviationSummary(tag, 10, -0.5, 0.5, 0.8, 0.0, 0.4)
+            for tag in sorted(mesh.semantic_face_tags)
+        },
+    )
+    fc_ref = rank_fatigue_critical_locations(mesh, ref_reg, surf_pa, sigma_dmg)
+    assert fc_ref.top_locations == ()
+    assert fc_ref.specimen_criticality_index_mpa_sqrt_m == 0.0
+    assert fc_ref.internal_pores_evaluated is False
+
+    # Important #4: cycles_until_crack invalidated by >2% stiffness drop or >0.5*max_surface_deviation_mm
+    contract = RequirementContract(
+        load_case_sha256=load_case_digest(brief_doc),
+        requirements=(
+            Requirement(
+                id="r_cyc",
+                qoi="cycles_until_crack",
+                min=10_000.0,
+                evidence=Evidence.FEM,
+            ),
+        ),
+    )
+    contract_doc = contract.signed_document()
+    stiff_drop_3pct = replace(
+        low_amp_stiff,
+        as_built_stiffness_n_per_mm=97.0,
+        stiffness_ratio=0.97,
+        stiffness_change_pct=-3.0,
+        threshold_stiffness_band_n_per_mm=(96.0, 98.0),
+        threshold_sensitivity_pct=2.0,
+        stress_amplification_ratio=1.0,
+        displacement_amplification_ratio=1.0,
+    )
+    rep_cyc_drop = evaluate_receipt_applicability(
+        brief_doc,
+        base_reg,
+        base_pa,
+        stiff_drop_3pct,
+        base_fc,
+        saved_receipts={
+            "requirement_contract": ("requirement_contract_3d.json", contract_doc)
+        },
+        thresholds=ApplicabilityThresholds(
+            max_surface_deviation_mm=0.5, max_stiffness_drop_pct=10.0
+        ),
+    )
+    assert rep_cyc_drop.overall_status == "RESOLVE_REQUIRED"
+    assert rep_cyc_drop.items[0].status == "RESOLVE_REQUIRED"
+
+    reg_dev_03 = replace(
+        base_reg,
+        p95_abs_deviation_mm=0.30,
+        max_abs_deviation_mm=0.30,
+        max_underbuild_mm=0.30,
+        face_deviations={
+            tag: FaceDeviationSummary(tag, 10, -0.1, 0.30, 0.30, 0.0, 1.0)
+            for tag in sorted(mesh.semantic_face_tags)
+        },
+    )
+    stiff_ok_1pct = replace(
+        low_amp_stiff,
+        stress_amplification_ratio=1.0,
+        displacement_amplification_ratio=1.0,
+    )
+    rep_cyc_dev = evaluate_receipt_applicability(
+        brief_doc,
+        reg_dev_03,
+        base_pa,
+        stiff_ok_1pct,
+        base_fc,
+        saved_receipts={
+            "requirement_contract": ("requirement_contract_3d.json", contract_doc)
+        },
+        thresholds=ApplicabilityThresholds(
+            max_surface_deviation_mm=0.5, max_stiffness_drop_pct=10.0
+        ),
+    )
+    assert rep_cyc_dev.overall_status == "RESOLVE_REQUIRED"
+    assert rep_cyc_dev.items[0].status == "RESOLVE_REQUIRED"
+
+    rep_cyc_ok = evaluate_receipt_applicability(
+        brief_doc,
+        base_reg,
+        base_pa,
+        stiff_ok_1pct,
+        base_fc,
+        saved_receipts={
+            "requirement_contract": ("requirement_contract_3d.json", contract_doc)
+        },
+        thresholds=ApplicabilityThresholds(
+            max_surface_deviation_mm=0.5, max_stiffness_drop_pct=10.0
+        ),
+    )
+    assert rep_cyc_ok.overall_status == "STILL_APPLICABLE"
+
+    # Important #5: threshold band straddling max_stiffness_drop_pct floor -> RESCAN_RECOMMENDED
+    stiff_straddle = replace(
+        stiff_ok_1pct,
+        nominal_stiffness_n_per_mm=100.0,
+        as_built_stiffness_n_per_mm=92.0,
+        stiffness_ratio=0.92,
+        stiffness_change_pct=-8.0,
+        threshold_stiffness_band_n_per_mm=(88.0, 95.0),
+        threshold_sensitivity_pct=7.61,
+    )
+    rep_straddle = evaluate_receipt_applicability(
+        brief_doc,
+        base_reg,
+        base_pa,
+        stiff_straddle,
+        base_fc,
+        saved_receipts={},
+        thresholds=ApplicabilityThresholds(max_stiffness_drop_pct=10.0),
+    )
+    assert rep_straddle.overall_status == "RESCAN_RECOMMENDED"
+    assert any("straddles" in r for r in rep_straddle.reasons)
+
+    # Minor 2: non-finite allowable_von_mises_mpa treated as missing/invalid
+    from piginot.as_built.mechanics import _evaluate_requirement_contract_item
+
+    sf_contract = RequirementContract(
+        load_case_sha256=load_case_digest(brief_doc),
+        requirements=(
+            Requirement(
+                id="r_sf",
+                qoi="safety_factor",
+                min=1.2,
+                evidence=Evidence.FEM,
+            ),
+        ),
+    )
+    brief_inf_allow = copy.deepcopy(brief_doc)
+    brief_inf_allow["material"] = {"allowable_von_mises_mpa": float("inf")}
+    # Via evaluate_receipt_applicability, non-canonical inf fails closed at digest time.
+    rep_inf_allow = evaluate_receipt_applicability(
+        brief_inf_allow,
+        base_reg,
+        base_pa,
+        stiff_ok_1pct,
+        base_fc,
+        saved_receipts={
+            "requirement_contract": (
+                "requirement_contract_3d.json",
+                sf_contract.signed_document(),
+            )
+        },
+    )
+    assert rep_inf_allow.overall_status == "REFUSED"
+    # Direct helper check with matching digest hits the math.isfinite guard.
+    item_inf = _evaluate_requirement_contract_item(
+        "requirement_contract_3d.json",
+        sf_contract.signed_document(),
+        brief_inf_allow,
+        base_reg,
+        base_pa,
+        stiff_ok_1pct,
+        False,
+        ApplicabilityThresholds(),
+        "STILL_APPLICABLE",
+        (),
+        (),
+    )
+    assert item_inf.status == "REFUSED"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            "piginot.as_built.mechanics.load_case_digest",
+            lambda _b: sf_contract.load_case_sha256,
+        )
+        item_inf_matched = _evaluate_requirement_contract_item(
+            "requirement_contract_3d.json",
+            sf_contract.signed_document(),
+            brief_inf_allow,
+            base_reg,
+            base_pa,
+            stiff_ok_1pct,
+            False,
+            ApplicabilityThresholds(),
+            "STILL_APPLICABLE",
+            (),
+            (),
+        )
+    assert item_inf_matched.status == "RESOLVE_REQUIRED"
+    assert any("lacks allowable stress" in r for r in item_inf_matched.reasons)
+
+    # Important #2: verify_as_built_report cross-field, REFUSED, and scan_source_sha256 invariants
+    def _resign(d: dict[str, Any]) -> dict[str, Any]:
+        unsigned = {k: v for k, v in d.items() if k != "receipt_sha256"}
+        d["receipt_sha256"] = _sha256_canonical(unsigned)
+        return d
+
+    base_rep = inspect_as_built_specimen(
+        mesh,
+        ct_damaged,
+        serial_number="SN-VER",
+        brief_doc=brief_doc,
+        youngs_modulus_mpa=70_000.0,
+        poisson_ratio=0.30,
+        density_g_per_cm3=2.70,
+        dirichlet_bcs=bcs,
+        load_cases=loads,
+    ).document()
+    assert verify_as_built_report(base_rep) == (True, ())
+
+    bad_status_match = copy.deepcopy(base_rep)
+    bad_status_match["overall_status"] = "STILL_APPLICABLE"
+    bad_status_match["receipt_applicability"]["overall_status"] = "RESOLVE_REQUIRED"
+    ok_sm, errs_sm = verify_as_built_report(_resign(bad_status_match))
+    assert not ok_sm
+    assert any("overall_status" in e for e in errs_sm)
+
+    bad_sha = copy.deepcopy(base_rep)
+    bad_sha["scan_source_sha256"] = "NOT_A_SHA256"
+    ok_sha, errs_sha = verify_as_built_report(_resign(bad_sha))
+    assert not ok_sha
+    assert any("scan_source_sha256" in e for e in errs_sha)
+
+    bad_ref_overall = copy.deepcopy(base_rep)
+    bad_ref_overall["registration"]["status"] = "REFUSED"
+    bad_ref_overall["overall_status"] = "STILL_APPLICABLE"
+    bad_ref_overall["receipt_applicability"]["overall_status"] = "STILL_APPLICABLE"
+    ok_ro, errs_ro = verify_as_built_report(_resign(bad_ref_overall))
+    assert not ok_ro
+    assert any("REFUSED" in e for e in errs_ro)
+    assert any("pore_analysis" in e for e in errs_ro)
+    assert any("stiffness" in e for e in errs_ro)
+    assert any("fatigue_criticality" in e for e in errs_ro)

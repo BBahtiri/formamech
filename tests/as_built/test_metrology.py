@@ -672,6 +672,9 @@ def test_anisotropic_ct_ignores_nominal_hole_and_extracts_planted_pores(
     assert nom_pt.internal_porosity_fraction == pytest.approx(
         res.internal_porosity_fraction or 0.0
     )
+    assert res.as_built_solid_volume_mm3 == pytest.approx(
+        res.nominal_solid_volume_mm3 * nom_pt.solid_volume_fraction
+    )
     method, masks = ct_sweep_solid_masks(scan, threshold=500.0, threshold_delta=100.0)
     assert method == res.sensitivity_method
     assert [m[0] for m in masks] == ["low", "nominal", "high"]
@@ -868,3 +871,67 @@ def test_pseudo_normals_zero_initialized_and_fall_back_to_face_normal() -> None:
     assert np.all(np.isfinite(signed))
     assert np.all(dist > 0.0)
     assert np.all(signed > 0.0)
+
+
+def test_dense_eval_deviations_raw_dtype_newline_and_masked_as_built_volume(
+    tmp_path: Path,
+) -> None:
+    from piginot.as_built.metrology import (
+        AsBuiltError,
+        extract_internal_pores,
+        load_inspection_scan,
+        register_scan_to_nominal,
+    )
+
+    lx, ly, lz = 20.0, 14.0, 10.0
+    mesh = make_brick_hex8_mesh(lx, ly, lz, 2, 2, 1)
+    # Important #12: face deviation sample_count uses eval_scan_pts (> max_icp_points)
+    pts = _brick_surface_points(lx, ly, lz, step=1.0)
+    assert len(pts) > 200
+    csv_path = tmp_path / "dense.csv"
+    csv_path.write_text(
+        "\n".join(["x_mm,y_mm,z_mm"] + [f"{p[0]},{p[1]},{p[2]}" for p in pts]),
+        encoding="utf-8",
+    )
+    pc_scan = load_inspection_scan(csv_path)
+    reg = register_scan_to_nominal(mesh, pc_scan, max_icp_points=100)
+    assert reg.status == "REGISTERED"
+    total_samples = sum(fd.sample_count for fd in reg.face_deviations.values())
+    assert total_samples == len(pts)
+    assert total_samples > 100
+
+    # Important #8: stray solid voxels outside nominal CAD must not inflate as_built_solid_volume_mm3
+    vol, origin = _solid_brick_ct(lx, ly, lz, (1.0, 1.0, 1.0), pad_voxels=3)
+    vol[0:2, 0:2, 0:2] = 900.0  # outside nominal CAD
+    ct_path = tmp_path / "stray.npz"
+    np.savez(ct_path, volume=vol, voxel_size_mm=1.0, origin_mm=np.array(origin))
+    ct_scan = load_inspection_scan(ct_path)
+    reg_ct = register_scan_to_nominal(
+        mesh,
+        ct_scan,
+        initial_rotation=np.eye(3),
+        initial_translation_mm=np.zeros(3),
+        max_icp_iters=1,
+        icp_tol_mm=1.0e9,
+    )
+    res_ct = extract_internal_pores(mesh, ct_scan, reg_ct, threshold=500.0)
+    nom_sweep = next(p for p in res_ct.threshold_sweep if p.label == "nominal")
+    assert res_ct.as_built_solid_volume_mm3 == pytest.approx(
+        res_ct.nominal_solid_volume_mm3 * nom_sweep.solid_volume_fraction
+    )
+
+    # Minor 1: trailing newline in raw dtype must be rejected (\Z anchor)
+    raw_path = tmp_path / "bad_dtype.raw"
+    raw_path.write_bytes(np.zeros((2, 2, 2), dtype="<f4").tobytes())
+    raw_path.with_suffix(".json").write_text(
+        json.dumps(
+            {
+                "shape": [2, 2, 2],
+                "dtype": "float32\n",
+                "voxel_size_mm": [1.0, 1.0, 1.0],
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AsBuiltError, match="dtype"):
+        load_inspection_scan(raw_path)

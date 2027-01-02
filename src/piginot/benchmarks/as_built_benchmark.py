@@ -1316,35 +1316,126 @@ def verify_as_built_benchmark_report(
         )
 
     synthetic = any(val is True for val in syn_flags.values())
+    all_nonsynthetic = len(syn_flags) == 3 and all(
+        val is False for val in syn_flags.values()
+    )
+    valid_tiers = frozenset(t.value for t in ExperimentalValidationTier)
     if isinstance(claim, Mapping):
         claim_map = cast(Mapping[str, Any], claim)
         if synthetic and claim_map.get("numerical_only") is not True:
             errors.append("claim.numerical_only must be True for synthetic reports")
+        claim_tier = claim_map.get("experimental_validation_tier")
+        if not isinstance(claim_tier, str) or claim_tier not in valid_tiers:
+            errors.append(
+                f"claim.experimental_validation_tier {claim_tier!r} is not a valid "
+                "ExperimentalValidationTier"
+            )
         if isinstance(stiff, Mapping):
             stiff_map = cast(Mapping[str, Any], stiff)
+            stiff_tier = stiff_map.get("experimental_validation_tier")
+            if not isinstance(stiff_tier, str) or stiff_tier not in valid_tiers:
+                errors.append(
+                    f"stiffness_validation.experimental_validation_tier {stiff_tier!r} "
+                    "is not a valid ExperimentalValidationTier"
+                )
+            passed_vv10 = stiff_map.get("passed_vv10")
+            if not isinstance(passed_vv10, bool):
+                errors.append("stiffness_validation.passed_vv10 must be a boolean")
+
+            holdout_ids = stiff_map.get("holdout_specimen_ids")
+            holdout_valid = isinstance(holdout_ids, list) and all(
+                isinstance(item, str) for item in holdout_ids
+            )
+            if not holdout_valid:
+                errors.append(
+                    "stiffness_validation.holdout_specimen_ids must be a list of strings"
+                )
+
+            cal_ids = stiff_map.get("calibration_specimen_ids")
+            cal_valid = isinstance(cal_ids, list) and all(
+                isinstance(item, str) for item in cal_ids
+            )
+            if not cal_valid:
+                errors.append(
+                    "stiffness_validation.calibration_specimen_ids must be a list of strings"
+                )
+
+            raw_ratio = stiff_map.get("max_validation_ratio")
+            ratio_f: float | None = None
+            if isinstance(raw_ratio, (int, float)) and not isinstance(raw_ratio, bool):
+                try:
+                    cand_ratio = float(raw_ratio)
+                except OverflowError:
+                    cand_ratio = float("inf")
+                if math.isfinite(cand_ratio) and cand_ratio >= 0.0:
+                    ratio_f = cand_ratio
+            if ratio_f is None:
+                errors.append(
+                    "stiffness_validation.max_validation_ratio must be a finite "
+                    "non-negative number"
+                )
+
             if synthetic:
-                if stiff_map.get("experimental_validation_tier") != "UNVALIDATED":
+                if stiff_tier != "UNVALIDATED":
                     errors.append(
                         "stiffness_validation.experimental_validation_tier must be "
                         "'UNVALIDATED' when is_synthetic_only is True"
                     )
-                if claim_map.get("experimental_validation_tier") != "UNVALIDATED":
+                if claim_tier != "UNVALIDATED":
                     errors.append(
                         "claim.experimental_validation_tier must be 'UNVALIDATED' "
                         "when is_synthetic_only is True"
                     )
-                if stiff_map.get("passed_vv10") is not False:
+                if passed_vv10 is not False:
                     errors.append(
                         "stiffness_validation.passed_vv10 must be False when "
                         "is_synthetic_only is True"
                     )
-            if claim_map.get("experimental_validation_tier") != stiff_map.get(
-                "experimental_validation_tier"
-            ):
+
+            if claim_tier != stiff_tier:
                 errors.append(
                     "claim.experimental_validation_tier must match "
                     "stiffness_validation.experimental_validation_tier"
                 )
+
+            if passed_vv10 is True:
+                if not all_nonsynthetic:
+                    errors.append(
+                        "stiffness_validation.passed_vv10 cannot be True unless "
+                        "is_synthetic_only is False across all sections"
+                    )
+                if stiff_tier != "HOLDOUT_EXPERIMENTALLY_VALIDATED":
+                    errors.append(
+                        "stiffness_validation.experimental_validation_tier must be "
+                        "'HOLDOUT_EXPERIMENTALLY_VALIDATED' when passed_vv10 is True"
+                    )
+                if ratio_f is not None and ratio_f > 1.0:
+                    errors.append(
+                        "stiffness_validation.max_validation_ratio must be <= 1.0 "
+                        "when passed_vv10 is True"
+                    )
+                if holdout_valid and len(cast(list[str], holdout_ids)) < 2:
+                    errors.append(
+                        "stiffness_validation.holdout_specimen_ids must contain at "
+                        "least 2 specimens when passed_vv10 is True"
+                    )
+                fixture_spec = stiff_map.get("fixture_spec")
+                has_stated_fixture = (
+                    isinstance(fixture_spec, Mapping)
+                    and fixture_spec.get("source") == "stated"
+                )
+                has_cal = cal_valid and len(cast(list[str], cal_ids)) >= 1
+                if not (has_cal or has_stated_fixture):
+                    errors.append(
+                        "stiffness_validation must have calibration specimens or a "
+                        "stated fixture_spec when passed_vv10 is True"
+                    )
+            elif passed_vv10 is False:
+                if stiff_tier == "HOLDOUT_EXPERIMENTALLY_VALIDATED":
+                    errors.append(
+                        "stiffness_validation.experimental_validation_tier cannot be "
+                        "'HOLDOUT_EXPERIMENTALLY_VALIDATED' when passed_vv10 is False"
+                    )
 
     raw_receipt = doc.get("receipt_sha256")
     if not isinstance(raw_receipt, str) or not _SHA256_RE.fullmatch(raw_receipt):

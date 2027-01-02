@@ -731,3 +731,122 @@ def test_omitted_workspace_dir_follows_last_3d_workspace(tmp_path: Path) -> None
         env_get.result["ledger_path"]
         == f"custom_part/specimens/SN-CUSTOM/{SPECIMEN_TWIN_FILENAME}"
     )
+
+
+def test_inspect_specimen_preverifies_existing_ledger_before_solve_or_report_overwrite(
+    tmp_path: Path,
+) -> None:
+    from piginot.as_built.ledger import create_or_update_specimen_twin
+
+    harness = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=12))
+    _setup_box_with_brief(harness, pin=False)
+    scan_file = tmp_path / "scans" / "sn_pre.npz"
+    scan_file.parent.mkdir(parents=True, exist_ok=True)
+    vol, vox, org = _make_box_ct_volume()
+    np.savez(scan_file, volume=vol, voxel_size_mm=vox, origin_mm=org)
+
+    first = harness.invoke(
+        "validate.inspect_as_built_specimen_3d",
+        {
+            "workspace_dir": "study_3d",
+            "serial_number": "SN-PRE",
+            "scan_path": "scans/sn_pre.npz",
+        },
+    )
+    assert first.ok, first.error_message
+    report_path = (
+        tmp_path / "study_3d" / "specimens" / "SN-PRE" / AS_BUILT_REPORT_FILENAME
+    )
+    ledger_path = (
+        tmp_path / "study_3d" / "specimens" / "SN-PRE" / SPECIMEN_TWIN_FILENAME
+    )
+    orig_report_bytes = report_path.read_bytes()
+
+    # 1. Tampered ledger fails cleanly with zero FEM solves consumed & report untouched
+    tampered = json.loads(ledger_path.read_text(encoding="utf-8"))
+    tampered["latest_overall_status"] = "STILL_APPLICABLE"
+    tampered["receipt_sha256"] = "0" * 64
+    ledger_path.write_text(json.dumps(tampered), encoding="utf-8")
+    solves_before = harness.fem_solves_used
+    env_tamper = harness.invoke(
+        "validate.inspect_as_built_specimen_3d",
+        {
+            "workspace_dir": "study_3d",
+            "serial_number": "SN-PRE",
+            "scan_path": "scans/sn_pre.npz",
+        },
+    )
+    assert env_tamper.ok is False
+    assert harness.fem_solves_used == solves_before
+    assert report_path.read_bytes() == orig_report_bytes
+
+    # 2. Geometry-conflicting valid ledger fails cleanly with zero FEM solves consumed
+    ledger_path.unlink()
+    create_or_update_specimen_twin(
+        ledger_path,
+        serial_number="SN-PRE",
+        nominal_geometry_id="conflicting-other-geom",
+        nominal_brief_sha256="f" * 64,
+        timestamp_utc="2026-01-01T00:00:00Z",
+    )
+    solves_before_geo = harness.fem_solves_used
+    env_geo = harness.invoke(
+        "validate.inspect_as_built_specimen_3d",
+        {
+            "workspace_dir": "study_3d",
+            "serial_number": "SN-PRE",
+            "scan_path": "scans/sn_pre.npz",
+        },
+    )
+    assert env_geo.ok is False
+    assert harness.fem_solves_used == solves_before_geo
+    assert report_path.read_bytes() == orig_report_bytes
+
+
+def test_run_benchmark_refuses_escaping_report_symlink(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = tmp_path / "project"
+    outside_file = tmp_path / "outside_bench.json"
+    outside_file.write_text('{"sentinel": true}\n', encoding="utf-8")
+    harness = FormaMechAgentHarness(
+        project_root, budget=HarnessBudget(max_fem_solves=8)
+    )
+    bench_dir = project_root / "benchmarks"
+    bench_dir.mkdir(parents=True, exist_ok=True)
+    bench_file = bench_dir / Path(AS_BUILT_BENCHMARK_FILENAME).name
+
+    used_real_link = False
+    try:
+        os.symlink(outside_file, bench_file)
+        used_real_link = True
+    except OSError:
+        orig_resolve = Path.resolve
+
+        def _fake_resolve(self: Path, strict: bool = False) -> Path:
+            if (
+                self.name == Path(AS_BUILT_BENCHMARK_FILENAME).name
+                and "benchmarks" in self.parts
+                and project_root in self.parents
+            ):
+                return outside_file
+            return orig_resolve(self, strict=strict)
+
+        monkeypatch.setattr(Path, "resolve", _fake_resolve)
+
+    try:
+        solves_before = harness.fem_solves_used
+        env = harness.invoke(
+            "governance.run_as_built_benchmark",
+            {"output_dir": "benchmarks", "n_specimens": 6, "seed": 0},
+        )
+        assert env.ok is False
+        assert env.error_code == "SANDBOX_VIOLATION"
+        assert harness.fem_solves_used == solves_before
+        assert json.loads(outside_file.read_text(encoding="utf-8")) == {
+            "sentinel": True
+        }
+    finally:
+        if used_real_link and bench_file.is_symlink():
+            bench_file.unlink()

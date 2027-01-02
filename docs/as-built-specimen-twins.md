@@ -71,7 +71,11 @@ Three homogenization laws map $\rho_e$ to element stiffness scale $s_e$ (floored
 
 Whole-specimen stiffness is evaluated via immersed `LinearPart` assembly as
 $|F_{\text{net}}|^2 / (2U)$ across the nominal load cases. Unilateral `pin: true` hole
-loads are refused fail-closed before solving.
+loads are refused fail-closed before solving. Note that
+`as_built_macro_peak_von_mises_mpa` is homogenized macro element stress
+($s_e \, \mathbb{C} : \varepsilon$), not sub-element ligament or pore-root peak stress,
+and receipt projection ratios (`alpha_sigma`, `alpha_u`) are conservatively clamped at
+`>= 1.0`.
 
 ### Series fixture-compliance separation
 
@@ -119,7 +123,7 @@ malformed, mismatched, or unregistered reports always resolve to `REFUSED`.
 
 ## Specimen twin ledger (`specimen_twin.json`)
 
-Serial numbers are validated against `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (rejecting
+Serial numbers are validated against `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z` (rejecting
 `..`, `/`, and `\`) before constructing `specimens/<serial_number>/` paths. Each
 ledger is an append-only, SHA-256 hash-chained JSON log linking:
 

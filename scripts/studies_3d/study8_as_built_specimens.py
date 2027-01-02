@@ -72,6 +72,7 @@ def _write_json_atomic(path: Path, text: str) -> None:
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
+            newline="\n",
             dir=path.parent,
             prefix=f".{path.name}.",
             suffix=".tmp",
@@ -103,6 +104,32 @@ def _require_bool(raw: object, field_name: str) -> bool:
     return raw
 
 
+def _require_strict_int(raw: object, field_name: str) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise AsBuiltError(f"{field_name} must be a JSON integer, got {raw!r}")
+    return raw
+
+
+def _require_finite_float(raw: object, field_name: str) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise AsBuiltError(f"{field_name} must be a finite JSON number, got {raw!r}")
+    try:
+        val = float(raw)
+    except OverflowError as exc:
+        raise AsBuiltError(
+            f"{field_name} must be a finite JSON number, got {raw!r}"
+        ) from exc
+    if not math.isfinite(val):
+        raise AsBuiltError(f"{field_name} must be a finite JSON number, got {raw!r}")
+    return val
+
+
+def _require_key(mapping: Mapping[str, Any], key: str, context: str) -> Any:
+    if key not in mapping:
+        raise AsBuiltError(f"Missing required field {context}.{key}")
+    return mapping[key]
+
+
 def _load_manifest(manifest_path: Path, expected_schema: str) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise AsBuiltError(f"Manifest file does not exist: {manifest_path}")
@@ -124,11 +151,17 @@ def _parse_fixture_spec(raw: object) -> FixtureComplianceSpec | None:
     src = raw.get("source", "stated")
     if src not in ("stated", "calibrated_from_training_specimens"):
         raise AsBuiltError(f"Unsupported fixture_spec.source: {src!r}")
+    k_fix = _require_finite_float(
+        _require_key(raw, "fixture_stiffness_n_per_mm", "fixture_spec"),
+        "fixture_spec.fixture_stiffness_n_per_mm",
+    )
+    k_std = _require_finite_float(
+        raw.get("fixture_stiffness_std_n_per_mm", 0.0),
+        "fixture_spec.fixture_stiffness_std_n_per_mm",
+    )
     return FixtureComplianceSpec(
-        fixture_stiffness_n_per_mm=float(raw["fixture_stiffness_n_per_mm"]),
-        fixture_stiffness_std_n_per_mm=float(
-            raw.get("fixture_stiffness_std_n_per_mm", 0.0)
-        ),
+        fixture_stiffness_n_per_mm=k_fix,
+        fixture_stiffness_std_n_per_mm=k_std,
         source=src,
     )
 
@@ -142,7 +175,7 @@ def _evaluate_specimen_entry(
     default_density: float,
     default_law: HomogenizationLaw,
 ) -> dict[str, Any]:
-    serial = str(entry["serial_number"])
+    serial = str(_require_key(entry, "serial_number", "specimen"))
     ws_dir = _resolve_manifest_path(
         base_dir, entry.get("workspace_dir"), f"{serial}.workspace_dir"
     )
@@ -176,7 +209,7 @@ def _evaluate_specimen_entry(
     law_raw = str(entry.get("homogenization_law", default_law))
     if law_raw not in _VALID_LAWS:
         raise AsBuiltError(f"{serial}.homogenization_law {law_raw!r} is unsupported")
-    law = cast(HomogenizationLaw, law_raw)
+    law: HomogenizationLaw = law_raw
 
     init_rot_raw = entry.get("initial_rotation")
     init_trans_raw = entry.get("initial_translation_mm")
@@ -195,12 +228,12 @@ def _evaluate_specimen_entry(
     thresholds_raw = entry.get("thresholds")
     thresholds: tuple[float, float, float] | None = None
     if thresholds_raw is not None:
-        if len(thresholds_raw) != 3:
-            raise AsBuiltError(f"{serial}.thresholds must have length 3")
+        if not isinstance(thresholds_raw, list) or len(thresholds_raw) != 3:
+            raise AsBuiltError(f"{serial}.thresholds must be a 3-element JSON list")
         thresholds = (
-            float(thresholds_raw[0]),
-            float(thresholds_raw[1]),
-            float(thresholds_raw[2]),
+            _require_finite_float(thresholds_raw[0], f"{serial}.thresholds[0]"),
+            _require_finite_float(thresholds_raw[1], f"{serial}.thresholds[1]"),
+            _require_finite_float(thresholds_raw[2], f"{serial}.thresholds[2]"),
         )
     principal_axis = entry.get("principal_load_axis")
 
@@ -289,18 +322,29 @@ def _run_hannover(args: argparse.Namespace) -> dict[str, Any]:
     manifest_path = cast(Path, args.manifest).resolve()
     manifest = _load_manifest(manifest_path, STIFFNESS_MANIFEST_SCHEMA)
     base_dir = manifest_path.parent
-    dataset_name = str(manifest["dataset_name"])
+    dataset_name = str(_require_key(manifest, "dataset_name", "manifest"))
     is_synthetic_only = _require_bool(
         manifest.get("is_synthetic_only", True), "is_synthetic_only"
     )
-    default_e = float(manifest["youngs_modulus_mpa"])
-    default_nu = float(manifest["poisson_ratio"])
-    default_density = float(manifest["density_g_per_cm3"])
+    default_e = _require_finite_float(
+        _require_key(manifest, "youngs_modulus_mpa", "manifest"),
+        "manifest.youngs_modulus_mpa",
+    )
+    default_nu = _require_finite_float(
+        _require_key(manifest, "poisson_ratio", "manifest"),
+        "manifest.poisson_ratio",
+    )
+    default_density = _require_finite_float(
+        _require_key(manifest, "density_g_per_cm3", "manifest"),
+        "manifest.density_g_per_cm3",
+    )
     default_law_raw = str(manifest.get("homogenization_law", args.homogenization_law))
     if default_law_raw not in _VALID_LAWS:
         raise AsBuiltError(f"Unsupported homogenization_law: {default_law_raw!r}")
-    default_law = cast(HomogenizationLaw, default_law_raw)
-    coverage_k = float(manifest.get("coverage_factor_k", 2.0))
+    default_law: HomogenizationLaw = default_law_raw
+    coverage_k = _require_finite_float(
+        manifest.get("coverage_factor_k", 2.0), "manifest.coverage_factor_k"
+    )
     fixture_spec = _parse_fixture_spec(manifest.get("fixture_spec"))
 
     specimens = manifest.get("specimens")
@@ -328,7 +372,7 @@ def _run_hannover(args: argparse.Namespace) -> dict[str, Any]:
         cases.append(
             StiffnessSpecimenCase(
                 serial_number=ev["serial_number"],
-                role=str(entry["role"]),
+                role=str(_require_key(entry, "role", ev["serial_number"])),
                 nominal_stiffness_n_per_mm=float(
                     stiff_doc["nominal_stiffness_n_per_mm"]
                 ),
@@ -336,9 +380,22 @@ def _run_hannover(args: argparse.Namespace) -> dict[str, Any]:
                     stiff_doc["as_built_stiffness_n_per_mm"]
                 ),
                 threshold_stiffness_band_n_per_mm=(float(band[0]), float(band[1])),
-                measured_stiffness_n_per_mm=float(entry["measured_stiffness_n_per_mm"]),
-                measurement_std_n_per_mm=float(entry["measurement_std_n_per_mm"]),
-                u_num_n_per_mm=float(entry.get("u_num_n_per_mm", 0.0)),
+                measured_stiffness_n_per_mm=_require_finite_float(
+                    _require_key(
+                        entry, "measured_stiffness_n_per_mm", ev["serial_number"]
+                    ),
+                    f"{ev['serial_number']}.measured_stiffness_n_per_mm",
+                ),
+                measurement_std_n_per_mm=_require_finite_float(
+                    _require_key(
+                        entry, "measurement_std_n_per_mm", ev["serial_number"]
+                    ),
+                    f"{ev['serial_number']}.measurement_std_n_per_mm",
+                ),
+                u_num_n_per_mm=_require_finite_float(
+                    entry.get("u_num_n_per_mm", 0.0),
+                    f"{ev['serial_number']}.u_num_n_per_mm",
+                ),
                 porosity_fraction=ev["internal_porosity_fraction"],
                 metadata={str(k): str(v) for k, v in raw_meta.items()},
             )
@@ -366,18 +423,29 @@ def _run_fatigue_316l(args: argparse.Namespace) -> dict[str, Any]:
     manifest_path = cast(Path, args.manifest).resolve()
     manifest = _load_manifest(manifest_path, FATIGUE_MANIFEST_SCHEMA)
     base_dir = manifest_path.parent
-    dataset_name = str(manifest["dataset_name"])
+    dataset_name = str(_require_key(manifest, "dataset_name", "manifest"))
     is_synthetic_only = _require_bool(
         manifest.get("is_synthetic_only", True), "is_synthetic_only"
     )
-    default_e = float(manifest["youngs_modulus_mpa"])
-    default_nu = float(manifest["poisson_ratio"])
-    default_density = float(manifest["density_g_per_cm3"])
+    default_e = _require_finite_float(
+        _require_key(manifest, "youngs_modulus_mpa", "manifest"),
+        "manifest.youngs_modulus_mpa",
+    )
+    default_nu = _require_finite_float(
+        _require_key(manifest, "poisson_ratio", "manifest"),
+        "manifest.poisson_ratio",
+    )
+    default_density = _require_finite_float(
+        _require_key(manifest, "density_g_per_cm3", "manifest"),
+        "manifest.density_g_per_cm3",
+    )
     default_law_raw = str(manifest.get("homogenization_law", args.homogenization_law))
     if default_law_raw not in _VALID_LAWS:
         raise AsBuiltError(f"Unsupported homogenization_law: {default_law_raw!r}")
-    default_law = cast(HomogenizationLaw, default_law_raw)
-    top_k_worst = int(manifest.get("top_k_worst", 2))
+    default_law: HomogenizationLaw = default_law_raw
+    top_k_worst = _require_strict_int(
+        manifest.get("top_k_worst", 2), "manifest.top_k_worst"
+    )
 
     specimens = manifest.get("specimens")
     if not isinstance(specimens, list) or not specimens:
@@ -400,12 +468,19 @@ def _run_fatigue_316l(args: argparse.Namespace) -> dict[str, Any]:
         cases.append(
             FatigueRankingSpecimenCase(
                 serial_number=ev["serial_number"],
-                condition_group=str(entry["condition_group"]),
+                condition_group=str(
+                    _require_key(entry, "condition_group", ev["serial_number"])
+                ),
                 criticality_index_mpa_sqrt_m=float(
                     fat_doc["specimen_criticality_index_mpa_sqrt_m"]
                 ),
                 bulk_porosity_fraction=ev["internal_porosity_fraction"],
-                observed_cycles_to_failure=float(entry["observed_cycles_to_failure"]),
+                observed_cycles_to_failure=_require_finite_float(
+                    _require_key(
+                        entry, "observed_cycles_to_failure", ev["serial_number"]
+                    ),
+                    f"{ev['serial_number']}.observed_cycles_to_failure",
+                ),
                 runout=_require_bool(
                     entry.get("runout", False), f"{ev['serial_number']}.runout"
                 ),

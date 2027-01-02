@@ -470,6 +470,11 @@ def create_or_update_specimen_twin(
                 f"report.nominal_geometry_id {report.nominal_geometry_id!r} does not "
                 f"match nominal_geometry_id {valid_geom!r}"
             )
+        if report.nominal_brief_sha256 != valid_brief:
+            raise AsBuiltError(
+                f"report.nominal_brief_sha256 {report.nominal_brief_sha256!r} does not "
+                f"match nominal_brief_sha256 {valid_brief!r}"
+            )
 
     ledger_path = Path(path)
     if ledger_path.exists():
@@ -488,6 +493,22 @@ def create_or_update_specimen_twin(
         if manufacturing_metadata is not None:
             merged_meta.update(validated_meta)
         events = list(existing.events)
+        if report is None and (
+            valid_brief != existing.nominal_brief_sha256
+            or merged_meta != dict(existing.manufacturing_metadata)
+        ):
+            _append_event(
+                events,
+                event_kind="registered_nominal",
+                timestamp_utc=stamp,
+                artifact_sha256=None,
+                summary={
+                    "nominal_geometry_id": valid_geom,
+                    "nominal_brief_sha256": valid_brief,
+                    "previous_brief_sha256": existing.nominal_brief_sha256,
+                    "manufacturing_metadata": dict(sorted(merged_meta.items())),
+                },
+            )
         latest_status: SpecimenLatestStatus = existing.latest_overall_status
         latest_stiffness = existing.latest_as_built_stiffness_n_per_mm
         latest_crit = existing.latest_fatigue_criticality_index_mpa_sqrt_m
@@ -785,22 +806,26 @@ def verify_specimen_twin_record(doc: Mapping[str, Any]) -> tuple[bool, tuple[str
 
     stiff = doc.get("latest_as_built_stiffness_n_per_mm")
     if stiff is not None:
-        if (
-            not _is_real_number(stiff)
-            or not math.isfinite(float(stiff))
-            or float(stiff) <= 0.0
-        ):
+        stiff_f: float | None = None
+        if _is_real_number(stiff):
+            try:
+                stiff_f = float(stiff)
+            except OverflowError:
+                stiff_f = None
+        if stiff_f is None or not math.isfinite(stiff_f) or stiff_f <= 0.0:
             errors.append(
                 "latest_as_built_stiffness_n_per_mm must be a positive finite number or None"
             )
 
     crit = doc.get("latest_fatigue_criticality_index_mpa_sqrt_m")
     if crit is not None:
-        if (
-            not _is_real_number(crit)
-            or not math.isfinite(float(crit))
-            or float(crit) < 0.0
-        ):
+        crit_f: float | None = None
+        if _is_real_number(crit):
+            try:
+                crit_f = float(crit)
+            except OverflowError:
+                crit_f = None
+        if crit_f is None or not math.isfinite(crit_f) or crit_f < 0.0:
             errors.append(
                 "latest_fatigue_criticality_index_mpa_sqrt_m must be a non-negative "
                 "finite number or None"
