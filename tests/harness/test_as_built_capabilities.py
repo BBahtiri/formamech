@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from piginot.as_built.ledger import (
     SPECIMEN_TWIN_FILENAME,
@@ -554,3 +556,178 @@ assert not added, f'as_built.register_capabilities() imported modules: {added}'
         "seed",
     ):
         assert bench_props[key]["default"] == sig.parameters[key].default
+
+
+def test_inspect_specimen_refuses_escaping_specimen_dir_symlink(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project_root = tmp_path / "project"
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir(parents=True)
+    harness = FormaMechAgentHarness(
+        project_root, budget=HarnessBudget(max_fem_solves=8)
+    )
+    _setup_box_with_brief(harness, pin=False)
+
+    scan_file = project_root / "scans" / "sn001.npz"
+    scan_file.parent.mkdir(parents=True, exist_ok=True)
+    vol, vox, org = _make_box_ct_volume()
+    np.savez(scan_file, volume=vol, voxel_size_mm=vox, origin_mm=org)
+
+    specimens_path = project_root / "study_3d" / "specimens"
+    used_real_link = False
+    try:
+        os.symlink(outside_dir, specimens_path, target_is_directory=True)
+        used_real_link = True
+    except OSError:
+        orig_resolve = Path.resolve
+
+        def _fake_resolve(self: Path, strict: bool = False) -> Path:
+            if "specimens" in self.parts and project_root in self.parents:
+                return outside_dir / self.name
+            return orig_resolve(self, strict=strict)
+
+        monkeypatch.setattr(Path, "resolve", _fake_resolve)
+
+    try:
+        solves_before = harness.fem_solves_used
+        env = harness.invoke(
+            "validate.inspect_as_built_specimen_3d",
+            {
+                "workspace_dir": "study_3d",
+                "serial_number": "SN-ESC",
+                "scan_path": "scans/sn001.npz",
+            },
+        )
+        assert env.ok is False
+        assert env.error_code == "SANDBOX_VIOLATION"
+        assert harness.fem_solves_used == solves_before
+        assert list(outside_dir.rglob("*")) == []
+    finally:
+        if used_real_link and specimens_path.is_symlink():
+            specimens_path.unlink()
+
+
+def test_omitted_workspace_dir_follows_last_3d_workspace(tmp_path: Path) -> None:
+    harness = FormaMechAgentHarness(tmp_path, budget=HarnessBudget(max_fem_solves=12))
+    gen = harness.invoke(
+        "cad.generate_sample_3d",
+        {
+            "workspace_dir": "custom_part",
+            "template": "box",
+            "lx": 40.0,
+            "ly": 12.0,
+            "lz": 12.0,
+            "mesh_size_mm": 8.0,
+            "element_type": "tet4",
+        },
+    )
+    assert gen.ok, gen.error_message
+    faces = harness.invoke("cad.list_faces_3d", {"workspace_dir": "custom_part"})
+    assert faces.ok and faces.result is not None, faces.error_message
+    face_map: dict[str, str] = {}
+    for fg in faces.result["faces"]:
+        tag = str(fg["face_tag"])
+        normal = [float(v) for v in fg["normal_mm"]]
+        if normal[0] < -0.9:
+            face_map["x_min"] = tag
+        elif normal[0] > 0.9:
+            face_map["x_max"] = tag
+    brief = harness.invoke(
+        "cad.set_design_brief_3d",
+        {
+            "workspace_dir": "custom_part",
+            "material": {"preset": "steel-s355"},
+            "safety_factor_target": 1.5,
+            "faces": [
+                {"face_tag": face_map["x_min"], "role": "clamped"},
+                {
+                    "face_tag": face_map["x_max"],
+                    "role": "loaded",
+                    "force_n": [0.0, 0.0, -50.0],
+                },
+            ],
+        },
+    )
+    assert brief.ok, brief.error_message
+    assert harness._state_kv["last_3d_workspace"] == "custom_part"
+
+    scan_file = tmp_path / "scans" / "sn_custom.npz"
+    scan_file.parent.mkdir(parents=True, exist_ok=True)
+    vol, vox, org = _make_box_ct_volume()
+    np.savez(scan_file, volume=vol, voxel_size_mm=vox, origin_mm=org)
+
+    plan = harness.invoke(
+        "discover.check_plan",
+        {
+            "steps": [
+                {
+                    "capability": "validate.inspect_as_built_specimen_3d",
+                    "arguments": {
+                        "serial_number": "SN-CUSTOM",
+                        "scan_path": "scans/sn_custom.npz",
+                    },
+                },
+                {
+                    "capability": "validate.get_specimen_twin_record",
+                    "arguments": {"serial_number": "SN-CUSTOM"},
+                },
+            ]
+        },
+    )
+    assert plan.ok and plan.result is not None, plan.error_message
+    assert [step["status"] for step in plan.result["steps"]] == ["ready", "ready"]
+    insp_produces = {p["kind"]: p["path"] for p in plan.result["steps"][0]["produces"]}
+    assert insp_produces == {
+        "as_built_report": f"custom_part/specimens/SN-CUSTOM/{AS_BUILT_REPORT_FILENAME}",
+        "specimen_twin_record": f"custom_part/specimens/SN-CUSTOM/{SPECIMEN_TWIN_FILENAME}",
+    }
+    assert plan.result["steps"][1]["needs"][0]["status"] == "planned"
+    assert (
+        plan.result["steps"][1]["needs"][0]["path"]
+        == f"custom_part/specimens/SN-CUSTOM/{SPECIMEN_TWIN_FILENAME}"
+    )
+
+    # First run with explicit workspace_dir after pointing last_3d_workspace elsewhere
+    # to verify _inspect_specimen updates last_3d_workspace to the inspected workspace.
+    harness._state_kv["last_3d_workspace"] = "other_part"
+    env_explicit = harness.invoke(
+        "validate.inspect_as_built_specimen_3d",
+        {
+            "workspace_dir": "custom_part",
+            "serial_number": "SN-CUSTOM",
+            "scan_path": "scans/sn_custom.npz",
+        },
+    )
+    assert env_explicit.ok and env_explicit.result is not None, (
+        env_explicit.error_message
+    )
+    assert harness._state_kv["last_3d_workspace"] == "custom_part"
+
+    # Now omit workspace_dir on both inspect and get_specimen_twin_record.
+    env_insp = harness.invoke(
+        "validate.inspect_as_built_specimen_3d",
+        {
+            "serial_number": "SN-CUSTOM",
+            "scan_path": "scans/sn_custom.npz",
+        },
+    )
+    assert env_insp.ok and env_insp.result is not None, env_insp.error_message
+    assert env_insp.result["workspace_dir"] == "custom_part"
+    assert (
+        env_insp.result["report_path"]
+        == f"custom_part/specimens/SN-CUSTOM/{AS_BUILT_REPORT_FILENAME}"
+    )
+    assert not (tmp_path / "study_3d").exists()
+
+    env_get = harness.invoke(
+        "validate.get_specimen_twin_record",
+        {"serial_number": "SN-CUSTOM"},
+    )
+    assert env_get.ok and env_get.result is not None, env_get.error_message
+    assert env_get.result["workspace_dir"] == "custom_part"
+    assert (
+        env_get.result["ledger_path"]
+        == f"custom_part/specimens/SN-CUSTOM/{SPECIMEN_TWIN_FILENAME}"
+    )

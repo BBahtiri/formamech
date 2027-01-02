@@ -83,11 +83,12 @@ def _write_json_atomic(path: Path, doc: Mapping[str, Any]) -> Path:
 
 
 def _resolve_workspace_dir(ctx: HarnessContext, args: Mapping[str, Any]) -> Path:
+    default_ws = str(ctx.state_kv.get("last_3d_workspace") or "study_3d")
     raw = args.get("workspace_dir")
     if raw is None:
-        return ctx.resolve_path("study_3d")
+        return ctx.resolve_path(default_ws)
     ws_str = str(raw).strip()
-    return ctx.resolve_path(ws_str or "study_3d")
+    return ctx.resolve_path(ws_str or default_ws)
 
 
 def _normalize_benchmark_output_dir(raw: object) -> str:
@@ -229,9 +230,9 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
                 )
 
         update_ledger = bool(args.get("update_ledger", True))
-        specimen_dir = ws.root / "specimens" / serial
-        report_path = specimen_dir / AS_BUILT_REPORT_FILENAME
-        ledger_path = specimen_dir / SPECIMEN_TWIN_FILENAME
+        specimen_dir = ctx.resolve_path(ws.root / "specimens" / serial)
+        report_path = ctx.resolve_path(specimen_dir / AS_BUILT_REPORT_FILENAME)
+        ledger_path = ctx.resolve_path(specimen_dir / SPECIMEN_TWIN_FILENAME)
         if update_ledger:
             _record_if_present(ctx, ledger_path, ArtifactKind.SPECIMEN_TWIN_RECORD)
 
@@ -330,6 +331,7 @@ def register_capabilities(reg: CapabilityRegistry) -> None:
                 )
                 ctx.record_artifact(ledger_path)
             ctx.set_receipt(report.receipt_sha256)
+        ctx.state_kv["last_3d_workspace"] = ctx.relative_path(ws.root)
 
         result: dict[str, Any] = {
             **report.document(),
